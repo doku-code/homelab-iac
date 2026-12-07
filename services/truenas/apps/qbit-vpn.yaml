@@ -26,7 +26,7 @@ compose:
       - 6881:6881/udp
       restart: unless-stopped
       volumes:
-      - /mnt/apps-pool/apps/qbit-vpn/gluetun:/gluetun
+      - /mnt/fast-pool/apps/qbit-vpn/gluetun:/gluetun
     qbittorrent:
       container_name: qbittorrent
       depends_on:
@@ -41,5 +41,5 @@ compose:
       network_mode: service:gluetun
       restart: unless-stopped
       volumes:
-      - /mnt/apps-pool/apps/qbit-vpn/qbittorrent:/config
+      - /mnt/fast-pool/apps/qbit-vpn/qbittorrent:/config
       - /mnt/fastpool/downloads:/downloads

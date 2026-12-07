@@ -11,9 +11,10 @@ source: provider schema (`tofu providers schema -json` of 0.112.0), mocked tofu 
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-06
 tags: [reference, external, proxmox, opentofu, storage]
 related_tasks: [TASK-067]
+related: [GUIDE-proxmox-hosts]
 related_milestones: [M023]
 related_implementations: []
 ---
@@ -134,3 +135,21 @@ lead's checklist in the [installation media guide](../../guides/proxmox-installa
 - Provider schema printed by `tofu providers schema -json` for `registry.opentofu.org/bpg/proxmox` 0.112.0.
 - Proxmox VE API viewer, `apidoc.js` (Last-Modified 2026-11-25): permission rules of `GET`/`POST /storage`,
   `GET`/`PUT /storage/{storage}`, `GET /nodes/{node}/storage`, `GET`/`DELETE …/content`, `POST …/download-url`.
+
+## Changing the datastore of an existing guest
+
+Read in the provider's source at tag v0.112.0 (`proxmoxtf/resource/vm/vm.go`, `vm/disk/schema.go`,
+`container/container.go`, 2026-12-06), not observed on the cluster:
+
+- `proxmox_virtual_environment_vm`, `disk.datastore_id` (default `local-lvm`) is not `ForceNew`. A change is an
+  update in place: `vmPlanDiskLocationAndSizeChanges` queues a `move_disk` (`delete` of the original) for a disk the
+  VM owns and sets `shutdownForDisksRequired`; `vmUpdate` powers the VM off first, or fails with "move disks
+  between datastores" when `reboot_after_update = false` forbids it (every root of this repository sets it).
+- `initialization.datastore_id` (default `local-lvm`) is not `ForceNew` either. On a change `vmUpdate` powers the
+  VM off, deletes the cloud-init drive and creates `<datastore>:cloudinit` again.
+- `proxmox_virtual_environment_container`, `disk.datastore_id` (default `local`) **is `ForceNew`**: a change
+  replaces the container (destroy, create from the template).
+
+Consequence for the roots: a `disk_datastore` that differs from the live storage shows in the plan as an in-place
+update of a VM's `disk[*].datastore_id` or `initialization[0].datastore_id`, or as `-/+` of a container. See
+[Proxmox hosts](../../guides/proxmox-hosts.md).

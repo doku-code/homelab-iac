@@ -92,3 +92,45 @@ run "requires_a_server" {
   }
   expect_failures = [var.nodes]
 }
+
+run "a_node_names_its_own_disk_datastore" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-compute", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "lab-vms" }
+      "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "core-vms" }
+      "k3s-server-03" = { node = "pve-lab", vm_id = 312, role = "server", ipv4 = "192.168.0.42/24", cores = 4, memory = 6144, disk_gb = 64 }
+    }
+  }
+  assert {
+    condition = (
+      proxmox_virtual_environment_vm.node["k3s-server-01"].disk[0].datastore_id == "lab-vms" &&
+      proxmox_virtual_environment_vm.node["k3s-server-01"].initialization[0].datastore_id == "lab-vms" &&
+      proxmox_virtual_environment_vm.node["k3s-server-02"].disk[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_vm.node["k3s-server-02"].initialization[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_vm.node["k3s-server-03"].disk[0].datastore_id == "local-lvm" &&
+      proxmox_virtual_environment_vm.node["k3s-server-03"].initialization[0].datastore_id == "local-lvm"
+    )
+    error_message = "A node's own disk_datastore holds its disk and cloud-init drive; the others keep var.disk_datastore."
+  }
+}
+
+run "rejects_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-lab", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "lab-vms" }
+    }
+  }
+  expect_failures = [var.nodes]
+}
+
+run "rejects_core_vms_outside_pve_core" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-compute", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "core-vms" }
+    }
+  }
+  expect_failures = [var.nodes]
+}

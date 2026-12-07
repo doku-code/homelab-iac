@@ -3,13 +3,14 @@
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 profile = {
-  node       = "pve-infra"
-  vm_id      = 370
-  name       = "dns-01"
-  ipv4       = "192.168.0.70/24"
-  cores      = 1
-  memory     = 1024
-  os_disk_gb = 16
+  node           = "pve-core" # moved from pve-infra on 2026-11-24
+  vm_id          = 370
+  name           = "dns-01"
+  ipv4           = "192.168.0.70/24"
+  cores          = 1
+  memory         = 1024
+  os_disk_gb     = 16
+  disk_datastore = "core-vms" # disk and cloud-init drive, since 2026-12-06
 }
 
 # The standby: same software and configuration, another host. It takes 192.168.0.20 over within seconds.

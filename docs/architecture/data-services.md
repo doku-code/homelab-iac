@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-06
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -54,23 +54,30 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 | NetBox queue and cache | Valkey 9.1.3 (`docker.io/valkey/valkey:9.1.3-alpine`, own Deployment in `services/netbox/access.yaml`; the chart's sub-chart is off) | NetBox | NetBox web and worker (RQ tasks, cache) | no volume: `--save ""`, no AOF; 192 MB, `noeviction` | none needed | yes: `tasksDatabase.host`, `cachingDatabase.host` (chart 8.3.107) | namespace `netbox`, password from Secret `netbox-secrets` | **migrate later**: central Valkey, TASK-072 |
 | Argo CD cache | Redis 8.6.4 (chart argo-cd 10.18.1, `redis.enabled` default true) | Argo CD (`services/argocd`) | application controller, repo server, server | no volume | none needed (cache) | yes: `redis.enabled: false` with `externalRedis.host` | namespace `argocd`; cache of the tool with cluster-wide write access | **keep** (exception): stays inside Argo CD's boundary |
 | Phase queue and cache | Redis `docker.io/library/redis:alpine3.19` (a moving tag, version not pinned) | Phase (role `phase_console`, mgmt-secrets-01) | Phase backend and worker | container only; transient | none needed | yes: `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_USER` (Phase docs) | bound to 127.0.0.1 on the VM, own password, none of Phase's keys | **keep** (exception, ADR-020): the secret store must not depend on k3s. Pin the image (open point) |
-| Forgejo database | PostgreSQL bundled by the TrueNAS app `forgejo` (chart 1.2.61; PostgreSQL version not read) | Forgejo, TrueNAS catalog app, not described in the repository | Forgejo | dataset `apps-pool/apps/forgejo/postgres`; repositories on `tank/forgejo_repos` | **none** (no snapshot task, replication or cloud sync on TrueNAS, TASK-037) | yes: Forgejo's `[database]` section; the catalog app always deploys its `postgres` container | TrueNAS app network; live PostgreSQL on TrueNAS is against ADR-012 | **migrate**: database `forgejo` on `doku-pg`, TASK-073 (after a verified backup, TASK-070; with or before Forgejo's own guest, ADR-020) |
-| Nextcloud database | PostgreSQL bundled by the TrueNAS app `nextcloud` (chart 2.3.98; versions not read) | Nextcloud, TrueNAS catalog app, not described in the repository | Nextcloud | dataset `apps-pool/apps/nextcloud/postgres_data`; files on `tank/nextcloud/data` | **none** | yes: Nextcloud's `dbhost`; the catalog app always deploys its `postgres` container | TrueNAS app network; against ADR-012 | **migrate**: database `nextcloud` on `doku-pg`, TASK-074 |
+| Forgejo database | PostgreSQL bundled by the TrueNAS app `forgejo` (chart 1.2.61; PostgreSQL version not read) | Forgejo, TrueNAS catalog app, not described in the repository | Forgejo | dataset `fast-pool/apps/forgejo/postgres` (one NVMe disk, not redundant, since 2026-12-06); repositories on `tank/forgejo_repos` | **none** (no snapshot task, replication or cloud sync on TrueNAS, TASK-037) | yes: Forgejo's `[database]` section; the catalog app always deploys its `postgres` container | TrueNAS app network; live PostgreSQL on TrueNAS is against ADR-012 | **migrate**: database `forgejo` on `doku-pg`, TASK-073 (after a verified backup, TASK-070; with or before Forgejo's own guest, ADR-020) |
+| Nextcloud database | PostgreSQL bundled by the TrueNAS app `nextcloud` (chart 2.3.98; versions not read) | Nextcloud, TrueNAS catalog app, not described in the repository | Nextcloud | dataset `fast-pool/apps/nextcloud/postgres_data` (one disk, since 2026-12-06); files on `tank/nextcloud/data` | **none** | yes: Nextcloud's `dbhost`; the catalog app always deploys its `postgres` container | TrueNAS app network; against ADR-012 | **migrate**: database `nextcloud` on `doku-pg`, TASK-074 |
 | Nextcloud cache | Redis bundled by the same app (no volume) | Nextcloud | file locking and memory cache | transient | none needed | yes (Nextcloud `memcache.locking`); the catalog app always deploys it | TrueNAS app network | decided in TASK-074 (keep while Nextcloud is a catalog app) |
 | Windmill legacy Compose | `postgres:18` in `services/windmill/compose.yml` | none: CT210 deleted 2026-11-21; Windmill runs in k3s on `doku-pg` | — | — | — | — | — | **retire** the file, TASK-075 |
 | tfstate legacy role | PostgreSQL 17 (Debian) in `ansible/roles/tfstate` | none: CT300 deleted before 2026-11-24; OpenTofu state is local on the workstation | — | — | — | — | — | **retire**, TASK-075 |
+
+### Where the TrueNAS apps keep their data (since 2026-12-06)
+
+Garage, the configuration of the TrueNAS apps (Forgejo, Nextcloud, Plex, qbit-vpn), their bundled PostgreSQL and
+TrueNAS's own `ix-apps` are on `fast-pool`: **one NVMe disk, no redundancy**. A ZFS snapshot on it is on the same disk
+and is not a backup, and nothing on `fast-pool` is backed up today (TASK-070). The bulk data stays on `tank` (a mirror):
+Forgejo's repositories, Nextcloud's files, Plex's media.
 
 ### Embedded engines (not violations, ADR-023 §5)
 
 | Service | Engine | Data | Backup today |
 | --- | --- | --- | --- |
 | Jellyfin (CT381) | SQLite (Jellyfin supports nothing else) | `/var/lib/jellyfin` | `make media-backup` to the workstation, manual ([media stack](../guides/media-stack.md)) |
-| Plex (TrueNAS app) | SQLite | `apps-pool/apps/plex` | none known |
+| Plex (TrueNAS app) | SQLite | `fast-pool/apps/plex` (one disk) | none known |
 | Home Assistant (VM 390) | SQLite recorder | VM disk | Home Assistant's own backups on the VM's disk ([guide](../guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)) |
 | Observability (infra-observability-01) | VictoriaMetrics, Loki (filesystem), Alertmanager and vmalert state | the VM's data disk | none (TASK-070 scope) |
 | k3s | embedded etcd on the three servers | the servers' disks | none |
 | AdGuard Home (dns-01, dns-02) | files (configuration from Git, statistics, query log) | the guests' disks | configuration rebuilt from Git |
-| Garage | LMDB (its metadata engine) | `backup-pool/garage/meta` | Garage's own snapshots every 6 h ([guide](../guides/garage.md#backup-and-recovery)); data: TASK-070 |
+| Garage | LMDB (its metadata engine) | `fast-pool/garage/meta` (one disk) | Garage's own snapshots every 6 h, kept on the same disk (TrueNAS's `fast-pool/ix-apps`): they help after a corrupt database, not after a lost disk ([guide](../guides/garage.md#backup-and-recovery)); data: TASK-070 |
 
 ### Services with no data service of their own
 
@@ -78,7 +85,7 @@ Authentik (only `doku-pg`, which also holds its sessions and tasks: no Redis), V
 `/var/lib/vaultwarden` on mgmt-vault-01), Windmill in k3s (`doku-pg`; the chart's PostgreSQL and MinIO are off), the
 wiki (`doku-pg`; chart PostgreSQL off), Grafana (`doku-pg`), the media tools Seerr, Radarr, Sonarr and Prowlarr
 (`doku-pg`), Homepage, Headlamp, Hubble, Renovate (its cache lives as long as the pod), the edge proxies,
-qBittorrent (configuration files on `apps-pool/apps/qbit-vpn`), cert-manager, Alloy (write-ahead log only).
+qBittorrent (configuration files on `fast-pool/apps/qbit-vpn`), cert-manager, Alloy (write-ahead log only).
 
 ## Constraints
 

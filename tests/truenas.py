@@ -162,9 +162,9 @@ def garage():
     assert network["s3_port"]["bind_mode"] == network["admin_port"]["bind_mode"] == "published"
     assert network["s3_web_port"]["bind_mode"] == "exposed", "no anonymous website endpoint on the LAN"
     assert network["rpc_port"]["bind_mode"] == "exposed" and network["host_network"] is False
-    assert storage["data"]["host_path_config"]["path"] == "/mnt/backup-pool/garage/data"
-    assert storage["metadata"]["host_path_config"]["path"] == "/mnt/backup-pool/garage/meta"
-    assert sorted(apps.host_paths(values)) == ["/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta"]
+    assert storage["data"]["host_path_config"]["path"] == "/mnt/fast-pool/garage/data"
+    assert storage["metadata"]["host_path_config"]["path"] == "/mnt/fast-pool/garage/meta"
+    assert sorted(apps.host_paths(values)) == ["/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"]
     limits = values["resources"]["limits"]
     assert limits["cpus"] <= 2 and limits["memory"] <= 2048, "an N100 with 16 GiB shared with Plex, Nextcloud, Forgejo"
     edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
@@ -178,7 +178,7 @@ def installation():
     plex = {"name": "plex", "version": "1.3.25", "custom_app": False}
     plex_config = yaml.safe_load((ROOT / "services/truenas/apps/plex.yaml").read_text())["values"]
     secrets = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32, "GARAGE_METRICS_TOKEN": "synthetic-metrics-token"}
-    datasets = {"/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta"}
+    datasets = {"/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"}
 
     session = FakeSession({"plex": (plex, plex_config)}, datasets)
     code, out = run(apps.cmd_plan, session, ["plex", "garage"], secrets)
@@ -186,9 +186,9 @@ def installation():
     assert "host path" not in out and not any(m in ("app.create", "app.update") for m, _ in session.calls)
 
     # A dataset that does not exist yet (TASK-065) is named; apply refuses to install before it exists.
-    session = FakeSession({"plex": (plex, plex_config)}, {"/mnt/backup-pool/garage/data"})
+    session = FakeSession({"plex": (plex, plex_config)}, {"/mnt/fast-pool/garage/data"})
     code, out = run(apps.cmd_plan, session, ["garage"], secrets)
-    assert code == 2 and "host path /mnt/backup-pool/garage/meta: filesystem.stat: Path /mnt/backup-pool/garage/meta not found" in out, out
+    assert code == 2 and "host path /mnt/fast-pool/garage/meta: filesystem.stat: Path /mnt/fast-pool/garage/meta not found" in out, out
     code, out = run(apps.cmd_apply, session, ["garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
     assert code == 1 and "create them first" in out and "app.create" not in [m for m, _ in session.calls], out
 

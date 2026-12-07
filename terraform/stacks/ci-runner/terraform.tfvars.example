@@ -5,7 +5,7 @@
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 profile = {
-  node       = "pve-core"
+  node       = "pve-compute"
   vm_id      = 303
   name       = "ci-runner-01"
   ipv4       = "192.168.0.33/24"
@@ -13,6 +13,9 @@ profile = {
   memory     = 6144
   os_disk_gb = 48
 }
+
+# Disk and cloud-init drive (2026-12-06): lab-vms on pve-compute.
+disk_datastore = "lab-vms"
 
 image = {
   url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"

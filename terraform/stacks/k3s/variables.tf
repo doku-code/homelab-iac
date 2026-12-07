@@ -24,7 +24,15 @@ variable "nodes" {
     nic_queues = optional(number, 0)
     # The Proxmox firewall is off cluster-wide: true only adds a bridge and a veth pair per guest.
     nic_firewall = optional(bool, true)
+    # Storage of this node's disk and cloud-init drive when it is not var.disk_datastore: since the boot disk change of
+    # 2026-12-06 pve-compute keeps its guests on lab-vms and pve-core on core-vms (their service NVMe); the boot
+    # disks carry Proxmox only. Other nodes keep local-lvm.
+    disk_datastore = optional(string)
   }))
+  validation {
+    condition     = alltrue([for n in values(var.nodes) : (n.disk_datastore != "lab-vms" || n.node == "pve-compute") && (n.disk_datastore != "core-vms" || n.node == "pve-core")])
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+  }
   validation {
     condition     = alltrue([for n in values(var.nodes) : contains(["x86-64-v2-AES", "x86-64-v3"], n.cpu_type) && n.nic_queues >= 0 && n.nic_queues <= n.cores])
     error_message = "cpu_type is x86-64-v2-AES or x86-64-v3; nic_queues is between 0 and the number of cores."

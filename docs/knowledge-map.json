@@ -1282,6 +1282,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         },
@@ -3245,6 +3249,7 @@
         "Structure",
         "Central services (the targets)",
         "Application instances and bundled services",
+        "Where the TrueNAS apps keep their data (since 2026-12-06)",
         "Embedded engines (not violations, ADR-023 §5)",
         "Services with no data service of their own",
         "Constraints",
@@ -4281,6 +4286,10 @@
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
         }
       ]
     },
@@ -4889,6 +4898,10 @@
         },
         {
           "from": "GUIDE-map-operations",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
           "field": "related"
         },
         {
@@ -6072,12 +6085,12 @@
         "remove the file on the node (the rm -f above), repeat step 2, and never start the VM while it reads otherwise.",
         "3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the",
         "VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.",
-        "prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: \"pbs: to create (2 vCPU, 4096 MiB)\", \"device DISK /dev/zvol/apps-pool/vms/pbs-os:",
+        "prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: \"pbs: to create (2 vCPU, 4096 MiB)\", \"device DISK /dev/zvol/fast-pool/vms/pbs-os:",
         "to attach (order 1000)\", the CD-ROM (1001), the NIC (1002), \"device DISPLAY: to attach (order 1004); password: set",
         "from the environment\", and the datastore disk \"attached after the installation (run again with --installed)\".",
         "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):",
-        "pbs: exists (id 2, STOPPED)",
-        "device DISK /dev/zvol/apps-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
+        "pbs: exists (id 2, STOPPED)     (autostart already False: set by hand on 2026-12-06, no line for it)",
+        "device DISK /dev/zvol/fast-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
         "device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
         "device DISPLAY: to attach (order 1004); password: set from the environment",
         "\"manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set\" means make truenas-vms-secrets has not run.",
@@ -6092,9 +6105,9 @@
         "the TrueNAS interface: Virtualization → pbs) (its devices are attached then)",
         "(exit 3, make: \"Error 3\": the run stops there; either try may also just succeed). A few minutes later the plan shows",
         "\"pbs: exists (id N, STOPPED)\" and the devices to attach; apply again: \"pbs: attached DISK …\", \"… CDROM …\",",
-        "\"… NIC …\", \"… DISPLAY\", and \"pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\" when TrueNAS",
+        "\"… NIC …\", \"… DISPLAY\", and \"pbs: set the serial of DISK /dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'\" when TrueNAS",
         "stored another serial (as it did live); exit 0. For the VM of the first run: \"pbs: set the serial of DISK",
-        "/dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'\", \"pbs: attached DISPLAY\"; exit 0. \"TrueNAS did not keep serial …\"",
+        "/dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'\", \"pbs: attached DISPLAY\"; exit 0. \"TrueNAS did not keep serial …\"",
         "(exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is",
         "attached shows neither `differs from the store` nor `not comparable` for the display's password; record in",
         "TASK-066 what it showed (no line: compared and equal; \"not comparable\": vm.query does not return it).",
@@ -6113,10 +6126,13 @@
         "local prepared ISO and answer file go.",
         "Through the node again; the official ISO holds nothing private and is opened at every start: 0644.",
         "prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)",
-        "5. Attach the datastore disk to the stopped VM, start it again.",
-        "prints: \"pbs: exists (id N, STOPPED)\" and \"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
+        "5. Attach the datastore disk to the stopped VM, start it again. The system is installed and the official ISO has",
+        "replaced the prepared one (step 4): set `autostart: true` in services/truenas/vms/pbs.yaml (and its expectation in",
+        "tests/truenas-vms.py) first, so the VM comes back with the NAS.",
+        "prints: \"pbs: exists (id N, STOPPED)\", \"  autostart: False -> True\" and",
+        "\"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
         "(exit 2, changes to apply: the target succeeds)",
-        "prints: \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\", and, when TrueNAS stored a serial of its own",
+        "prints: \"pbs: updated autostart (a running VM takes it at its next start)\", \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\", and, when TrueNAS stored a serial of its own",
         "for it (as it did for pbs-os), \"pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to",
         "'PBS-DATASTORE'\" (configure-pbs.yml formats the datastore disk only by that serial); exit 0",
         "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
@@ -6256,6 +6272,100 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-proxmox-hosts",
+      "title": "Proxmox hosts",
+      "summary": "Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "proxmox",
+        "storage",
+        "local-lvm",
+        "lab-vms",
+        "core-vms",
+        "lvmthin",
+        "grub",
+        "pve-core",
+        "pve-compute"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/k3s/variables.tf",
+        "terraform/stacks/postgresql/variables.tf",
+        "terraform/stacks/dns/variables.tf",
+        "terraform/stacks/edge/variables.tf",
+        "terraform/stacks/deploy-runner/variables.tf",
+        "terraform/stacks/ci-runner/variables.tf",
+        "terraform/stacks/phase/variables.tf",
+        "terraform/stacks/vaultwarden/variables.tf",
+        "terraform/stacks/storage/variables.tf",
+        "services/observability/alerts.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-hosts.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "storage",
+        "opentofu"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox hosts",
+        "Which storage a new guest uses on each node",
+        "Monitoring of the disks",
+        "Headless boot on pve-core",
+        "Open observations on pve-core (2026-12-06)"
+      ],
+      "relations": {
+        "related": [
+          "INV-new-proxmox-cluster-inventory",
+          "GUIDE-handoff",
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "ADR-012",
+          "GUIDE-adding-a-service"
+        ],
+        "source_paths": [
+          "terraform/stacks/k3s/variables.tf",
+          "terraform/stacks/postgresql/variables.tf",
+          "terraform/stacks/dns/variables.tf",
+          "terraform/stacks/edge/variables.tf",
+          "terraform/stacks/deploy-runner/variables.tf",
+          "terraform/stacks/ci-runner/variables.tf",
+          "terraform/stacks/phase/variables.tf",
+          "terraform/stacks/vaultwarden/variables.tf",
+          "terraform/stacks/storage/variables.tf",
+          "services/observability/alerts.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-new-proxmox-cluster-inventory",
+          "field": "related"
+        },
+        {
+          "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "field": "related"
+        },
+        {
+          "from": "TASK-105",
+          "field": "related"
+        },
+        {
+          "from": "TASK-106",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-proxmox-installation-media",
       "title": "Proxmox installation media on the shared storage media",
       "summary": "The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist",
@@ -6365,7 +6475,9 @@
         "Metrics, dashboard and alerts",
         "Apps as files",
         "Storage as files",
-        "Layout (operator, 2026-12-04)",
+        "Pools (2026-12-07)",
+        "Boot disk recovery",
+        "Layout (operator, 2026-12-04; moved 2026-12-06)",
         "Failure domain: one USB disk",
         "Expansion path: a real backup disk",
         "Verification"
@@ -6682,6 +6794,7 @@
         "Cluster (verified)",
         "Hosts (verified)",
         "Storage (verified)",
+        "Disks since 2026-12-06 (observed by the lead on the nodes)",
         "Network (verified)",
         "Guests (verified)",
         "Inferences",
@@ -6691,6 +6804,7 @@
       ],
       "relations": {
         "related": [
+          "GUIDE-proxmox-hosts",
           "ARCH-platform",
           "DOC-project-overview",
           "GUIDE-handoff",
@@ -6722,6 +6836,10 @@
         },
         {
           "from": "GUIDE-handoff",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-hosts",
           "field": "related"
         },
         {
@@ -9025,6 +9143,22 @@
         {
           "from": "TASK-101",
           "field": "related"
+        },
+        {
+          "from": "TASK-105",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-105",
+          "field": "related"
+        },
+        {
+          "from": "TASK-106",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-106",
+          "field": "related"
         }
       ]
     },
@@ -9362,9 +9496,13 @@
         "Proxmox privileges",
         "Unverified until the live run (record the outcome here)",
         "Verification",
-        "Sources"
+        "Sources",
+        "Changing the datastore of an existing guest"
       ],
       "relations": {
+        "related": [
+          "GUIDE-proxmox-hosts"
+        ],
         "related_tasks": [
           "TASK-067"
         ],
@@ -9373,6 +9511,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-proxmox-hosts",
+          "field": "related"
+        },
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
@@ -9961,6 +10103,51 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "title": "TrueNAS 25.10.7 API: boot pool, apps pool and firmware entries",
+      "summary": "Observed behaviour of boot.attach, boot.detach, boot.get_state, app.update, docker.update and filesystem.get on TrueNAS 25.10.7 (2026-12-06/07)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries.md",
+      "tags": [
+        "reference",
+        "external",
+        "truenas"
+      ],
+      "component": null,
+      "technology": "TrueNAS SCALE JSON-RPC API",
+      "priority": null,
+      "milestone": null,
+      "source": "https://api.truenas.com/v25.10/",
+      "version": "25.10.7",
+      "headings": [
+        "TrueNAS 25.10.7 API: boot pool, apps pool and firmware entries",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/truenas/storage.yaml",
+          "scripts/truenas-storage.py",
+          "scripts/truenas-apps.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -17327,6 +17514,129 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-105",
+      "title": "Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk",
+      "summary": "pve-core and pve-compute boot from 256 GB NVMe disks and keep guests on core-vms and lab-vms; TrueNAS runs its apps and Garage from fast-pool and boots from the Intel SSD; repository reconciled",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md",
+      "tags": [
+        "proxmox",
+        "truenas",
+        "storage",
+        "hardware",
+        "maintenance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk",
+        "Goal",
+        "Context",
+        "What was done",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M023",
+          "GUIDE-proxmox-hosts"
+        ],
+        "related_implementations": [
+          "terraform/stacks/k3s/variables.tf",
+          "terraform/stacks/postgresql/variables.tf",
+          "terraform/stacks/dns/variables.tf",
+          "terraform/stacks/edge/variables.tf",
+          "services/truenas/storage.yaml",
+          "services/truenas/apps/garage.yaml",
+          "services/truenas/vms/pbs.yaml"
+        ],
+        "related_tests": [
+          "terraform/stacks/k3s/tests/k3s.tftest.hcl",
+          "terraform/stacks/postgresql/tests/postgresql.tftest.hcl",
+          "terraform/stacks/dns/tests/dns.tftest.hcl",
+          "terraform/stacks/edge/tests/edge.tftest.hcl",
+          "tests/truenas-storage.py",
+          "tests/truenas-vms.py",
+          "tests/truenas.py",
+          "tests/observability.py"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-106",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-106",
+      "title": "pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01",
+      "summary": "Find why pve-core froze with power on, decide on a watchdog, and explain about 27,000 corosync retransmit lines per day on that node only",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md",
+      "tags": [
+        "proxmox",
+        "pve-core",
+        "reliability",
+        "corosync"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M023",
+          "GUIDE-proxmox-hosts"
+        ],
+        "depends_on": [
+          "TASK-105"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -17337,6 +17647,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
@@ -17405,6 +17716,7 @@
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
@@ -17565,7 +17877,9 @@
       "TASK-101",
       "TASK-102",
       "TASK-103",
-      "TASK-104"
+      "TASK-104",
+      "TASK-105",
+      "TASK-106"
     ]
   },
   "by_tag": {
@@ -17729,6 +18043,9 @@
     "configuration": [
       "TASK-094"
     ],
+    "corosync": [
+      "TASK-106"
+    ],
     "csi": [
       "ADR-012"
     ],
@@ -17843,6 +18160,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -17902,6 +18220,7 @@
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
@@ -17913,7 +18232,8 @@
       "ADR-018",
       "DOC-infrastructure-inventory",
       "INV-new-proxmox-cluster-inventory",
-      "TASK-030"
+      "TASK-030",
+      "TASK-105"
     ],
     "harness": [
       "TASK-001"
@@ -18044,6 +18364,9 @@
     "m002": [
       "TASK-013"
     ],
+    "maintenance": [
+      "TASK-105"
+    ],
     "make": [
       "TASK-006"
     ],
@@ -18153,6 +18476,7 @@
       "ADR-003",
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "GUIDE-proxmox-hosts",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
@@ -18306,6 +18630,7 @@
       "ADR-024",
       "GUIDE-map-infrastructure",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -18315,11 +18640,14 @@
       "TASK-002",
       "TASK-013",
       "TASK-021",
-      "TASK-028"
+      "TASK-028",
+      "TASK-105",
+      "TASK-106"
     ],
     "pve-core": [
       "ADR-010",
-      "TASK-013"
+      "TASK-013",
+      "TASK-106"
     ],
     "pve-management": [
       "ADR-009",
@@ -18370,6 +18698,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -18377,7 +18706,8 @@
     "reliability": [
       "ADR-026",
       "GUIDE-name-resolution-on-guests",
-      "TASK-091"
+      "TASK-091",
+      "TASK-106"
     ],
     "renovate": [
       "ARCH-dokulab-program"
@@ -18480,11 +18810,13 @@
     ],
     "storage": [
       "ADR-012",
+      "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
-      "TASK-017"
+      "TASK-017",
+      "TASK-105"
     ],
     "strategy": [
       "ADR-001"
@@ -18511,7 +18843,9 @@
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
-      "TASK-037"
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "TASK-037",
+      "TASK-105"
     ],
     "upgrade": [
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",

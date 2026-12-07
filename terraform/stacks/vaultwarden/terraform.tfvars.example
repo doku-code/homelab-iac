@@ -12,6 +12,9 @@ container = {
   disk_gb = 6
 }
 
+# Root filesystem (2026-12-06): lab-vms on pve-compute. A wrong value REPLACES the container: match the live one.
+disk_datastore = "lab-vms"
+
 template = {
   url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
   sha512 = "4c0c27ca6ceab5ef0b84db57825a00f26157ef1854bafe97297813e1cbe8ecb8cc9c453cab6b3b0efe1ba193a50c47ece1e41d950e411b8730b835b71e9e754b"

@@ -39,9 +39,13 @@ variable "image_datastore" {
 }
 
 variable "disk_datastore" {
-  description = "Storage of the two disks and of the cloud-init drive. lab-vms exists on pve-compute only."
+  description = "Storage of the two disks and of the cloud-init drive: lab-vms on pve-compute (live since 2026-11-24). lab-vms exists on pve-compute only, core-vms on pve-core only."
   type        = string
   default     = "local-lvm"
+  validation {
+    condition     = (var.disk_datastore != "lab-vms" || var.profile.node == "pve-compute") && (var.disk_datastore != "core-vms" || var.profile.node == "pve-core")
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+  }
 }
 
 variable "bridge" {

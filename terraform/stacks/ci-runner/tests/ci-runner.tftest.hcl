@@ -49,3 +49,23 @@ run "rejects_the_deployment_runner_allocation_and_small_sizes" {
   }
   expect_failures = [var.profile]
 }
+
+run "lab_vms_on_pve_compute" {
+  command = plan
+  variables {
+    profile        = { node = "pve-compute", vm_id = 303, name = "ci-runner-01", ipv4 = "192.168.0.33/24", cores = 4, memory = 6144, os_disk_gb = 48 }
+    disk_datastore = "lab-vms"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_vm.runner.disk[0].datastore_id == "lab-vms" && proxmox_virtual_environment_vm.runner.initialization[0].datastore_id == "lab-vms"
+    error_message = "The runner's disk and cloud-init drive follow var.disk_datastore."
+  }
+}
+
+run "rejects_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    disk_datastore = "lab-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}

@@ -2,9 +2,11 @@
 # holds the shared address when both answer.
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
+# A wrong disk_datastore REPLACES the container (the provider cannot move a root filesystem): match the live one.
+# Disks and cloud-init drives (2026-12-06): pve-compute's guests on lab-vms, pve-core's on core-vms, others on local-lvm.
 containers = {
   infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
-  infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+  infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
 }
 
 template = {

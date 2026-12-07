@@ -50,3 +50,22 @@ run "rejects_old_environment" {
   }
   expect_failures = [var.proxmox_endpoint]
 }
+
+run "lab_vms_on_pve_compute" {
+  command = plan
+  variables {
+    disk_datastore = "lab-vms"
+  }
+  assert {
+    condition     = proxmox_virtual_environment_container.vault.disk[0].datastore_id == "lab-vms"
+    error_message = "The root filesystem follows var.disk_datastore."
+  }
+}
+
+run "rejects_core_vms_outside_pve_core" {
+  command = plan
+  variables {
+    disk_datastore = "core-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}

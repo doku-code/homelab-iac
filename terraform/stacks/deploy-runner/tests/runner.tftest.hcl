@@ -87,3 +87,28 @@ run "rejects_other_nodes_and_ci_vmids" {
   }
   expect_failures = [var.profile]
 }
+
+run "lab_vms_on_pve_compute" {
+  command = plan
+  variables {
+    profile = {
+      node = "pve-compute", vm_id = 302, name = "deploy-runner-01", image_datastore = "local", disk_datastore = "lab-vms", bridge = "vmbr0"
+      ipv4 = "192.0.2.32/24", gateway = "192.0.2.1", dns_servers = ["192.0.2.53"], cores = 6, memory = 8192, disk_gb = 24
+    }
+  }
+  assert {
+    condition     = module.runner.vm.disk[0].datastore_id == "lab-vms" && module.runner.vm.initialization[0].datastore_id == "lab-vms"
+    error_message = "The runner's disk and cloud-init drive follow profile.disk_datastore."
+  }
+}
+
+run "rejects_core_vms_outside_pve_core" {
+  command = plan
+  variables {
+    profile = {
+      node = "pve-compute", vm_id = 302, name = "deploy-runner-01", image_datastore = "local", disk_datastore = "core-vms", bridge = "vmbr0"
+      ipv4 = "192.0.2.32/24", gateway = "192.0.2.1", dns_servers = ["192.0.2.53"], cores = 6, memory = 8192, disk_gb = 24
+    }
+  }
+  expect_failures = [var.profile]
+}

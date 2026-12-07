@@ -58,6 +58,10 @@ variable "containers" {
     memory  = number
     swap    = number
     disk_gb = number
+    # Storage of this container's root filesystem when it is not var.disk_datastore: since the boot disk change of
+    # 2026-12-06 pve-core keeps its guests on core-vms and pve-compute on lab-vms; other nodes keep local-lvm.
+    # The provider replaces a container whose root filesystem datastore changes: match the live value.
+    disk_datastore = optional(string)
   }))
   validation {
     condition     = alltrue([for name, c in var.containers : can(regex("^infra-edge-0[1-9]$", name))])
@@ -82,6 +86,10 @@ variable "containers" {
   validation {
     condition     = alltrue([for c in values(var.containers) : c.cores >= 1 && c.memory >= 256 && c.disk_gb >= 4])
     error_message = "Need >= 1 core, 256 MiB and a 4 GiB disk per container."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.containers) : (c.disk_datastore != "lab-vms" || c.node == "pve-compute") && (c.disk_datastore != "core-vms" || c.node == "pve-core")])
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
   }
 }
 

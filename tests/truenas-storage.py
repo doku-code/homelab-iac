@@ -32,10 +32,10 @@ def prop(value, raw=None, shown=None):
             "value": shown if shown is not None else (None if value is None else str(value)), "source": "LOCAL"}
 
 
-def dataset(name, kind="FILESYSTEM", used=0, **props):
+def dataset(name, kind="FILESYSTEM", used=0, size=899 * GiB, **props):
     """A dataset as pool.dataset.query answers; sizes in bytes, blocks as "16K", compression as "LZ4"."""
     entry = {"id": name, "name": name, "pool": name.split("/")[0], "type": kind, "used": prop(used),
-             "usedbydataset": prop(used), "available": prop(899 * GiB - used),
+             "usedbydataset": prop(used), "available": prop(size - used),
              "quota": prop(None), "refquota": prop(None), "reservation": prop(None), "refreservation": prop(None),
              "compression": prop("lz4", "lz4", "LZ4"), "user_properties": {},  # 25.10.7: no top-level comments
              "recordsize": prop("128K", str(128 * 1024), "128K")}
@@ -141,14 +141,35 @@ class FakeTrueNAS:
 
 
 def today():
-    """The NAS as discovered on 2026-12-04 (.reference/storage-facts.md), reduced to what matters here."""
+    """The NAS's pools as since 2026-12-07 (apps-pool destroyed; boot-pool is not in pool.query) with none of this
+    file's objects yet (a rebuild), reduced to what matters here: fast-pool holds the apps' own datasets."""
     return FakeTrueNAS(
-        ["fastpool", "tank", "apps-pool", "backup-pool"],
-        [dataset("backup-pool"), dataset("apps-pool", used=27 * GiB), dataset("apps-pool/pbs_os"),
-         dataset("apps-pool/apps", used=20 * GiB), dataset("apps-pool/apps/forgejo"), dataset("apps-pool/ix-apps"),
-         dataset("tank"), dataset("tank/plex_media")],
+        ["fastpool", "tank", "backup-pool", "fast-pool"],
+        [dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
+         dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
+         dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
+
+
+def live():
+    """The NAS after the move of 2026-12-06: every object of the file in place with its properties (replicated
+    with them), Garage's directories owned by its user, and the kept old copy backup-pool/garage."""
+    nas = today()
+    assert run(storage.cmd_apply, nas, storage.load())[0] == 0
+    for name in ("backup-pool/garage", "backup-pool/garage/data", "backup-pool/garage/meta"):
+        nas.datasets[name] = dataset(name)
+    return nas
+
+
+def with_old_pool(nas):
+    """The NAS of 2026-12-06 before apps-pool was destroyed: a pool the file does not name, holding the sources of
+    the move. The plan must not read it either way."""
+    nas.pools.append("apps-pool")
+    for name in ("apps-pool", "apps-pool/apps", "apps-pool/apps/forgejo", "apps-pool/vms"):
+        nas.datasets[name] = dataset(name)
+    nas.datasets["apps-pool/vms/pbs-os"] = dataset("apps-pool/vms/pbs-os", "VOLUME")
+    return nas
 
 
 def run(command, session, document):
@@ -192,9 +213,9 @@ def entry_of(raw, name):
 def owners(document):
     """owner (TASK-068): the datasets as they exist live since 2026-12-04, root:root 0755 and empty, get Garage's
     owner; one that holds files under another owner, or carries an ACL, is refused; others are never looked at."""
-    assert entry(document, "backup-pool/garage/data")["owner"] == entry(document, "backup-pool/garage/meta")["owner"] == {
+    assert entry(document, "fast-pool/garage/data")["owner"] == entry(document, "fast-pool/garage/meta")["owner"] == {
         "user": 568, "group": 568, "mode": 0o750}
-    assert not any("owner" in d for d in document["datasets"] if not d["name"].startswith("backup-pool/garage/")), "only where an app needs it"
+    assert not any("owner" in d for d in document["datasets"] if not d["name"].startswith("fast-pool/garage/")), "only where an app needs it"
     without = variant(lambda d: [x.pop("owner", None) for x in d["datasets"]])
     nas = today()
     assert run(storage.cmd_apply, nas, without)[0] == 0
@@ -202,32 +223,32 @@ def owners(document):
 
     # Live state: created without an owner (root:root 0755), empty.
     code, out = run(storage.cmd_plan, nas, document)
-    assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 2 and "backup-pool/garage/data: 1 to change" in out, out
+    assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 2 and "fast-pool/garage/data: 1 to change" in out, out
     assert not [c for c in nas.calls if c[0] == "filesystem.stat" and "media" in c[1]], "datasets without owner are not read"
     mark = len(nas.writes())
     code, out = run(storage.cmd_apply, nas, document)
-    assert code == 0 and "/mnt/backup-pool/garage/meta: owner set to 568:568 0750" in out, out
-    assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta"]
+    assert code == 0 and "/mnt/fast-pool/garage/meta: owner set to 568:568 0750" in out, out
+    assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"]
     assert run(storage.cmd_plan, nas, document)[0] == 0, "idempotent"
 
     # Files present and the owner already right: nothing to do, nothing refused.
-    nas.files["/mnt/backup-pool/garage/data"]["entries"] = ["0a1b"]
+    nas.files["/mnt/fast-pool/garage/data"]["entries"] = ["0a1b"]
     assert run(storage.cmd_plan, nas, document)[0] == 0
     # Files present under another owner: refused, nothing written at all.
-    nas.files["/mnt/backup-pool/garage/data"].update(uid=0, gid=0)
+    nas.files["/mnt/fast-pool/garage/data"].update(uid=0, gid=0)
     mark = len(nas.writes())
     code, out = run(storage.cmd_apply, nas, document)
-    assert code == 1 and "REFUSED backup-pool/garage/data: holds files already and its owner is 0:0 0750" in out and len(nas.writes()) == mark, out
-    nas.files["/mnt/backup-pool/garage/data"].update(uid=568, gid=568, entries=[])
+    assert code == 1 and "REFUSED fast-pool/garage/data: holds files already and its owner is 0:0 0750" in out and len(nas.writes()) == mark, out
+    nas.files["/mnt/fast-pool/garage/data"].update(uid=568, gid=568, entries=[])
     # An extended ACL: refused (setting a mode would need it stripped).
-    nas.files["/mnt/backup-pool/garage/meta"].update(acl=True, mode=0o40770)
+    nas.files["/mnt/fast-pool/garage/meta"].update(acl=True, mode=0o40770)
     code, out = run(storage.cmd_plan, nas, document)
-    assert code == 1 and "REFUSED backup-pool/garage/meta: /mnt/backup-pool/garage/meta carries an extended ACL" in out, out
-    nas.files["/mnt/backup-pool/garage/meta"].update(acl=False)
+    assert code == 1 and "REFUSED fast-pool/garage/meta: /mnt/fast-pool/garage/meta carries an extended ACL" in out, out
+    nas.files["/mnt/fast-pool/garage/meta"].update(acl=False)
     # Only the mode differs: set, still not recursive.
     mark = len(nas.writes())
     assert run(storage.cmd_apply, nas, document)[0] == 0
-    assert nas.writes()[mark:] == [("filesystem.setperm", {"path": "/mnt/backup-pool/garage/meta", "uid": 568, "gid": 568, "mode": "750",
+    assert nas.writes()[mark:] == [("filesystem.setperm", {"path": "/mnt/fast-pool/garage/meta", "uid": 568, "gid": 568, "mode": "750",
                                                            "options": SETPERM_OPTIONS})], nas.writes()[mark:]
 
 
@@ -238,14 +259,18 @@ def main():
     pbs = entry(document, "backup-pool/pbs-datastore")
     assert pbs["type"] == "volume" and pbs["volsize"] == 500 * GiB and pbs["sparse"] is False and pbs["volblocksize"] >= 16 * 1024
     assert entry(document, "backup-pool/media")["quota"] == 100 * GiB
-    assert entry(document, "backup-pool/garage/data")["quota"] == 120 * GiB
-    meta = entry(document, "backup-pool/garage/meta")
+    assert entry(document, "fast-pool/garage/data")["quota"] == 120 * GiB
+    meta = entry(document, "fast-pool/garage/meta")
     assert meta["quota"] == 10 * GiB and meta["recordsize"] <= 32 * 1024, "small records for the metadata database"
-    os_disk = entry(document, "apps-pool/vms/pbs-os")
+    os_disk = entry(document, "fast-pool/vms/pbs-os")
     assert os_disk["type"] == "volume" and os_disk["volsize"] == 32 * GiB
-    assert not any(d["name"] == "apps-pool/pbs_os" for d in document["datasets"]), "the leftover is left alone"
-    promised = sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith("backup-pool/"))
-    assert promised == 730 * GiB and promised <= 0.82 * 899 * GiB, "about 19 % of backup-pool stays free"
+    assert document["pools"] == ["backup-pool", "fast-pool"], "a pool the file does not name is never read"
+    assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "the kept old copy is left alone"
+
+    def promised(pool):
+        return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
+    assert promised("backup-pool") == 600 * GiB and promised("backup-pool") <= 0.67 * 899 * GiB, "a third of backup-pool stays free"
+    assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk; the apps' datasets are not capped"
     (share,) = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
     assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 12, 14, 16)) and share["maproot_user"] == "root"
@@ -257,27 +282,40 @@ def main():
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and not nas.writes(), out
     assert "backup-pool/pbs-datastore: create volume, volsize 500.0 GiB, volblocksize 64K, sparse False, compression LZ4" in out, out
-    assert "apps-pool/pbs_os: on TrueNAS, not in the file (left alone)" in out
-    assert "apps-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "apps-pool/apps/forgejo:" not in out
+    assert "apps-pool" not in out
+    assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 730.0 GiB of 899.0 GiB (81 %)" in out, out
+    assert "backup-pool: the file reserves or caps 600.0 GiB of 899.0 GiB (67 %)" in out, out
+    assert "fast-pool: the file reserves or caps 162.0 GiB of 928.0 GiB (17 %)" in out, out
 
     # Apply: parents before children, datasets before the share, then read again: no difference left.
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
     created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
-    assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/garage", "apps-pool/vms",
-                       "backup-pool/garage/data", "backup-pool/garage/meta", "apps-pool/vms/pbs-os",
-                       "/mnt/backup-pool/garage/data", "/mnt/backup-pool/garage/meta", "/mnt/backup-pool/media"], created
+    assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "fast-pool/garage", "fast-pool/vms",
+                       "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/vms/pbs-os",
+                       "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta", "/mnt/backup-pool/media"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
     assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[5][1].items()
     assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
-        {"path": f"/mnt/backup-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS} for d in ("data", "meta")]
+        {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS} for d in ("data", "meta")]
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
+
+    # The NAS as it is since 2026-12-07: the plan is clean and names the kept old copy it leaves alone; with
+    # apps-pool still there (2026-12-06, before it was destroyed) it was clean too, and nothing is written for either.
+    nas_live = live()
+    mark = len(nas_live.writes())
+    code, out = run(storage.cmd_plan, nas_live, document)
+    assert code == 0 and "to change" not in out and "create" not in out, out
+    assert "backup-pool/garage: on TrueNAS, not in the file (left alone, with 2 below it)" in out, out
+    assert "apps-pool" not in out and "REFUSED" not in out, out
+    code, out = run(storage.cmd_plan, with_old_pool(nas_live), document)
+    assert code == 0 and "REFUSED" not in out and "to change" not in out and "apps-pool" not in out, out
+    assert len(nas_live.writes()) == mark, "plans write nothing"
 
     # Idempotent: a second plan is empty, a second apply writes nothing.
     before = len(nas.writes())
@@ -286,24 +324,24 @@ def main():
 
     # Update: only what differs is sent; lowering a quota above what is used is allowed; the share is corrected.
     set_prop(nas.datasets["backup-pool/media"], "compression", "OFF")
-    set_prop(nas.datasets["backup-pool/garage/data"], "quota", 200 * GiB)
+    set_prop(nas.datasets["fast-pool/garage/data"], "quota", 200 * GiB)
     nas.shares[-1]["hosts"] = ["192.168.0.10"]
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and "  compression: OFF -> LZ4" in out and "  quota: 200.0 GiB -> 120.0 GiB" in out, out
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
     assert nas.writes()[before:] == [("pool.dataset.update", "backup-pool/media", {"compression": "LZ4"}),
-                                     ("pool.dataset.update", "backup-pool/garage/data", {"quota": 120 * GiB}),
+                                     ("pool.dataset.update", "fast-pool/garage/data", {"quota": 120 * GiB}),
                                      ("sharing.nfs.update", 3, {"hosts": share["hosts"]})], nas.writes()[before:]
     # A zvol that lost its reservation gets it back; a growing zvol grows.
-    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "refreservation", 0)
+    set_prop(nas.datasets["fast-pool/vms/pbs-os"], "refreservation", 0)
     grown = variant(lambda d: [x for x in d["datasets"] if x["name"] == "backup-pool/pbs-datastore"][0].update(volsize="600GiB"))
     code, out = run(storage.cmd_plan, nas, grown)
     assert code == 2 and "  volsize: 500.0 GiB -> 600.0 GiB" in out and "  sparse: True -> False" in out, out
     mark = len(nas.writes())
     assert run(storage.cmd_apply, nas, grown)[0] == 0
     assert nas.writes()[mark:] == [("pool.dataset.update", "backup-pool/pbs-datastore", {"volsize": 600 * GiB}),
-                                   ("pool.dataset.update", "apps-pool/vms/pbs-os", {"refreservation": 32 * GiB})], nas.writes()[mark:]
+                                   ("pool.dataset.update", "fast-pool/vms/pbs-os", {"refreservation": 32 * GiB})], nas.writes()[mark:]
 
     # Refusals: nothing at all is written, not even the changes that would be allowed.
     def refused(session, doc, expected):
@@ -319,33 +357,35 @@ def main():
     set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 600 * GiB)
     refused(nas, document, "backup-pool/pbs-datastore: volsize 600.0 GiB -> 500.0 GiB would shrink the zvol")
     set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 500 * GiB)
-    nas.datasets["backup-pool/garage/data"]["used"] = prop(130 * GiB)
-    set_prop(nas.datasets["backup-pool/garage/data"], "quota", 150 * GiB)
-    refused(nas, document, "backup-pool/garage/data: quota 120.0 GiB would be below the 130.0 GiB already used")
-    nas.datasets["backup-pool/garage/data"]["used"] = prop(1 * GiB)
-    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "volblocksize", "8K")
-    refused(nas, document, "apps-pool/vms/pbs-os: volblocksize 8K -> 16K: fixed at creation")
-    set_prop(nas.datasets["apps-pool/vms/pbs-os"], "volblocksize", "16K")
-    nas.datasets["backup-pool/garage/meta"]["type"] = "VOLUME"
-    refused(nas, document, "backup-pool/garage/meta: is a volume on TrueNAS, the file says filesystem")
-    nas.datasets["backup-pool/garage/meta"]["type"] = "FILESYSTEM"
+    nas.datasets["fast-pool/garage/data"]["used"] = prop(130 * GiB)
+    set_prop(nas.datasets["fast-pool/garage/data"], "quota", 150 * GiB)
+    refused(nas, document, "fast-pool/garage/data: quota 120.0 GiB would be below the 130.0 GiB already used")
+    nas.datasets["fast-pool/garage/data"]["used"] = prop(1 * GiB)
+    set_prop(nas.datasets["fast-pool/vms/pbs-os"], "volblocksize", "8K")
+    refused(nas, document, "fast-pool/vms/pbs-os: volblocksize 8K -> 16K: fixed at creation")
+    set_prop(nas.datasets["fast-pool/vms/pbs-os"], "volblocksize", "16K")
+    nas.datasets["fast-pool/garage/meta"]["type"] = "VOLUME"
+    refused(nas, document, "fast-pool/garage/meta: is a volume on TrueNAS, the file says filesystem")
+    nas.datasets["fast-pool/garage/meta"]["type"] = "FILESYSTEM"
     nas.shares.append({"id": 9, "path": "/mnt/backup-pool/media", "hosts": ["192.168.0.99"], "networks": []})
     refused(nas, document, "nfs /mnt/backup-pool/media: 2 shares export it")
     nas.shares.pop()
     assert run(storage.cmd_apply, nas, document)[0] == 0, "with the refusals resolved, the held-back change goes through"
     refused(FakeTrueNAS(["tank", "apps-pool"], [dataset("tank"), dataset("apps-pool")]), document,
             "backup-pool: no such pool on TrueNAS")
-    orphan = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "backup-pool/garage"][0]))
-    refused(today(), orphan, "backup-pool/garage/data: its parent backup-pool/garage is neither on TrueNAS nor in the file")
+    refused(FakeTrueNAS(["backup-pool", "apps-pool"], [dataset("backup-pool"), dataset("apps-pool")]), document,
+            "fast-pool: no such pool on TrueNAS")
+    orphan = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "fast-pool/garage"][0]))
+    refused(today(), orphan, "fast-pool/garage/data: its parent fast-pool/garage is neither on TrueNAS nor in the file")
 
     # Delete: a dataset taken out of the file is reported, never removed (the fake fails on any other method).
     nas = today()
     run(storage.cmd_apply, nas, document)
-    smaller = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "backup-pool/garage/meta"][0]))
+    smaller = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "fast-pool/garage/meta"][0]))
     mark = len(nas.calls)
     code, out = run(storage.cmd_apply, nas, smaller)
-    assert code == 0 and "backup-pool/garage/meta: on TrueNAS, not in the file (left alone)" in out
-    assert "backup-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
+    assert code == 0 and "fast-pool/garage/meta: on TrueNAS, not in the file (left alone)" in out
+    assert "fast-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
     source = (ROOT / "scripts/truenas-storage.py").read_text()
     named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem)\.[a-z_.]+)"', source))
     assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query", "filesystem.stat", "filesystem.listdir"} | WRITES, named
@@ -354,9 +394,9 @@ def main():
     owners(document)
 
     # The file is checked before any connection: pools, types, sizes, shares.
-    invalid(lambda d: entry_of(d, "backup-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
-    invalid(lambda d: entry_of(d, "backup-pool/garage/data").update(owner={"user": "apps", "group": 568, "mode": "0750"}), "owner is {user")
-    invalid(lambda d: entry_of(d, "apps-pool/vms/pbs-os").update(owner={"user": 568, "group": 568, "mode": "0750"}), "not a field of a volume: owner")
+    invalid(lambda d: entry_of(d, "fast-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
+    invalid(lambda d: entry_of(d, "fast-pool/garage/data").update(owner={"user": "apps", "group": 568, "mode": "0750"}), "owner is {user")
+    invalid(lambda d: entry_of(d, "fast-pool/vms/pbs-os").update(owner={"user": 568, "group": 568, "mode": "0750"}), "not a field of a volume: owner")
     invalid(lambda d: d["datasets"].append({"name": "tank/other", "type": "filesystem"}), "tank/other: not under one of the pools")
     invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "volblocksize": "16K"}), "states volsize, sparse")
     invalid(lambda d: d["datasets"].append({"name": "backup-pool/x", "type": "volume", "volsize": "1GiB", "sparse": True, "volblocksize": "3K"}), "volblocksize is one of")
@@ -386,7 +426,7 @@ def main():
     exporter_spec.loader.exec_module(exporter)
     nas = today()
     run(storage.cmd_apply, nas, document)
-    nas.datasets["backup-pool/garage/data"]["used"] = prop(100 * GiB)
+    nas.datasets["fast-pool/garage/data"]["used"] = prop(100 * GiB)
     answers = {"system.info": {"version": "TrueNAS-25.10.7"}, "disk.query": [], "disk.temperatures": {}, "app.query": [], "alert.list": []}
 
     class Read:
@@ -403,11 +443,11 @@ def main():
 
     exporter.connect = Read
     lines = [line for line in exporter.collect() if not line.startswith("#")]
-    assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
-    assert f'truenas_dataset_used_bytes{{dataset="backup-pool/garage/data"}} {float(100 * GiB)}' in lines
+    assert f'truenas_dataset_quota_bytes{{dataset="fast-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
+    assert f'truenas_dataset_used_bytes{{dataset="fast-pool/garage/data"}} {float(100 * GiB)}' in lines
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
-        "backup-pool/media", "backup-pool/garage/data", "backup-pool/garage/meta"}, "only datasets with a quota"
+        "backup-pool/media", "fast-pool/garage/data", "fast-pool/garage/meta"}, "only datasets with a quota"
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"

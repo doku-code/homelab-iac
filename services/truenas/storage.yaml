@@ -2,12 +2,21 @@
 # Compared and applied by scripts/truenas-storage.py (make truenas-storage-plan, truenas-storage-apply).
 #
 # Only what is listed here is touched: a dataset or share on TrueNAS that is not in this file is reported and left
-# alone (apps-pool/pbs_os, apps-pool/apps, the NFS shares on tank and fastpool). Nothing is ever deleted, a zvol is
-# never shrunk, a quota is never set below what is already used, and a pool not named under `pools` is refused.
+# alone, and a pool not named under `pools` is neither read nor touched. Nothing is ever deleted, a zvol is never
+# shrunk, a quota is never set below what is already used, and a pool named under `pools` must exist on TrueNAS.
 #
-# backup-pool is one 1 TB USB disk: a temporary, single-disk location with no redundancy. PBS and Garage share it,
-# so a copy kept here is not a second copy of anything else kept here. Expansion path and failure domain:
-# docs/guides/truenas-metrics-alerts-and-apps-as-files.md.
+# Pools (as of 2026-12-06):
+#   fast-pool    one NVMe disk (Kingston NV1 1 TB, pve-core's former boot disk), a single-disk stripe, 928 GiB. NOT
+#                redundant: a snapshot on it is on the same disk and is not a backup. Nothing on fast-pool is backed
+#                up today. Holds Garage, the PBS system disk, and outside this file the apps' own datasets
+#                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
+#                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
+#   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore and the shared installation media. It was
+#                SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
+# Left alone on the NAS until the operator's word: backup-pool/garage{,/data,/meta}, the old copy of Garage's
+# datasets (640 KiB), moved to fast-pool on 2026-12-06 by snapshot and local replication. apps-pool, the previous
+# home of the apps and of the PBS system disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the
+# boot pool since 2026-12-07); a pool not named under `pools` is never read, so its absence changes nothing here.
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
 # (16K, 64K, 1M). Datasets are created parents first; a parent that is neither here nor on TrueNAS is refused.
@@ -16,14 +25,15 @@
 # recursively. Set where an app writes as a non-root user (Garage runs as 568:568, TrueNAS's apps user). Refused on
 # a dataset that already holds files under another owner; a dataset without owner is never touched.
 
-pools: [backup-pool, apps-pool]
+pools: [backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 120 + 10 = 730 GiB promised, about 170 GiB (19 %) kept free.
+  # backup-pool (899 GiB usable): 500 + 100 = 600 GiB promised, about 300 GiB (33 %) free once the kept copy of
+  # Garage's datasets (backup-pool/garage, outside this file) is removed.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB
-    sparse: false              # fully reserved: PBS can never be starved by media or Garage
+    sparse: false              # fully reserved: PBS can never be starved by the media beside it
     # PBS formats it (ext4 or xfs) and writes chunks of up to 4 MiB as whole files: 64K blocks keep ZFS's metadata
     # small on this single USB disk and compress better than the 16K default, at no cost for these large writes.
     # Fixed at creation: TrueNAS cannot change a zvol's block size afterwards.
@@ -38,12 +48,14 @@ datasets:
     compression: LZ4
     comments: Shared Proxmox installation media over NFS (TASK-067)
 
-  - name: backup-pool/garage
+  # fast-pool (928 GiB usable, one disk): 120 + 10 + 32 = 162 GiB capped or reserved here; the apps' datasets
+  # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
+  - name: fast-pool/garage
     type: filesystem
     compression: LZ4
     comments: Garage S3 (TASK-068); its data and metadata are separate datasets
 
-  - name: backup-pool/garage/data
+  - name: fast-pool/garage/data
     type: filesystem
     quota: 120GiB
     recordsize: 1M             # Garage stores objects in blocks of 1 MiB
@@ -51,7 +63,7 @@ datasets:
     comments: Garage data blocks (TASK-068)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
-  - name: backup-pool/garage/meta
+  - name: fast-pool/garage/meta
     type: filesystem
     quota: 10GiB
     recordsize: 16K            # the metadata database writes small pages at random
@@ -59,12 +71,12 @@ datasets:
     comments: Garage metadata database (TASK-068)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
-  # apps-pool (SSD): the PBS system disk lives on fast storage, apart from the datastore it serves.
-  - name: apps-pool/vms
+  # The PBS system disk lives on fast storage, apart from the datastore it serves (backup-pool).
+  - name: fast-pool/vms
     type: filesystem
     comments: Disks of the virtual machines TrueNAS runs
 
-  - name: apps-pool/vms/pbs-os
+  - name: fast-pool/vms/pbs-os
     type: volume
     volsize: 32GiB
     sparse: false

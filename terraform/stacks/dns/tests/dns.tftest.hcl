@@ -74,3 +74,36 @@ run "rejects_a_standby_on_the_same_host" {
   }
   expect_failures = [var.standby]
 }
+
+run "each_vm_names_its_own_disk_datastore" {
+  command = plan
+  variables {
+    profile = { node = "pve-core", vm_id = 370, name = "dns-01", ipv4 = "192.168.0.70/24", cores = 1, memory = 1024, os_disk_gb = 16, disk_datastore = "core-vms" }
+    standby = { node = "pve-lab", vm_id = 371, name = "dns-02", ipv4 = "192.168.0.71/24", cores = 1, memory = 1024, os_disk_gb = 16 }
+  }
+  assert {
+    condition = (
+      proxmox_virtual_environment_vm.dns["dns-01"].disk[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_vm.dns["dns-01"].initialization[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_vm.dns["dns-02"].disk[0].datastore_id == "local-lvm" &&
+      proxmox_virtual_environment_vm.dns["dns-02"].initialization[0].datastore_id == "local-lvm"
+    )
+    error_message = "A VM's own disk_datastore holds its disk and cloud-init drive; the other keeps var.disk_datastore."
+  }
+}
+
+run "rejects_core_vms_outside_pve_core" {
+  command = plan
+  variables {
+    profile = { node = "pve-lab", vm_id = 370, name = "dns-01", ipv4 = "192.168.0.70/24", cores = 1, memory = 1024, os_disk_gb = 16, disk_datastore = "core-vms" }
+  }
+  expect_failures = [var.profile]
+}
+
+run "rejects_a_standby_on_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    standby = { node = "pve-lab", vm_id = 371, name = "dns-02", ipv4 = "192.168.0.71/24", cores = 1, memory = 1024, os_disk_gb = 16, disk_datastore = "lab-vms" }
+  }
+  expect_failures = [var.standby]
+}

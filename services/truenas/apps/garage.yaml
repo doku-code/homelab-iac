@@ -2,14 +2,17 @@
 # scripts/truenas-apps.py (TRUENAS_APPS_INSTALL=garage beside the approval for the first installation). The values
 # follow the form schema of catalog version 1.3.0 (Garage v2.6.0), checked by tests/truenas.py against its copy in
 # services/truenas/schemas/garage-1.3.0.json. Single node, replication factor 1: one copy of every object on
-# one disk (backup-pool, a USB disk), not resilient. Runbook: docs/guides/garage.md.
+# one disk (fast-pool, a single NVMe disk since 2026-12-06), not resilient. Runbook: docs/guides/garage.md.
 #   ports      S3 API 30188 (s3.doku-lab.net through the edge pair), admin API 30190 (LAN only, not routed:
 #              /health, /metrics, and scripts/garage-buckets.py), both bound to the NAS's LAN address 192.168.0.13
 #              only. RPC and the website endpoint are not published: a single node talks to no other, and no
 #              bucket is served anonymously. /metrics needs GARAGE_METRICS_TOKEN (an environment variable Garage
 #              reads; the form has no field for it), scraped with it by the observability VM.
-#   storage    data and metadata on the datasets of TASK-065 (quotas 120 GiB and 10 GiB); the configuration file
-#              and the metadata snapshots in TrueNAS's own volumes on apps-pool (another disk than the metadata).
+#   storage    data and metadata on fast-pool/garage/{data,meta} (services/truenas/storage.yaml, quotas 120 GiB and
+#              10 GiB; moved from backup-pool on 2026-12-06); the configuration file and the metadata snapshots in
+#              TrueNAS's own volumes (ix-apps), also on fast-pool since then: the SAME disk as the metadata, so a
+#              metadata snapshot protects against a corrupt database, not against the loss of that disk. Nothing on
+#              fast-pool is backed up today.
 #   options    a metadata snapshot every 6 hours (Garage keeps the last two), fsync of the metadata database
 #              (a single node has no other copy to resync from after a power cut).
 # Secrets (admin token, RPC secret, metrics token) come from the store path /garage: scripts/secrets.py run /truenas /garage -- make truenas-plan
@@ -70,12 +73,12 @@ values:
       type: host_path
       host_path_config:
         acl_enable: false
-        path: /mnt/backup-pool/garage/meta
+        path: /mnt/fast-pool/garage/meta
     data:
       type: host_path
       host_path_config:
         acl_enable: false
-        path: /mnt/backup-pool/garage/data
+        path: /mnt/fast-pool/garage/data
     metadata_snapshots:
       type: ix_volume
       ix_volume_config:

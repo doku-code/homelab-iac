@@ -161,3 +161,25 @@ run "rejects_another_image" {
   }
   expect_failures = [var.image_id]
 }
+
+run "core_vms_on_pve_core" {
+  command = plan
+  variables {
+    runners = {
+      "ci-runner-02" = { node = "pve-core", vm_id = 304, ipv4 = "192.168.0.34/24", cores = 4, memory = 5120, disk_gb = 48 }
+    }
+    disk_datastore = "core-vms"
+  }
+  assert {
+    condition     = module.runner["ci-runner-02"].vm.disk[0].datastore_id == "core-vms" && module.runner["ci-runner-02"].vm.initialization[0].datastore_id == "core-vms"
+    error_message = "The runner's disk and cloud-init drive follow var.disk_datastore."
+  }
+}
+
+run "rejects_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    disk_datastore = "lab-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}
