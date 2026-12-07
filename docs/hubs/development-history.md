@@ -91,7 +91,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-07 |
 | TASK-119 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | planned | M024 | 2026-12-07 |
 | TASK-120 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | planned | M024 | 2026-12-07 |
-| TASK-121 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | planned | M016 | 2026-12-07 |
+| TASK-121 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | in-progress | M016 | 2026-12-07 |
 | TASK-122 | [Orphan terraform-provider processes after interrupted validation and test runs](../../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | planned | M024 | 2026-12-07 |
 | TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-07 |
 <!-- map:tasks:end -->

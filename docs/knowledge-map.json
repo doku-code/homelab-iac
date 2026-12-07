@@ -20924,7 +20924,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md",
       "tags": [
         "orchestration",
@@ -20953,6 +20953,14 @@
           "TASK-047",
           "TASK-048",
           "TASK-118"
+        ],
+        "related_implementations": [
+          "scripts/lead-cleanup.sh",
+          "Makefile",
+          "docs/guides/engineering-orchestration.md"
+        ],
+        "related_tests": [
+          "tests/lead-cleanup.py"
         ],
         "milestone": [
           "M016"
