@@ -8,7 +8,7 @@ created: 2026-12-07
 updated: 2026-12-07
 tags: [investigation, audit, documentation, wiki, conventions]
 topics: [wiki, forgejo, sdk, documentation, renovate, release-notes, audit]
-related_tasks: [TASK-029, TASK-035, TASK-088, TASK-054]
+related_tasks: [TASK-107, TASK-029, TASK-035, TASK-088, TASK-054]
 related: [GUIDE-wiki, ARCH-dokulab-program, ADR-027]
 ---
 

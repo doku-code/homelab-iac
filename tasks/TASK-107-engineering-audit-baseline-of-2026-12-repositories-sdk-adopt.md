@@ -3,7 +3,7 @@ id: TASK-107
 title: "Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject"
 summary: "Point-in-time audit with revisions and evidence: inventory, adoption matrix, duplicates, release and README quality, CI baseline, workflow coverage, obsolete integrations, remediation backlog"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
@@ -24,7 +24,7 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
+  stage: review
   agent: none
   workspace: ''
   branch: ''
@@ -94,7 +94,9 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Four audit parts delivered by independent read-only auditors (65 findings: 13 high, 31 medium, 21 low, none critical) | documents under `docs/investigations/engineering-audit-2026-12-*` | worker branches `audit-1` to `audit-4`, evidence pack of 2026-12-07 | 2026-12-07 |
+| Significant findings checked live by the lead (publication exposure, package names on pypi.org, Wiki.js state, merge-gate step times, timers) | recorded in the executive assessment | [assessment](../docs/investigations/engineering-audit-2026-12-executive-assessment-and-remediati.md) | 2026-12-07 |
+| Remediation backlog registered | TASK-108 to TASK-114 and the existing tasks named in the assessment | milestone M027 | 2026-12-07 |
 
 ## Completion summary
 

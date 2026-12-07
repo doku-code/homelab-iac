@@ -2486,6 +2486,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -2727,6 +2731,10 @@
         },
         {
           "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
           "field": "related"
         },
         {
@@ -3227,6 +3235,14 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_decisions"
         },
@@ -3487,6 +3503,14 @@
         },
         {
           "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
         {
@@ -7043,6 +7067,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related"
+        },
+        {
           "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related"
         },
@@ -7100,6 +7128,310 @@
           "TASK-080",
           "TASK-081",
           "TASK-082"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "title": "Engineering audit 2026-12: executive assessment and remediation backlog",
+      "summary": "What the four audit parts of 2026-12-07 establish, what the lead verified live, and the remediation order with its tasks",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-executive-assessment-and-remediati.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "sdk",
+        "ci",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12: executive assessment and remediation backlog",
+        "Question",
+        "Method",
+        "Findings",
+        "Inferences",
+        "Open questions",
+        "Remediation backlog"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-107",
+          "TASK-108",
+          "TASK-109",
+          "TASK-110",
+          "TASK-111",
+          "TASK-112",
+          "TASK-113",
+          "TASK-114"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "title": "Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations",
+      "summary": "Inventory, six-stage adoption matrix, libraries without consumers, duplicate implementations and ownership boundaries of the DokuLab packages against homelab-iac, 2026-12-07.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "sdk",
+        "architecture",
+        "adoption"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations",
+        "1. Summary",
+        "2. What was inspected",
+        "3. Inventory",
+        "4. Adoption matrix",
+        "5. Libraries without a real consumer",
+        "6. Duplicate implementation inventory",
+        "7. Ownership boundaries",
+        "8. Findings",
+        "9. For the lead to verify live",
+        "10. What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-051",
+          "TASK-053",
+          "TASK-056",
+          "TASK-057",
+          "TASK-058",
+          "TASK-059",
+          "TASK-060",
+          "TASK-097"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "title": "Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain",
+      "summary": "Read-only audit of published packages, releases, CI/CD durations, workflow structure and supply chain across homelab-iac and the doku SDKs (TASK-107, findings A2).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "packaging",
+        "releases",
+        "ci",
+        "performance",
+        "supply-chain"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain",
+        "Summary",
+        "What was inspected",
+        "1. Package and artifact quality",
+        "2. Release quality",
+        "3. CI/CD baseline",
+        "4. Workflow structure",
+        "5. Supply chain and hygiene",
+        "Findings",
+        "For the lead to verify live",
+        "What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-080",
+          "TASK-081",
+          "TASK-082"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "title": "Engineering audit 2026-12, part 3: repository presentation, documentation publication and shared conventions",
+      "summary": "READMEs, conventions, reusable tooling, documentation publication (Forgejo wiki, Wiki.js), external wiki and PR descriptions of the seven DokuLab repositories; findings A3-01 to A3-19.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "forgejo",
+        "sdk",
+        "documentation",
+        "renovate",
+        "release-notes",
+        "audit"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-3-repository-presentation-doc.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "documentation",
+        "wiki",
+        "conventions"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 3: repository presentation, documentation publication and shared conventions",
+        "Summary",
+        "Question",
+        "Method",
+        "1. Repository presentation",
+        "README against directive section 23",
+        "One dense passage per repository (quoted, not rewritten)",
+        "Other entry documents",
+        "2. Conventions as they are",
+        "3. What exists to reuse, and options for a shared toolkit",
+        "Inventory",
+        "Options",
+        "Mature tools that would do the generic work",
+        "Smallest first version with real consumers",
+        "4. Documentation ownership and publication as built",
+        "Where documents live",
+        "Publication as built",
+        "Gap to directive sections 16 to 22",
+        "5. Forgejo external wiki",
+        "6. Pull request descriptions",
+        "Findings",
+        "Inferences",
+        "Open questions",
+        "What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-wiki",
+          "ARCH-dokulab-program",
+          "ADR-027"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-029",
+          "TASK-035",
+          "TASK-088",
+          "TASK-054"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "title": "Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations",
+      "summary": "Audit part 4 (TASK-107): vertical workflow coverage, Windmill, task records as OpenProject will see them, the orchestration path, Plane and other obsolete integrations, human-facing acceptance.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-4-operational-workflows-proje.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "workflows",
+        "openproject",
+        "plane",
+        "orchestration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations",
+        "1. Summary",
+        "2. What was inspected",
+        "3. Workflow coverage matrix (directive section 39)",
+        "4. Windmill",
+        "5. Project management and orchestration",
+        "5.1 Task records as work packages (offline plan, 112 records)",
+        "5.2 Orchestration as built",
+        "6. Obsolete integration inventory",
+        "6.1 Plane (replaced by OpenProject, ADR-027). Removal only after TASK-097's verified cutover and TASK-098",
+        "6.2 Other integrations for things that no longer exist (named only; nothing destructive recommended)",
+        "7. Human-facing acceptance (section 41), as the repository shows it",
+        "8. Findings",
+        "9. For the lead to verify live",
+        "10. What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021",
+          "ADR-022",
+          "ADR-027",
+          "M025",
+          "M027"
+        ],
+        "related_tasks": [
+          "TASK-107"
         ]
       },
       "backrefs": []
@@ -9750,6 +10082,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "TASK-092",
           "field": "milestone"
         },
@@ -9951,10 +10287,16 @@
           "TASK-109",
           "TASK-110",
           "TASK-111",
-          "TASK-112"
+          "TASK-112",
+          "TASK-113",
+          "TASK-114"
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
         {
           "from": "TASK-107",
           "field": "milestone"
@@ -9977,6 +10319,14 @@
         },
         {
           "from": "TASK-112",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-113",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-114",
           "field": "milestone"
         }
       ]
@@ -13231,6 +13581,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
+        {
           "from": "M010",
           "field": "related_tasks"
         },
@@ -13633,6 +13987,10 @@
         {
           "from": "GUIDE-wiki",
           "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
         },
         {
           "from": "M010",
@@ -14821,6 +15179,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M021",
           "field": "related_tasks"
         }
@@ -14940,6 +15302,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M021",
           "field": "related_tasks"
         }
@@ -15003,6 +15369,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
         {
           "from": "M017",
           "field": "related_tasks"
@@ -15171,6 +15541,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M017",
           "field": "related_tasks"
         },
@@ -15234,6 +15608,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
         {
           "from": "M018",
           "field": "related_tasks"
@@ -15310,6 +15688,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M019",
           "field": "related_tasks"
         },
@@ -15377,6 +15759,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M020",
           "field": "related_tasks"
         }
@@ -15432,6 +15818,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
         {
           "from": "M018",
           "field": "related_tasks"
@@ -16801,6 +17191,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -16861,6 +17255,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -16917,6 +17315,10 @@
       "backrefs": [
         {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
           "field": "related_tasks"
         }
       ]
@@ -17226,6 +17628,10 @@
         {
           "from": "GUIDE-wiki",
           "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
         },
         {
           "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -17804,6 +18210,10 @@
       "backrefs": [
         {
           "from": "ADR-027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
           "field": "related_tasks"
         },
         {
@@ -18404,7 +18814,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
       "tags": [
         "audit",
@@ -18438,6 +18848,26 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         },
@@ -18459,6 +18889,14 @@
         },
         {
           "from": "TASK-112",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-113",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-114",
           "field": "depends_on"
         }
       ]
@@ -18507,6 +18945,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
         {
           "from": "M027",
           "field": "related_tasks"
@@ -18565,6 +19007,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -18615,6 +19061,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
         {
           "from": "M027",
           "field": "related_tasks"
@@ -18667,6 +19117,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -18716,6 +19170,118 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-113",
+      "title": "Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators",
+      "summary": "Audit 2026-12 security findings: publishing credentials leave the shared validation runner, the CI image is rebuilt by its workflow and pinned by digest, READMEs stop inviting dependency confusion",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md",
+      "tags": [
+        "security",
+        "ci",
+        "supply-chain"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-114",
+      "title": "Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies",
+      "summary": "The program registry states what exists, superseded and Plane-only records are marked, completed records match their evidence, and checks keep it so, before the real migration plan",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md",
+      "tags": [
+        "records",
+        "openproject",
+        "registry"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
         {
           "from": "M027",
           "field": "related_tasks"
@@ -18814,6 +19380,11 @@
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -18977,7 +19548,9 @@
       "TASK-109",
       "TASK-110",
       "TASK-111",
-      "TASK-112"
+      "TASK-112",
+      "TASK-113",
+      "TASK-114"
     ]
   },
   "by_tag": {
@@ -18994,6 +19567,7 @@
       "TASK-022"
     ],
     "adoption": [
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "TASK-109"
     ],
     "adr": [
@@ -19034,7 +19608,8 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
-      "GUIDE-map-architecture"
+      "GUIDE-map-architecture",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk"
     ],
     "archive": [
       "ADR-007"
@@ -19051,6 +19626,11 @@
       "TASK-092"
     ],
     "audit": [
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-107"
     ],
@@ -19119,6 +19699,8 @@
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -19127,7 +19709,8 @@
       "TASK-033",
       "TASK-090",
       "TASK-107",
-      "TASK-112"
+      "TASK-112",
+      "TASK-113"
     ],
     "cilium": [
       "ADR-019",
@@ -19158,6 +19741,7 @@
       "TASK-094"
     ],
     "conventions": [
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-108",
       "TASK-110"
     ],
@@ -19246,6 +19830,8 @@
       "TASK-046"
     ],
     "documentation": [
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-029",
       "TASK-035",
       "TASK-088",
@@ -19434,6 +20020,11 @@
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -19605,6 +20196,7 @@
       "GUIDE-openproject",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-api-v3",
@@ -19614,7 +20206,8 @@
       "TASK-095",
       "TASK-096",
       "TASK-097",
-      "TASK-100"
+      "TASK-100",
+      "TASK-114"
     ],
     "opentofu": [
       "ADR-003",
@@ -19637,6 +20230,7 @@
       "ADR-027",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M016",
       "M025",
       "TASK-047",
@@ -19654,6 +20248,9 @@
       "ARCH-dokulab-program",
       "M016"
     ],
+    "packaging": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
+    ],
     "patroni": [
       "ADR-013",
       "ADR-015",
@@ -19669,6 +20266,7 @@
     ],
     "performance": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028",
       "TASK-112"
@@ -19689,6 +20287,7 @@
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-plane-external-s3-garage",
       "TASK-089",
@@ -19816,6 +20415,9 @@
       "ARCH-platform",
       "DOC-project-overview"
     ],
+    "records": [
+      "TASK-114"
+    ],
     "recovery": [
       "ADR-020",
       "ADR-024",
@@ -19855,8 +20457,14 @@
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
+    "registry": [
+      "TASK-114"
+    ],
     "release": [
       "TASK-110"
+    ],
+    "releases": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
     ],
     "reliability": [
       "ADR-026",
@@ -19915,6 +20523,8 @@
     ],
     "sdk": [
       "ARCH-dokulab-program",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "M016",
       "TASK-089",
       "TASK-107",
@@ -19933,7 +20543,8 @@
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
-      "TASK-102"
+      "TASK-102",
+      "TASK-113"
     ],
     "service": [
       "GUIDE-adding-a-service"
@@ -19978,6 +20589,10 @@
     ],
     "strategy": [
       "ADR-001"
+    ],
+    "supply-chain": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "TASK-113"
     ],
     "terraform": [
       "ADR-003"
@@ -20035,6 +20650,7 @@
     "wiki": [
       "ARCH-dokulab-program",
       "GUIDE-wiki",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "TASK-029",
@@ -20052,6 +20668,9 @@
     ],
     "workflow": [
       "TASK-094"
+    ],
+    "workflows": [
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje"
     ],
     "workstation": [
       "ADR-009",

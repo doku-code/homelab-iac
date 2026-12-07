@@ -7,7 +7,7 @@ status: current
 created: 2026-12-07
 updated: 2026-12-07
 tags: [investigation, audit, packaging, releases, ci, performance, supply-chain]
-related_tasks: [TASK-080, TASK-081, TASK-082]
+related_tasks: [TASK-107, TASK-080, TASK-081, TASK-082]
 related: [INV-ci-cd-baseline-and-runner-topology-2026-12-04]
 ---
 
