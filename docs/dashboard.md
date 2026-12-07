@@ -117,6 +117,7 @@ gantt
 | TASK-116 | high | M027 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) |
 | TASK-117 | high | M027 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) |
 | TASK-118 | high | M024 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) |
+| TASK-120 | high | M024 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) |
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) |
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
 | TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
@@ -148,7 +149,6 @@ gantt
 | TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
 | TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
 | TASK-119 | high | M024 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) |
-| TASK-120 | high | M024 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) |
 | TASK-123 | high | M027 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |

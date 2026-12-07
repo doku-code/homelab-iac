@@ -232,6 +232,50 @@ fires for each source.
   alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
   the deployed file and the running vmalert stay as they were, and no restart happens.
 
+## The workstation's agent (TASK-120)
+
+The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
+writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
+not include the workstation). Its row is **The workstation (mgmt-control-01)** at the bottom of the dashboard
+*Virtual machines* (Homepage card *Workstation*): CPU and memory pressure, swap in use, load per CPU.
+
+- Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`). Of the system journal,
+  by allow-list (`alloy_agent_journal_units` and the reasons beside it in the role's defaults): the kernel (OOM
+  killer, filesystem and disk errors), `ssh`, the package updates, journald, `systemd-oomd`, the filesystem checks,
+  `smartmontools`, `fstrim`, Alloy itself; and systemd's own state changes (units started, stopped, failed, their
+  CPU), rebuilt from their structured fields only (`unit=… job=… result=… exit=… cpu_nsec=…`), never systemd's text.
+- Not collected: any user's journal or user unit, any entry from an account at uid 1000 or above, `sudo`, `su` and
+  `pkexec` lines wherever they come from, the merge gate's and the workers' output, the desktop (`gdm`, `xrdp`,
+  applications, the terminal), cron, every other system unit, audit records; no process collector, no command line.
+  A line of systemd's not in the rebuilt form, or still in the journal's JSON form, is dropped before the redaction.
+- Not available without a new component: CPU and memory per unit (`dokulab-workers.slice`, `merge-gate-*`). The node
+  exporter reads the host, not cgroups; Alloy's built-in `prometheus.exporter.cadvisor` would give them (with
+  container and cgroup names, no command lines) and is not added. The gate report keeps recording each unit's CPU
+  (TASK-118).
+
+The lead, on the workstation (installs the pinned Alloy package and its configuration, restarts only Alloy; the
+rules first, so the two alerts exist when the metrics arrive):
+
+```
+make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+make observability-workstation OBSERVABILITY_WORKSTATION_APPROVED=yes
+```
+
+Then read:
+
+- the unit: `systemctl status alloy` (active), `journalctl -u alloy -n 50` (no write errors to `192.168.0.55`);
+- the journal shipped: in Grafana *Explore*, Loki, `sum by (unit) (count_over_time({job="journal",
+  instance="mgmt-control-01"}[1h]))` lists only the allowed units, `init.scope` and the kernel's lines (no `unit`);
+  `{job="journal", instance="mgmt-control-01"} |~ "sudo|COMMAND=|_CMDLINE"` returns nothing;
+- the field names: `{job="journal", instance="mgmt-control-01", unit="init.scope"}` shows `unit=… job=…` lines
+  while a unit starts (the next gate run); none means the fields are named otherwise and systemd's lines are dropped,
+  which loses information but leaks nothing;
+- the dashboard row: four panels with one series each;
+- the two alerts' state: `CpuPressureHigh`, `CpuSaturated`, `SwapFilling` and `SwapNearlyFull` inactive in vmalert
+  (Grafana *Alerting* or Alertmanager); during the next merge gate, the CPU pressure panel's peak, which says
+  whether the root's PSI includes the gate unit's throttling (TASK-118 measured 79 % for the unit, 2.5 % for the
+  user slice).
+
 ## Safe delivery test
 
 Proves that a new rule reaches Discord through the existing route, touching no workload: a synthetic
@@ -289,6 +333,12 @@ curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delive
 and `delete_series` removes them from the history as well, with the `ALERTS` series vmalert wrote for them.
 
 ## Not verified until read live
+
+- The workstation's journal (TASK-120): that Alloy, without a `path`, reads only `system*.journal` and never the
+  per-user files (`user-1000*`, `user-1001*`), and that systemd's lines carry `UNIT`, `JOB_TYPE`, `JOB_RESULT`,
+  `UNIT_RESULT`, `EXIT_CODE`, `EXIT_STATUS` and `CPU_USAGE_NSEC` as documented. Both are guarded (user units and uids
+  from 1000 are dropped by relabelling; an unrebuilt systemd line is dropped), so a difference loses lines, never leaks.
+- The CPU pressure thresholds against the workstation's ordinary day under the budget: its root PSI was not measured.
 
 - `etcd_server_leader_changes_seen_total` is in the etcd allow-list but was reported absent:
   `count(etcd_server_leader_changes_seen_total)` should be 3; until it is, `EtcdLeaderChangesFrequent` cannot fire.

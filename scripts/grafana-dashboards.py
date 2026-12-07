@@ -193,6 +193,18 @@ def machines():
     b.row("Network")
     b.graph("Received", [(f"sum by (instance) (rate(node_network_receive_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
     b.graph("Sent", [(f"sum by (instance) (rate(node_network_transmit_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
+    # The operator's workstation (TASK-120): the lead, the workers and the merge gate share its 12 CPUs; what the alerts
+    # CpuPressureHigh, CpuSaturated, SwapFilling and SwapNearlyFull read, whatever the Machine selection above.
+    ws = 'job="integrations/unix",instance="mgmt-control-01"'
+    b.row("The workstation (mgmt-control-01)")
+    b.graph("Time a task waited for a CPU (pressure)", [(f"rate(node_pressure_cpu_waiting_seconds_total{{{ws}}}[5m])", "cpu")], "percentunit", w=6, maximum=1,
+            description="PSI cpu some. CpuPressureHigh above 60 % for 30 minutes, CpuSaturated above 90 % for 15.")
+    b.graph("Time a task waited for memory (pressure)", [(f"rate(node_pressure_memory_waiting_seconds_total{{{ws}}}[5m])", "memory")], "percentunit", w=6, maximum=1,
+            description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %.")
+    b.graph("Swap in use", [(f"100 * (node_memory_SwapTotal_bytes{{{ws}}} - node_memory_SwapFree_bytes{{{ws}}}) / node_memory_SwapTotal_bytes{{{ws}}}", "swap")],
+            "percent", w=6, maximum=100, description="SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.")
+    b.graph("Load per CPU", [(f'node_load1{{{ws}}} / on (instance) count by (instance) (node_cpu_seconds_total{{{ws},mode="idle"}})', "load / CPU")], w=6,
+            description="Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.")
     return b
 
 

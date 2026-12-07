@@ -4870,6 +4870,7 @@
         "Kubernetes alerts with kube-state-metrics down",
         "Other gaps read during the review",
         "Collection and deployment",
+        "The workstation's agent (TASK-120)",
         "Safe delivery test",
         "1. The rule is loaded.                                                       expected: 1",
         "2. A counter at 0, then at 1 a minute later.                                 expected: 204, then 204",
@@ -20875,7 +20876,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md",
       "tags": [
         "observability",
@@ -20905,6 +20906,21 @@
           "TASK-116",
           "TASK-020",
           "TASK-048"
+        ],
+        "related_implementations": [
+          "ansible/roles/alloy_agent/defaults/main.yml",
+          "ansible/roles/alloy_agent/templates/config.alloy.j2",
+          "ansible/playbooks/configure-observability-agents.yml",
+          "services/observability/alerts.yml",
+          "ansible/roles/observability/templates/alertmanager.yml.j2",
+          "scripts/grafana-dashboards.py",
+          "services/homepage/config/services.yaml"
+        ],
+        "related_tests": [
+          "tests/workstation-agent.py",
+          "tests/observability.py",
+          "tests/homepage.py",
+          "tests/service-integration.py"
         ],
         "milestone": [
           "M024"

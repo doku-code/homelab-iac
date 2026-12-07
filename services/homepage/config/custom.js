@@ -36,6 +36,7 @@
     "openproject-service": "openproject",
     "renovate-service": "renovate",
     "ci-runners-service": "runners",
+    "workstation-service": "workstation",
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",
