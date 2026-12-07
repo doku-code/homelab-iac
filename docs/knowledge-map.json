@@ -1998,6 +1998,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -2302,6 +2306,10 @@
         },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-tracing-a-failed-request",
           "field": "related"
         },
         {
@@ -6828,6 +6836,64 @@
           "scripts/media-audit.py",
           "scripts/haos-image.sh",
           "scripts/disposable-vm.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "GUIDE-tracing-a-failed-request",
+      "title": "Tracing a failed request",
+      "summary": "From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "access-log",
+        "redaction",
+        "alloy",
+        "loki"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/redaction.alloy",
+        "services/observability/cluster.alloy",
+        "ansible/roles/alloy_agent",
+        "tests/log-redaction.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/tracing-a-failed-request.md",
+      "tags": [
+        "guide",
+        "observability",
+        "loki",
+        "logging",
+        "traefik",
+        "authentik"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Tracing a failed request",
+        "What never reaches Loki",
+        "Rollout: the redaction alone (first step, before any new source)"
+      ],
+      "relations": {
+        "related": [
+          "TASK-103",
+          "ADR-017",
+          "ADR-020"
+        ],
+        "source_paths": [
+          "services/observability/redaction.alloy",
+          "services/observability/cluster.alloy",
+          "ansible/roles/alloy_agent",
+          "tests/log-redaction.py"
         ]
       },
       "backrefs": []
@@ -18132,6 +18198,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_tasks"
         }
@@ -18738,6 +18808,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
     ],
@@ -18989,6 +19060,7 @@
     "authentik": [
       "ADR-017",
       "GUIDE-map-identity",
+      "GUIDE-tracing-a-failed-request",
       "M014",
       "M026",
       "TASK-026",
@@ -19280,6 +19352,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
     ],
@@ -19411,9 +19484,11 @@
       "INV-legacy-inventory"
     ],
     "logging": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-103"
     ],
     "loki": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-020",
       "TASK-046",
       "TASK-103"
@@ -19515,6 +19590,7 @@
     "observability": [
       "ADR-026",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-tracing-a-failed-request",
       "M026",
       "TASK-020",
       "TASK-031",
@@ -19914,6 +19990,7 @@
       "TASK-110"
     ],
     "traefik": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-021",
       "TASK-022",
       "TASK-042",

@@ -360,6 +360,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-proxmox-backup-server-on-truenas-install-configure-register** [Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover](guides/proxmox-backup-server-on-truenas-install-configure-register.md) (current) `guide, pbs, backup, truenas, proxmox, recovery` — How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist
 - **GUIDE-proxmox-hosts** [Proxmox hosts](guides/proxmox-hosts.md) (current) `guide, proxmox, storage, opentofu` — Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core
 - **GUIDE-proxmox-installation-media** [Proxmox installation media on the shared storage media](guides/proxmox-installation-media.md) (current) `guide, proxmox, storage, truenas` — The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
+- **GUIDE-tracing-a-failed-request** [Tracing a failed request](guides/tracing-a-failed-request.md) (current) `guide, observability, loki, logging, traefik, authentik` — From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
 - **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring` — How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.
 
@@ -389,7 +390,7 @@ _No commit records. Generate with `harness history sync`._
 - **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-openproject, GUIDE-plane, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-024, TASK-026, TASK-092
 - **audit**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-107
 - **authentication**: ADR-017
-- **authentik**: ADR-017, GUIDE-map-identity, M014, M026, TASK-026, TASK-027, TASK-029, TASK-045, TASK-099, TASK-101, TASK-102, TASK-103
+- **authentik**: ADR-017, GUIDE-map-identity, GUIDE-tracing-a-failed-request, M014, M026, TASK-026, TASK-027, TASK-029, TASK-045, TASK-099, TASK-101, TASK-102, TASK-103
 - **authorization**: ADR-021
 - **automation**: TASK-025
 - **backup**: ADR-012, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M023, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-003, TASK-004, TASK-010, TASK-093
@@ -435,7 +436,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030, TASK-105
 - **harness**: TASK-001
@@ -460,8 +461,8 @@ _No commit records. Generate with `harness history sync`._
 - **kubernetes**: ADR-006, ADR-011
 - **layout**: TASK-006
 - **legacy**: ADR-007, INV-legacy-inventory
-- **logging**: TASK-103
-- **loki**: TASK-020, TASK-046, TASK-103
+- **logging**: GUIDE-tracing-a-failed-request, TASK-103
+- **loki**: GUIDE-tracing-a-failed-request, TASK-020, TASK-046, TASK-103
 - **lxc**: GUIDE-media-stack
 - **m002**: TASK-013
 - **maintenance**: TASK-105
@@ -479,7 +480,7 @@ _No commit records. Generate with `harness history sync`._
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
-- **observability**: ADR-026, GUIDE-name-resolution-on-guests, M026, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112
+- **observability**: ADR-026, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112
 - **openproject**: ADR-027, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
@@ -534,7 +535,7 @@ _No commit records. Generate with `harness history sync`._
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **toolkit**: TASK-110
-- **traefik**: TASK-021, TASK-022, TASK-042, TASK-103
+- **traefik**: GUIDE-tracing-a-failed-request, TASK-021, TASK-022, TASK-042, TASK-103
 - **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, TASK-037, TASK-105
 - **upgrade**: GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-038
 - **valkey**: ADR-023, ARCH-data-services

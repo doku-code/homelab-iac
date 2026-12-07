@@ -18,8 +18,12 @@ alloy_agent_tls_verify: true
 # VictoriaMetrics and Loki rather than through the edge pair it watches.
 alloy_agent_infrastructure: "{{ 'observability' in group_names }}"
 alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability"
-alloy_agent_metrics_url: "{{ 'http://127.0.0.1:8428/api/v1/write' if alloy_agent_infrastructure | bool else 'https://' ~ alloy_agent_metrics_host ~ '/api/v1/write' }}"
-alloy_agent_logs_url: "{{ 'http://127.0.0.1:3100/loki/api/v1/push' if alloy_agent_infrastructure | bool else 'https://' ~ alloy_agent_logs_host ~ '/loki/api/v1/push' }}"
+# The edge pair itself (TASK-103) writes straight to the VM's published ports, which admit it: its access log must
+# not depend on the proxy it describes. Plain HTTP on the LAN, as the edge pair forwards everyone else's.
+alloy_agent_direct: "{{ 'edge' in group_names }}"
+alloy_agent_observability_address: 192.168.0.55
+alloy_agent_metrics_url: "{{ 'http://127.0.0.1:8428/api/v1/write' if alloy_agent_infrastructure | bool else ('http://' ~ alloy_agent_observability_address ~ ':8428/api/v1/write' if alloy_agent_direct | bool else 'https://' ~ alloy_agent_metrics_host ~ '/api/v1/write') }}"
+alloy_agent_logs_url: "{{ 'http://127.0.0.1:3100/loki/api/v1/push' if alloy_agent_infrastructure | bool else ('http://' ~ alloy_agent_observability_address ~ ':3100/loki/api/v1/push' if alloy_agent_direct | bool else 'https://' ~ alloy_agent_logs_host ~ '/loki/api/v1/push') }}"
 
 alloy_agent_scrape_interval: 60s
 # Labels added to every series and log line this host sends, after cluster="doku-lab". A disposable VM of the

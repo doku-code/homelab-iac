@@ -208,7 +208,7 @@ def resolver_probe():
     assert "forward_to = [prometheus.relabel.host.receiver]" in relabel, "the series carries the host's name as instance"
     (keep,) = keep_regexes(relabel)
     assert "_bucket" not in keep and all(re.fullmatch(keep, m) for m in ("probe_success", "probe_dns_query_succeeded", "probe_dns_answer_rrs"))
-    assert "blackbox" not in render_agent("storage-01", alloy_agent_resolver_probe=False)
+    assert "prometheus.exporter.blackbox" not in render_agent("storage-01", alloy_agent_resolver_probe=False)
     infra = (OBS / "infrastructure.alloy").read_text()
     assert '"resolver"' not in infra, "no component name shared with the observability VM's own collector"
     rules = {r["alert"]: r for group in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in group["rules"]}

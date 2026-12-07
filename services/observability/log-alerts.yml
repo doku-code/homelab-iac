@@ -16,3 +16,18 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "A backup on {{ $labels.instance }} failed in the last 10 minutes (journalctl -t vzdump there, or the task log in the Proxmox interface)"
+  # Every collector runs the current redaction (TASK-103 review 1 item 3): redaction.alloy's last stage labels each line
+  # with a fingerprint of its stages (tests/log-redaction.py keeps this value equal to it). A line without it comes from
+  # a collector that runs an older redaction, or none: a host left out of the agents' run, a Proxmox host not yet
+  # configured, a k3s collector whose reload failed and kept its previous pipeline. Expected for every collector
+  # during a rollout, until its run is done: deploy this file at least 15 minutes after the last agent restart. A
+  # collector that sends nothing at all is HostSilent's (alerts.yml). A journal line names its host (instance); a pod
+  # line has no instance label, so the rule also groups by namespace, which only pod lines carry.
+  - name: redaction
+    rules:
+      - alert: RedactionOutdated
+        expr: 'sum by (job, instance, namespace) (count_over_time({job=~"journal|pods", redaction!="r-fd22aed561a4"} [15m])) > 0'
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} {{ $labels.instance }}{{ $labels.namespace }} sends log lines that did not go through the current redaction (docs/guides/tracing-a-failed-request.md, Rollout: the redaction alone)"
+          description: "job=journal: instance is the host. job=pods: there is no instance label; namespace names where the lines come from (the k3s collector runs one redaction for all of them)."

@@ -294,6 +294,11 @@ jobs:
           .venv/bin/python tests/resolver.py
           .venv/bin/python tests/observability.py
 
+      # TASK-103: the redaction every log line passes before Loki (read from redaction.alloy, applied to sample lines of
+      # each stream), the wiring of the cluster's and the agents' pipelines through it, and every Alloy file's blocks.
+      - name: Test the log redaction offline
+        run: .venv/bin/python tests/log-redaction.py
+
       - name: Test Recovery Kit verifier with synthetic fixtures
         run: make recovery-check
 
