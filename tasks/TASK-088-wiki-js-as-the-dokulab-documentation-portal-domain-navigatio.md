@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-05
-updated: '2026-12-05'
+updated: 2026-12-07
 tags:
 - wiki
 - documentation
@@ -52,17 +52,18 @@ evidence:
 - '2026-12-05 read-only: the four published repositories each have a tag protection v* limited to doku-code; Wiki.js 3.5.0 has no sanitization switch in its security settings and the Markdown editor has allowHTML true: whether rendered raw HTML is sanitized is not verified'
 - '2026-12-05 step 7 (read-only, in the running image wiki-backend 3.5.0): the server sanitizes every stored render with sanitize-html 2.18.1 (backend/models/rendering.ts, backend/helpers/sanitizeRender.ts): no script element, no inline handler, no javascript: URL; an iframe needs the write:scripts permission, a style element its own permission. There is no switch to turn it off (which is why the security settings show none); allowHTML only decides whether Markdown''s raw HTML is parsed at all. Not exercised with a marker page (a page created by hand would enter the Git storage''s history); that an imported page passes the same sanitizer at its first render is read from the comment on storeRerender, not traced further.'
 - '2026-12-05: the freshness schedule is enabled in the repository after a manual run returned current for main 2918df187e03 with 238 pages; a run started right after windmill-push fails until Windmill''s dependency job has finished (about a minute; guide step 5).'
+- '2026-12-07: records pass (TASK-114): ''windmill-push after this merge'' removed from the first blocker: done on 2026-12-05 (the two 2026-12-05 lines: windmill-push, freshness current, schedule enabled); worker fields cleared (stopped, merged)'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-088-wiki-portal (claude-worker, claude-opus-5-5, medium), stopped; lead for the live steps
-  workspace: /srv/agent-work/task-088-wiki-portal
-  branch: task/task-088-wiki
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
   ci: none
   artifacts: []
   blockers:
-  - 'live: windmill-push after this merge so the schedule runs; rendering test of raw HTML on a sandbox page (or allowHTML off if the pages render the same); deletion exercise'
+  - 'live: rendering test of raw HTML on a sandbox page (or allowHTML off if the pages render the same); deletion exercise'
   - 'operator: read access stays administrators only unless opened'
   authorization: 'granted 2026-12-04: ADR-021 standing authorization; operator directive of 2026-12-05'
   workstream: Engineering Platform

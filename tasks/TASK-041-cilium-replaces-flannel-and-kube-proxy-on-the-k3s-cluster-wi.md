@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M004
 created: 2026-12-01
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [k3s, cilium, hubble, network]
 depends_on: []
 related: [INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12]
@@ -100,6 +100,7 @@ scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_
 | etcd WAL fsync, later the same day | mean 2.3 / 2.1 / 5.3 ms on servers 01 / 02 / 03, snapshots still in place: server 03 is back at its level from before the conversion (5.8 ms) | VictoriaMetrics, 15-minute rate | 2026-12-01 |
 | Snapshots deleted | `qm delsnapshot <vmid> pre_cilium` on VMs 310, 311 and 312, three nodes Ready; mean etcd WAL fsync afterwards 2.5 / 2.0 / 4.1 ms on servers 01 / 02 / 03 (5.8 ms on server 03 before the conversion) | Proxmox, VictoriaMetrics | 2026-12-01 |
 | Cilium CLI (`cilium connectivity test`) | not run: downloading the binary was not permitted in this session; the rehearsal's own checks stood in | | 2026-12-01 |
+| Records pass (TASK-114) | stays in progress: the open items are real work: a Grafana dashboard for the pod network (none of services/observability/dashboards covers Cilium or Hubble), a DNS visibility policy and the first restricting policies (no CiliumNetworkPolicy in the repository) | services/observability/dashboards | 2026-12-07 |
 
 ## Completion summary
 

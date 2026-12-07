@@ -3,11 +3,11 @@ id: TASK-039
 title: "Charcoal Titanium: one design system for the services' interfaces"
 summary: Shared design tokens, a static preview, and theme adapters for the services that support safe appearance customization; Homepage first.
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-27
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [theme, design-system, homepage]
 depends_on: []
 related: [GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-027]
@@ -101,6 +101,7 @@ make dns-check
 | Forgejo: mark, links, contribution counts | new mark and underlined links seen rendered with an empty browser profile; the counts file went from "generated 2026-09-10, 330" to the minute of the run, 962 contributions over 87 days, today included; two runs of the cron job succeeded | `.local/theme-shots/forgejo-md2.png`, TrueNAS job states | 2026-11-28 |
 | Background images removed from Homepage (operator, 2026-11-27) | switcher, layer, volume, mount and `make homepage-images` gone from the files; `make homepage-k3s-check` PASS. The volume `homepage-images` (7.4 MiB of images) is still in the cluster | | 2026-11-27 |
 | Keyboard focus, reduced motion, responsive layout | rules are in the stylesheets and the preview; **not tested in a browser by hand** | | 2026-11-27 |
+| Records pass (TASK-114) | status blocked: what remains is the operator's look at each restyled interface (completion summary). The blocker's clause 'Argo CD and AdGuard Home adapters not deployed' disagrees with the row 'Argo CD, AdGuard Home rendered: deployed (2026-11-27)' and is left for the lead | completion summary; Evidence 2026-11-27 | 2026-12-07 |
 
 ## Completion summary
 

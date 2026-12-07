@@ -7,7 +7,7 @@ status: blocked
 priority: high
 milestone: M015
 created: 2026-12-02
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [phase, secrets, docker-compose, edge, recovery]
 depends_on: [TASK-042]
 related: []
@@ -19,7 +19,7 @@ verification_commands: [make phase-check, make edge-check, make dns-check, make 
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   ci: none
   blockers:
@@ -105,6 +105,7 @@ scripts/secrets.py run /phase -- sh -c 'test -n "$PHASE_SERVER_SECRET"'
 | Host metrics | the agent's writes were refused (HTTP 403): the write routes admit a list of senders; `192.168.0.38/32` added, then metrics write 204, no agent error, memory and disk series of `mgmt-secrets-01` present (3.9 GiB, root 19 % used) | `services/observability/access.yaml`, `1e17a5c` | 2026-12-02 |
 | NetBox | `mgmt-secrets-01` with its role, both edge containers and the shared address present; plan empty | `netbox-autosync`, API | 2026-12-02 |
 | Outage proof | with all three k3s servers stopped: `scripts/secrets.py run /ingress` reads its value (not printed), the console answers 307 to its login page through the edge, at +1, +6 and +10 min | `qm shutdown` of the three k3s servers 22:37-22:49 (M015), `.local` probe | 2026-12-02 |
+| Records pass (TASK-114) | stage planned → operational-verification: 9 of 10 criteria done; the move to pve-management waits for the operator's network adapter (completion summary) | completion summary | 2026-12-07 |
 
 ## Completion summary
 

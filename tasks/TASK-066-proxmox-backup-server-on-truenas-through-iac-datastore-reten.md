@@ -7,7 +7,7 @@ status: in-progress
 priority: critical
 milestone: M023
 created: 2026-12-04
-updated: '2026-12-05'
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -34,18 +34,19 @@ evidence:
 - '2026-12-05 20:12Z: capacity, retention and the TrueNAS VM tool fixes merged to main in 7c16319d0 through the gate (review round 3: merge); the live steps (secrets, plan, apply, installer) follow'
 - '2026-12-05 first live apply for the VM as the first run left it: TrueNAS 25.10.7 refused the serial change (vm.device.update: attributes.serial is read-only), nothing changed. Decision: a serial is fixed at creation and recorded in the VM file (system disk: the generated LvZQ5aZp), the ISO filter and the role''s datastore path derive from the file; the tool never updates a serial and still never deletes a device. Delivered by the worker (worker/task-066-disk-serial 721947915, four commits; tests truenas-vms, pbs, truenas-storage pass on the workstation); independent review (opus, high) running.'
 - '2026-12-05 independent review (opus, high) of the disk-serial change: no blocker or major, no path that installs on or formats the wrong disk; ten items fixed by the worker (a serial must be a quoted string, unique per disk and never ending in -part<N>; the not-comparable display password line; the ISO check before the start; one size parser; the role''s values and refusals evaluated through ansible-playbook in the test): worker/task-066-disk-serial e0ba18e81, tests truenas-vms, pbs, truenas-storage, truenas pass on the workstation.'
+- '2026-12-07: records pass (TASK-114): the first blocker reworded: the truenas-vms.py fixes are on main (7c16319d0, 6d2b36a5..b43824d0), the live steps remain; worker fields cleared (branches merged)'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-066-pbs (claude-worker, claude-opus-5-5, medium), idle after its report; reviewers review-066tn (opus, high) and review-066cap (opus, medium) retired after their final verdicts
-  workspace: /srv/agent-work/task-066-pbs
-  branch: task/task-066-capacity
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers:
-  - truenas-vms.py fixes (serial, display password from the store, libvirt first use and timeout, guide ISO route) and the round 2 review items (one label set for PBSWeeklyBackupSeriesMissing before step 9, nits), then steps 3 to 5
-  - step 6 needs the VM display (operator, or another supported way); step 8 needs the operator (passphrase, paper); delete the PBSDown silence at step 9 (set 2026-12-05 for 14 days, alertname PBSDown only)
+  - 'live steps 3 to 5 from main (the truenas-vms.py fixes this blocker waited for are merged: 7c16319d0, 6d2b36a5..b43824d0); the round 2 items before step 9 as the 2026-12-05 lines record them'
+  - 'step 6 needs the VM display (operator, or another supported way); step 8 needs the operator (passphrase, paper); delete the PBSDown silence at step 9 (set 2026-12-05 for 14 days, alertname PBSDown only)'
   - 'operator: confirm a copy of the age identity, the recovery bundle and its companion file exists outside the homelab and TrueNAS, else backup jobs stay gated on the paper check'
   authorization: 'granted 2026-12-04: the operator''s P0 storage directive (PBS deployment); a restore only into a disposable guest'
   workstream: Security and Recovery

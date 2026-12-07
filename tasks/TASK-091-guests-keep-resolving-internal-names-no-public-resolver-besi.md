@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M015
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - dns
 - observability
@@ -32,14 +32,15 @@ evidence:
 - '2026-12-05 review (review-091, opus, medium): round 1 merge after one major (containers take their upstreams from the uplink file: led to the redesign), round 2 merge after two minors (post-check racing the reload, no refusal for a DHCP link) and two nits, all done; round 3 confirmation requested. Findings and the lead''s decisions: .local/reviews/091-resolver-findings.md and 091-resolver-r2-findings.md (not in Git). On the candidate: tests/resolver.py, tests/disposable-vm.py, tests/observability.py exit 0; 41 of 41 playbooks pass the syntax check.'
 - 'Not done yet (live, lead): the guide''s checklist in the order disposable VM, infra-identity-01, infra-observability-01, mgmt-secrets-01 (check mode first), the k3s and PostgreSQL hosts'' resolvers read before the probe''s rollout, and the probe on one host before the others.'
 - '2026-12-05 16:54Z (read-only): the three PostgreSQL members and the three k3s servers use only the internal resolver address, no public entry; git.doku-lab.net resolves on all six, so the role is not needed there. Search domain differs on two hosts (harmless for full names, not changed). Review round 3: merge. Merged to main in 7c16319d0 through the gate (2026-12-05 20:12Z); the live checklist follows'
+- '2026-12-07: records pass (TASK-114): stage review → operational-verification: merged to main in 7c16319d0 (review round 3 line); the guide''s live checklist has not been run (TASK-103, 2026-12-07 line); worker and reviewer fields cleared'
 program:
   repo: homelab-iac
-  stage: review
-  agent: task-091-resolver (claude-worker, claude-opus-5-5, medium), three sessions, idle after its report; reviewer review-091 (in-process, opus, medium)
-  workspace: /srv/agent-work/task-091-resolver
-  branch: task/task-091-resolver
+  stage: operational-verification
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers:
   - 'ADR-026 is proposed: option (a) (no public resolver on these guests; with both DNS guests down they resolve nothing, alert delivery keeps its own list) is the lead''s choice and the operator can overrule it.'

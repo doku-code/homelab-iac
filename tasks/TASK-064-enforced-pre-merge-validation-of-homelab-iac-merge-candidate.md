@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M016
 created: 2026-12-04
-updated: '2026-12-05'
+updated: 2026-12-07
 tags: []
 depends_on: []
 related:
@@ -34,14 +34,15 @@ evidence:
 - '2026-12-05: the first gate run on the candidate with the follow-ups failed at step 19 (make ci-runner-check): since the socket-free seam the executed plays run in the steps unit, which hides the memory and processor facts the role reads; the test''s fixture play now supplies fixed facts (80d2e078) and the second run started. The lead''s scratch probe had never passed its options into the unit (the harness was always installed, Ansible never): corrected. Follow-up for the gate''s owner: a supported make gate-probe TESTS=… so the lead keeps no scratch copy.'
 - '2026-12-05 20:12Z: the follow-ups after the security review merged to main in 7c16319d0 with the reviewed gate-change acceptance the operator authorized (trusted checks, the steps of main, the steps of the candidate: PASS, 58 ran, 11 skipped by design); the wiki test race found by gate run 2 fixed in the same batch'
 - '2026-12-05 the gate passed 7c16319d0 and Forgejo''s Validate failed on it (run 798): tests/merge-gate.py''s stat stub assumed the workstation''s coreutils (uutils 0.10.0: install and chmod 000 clear the setgid bit under a setgid directory, mode 0) while CI''s image has GNU coreutils (the bit stays, mode 2000). Reproduced on the workstation with the GNU binaries; the stub now maps both (cand/b6). Root cause of the class: the gate and CI run the same steps with different tool implementations and versions; follow-up in TASK-090 (one pinned toolchain for both).'
+- '2026-12-07: records pass (TASK-114): worker fields cleared: the worker is stopped and the work merged (47dcd34009 on main, Validate green per the run 7 line)'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-064-merge-gate (claude-worker, claude-opus-5-5, medium), stopped; reviewer review-064g (opus, high), retired; lead integrates
-  workspace: /srv/agent-work/task-064-merge-gate
-  branch: task/task-064-merge-gate
+  agent: none
+  workspace: ''
+  branch: ''
   pr: none
-  ci: none
+  ci: passed
   artifacts: []
   blockers:
   - 'live, lead: apply the role for the proof unit with PrivatePIDs (check mode first), confirm a real steps run under PrivatePIDs and the gitleaks report written as claude-gate'
