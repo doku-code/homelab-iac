@@ -10,13 +10,13 @@ tags:
 - openproject
 - api
 editor: markdown
-date: '2026-12-06T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [695ae31036b9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/695ae31036b92e17566556cc86ec0721825bbbf1/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [e20c9cd99106](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e20c9cd99106f2f78dfbb1de13925ec752f8227f/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -118,6 +118,18 @@ status and this identifier.
     `to`, `involved`, `type`); `/work_packages/{id}/relations` documents only POST. Whether a posted `blocked` is
     read back as `blocked` or as `blocks` with the ends swapped is not documented (`reverseType` exists): the tools
     accept both, the fake returns the swapped form.
+  - A relation's read model (`relation_read_model.yml`) embeds both work packages, `_embedded.from` and
+    `_embedded.to`; **read live 2026-12-07** (lead's token): the `GET /relations` collection carries no `_embedded`;
+    every relation reads back as `type: blocks`, `reverseType: blocked`, `from` the blocker and `to` the blocked
+    one, whatever form created it; a relations filter the server does not know answers `400 InvalidQuery` (it is
+    not ignored). `make openproject-ready` reads each blocker once per run.
+  - A saved query's results: `GET /api/v3/queries/{id}` (`query.yml`) answers the query with `_embedded.results`, a
+    WorkPackageCollection paged by `pageSize` and `offset`; without a `filters` parameter the persisted filters
+    apply (a `filters` parameter overrides them, it is not added). Its `_links.columns` carry each column's title
+    (the example, `components/examples/query.yml`). **Read live 2026-12-07** on the scratch "Dependency-ready work":
+    filters `status = Ready` and `assignee !*` (operator ids percent-encoded, `%3D`, `%21%2A`), sortBy
+    `priority-desc`, `id-asc`, `showHierarchies` false although apply sent none, public; without a page size the
+    results come 20 a page; `pageSize=5&offset=2` gave the 6th to 10th: `offset` is a page number.
   - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
     open-only default also applies when other filters are given without a status filter is not documented: the
     tools always send `status *`.
@@ -180,7 +192,28 @@ offers is not verified yet (TASK-096).
 | `GET /.well-known/oauth-authorization-server` | `authorization_endpoint` `/oauth/authorize`, `token_endpoint` `/oauth/token`, grant types `authorization_code`, `client_credentials`, `refresh_token`; no `registration_endpoint` (no dynamic client registration) |
 
 So the endpoint is a streamable-HTTP MCP server behind the instance's own OAuth server with a scope of its own.
-Open, to be read with the lead's service account once it has its credentials: whether the Community edition serves
-the tools or only the endpoint, whether an API token is accepted as the bearer or only an OAuth access token with
-the `mcp` scope, whether a client-credentials application can be bound to one service account (one application per
-identity: lead, worker, read-only), the tool list and what each tool may write.
+### Read with the role accounts' API tokens on 2026-12-07 (read-only calls)
+
+`initialize`, `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` and five read-only tool
+calls, each as the lead, the worker and the reader service account (TASK-096; nothing was written).
+
+| Question | Observed |
+|---|---|
+| Does the Community edition serve the tools? | Yes: `serverInfo` `openproject_mcp` 1.0.0, protocol `2025-06-18`, capabilities `tools`, `resources`, `prompts`, `logging` |
+| Which credential? | The account's ordinary API token as `Authorization: Bearer <token>` answers `200` for all three accounts; no OAuth application and no `mcp`-scoped access token was needed. Basic authentication (`apikey:<token>`) was not tried after the bearer form answered |
+| Session | No `Mcp-Session-Id` header: every request stands alone; answers are `application/json` (no event stream seen) |
+| Effective identity | `current_user` returns the token's own account (`dokulab-lead`, `dokulab-worker`, `dokulab-reader`): a tool acts as the account whose token is sent |
+| Tools (25) | read-only by their own annotation: `current_user`, `search_projects`, `search_programs`, `search_portfolios`, `search_work_packages`, `get_work_package_form`, `list_work_package_comments`, `list_work_package_relations`, `list_statuses`, `list_types`, `search_versions`, `search_users`, `search_labels`, `search_custom_fields`, `search_custom_field_items`, `search_time_entries`; writing: `create_work_package`, `update_work_package`, `create_work_package_comment` (with an `internal` argument), `create_work_package_relation`, `update_work_package_relation`, `delete_work_package_relation`, `create_time_entry`, `update_time_entry`, `delete_time_entry` |
+| Resources | `current_user`, `status_list`, `type_list`; templates `work_package`, `project`, `version`, `status`, `type`, `user`, `label`, `custom_field`; no prompt |
+| What each role reads | all three: 18 projects, 126 work packages, 56 versions, 26 statuses (the real and the scratch hierarchy). `search_users`: 4 users for each; the lead's items carry `login` and `email`, the worker's and the reader's only `id`, `name` and `avatar` |
+| A difference with API v3 | `GET /api/v3/users` answers `403` for the lead, while `search_users` lists users for every role: the MCP tool has its own visibility rule |
+
+Not verified: any writing tool (which role may create, update, comment, relate; whether a refusal is an MCP error or a
+tool result with `isError`); whether `create_work_package` applies the role's workflow (API v3 creation does not);
+`search_work_packages`' filters, `level_of_detail` and paging; what `internal` comments are in the Community edition;
+time-entry tools against roles that hold no time-tracking permission; an OAuth client-credentials application.
+
+Consequences for the design (TASK-096): the three existing service accounts and their tokens are the identities;
+no new application or identity is needed for MCP. No tool deletes a work package, changes a role, a member or a
+project. The worker's token reaches the same writing tools as the lead's, so what a worker may do is decided by its
+role alone: the permission rows must be run through MCP as well as through API v3 before a worker gets the endpoint.
