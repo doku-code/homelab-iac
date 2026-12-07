@@ -460,6 +460,15 @@ def test_apply_and_idempotence():
     assert "board      homelab-iac/Status board: present" in run(fake, "plan")[1]
     assert_documented(fake)
     assert_no_token(fake, out, out2, out3)
+    assert fake.ignored == [], fake.ignored
+    assert all({"href": f"/api/v3/queries/columns/{ops.VERSION_COLUMN}"} in q["_links"]["columns"] for q in fake.queries.values())
+    # a server that does not know the version column (unverified on 18.0.1): the first query created stops apply
+    fake = seeded_fake()
+    fake.column_names.discard(ops.VERSION_COLUMN)
+    code, out = run(fake, "apply")
+    assert code == 1 and len(fake.queries) == 1, out[-500:]
+    assert out.strip().splitlines()[-1].startswith("error: POST /api/v3/queries") and \
+        f"sent, not in OpenProject's answer (the server ignored them): columns" in out, out[-500:]
 
 
 def test_foreign_objects():
@@ -621,7 +630,7 @@ def test_permission_table():
     assert {r["role"] for r in rows} == set(openproject_checks.ROLES)
     lead = [r for r in rows if r["role"] == "lead"]
     assert any(r["method"] == "DELETE" and r["expect"] == [403] for r in lead), "the lead may not delete"
-    for why in ("edit", "assign", "comment", "relate", "set version", "Backlog → Ready", "Review → Done",
+    for why in ("edit", "assign", "comment", "relate", "set target version", "Backlog → Ready", "Review → Done",
                 "add a member", "edit the project", "create an account"):
         assert any(r.get("why") == why for r in lead), why
     fake = seeded_fake()
@@ -642,6 +651,16 @@ def test_permission_table():
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
     assert "FAIL 32 lead   DELETE" in out.getvalue() and "FAIL 22 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    data = openproject_checks.load()
+    row = next(r for r in data["rows"] if r.get("why") == "set target version")
+    row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
+    out = io.StringIO()
+    assert openproject_checks.run(role_clients(fake), out, data) == 2
+    assert "FAIL 10 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0

@@ -46,7 +46,13 @@ import openproject_text_check  # noqa: E402
 ROUNDS = 6
 CHECKLIST_SECTION = {"types": "checklist section C", "roles": "checklist section E",
                      "priorities": "seeded by OpenProject: restore the standard priorities"}
-COLUMNS = ("id", "subject", "type", "status", "priority", "assignee", "project", "version", "updatedAt")
+# The query column that shows a work package's versions. An assumption, not read on 18.0.1: the work package attribute
+# is `targetVersions` there (a list, read live 2026-12-07) and `version` no longer exists on a work package, but the
+# query column id was not read (GET /api/v3/queries/columns/version and …/targetVersions, guide "Unverified on
+# 18.0.1"). No saved query filters, sorts or groups by version: this column is the tool's only use of the name.
+# A created query whose answer lacks a column sent stops apply (run_action), so a wrong name fails loudly.
+VERSION_COLUMN = "version"
+COLUMNS = ("id", "subject", "type", "status", "priority", "assignee", "project", VERSION_COLUMN, "updatedAt")
 
 
 class Plan:
@@ -477,7 +483,15 @@ def run_action(client: op.Client, action: dict):
         if errors:
             raise op.OpenProjectError("POST", f"/api/v3/{action['form']}/form", 422,
                                       detail="validation: " + ", ".join(f"{k} {v.rsplit(':', 1)[-1]}" for k, v in sorted(errors.items())))
-    client.request(action["method"], action["path"], action["payload"])
+    answer = client.request(action["method"], action["path"], action["payload"])
+    # 18.0.1 drops a link it does not know without an error (a work package's `version`, 2026-12-07): a query's
+    # columns, sort and grouping are read back from the answer, never taken for written
+    if action["kind"] == "query":
+        dropped = op.dropped_links(action["payload"], answer)
+        if dropped:
+            raise op.OpenProjectError(action["method"], f"/api/v3/{action['path']}", None,
+                                      detail=f"query {action['name']}: sent, not in OpenProject's answer (the server "
+                                             f"ignored them): {', '.join(dropped)}")
 
 
 def apply(client: op.Client, config: dict, root: Path, out) -> int:
