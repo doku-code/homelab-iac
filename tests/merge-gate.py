@@ -1325,8 +1325,13 @@ def check_gate_signals(tmp: Path):
             assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
 
 
-# A seam for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
+# Seams for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
 # before it. No switch of the gate's is involved: what the gate does with `wait` is what it does with bash's own.
+# 5.2 at its worst: `wait -n` hands out no child at all (it skips every child that ended while the shell ran a
+# foreground command); `wait <pid>` is bash's own. What this cannot prove: how 5.2 itself keeps a reaped child's status
+# for `wait <pid>`, reads /proc or times `read -t`; only a run under 5.2 does (CI's image, or python:3.13-bookworm:
+# a fresh clone mounted read-only, copied to a root-owned /workspace, a venv with pyyaml, then this file).
+WAIT_52 ='if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"'
 # A `wait <pid>` that collects the child and then complains as bash does for a pid it does not know (control
 # characters in it): the gate must fail with the step's number and the text cleaned.
 WAIT_NOT_A_CHILD = ('if [ "${1-}" = -n ]; then return 127; fi; '
@@ -1347,7 +1352,7 @@ def check_gate_collect(tmp: Path):
     """TASK-112, bash 5.2: the gate never depends on which child `wait -n` hands out. Steps that end in the same instant
     are each recorded with their own exit status; a step that failed on its own (137, not sent by the gate) is a FAIL
     and the first failure, never "cancelled" by a later one; fail-fast still holds; a `wait` that loses a status fails
-    the gate with the step's number and clean text."""
+    the gate with the step's number and clean text. Run with bash's own `wait` and with a 5.2-like `wait -n`."""
     env = toy_env(tmp)
     marks = tmp / "marks"
     marks.mkdir()
@@ -1357,7 +1362,9 @@ def check_gate_collect(tmp: Path):
     git(repo, env, "init", "-q")
     commit_all(repo, env, "toy: three checks that end together, one killed")
     gate = repo / "scripts/merge-gate.sh"
-    for name, function in (("bash", None),):
+    assert "wait -n" not in "\n".join(line for line in gate.read_text().splitlines() if not line.lstrip().startswith("#")), \
+        "the gate does not use wait -n"
+    for name, function in (("bash", None), ("5.2-like wait -n", WAIT_52)):
         run_env = dict(env, MERGE_GATE_JOBS="4", SYNC_AT=str(time.time_ns() + 3_000_000_000))
         if function:
             run_env["BASH_FUNC_wait%%"] = f"() {{ {function}; }}"
