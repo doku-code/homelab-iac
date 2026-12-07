@@ -112,7 +112,7 @@ def behind_since(status, seen, now):
 
 
 def metrics_text(status, failures, now, since=None):
-    """The check's result as Prometheus text. status is the JSON of `wiki-export.py --freshness`, or None when the
+    """The check's result as Prometheus text. status is the dict freshness() returns, or None when the
     check itself failed (then only the run, the exit code and the failures in a row are reported); since is the
     time the branch fell behind (behind_since)."""
     lines = [f"homelab_job_last_run_timestamp_seconds{METRICS_LABELS} {int(now)}",

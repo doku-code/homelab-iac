@@ -547,7 +547,7 @@ def newer_export_kept():
 
 
 def freshness():
-    """--freshness: current right after an export; behind since the first commit on main that touches what the
+    """windmill/f/wiki/freshness.py: current right after an export; behind since the first commit on main that touches what the
     export reads; a change elsewhere does not count."""
     with tempfile.TemporaryDirectory(prefix="wiki-fixture-") as directory:
         root = fixture(directory)
@@ -903,8 +903,10 @@ def forgejo_wiki_retired():
     for path in sorted((ROOT / ".forgejo/workflows").glob("*.y*ml")):
         text = "\n".join(strings(yaml.safe_load(path.read_text())))
         for forbidden in ("publish-wiki", "forgejo-wiki", ".wiki.git", "HARNESS_WIKI", token_env, "wiki.publish", "bootstrap_wiki",
-                          "WIKI_TOKEN:", "has_wiki"):
+                          "has_wiki"):
             assert forbidden not in text, f"{path.name}: {forbidden!r}: the Forgejo built-in wiki is no longer published"
+        # keys and values are separate strings: an environment variable named exactly WIKI_TOKEN is a whole one
+        assert "WIKI_TOKEN" not in text.split("\n"), f"{path.name}: sets WIKI_TOKEN"
     for path in [ROOT / "Makefile", *sorted((ROOT / "scripts").glob("*"))]:
         if path.is_file():
             assert token_env not in path.read_text(), f"{path.name} sets the retired publication's token"
