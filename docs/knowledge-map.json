@@ -10929,6 +10929,10 @@
         {
           "from": "TASK-122",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-124",
+          "field": "milestone"
         }
       ]
     },
@@ -11254,6 +11258,10 @@
         },
         {
           "from": "TASK-123",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-125",
           "field": "milestone"
         }
       ]
@@ -17237,6 +17245,10 @@
         {
           "from": "TASK-090",
           "field": "related"
+        },
+        {
+          "from": "TASK-124",
+          "field": "related"
         }
       ]
     },
@@ -20689,6 +20701,10 @@
         {
           "from": "TASK-120",
           "field": "related"
+        },
+        {
+          "from": "TASK-125",
+          "field": "related"
         }
       ]
     },
@@ -20812,6 +20828,10 @@
         {
           "from": "TASK-122",
           "field": "related"
+        },
+        {
+          "from": "TASK-124",
+          "field": "related"
         }
       ]
     },
@@ -20910,7 +20930,12 @@
           "M024"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "TASK-125",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-121",
@@ -20966,7 +20991,12 @@
           "M016"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "TASK-125",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-122",
@@ -21055,6 +21085,91 @@
           "TASK-117",
           "TASK-053",
           "TASK-110"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-124",
+      "title": "Merge gate units: the gate account's kernel keyrings outlive its units",
+      "summary": "claude-gate's user and persistent keyrings are shared by every gate unit and seen by no search; filter add_key, keyctl and request_key on the units after one full run proves no step needs them",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Merge gate units: the gate account's kernel keyrings outlive its units",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-118",
+          "TASK-064"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-125",
+      "title": "Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured",
+      "summary": "DiskAlmostFull fires above 85 % for 15 min: the fill of 2026-12-07 (76 %, 28 GB free) would not have alerted, and /tmp on tmpfs is never measured",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-120",
+          "TASK-121",
+          "TASK-116"
         ],
         "milestone": [
           "M027"
@@ -21343,7 +21458,9 @@
       "TASK-120",
       "TASK-121",
       "TASK-122",
-      "TASK-123"
+      "TASK-123",
+      "TASK-124",
+      "TASK-125"
     ]
   },
   "by_tag": {

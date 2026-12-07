@@ -94,6 +94,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-121 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | in-progress | M016 | 2026-12-07 |
 | TASK-122 | [Orphan terraform-provider processes after interrupted validation and test runs](../../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | planned | M024 | 2026-12-07 |
 | TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-07 |
+| TASK-124 | [Merge gate units: the gate account's kernel keyrings outlive its units](../../tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md) | planned | M024 | 2026-12-07 |
+| TASK-125 | [Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured](../../tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md) | planned | M027 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones
