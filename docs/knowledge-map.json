@@ -6354,6 +6354,14 @@
         {
           "from": "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
           "field": "related"
+        },
+        {
+          "from": "TASK-105",
+          "field": "related"
+        },
+        {
+          "from": "TASK-106",
+          "field": "related"
         }
       ]
     },
@@ -9134,6 +9142,22 @@
         },
         {
           "from": "TASK-101",
+          "field": "related"
+        },
+        {
+          "from": "TASK-105",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-105",
+          "field": "related"
+        },
+        {
+          "from": "TASK-106",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-106",
           "field": "related"
         }
       ]
@@ -17490,6 +17514,129 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-105",
+      "title": "Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk",
+      "summary": "pve-core and pve-compute boot from 256 GB NVMe disks and keep guests on core-vms and lab-vms; TrueNAS runs its apps and Garage from fast-pool and boots from the Intel SSD; repository reconciled",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md",
+      "tags": [
+        "proxmox",
+        "truenas",
+        "storage",
+        "hardware",
+        "maintenance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk",
+        "Goal",
+        "Context",
+        "What was done",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M023",
+          "GUIDE-proxmox-hosts"
+        ],
+        "related_implementations": [
+          "terraform/stacks/k3s/variables.tf",
+          "terraform/stacks/postgresql/variables.tf",
+          "terraform/stacks/dns/variables.tf",
+          "terraform/stacks/edge/variables.tf",
+          "services/truenas/storage.yaml",
+          "services/truenas/apps/garage.yaml",
+          "services/truenas/vms/pbs.yaml"
+        ],
+        "related_tests": [
+          "terraform/stacks/k3s/tests/k3s.tftest.hcl",
+          "terraform/stacks/postgresql/tests/postgresql.tftest.hcl",
+          "terraform/stacks/dns/tests/dns.tftest.hcl",
+          "terraform/stacks/edge/tests/edge.tftest.hcl",
+          "tests/truenas-storage.py",
+          "tests/truenas-vms.py",
+          "tests/truenas.py",
+          "tests/observability.py"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-106",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-106",
+      "title": "pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01",
+      "summary": "Find why pve-core froze with power on, decide on a watchdog, and explain about 27,000 corosync retransmit lines per day on that node only",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md",
+      "tags": [
+        "proxmox",
+        "pve-core",
+        "reliability",
+        "corosync"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M023",
+      "source": null,
+      "version": null,
+      "headings": [
+        "pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "M023",
+          "GUIDE-proxmox-hosts"
+        ],
+        "depends_on": [
+          "TASK-105"
+        ],
+        "milestone": [
+          "M023"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -17730,7 +17877,9 @@
       "TASK-101",
       "TASK-102",
       "TASK-103",
-      "TASK-104"
+      "TASK-104",
+      "TASK-105",
+      "TASK-106"
     ]
   },
   "by_tag": {
@@ -17893,6 +18042,9 @@
     ],
     "configuration": [
       "TASK-094"
+    ],
+    "corosync": [
+      "TASK-106"
     ],
     "csi": [
       "ADR-012"
@@ -18080,7 +18232,8 @@
       "ADR-018",
       "DOC-infrastructure-inventory",
       "INV-new-proxmox-cluster-inventory",
-      "TASK-030"
+      "TASK-030",
+      "TASK-105"
     ],
     "harness": [
       "TASK-001"
@@ -18210,6 +18363,9 @@
     ],
     "m002": [
       "TASK-013"
+    ],
+    "maintenance": [
+      "TASK-105"
     ],
     "make": [
       "TASK-006"
@@ -18484,11 +18640,14 @@
       "TASK-002",
       "TASK-013",
       "TASK-021",
-      "TASK-028"
+      "TASK-028",
+      "TASK-105",
+      "TASK-106"
     ],
     "pve-core": [
       "ADR-010",
-      "TASK-013"
+      "TASK-013",
+      "TASK-106"
     ],
     "pve-management": [
       "ADR-009",
@@ -18547,7 +18706,8 @@
     "reliability": [
       "ADR-026",
       "GUIDE-name-resolution-on-guests",
-      "TASK-091"
+      "TASK-091",
+      "TASK-106"
     ],
     "renovate": [
       "ARCH-dokulab-program"
@@ -18655,7 +18815,8 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
-      "TASK-017"
+      "TASK-017",
+      "TASK-105"
     ],
     "strategy": [
       "ADR-001"
@@ -18683,7 +18844,8 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
-      "TASK-037"
+      "TASK-037",
+      "TASK-105"
     ],
     "upgrade": [
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
