@@ -222,7 +222,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric | api-reference | needs-revalidation | Forgejo 17.0.1+gitea-1.22.0 | [Forgejo Actions 17: runs, jobs and runner queues for CI metrics](reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md) |
+| REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric | api-reference | current | Forgejo 17.0.1+gitea-1.22.0 | [Forgejo Actions 17: runs, jobs and tasks for CI metrics](reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md) |
 
 ### Garage (S3-compatible object store), TrueNAS community catalog app garage
 
