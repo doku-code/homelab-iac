@@ -215,6 +215,8 @@ class Client:
         if not secret:
             raise NoToken(f"{token_env} is not set")
         self._auth = "Basic " + base64.b64encode(f"apikey:{secret}".encode()).decode()
+        # the same token as the MCP endpoint takes it (scripts/openproject_mcp.py): `Authorization: Bearer`
+        self._bearer = "Bearer " + secret
         self.transport = transport or urllib_transport
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         self.calls = 0

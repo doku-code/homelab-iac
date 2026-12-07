@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 import urllib.parse
+from pathlib import Path
 
 API = "/api/v3"
 E = "urn:openproject-org:api:v3:errors:"
@@ -112,6 +113,20 @@ class Fake:
         # 201 without it and without an error. The fake does the same and keeps a record here, (method, path, name),
         # so that a test can require it empty: a tool that writes a name the server ignores fails offline.
         self.ignored: list[tuple[str, str, str]] = []
+        # the MCP endpoint (TASK-096, `mcp` below): the tool calls received, the form a refusal takes ("tool error",
+        # as the v18.0.1 source answers; "isError", "jsonrpc", "http"), answers as an event stream, refusals no client
+        # can classify
+        self.mcp_calls: list[tuple[str, dict]] = []
+        self.mcp_refusal = "tool error"
+        self.mcp_stream = False
+        self.mcp_garble = False
+        self.mcp_write_then_refuse = False
+        self.unreadable_relations = False
+        self.activities_without_total = False
+        import yaml   # the endpoint as read live (services/openproject/mcp-18.0.1.yaml); a test may change its copy
+        self.mcp_expected = yaml.safe_load((Path(__file__).resolve().parents[3] / "services/openproject/mcp-18.0.1.yaml")
+                                           .read_text())
+        self.time_entries: dict[int, dict] = {}
         # The lead's cycle (TASK-096). `journal` False keeps the stores as the migration's tests count them; True makes
         # each work package change and comment an activity with `details` and a notification for each other member
         # whose settings ask for it (one per activity and recipient; the order of reasons is an assumption, not read).
@@ -232,7 +247,8 @@ class Fake:
         self.log.append((method, url, dict(headers)))
         assert timeout and timeout > 0, "every call has a timeout"
         for token, uid in self.tokens.items():
-            if headers.get("Authorization") == "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode():
+            if headers.get("Authorization") == "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode() or \
+                    (path == "/mcp" and headers.get("Authorization") == f"Bearer {token}"):
                 self.me = uid
                 break
         else:
@@ -257,6 +273,8 @@ class Fake:
         self.after_commit.append([method, re.compile(path_regex), status, times])
 
     def dispatch(self, method, path, query, body, headers):
+        if path == "/mcp":
+            return self.mcp(method, body, headers)
         if not (path == API or path.startswith(API + "/")):
             return self.error(404, "NotFound")
         payload = None
@@ -316,6 +334,8 @@ class Fake:
             shown = self.user_repr(user)
             if not self.users[self.me]["admin"]:   # user_model.yml: `admin` has the condition "admin"
                 shown.pop("admin")
+                if user["id"] != self.me:   # `email`: shown to an administrator and to the account itself
+                    shown.pop("email", None)
             return self.ok(shown)
         if head == "users":
             if method == "GET" and not self.users[self.me]["admin"]:
@@ -331,7 +351,7 @@ class Fake:
                     return self.error(422, "PropertyConstraintViolation")
                 uid = self.new_id()
                 self.users[uid] = {"id": uid, "login": payload["login"], "name": f"{payload['firstName']} {payload['lastName']}",
-                                   "admin": False, "status": payload.get("status", "invited")}
+                                   "admin": False, "status": payload.get("status", "invited"), "email": payload.get("email")}
                 return self.ok(self.user_repr(self.users[uid]), 201)
         if head == "memberships":
             if method == "GET":
@@ -534,8 +554,11 @@ class Fake:
         return out, assigned
 
     def user_repr(self, user):
-        return {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
-                "admin": user["admin"], "status": user["status"], "_links": {"self": _href("users", user["id"])}}
+        shown = {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
+                 "admin": user["admin"], "status": user["status"], "_links": {"self": _href("users", user["id"])}}
+        if user.get("email"):
+            shown["email"] = user["email"]
+        return shown
 
     def route_projects(self, method, parts, query, payload, flt):
         if len(parts) == 1:
@@ -973,6 +996,14 @@ class Fake:
             answer["_links"] = {**{k: v for k, v in wp["_links"].items() if k in WP_LINKS}, **links}
             errors = {"base": {"errorIdentifier": E + refused}} if refused else {}
             return self.ok({"_type": "Form", "_embedded": {"payload": answer, "validationErrors": errors}})
+        if head == "relations" and len(parts) == 2 and method == "GET":
+            if self.unreadable_relations:   # a test: the lead cannot read a relation back
+                return 404, {}, b""
+            return self.ok(self.relations[int(parts[1])])
+        if head == "time_entries" and len(parts) == 1 and method == "GET":
+            wid = str((self.filters(query).get("work_package") or {}).get("values", [None])[0])
+            return self.collection([e for e in self.time_entries.values() if e.get("_wp") == wid and self.sees_time(e)],
+                                   query)
         if head == "relations" and len(parts) == 1 and method == "GET":
             # GET /api/v3/relations (documented filters: from, to, involved, type); 18.0.1 documents no GET on
             # /work_packages/{id}/relations, so the fake has none.
@@ -1013,6 +1044,8 @@ class Fake:
             wid = int(parts[1])
             if method == "GET":
                 items = [self.activity_repr(a) for a in self.activities.values() if a["_wp"] == wid]
+                if self.activities_without_total:   # a test (TASK-096 MCP rows): an answer without its counts
+                    return self.ok({"_type": "Collection", "_embedded": {"elements": items}})
                 return self.collection(items, query)
             if method == "POST" and self.journal:
                 aid = self.record(self.work_packages[wid], comment=payload["comment"]["raw"])
@@ -1050,6 +1083,11 @@ class Fake:
             activity = self.activities[int(parts[1])]
             activity["comment"] = payload["comment"]
             return self.ok(activity)
+        if head == "activities" and len(parts) == 2 and method == "GET":   # the permission rows' read-back
+            activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
+            if activity is None or self.visible_wp(activity["_wp"]) is None:
+                return 404, {}, b""
+            return self.ok(self.activity_repr(activity))
         if head == "attachments" and len(parts) == 2 and method == "DELETE":
             del self.attachments[int(parts[1])]
             return 204, {}, b""
@@ -1071,3 +1109,244 @@ class Fake:
             elif b'name="file"' in head:
                 content = data
         return meta, content
+
+    # -- the native MCP endpoint (TASK-096) -----------------------------------------------------------------------
+    # POST /mcp as OpenProject 18.0.1 serves it (the lead's probes with the role accounts' tokens, 2026-12-07: the
+    # account's API token as Bearer, no session, JSON answers, the server and tools of services/openproject/mcp-18.0.1.yaml)
+    # and as the v18.0.1 source writes it (app/services/mcp_tools/*.rb, app/services/mcp_resources*.rb, lib/api/mcp.rb).
+    # Every writing tool goes through the API v3 side of this fake (`route`), so the same permission rules (`denied`)
+    # and workflows (`refusal`) decide. Assumptions of the fake, 2026-12-07 (not read live):
+    # - a refused service answers an ordinary result {"error": <message>} with isError false (the source's
+    #   McpTools::Base#handle_request; its specs read `structuredContent.error`); `mcp_refusal` gives other forms
+    #   ("isError", "jsonrpc", "http") for the tests, none of which is a refusal to the client;
+    # - an unknown tool answers JSON-RPC -32602 and arguments outside the tool's schema answer isError (the mcp gem;
+    #   the source's specs show isError for an enum value outside the schema; the unknown tool's code is not read);
+    # - the Bearer token is taken on /mcp only (whether API v3 takes it too is not read; the API client sends Basic);
+    # - the initialized notification answers 202 with no body (the server returns nothing for a notification);
+    # - an internal comment is refused (WorkPackages::CreateNoteContract: Enterprise plan, project setting and
+    #   add_internal_comments; the Community edition never has the first);
+    # - search_users and the `user` resource list every account but the administrator; another account's login and
+    #   e-mail are shown only to a caller holding edit_work_packages somewhere (the probe saw the first item of the
+    #   lead's list with them and the first item of the worker's and the reader's without; the rule is not read); a
+    #   caller's own item shows them; the `user` template is https://<host>/api/v3/users/{id} (the source) and answers
+    #   no content for an account not listed;
+    # - get_work_package_form refuses an update form without edit_work_packages or change_work_package_status, and a
+    #   creation form without add_work_packages (the source's own checks; UpdateContract.update_allowed? not read);
+    # - search_work_packages' condensed item holds id, subject, lockVersion and the project, status, type, author and
+    #   assignee links (the source's condensed lists, fewer attributes);
+    # - create_time_entry needs log_time or log_own_time in the work package's project (the costs module's
+    #   permissions; no DokuLab role holds either); GET time_entries lists only the entries the caller sees
+    #   (`sees_time`: view_time_entries, or view_own_time_entries for its own; no DokuLab role holds either, so the
+    #   lead's list is empty, answered 200, never a 403).
+    # `mcp_write_then_refuse` makes a refused writing tool write anyway (as an administrator) and still answer the
+    # refusal: the case the runner's read-back must catch.
+    def mcp(self, method, body, headers):
+        if method != "POST":
+            return 500, {}, b""   # GET /mcp answered 500 on 18.0.1 (2026-12-07)
+        message = json.loads(body.decode("utf-8"))
+        if "id" not in message:
+            return 202, {}, b""
+        rid, name, params = message["id"], message.get("method"), message.get("params") or {}
+        expected = self.mcp_expected
+        if name == "initialize":
+            return self.mcp_answer(rid, {"protocolVersion": expected["server"]["protocol"],
+                                         "capabilities": {"logging": {}, "prompts": {}, "resources": {}, "tools": {}},
+                                         "serverInfo": {"name": expected["server"]["name"], "title": "OpenProject",
+                                                        "version": expected["server"]["version"]}})
+        if name == "tools/list":
+            return self.mcp_answer(rid, {"tools": [
+                {"name": tool, "annotations": {"readOnlyHint": spec["read_only"]},
+                 "inputSchema": {"type": "object", "properties": {a: {} for a in spec["args"]}}}
+                for tool, spec in expected["tools"].items()]})
+        if name == "resources/templates/list":
+            return self.mcp_answer(rid, {"resourceTemplates": [
+                {"name": "user", "uriTemplate": "https://openproject.example.invalid/api/v3/users/{id}",
+                 "mimeType": "application/json"}]})
+        if name == "resources/read":
+            found = re.fullmatch(r"https://openproject\.example\.invalid/api/v3/users/(\d+)", str(params.get("uri")))
+            user = self.users.get(int(found.group(1))) if found else None
+            if user is None or user["admin"]:
+                return self.mcp_answer(rid, {"contents": []})
+            return self.mcp_answer(rid, {"contents": [{"uri": params["uri"], "mimeType": "application/json",
+                                                       "text": json.dumps(self.user_item(user))}]})
+        if name != "tools/call":
+            return self.mcp_answer(rid, error=(-32601, "Method not found"))
+        tool, args = params["name"], params.get("arguments") or {}
+        self.mcp_calls.append((tool, dict(args)))
+        if tool not in expected["tools"]:
+            return self.mcp_answer(rid, error=(-32602, "Tool not found"))
+        if not set(args) <= set(expected["tools"][tool]["args"]):
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": "Invalid arguments"}], "isError": True})
+        kind, data = getattr(self, "tool_" + tool)(**args)
+        if kind != "ok" and self.mcp_write_then_refuse and not expected["tools"][tool]["read_only"]:
+            admin, self.users[self.me]["admin"] = self.users[self.me]["admin"], True
+            try:
+                getattr(self, "tool_" + tool)(**args)
+            finally:
+                self.users[self.me]["admin"] = admin
+        if kind == "ok":
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": json.dumps(data)}],
+                                         "structuredContent": data, "isError": False})
+        if self.mcp_garble:   # a refusal in no form the client knows
+            return self.mcp_answer(rid, {"content": [], "isError": False})
+        if self.mcp_refusal == "isError":
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": data}], "isError": True})
+        if self.mcp_refusal == "jsonrpc":
+            return self.mcp_answer(rid, error=(-32600, data))
+        if self.mcp_refusal == "http":
+            return 403, {"Content-Type": "application/json"}, json.dumps(
+                {"jsonrpc": "2.0", "error": {"code": -32600, "message": data}}).encode()
+        error = {"error": data}
+        return self.mcp_answer(rid, {"content": [{"type": "text", "text": json.dumps(error)}],
+                                     "structuredContent": error, "isError": False})
+
+    def mcp_answer(self, rid, result=None, error=None):
+        message = {"jsonrpc": "2.0", "id": rid}
+        if error:
+            message["error"] = {"code": error[0], "message": error[1]}
+        else:
+            message["result"] = result
+        if self.mcp_stream:
+            return 200, {"Content-Type": "text/event-stream"}, \
+                f"event: message\ndata: {json.dumps(message)}\n\n".encode()
+        return 200, {"Content-Type": "application/json; charset=utf-8"}, json.dumps(message).encode()
+
+    def api(self, method, path, payload=None):
+        """The API v3 side, as the caller: (status, the answer's JSON or None)."""
+        try:
+            status, _, body = self.route(method, path, {}, payload, None, {})
+        except KeyError:
+            return 404, None
+        return status, (json.loads(body) if body else None)
+
+    @staticmethod
+    def written(status, data):
+        if status in (200, 201, 204):
+            return "ok", data or {}
+        identifier = str((data or {}).get("errorIdentifier", "")).rsplit(":", 1)[-1]
+        return "refused", f"{identifier} (the fake's API v3 answer {status})"
+
+    def visible_wp(self, wid):
+        wp = self.work_packages.get(int(wid)) if str(wid).isdigit() else None
+        if wp is None or not (self.users[self.me]["admin"] or self.may("view_work_packages", _id(wp["_links"]["project"]))):
+            return None
+        return wp
+
+    NOT_FOUND = "The given work package could not be found."
+
+    def user_full(self, user):
+        return {**self.user_repr(user), "email": user.get("email", f"{user['login']}@agents.invalid")}
+
+    def tool_current_user(self):
+        return "ok", self.user_full(self.users[self.me])
+
+    def tool_create_work_package(self, data):
+        return self.written(*self.api("POST", "/work_packages", data))
+
+    def tool_update_work_package(self, id, data):  # noqa: A002 (the tool's argument name)
+        if not self.visible_wp(id):
+            return "refused", self.NOT_FOUND
+        return self.written(*self.api("PATCH", f"/work_packages/{id}", data))
+
+    def tool_create_work_package_comment(self, work_package_id, comment, internal=False):
+        if not self.visible_wp(work_package_id):
+            return "refused", self.NOT_FOUND
+        if internal:
+            return "refused", "Internal comments require the Enterprise plan."
+        return self.written(*self.api("POST", f"/work_packages/{work_package_id}/activities", {"comment": {"raw": comment}}))
+
+    def tool_create_work_package_relation(self, from_work_package_id, to_work_package_id, type="relates",  # noqa: A002
+                                          description=None, lag=None):
+        if not self.visible_wp(from_work_package_id) or not self.visible_wp(to_work_package_id):
+            return "refused", self.NOT_FOUND
+        return self.written(*self.api("POST", f"/work_packages/{from_work_package_id}/relations",
+                                      {"type": type, "_links": {"to": _href("work_packages", to_work_package_id)}}))
+
+    def relation_for_change(self, id):  # noqa: A002
+        relation = self.relations.get(int(id))
+        if relation is None or not all(self.visible_wp(_id(relation["_links"][e])) for e in ("from", "to")):
+            return None, "The given relation could not be found."
+        project = _id(self.work_packages[int(_id(relation["_links"]["from"]))]["_links"]["project"])
+        if not (self.users[self.me]["admin"] or self.may("manage_work_package_relations", project)):
+            return None, "You are not authorized to access this resource."
+        return relation, None
+
+    def tool_update_work_package_relation(self, id, type=None, description=None, lag=None):  # noqa: A002
+        relation, refused = self.relation_for_change(id)
+        if relation is None:
+            return "refused", refused
+        if type:
+            relation["type"] = type
+        return "ok", relation
+
+    def tool_delete_work_package_relation(self, id):  # noqa: A002
+        relation, refused = self.relation_for_change(id)
+        if relation is None:
+            return "refused", refused
+        return "ok", self.relations.pop(relation["id"])
+
+    @staticmethod
+    def page(items, page=None, size=40):
+        page = int(page or 1)
+        return "ok", {"items": items[(page - 1) * size: page * size], "total": len(items)}
+
+    def tool_list_work_package_comments(self, work_package_id, page=None):
+        if not self.visible_wp(work_package_id):
+            return "refused", "Can't find given work package."
+        return self.page([a for a in self.activities.values() if a["_wp"] == int(work_package_id)], page)
+
+    def tool_list_work_package_relations(self, work_package_id):
+        if not self.visible_wp(work_package_id):
+            return "refused", "Can't find given work package."
+        return self.page([r for r in self.relations.values()
+                          if str(work_package_id) in (_id(r["_links"]["from"]), _id(r["_links"]["to"]))])
+
+    def tool_search_work_packages(self, project_id=None, page=None, **filters):
+        items = [{"id": w["id"], "subject": w.get("subject"), "lockVersion": w["lockVersion"],
+                  "_links": {k: v for k, v in w["_links"].items() if k in ("project", "status", "type", "author", "assignee")}}
+                 for w in self.work_packages.values() if self.visible_wp(w["id"])
+                 and (project_id is None or _id(w["_links"]["project"]) == str(project_id))]
+        return self.page(items, page)
+
+    def user_item(self, user):
+        full = self.users[self.me]["admin"] or any(self.may("edit_work_packages", p) for p in self.projects)
+        if full or user["id"] == self.me:
+            return self.user_full(user)
+        return {"_type": "User", "id": user["id"], "name": user["name"], "avatar": "",
+                "_links": {"self": _href("users", user["id"])}}
+
+    def tool_search_users(self, page=None, search_term=None):
+        return self.page([self.user_item(u) for u in self.users.values() if not u["admin"]], page, size=100)
+
+    def tool_get_work_package_form(self, project_id=None, type_id=None, work_package_id=None):
+        admin = self.users[self.me]["admin"]
+        if work_package_id is not None:
+            wp = self.visible_wp(work_package_id)
+            if wp is None:
+                return "refused", self.NOT_FOUND
+            project = _id(wp["_links"]["project"])
+            if not (admin or self.may("edit_work_packages", project) or self.may("change_work_package_status", project)):
+                return "refused", "You are not allowed to edit this work package."
+            return "ok", {"_type": "Form", "_embedded": {"payload": {"subject": wp.get("subject")}, "schema": {}}}
+        if not (admin or self.may("add_work_packages", str(project_id))):
+            return "refused", "You are not allowed to create work packages in this project."
+        return "ok", {"_type": "Form", "_embedded": {"payload": {}, "schema": {}}}
+
+    def sees_time(self, entry) -> bool:
+        """TimeEntry.visible as the fake models it: an administrator, view_time_entries in the entry's project, or
+        view_own_time_entries for one's own entry (an assumption, 2026-12-07; not read live)."""
+        project = entry["_project"]
+        return self.users[self.me]["admin"] or self.may("view_time_entries", project) or \
+            (entry["_user"] == self.me and self.may("view_own_time_entries", project))
+
+    def tool_create_time_entry(self, data):
+        wp = self.visible_wp(_id((data.get("_links") or {}).get("entity")))
+        if wp is None:
+            return "refused", self.NOT_FOUND
+        project = _id(wp["_links"]["project"])
+        if not (self.users[self.me]["admin"] or self.may("log_time", project) or self.may("log_own_time", project)):
+            return "refused", "You are not authorized to access this resource."
+        tid = self.new_id()
+        self.time_entries[tid] = {"_type": "TimeEntry", "id": tid, "hours": data.get("hours"), "_wp": str(wp["id"]),
+                                  "_project": project, "_user": self.me, "_links": {"self": _href("time_entries", tid)}}
+        return "ok", self.time_entries[tid]

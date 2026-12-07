@@ -57,8 +57,9 @@ name or headless service without one). Checklist: [adding a service](docs/guides
 ## Safety
 
 The coordinating (lead) session holds a **standing authorization** for routine engineering operations
-(commits, pushes, pull requests, reviewed merges, releases, package publication, the approved Plane and
-Renovate deployments, additive and reversible configuration): [ADR-021](docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md).
+(commits, pushes, pull requests, reviewed merges, releases, package publication, the approved Renovate
+deployment, the Plane deployment until its cutover to OpenProject (ADR-027; this names no new approval),
+additive and reversible configuration): [ADR-021](docs/decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md).
 Outside it, never run without explicit operator approval for that specific operation: `tofu`/`terraform`
 apply that replaces or destroys, `destroy`, guest/storage deletion, destructive Proxmox commands,
 significant network, routing or firewall changes, authentication changes, new privileged identities,

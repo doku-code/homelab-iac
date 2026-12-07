@@ -22,6 +22,8 @@ PATHS = [
     "/api/v3/relations", "/api/v3/work_packages/{id}/relations", "/api/v3/work_packages/{id}/activities",
     "/api/v3/work_packages/{id}/attachments", "/api/v3/attachments/{id}", "/api/v3/activities/{id}",
     "/api/v3/work_packages/{id}/watchers", "/api/v3/work_packages/{id}/watchers/{user_id}",
+    # the MCP rows' read-back (TASK-096)
+    "/api/v3/relations/{id}", "/api/v3/time_entries",
     # the lead's cycle (TASK-096)
     "/api/v3/notifications", "/api/v3/notifications/{id}", "/api/v3/notifications/{id}/read_ian", "/api/v3/my_preferences",
 ]
