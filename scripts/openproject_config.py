@@ -70,7 +70,8 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
         out.append(f"format must be {FORMAT}")
     keys = ("format", "openproject", "projects", "repository_spellings", "records_without_program", "statuses",
             "status_mapping", "priorities", "types", "type_overrides", "roles", "worker_forbidden_permissions",
-            "workflows", "custom_fields", "labels", "versions", "users", "members", "queries", "boards", "content")
+            "workflows", "custom_fields", "labels", "versions", "users", "members", "queries", "boards", "content",
+            "lead_notifications", "operator_user_ids")
     out += [f"unknown key {k!r}" for k in data if k not in keys]
     out += [f"{k} is required" for k in keys if k not in data]
     if out:
@@ -107,6 +108,7 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
         out.append("repository_spellings must be a non-empty mapping")
     else:
         out += [f"repository_spellings: {s!r} maps to unknown project {t!r}" for s, t in spellings.items() if t not in targets]
+    out += cycle_problems(data)
     if data["records_without_program"] not in targets:
         out.append("records_without_program must name a project key")
     statuses = data["statuses"]
@@ -251,6 +253,23 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
     if not isinstance(boards, dict) or not _list_of_str(boards.get("columns")) \
             or not set(boards["columns"]) <= set(status_names):
         out.append("boards needs a name and columns (statuses)")
+    return out
+
+
+# The lead's notification settings (TASK-096): the global entry of my_preferences; these must be on for the cycle.
+CYCLE_NOTIFICATIONS = ("workPackageCreated", "workPackageCommented", "workPackageProcessed", "workPackagePrioritized")
+
+
+def cycle_problems(data) -> list[str]:
+    out = []
+    flags = data["lead_notifications"]
+    if not isinstance(flags, dict) or not flags or not all(isinstance(k, str) and isinstance(v, bool) for k, v in flags.items()):
+        out.append("lead_notifications must map setting names to true or false")
+    else:
+        out += [f"lead_notifications: {k} must be true (the cycle reads it)" for k in CYCLE_NOTIFICATIONS if flags.get(k) is not True]
+    ids = data["operator_user_ids"]
+    if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) and i > 0 for i in ids):
+        out.append("operator_user_ids must be a list of OpenProject user ids")
     return out
 
 

@@ -8,6 +8,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py checks           # the permission table, as the lead, worker and reader (non-administrators)
     openproject-structure.py text-check --prefix scratch- [--dump .local/FILE] [--openproject-version V]   # as the lead
     openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
+    openproject-structure.py cycle|ack|assign|release|notifications ...       # the lead's cycle (openproject_cycle.py)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -25,7 +26,8 @@ matches the key but not the rest is **foreign**: reported, never adopted, and ap
 Idempotent: a second apply reports nothing to do.
 
 Exit codes: 0 done (plan: no blocking problem; apply: everything written), 1 refused or failed (a blocking problem,
-an API error), 2 configuration error. The token is read by scripts/openproject_api.py from the environment and
+an API error), 2 configuration error; the lead's commands (ready and the cycle) 3 when OpenProject does not answer
+(nothing written by the command), 4 when one stopped after a write (openproject_cycle.WRITTEN). The token is read by scripts/openproject_api.py from the environment and
 never printed; output holds identifiers, names and counts only.
 """
 from __future__ import annotations
@@ -42,6 +44,7 @@ import openproject_checklist  # noqa: E402
 import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_text as opt  # noqa: E402
+import openproject_cycle  # noqa: E402
 import openproject_ready  # noqa: E402
 import openproject_text_check  # noqa: E402
 
@@ -534,7 +537,8 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
          role_clients: dict | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready"),
+    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
+                                                          "ack", "assign", "release", "notifications"),
                         default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan), the selection under .local/ (ready)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
@@ -543,6 +547,13 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
                                                   "verdict to this new file under .local/ (the evidence; a new version's fixture)")
     parser.add_argument("--openproject-version", help="text-check only: the OpenProject version the dump names (the pinned "
                                                       "image tag; API v3 shows coreVersion to administrators only)")
+    parser.add_argument("--ids", help="ack: the notification ids to mark read, separated by spaces")
+    parser.add_argument("--wp", type=int, help="assign, release: the work package id")
+    parser.add_argument("--session", help="assign, release: the worker session's slug")
+    parser.add_argument("--repo", help="assign: the repository, when the work package's project is not one repository's")
+    parser.add_argument("--branch", help="assign: the branch (default task/<task identifier>)")
+    parser.add_argument("--status", help="release: the status the work package takes (a structure.yaml status)")
+    parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan)")
     args = parser.parse_args(argv)
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
@@ -559,10 +570,35 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
             return 1
-    if args.command == "ready":
+    if args.command in ("ready", "cycle", "ack", "assign", "release", "notifications"):
+        cy = openproject_cycle
         try:
             lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
-            return openproject_ready.run(lead, config, out, json_path=args.json)
+            if args.command == "ready":
+                return openproject_ready.run(lead, config, out, json_path=args.json)
+            if args.command == "cycle":
+                return cy.cycle(lead, config, out, prefix=args.prefix)
+            if args.command == "ack":
+                return cy.ack(lead, config, args.ids, out, prefix=args.prefix)
+            if args.command == "notifications":
+                return cy.notifications(lead, config, out, apply=args.apply)
+            if args.wp is None or not args.session:
+                raise cy.Refused("WP and SESSION are required")
+            if args.command == "assign":
+                return cy.assign(lead, config, args.wp, args.session, out, repo=args.repo, branch=args.branch,
+                                 prefix=args.prefix)
+            if not args.status:
+                raise cy.Refused("STATUS is required (the status the work package takes, e.g. Ready)")
+            return cy.release(lead, config, args.wp, args.session, args.status, out, prefix=args.prefix)
+        except cy.Written as error:
+            # stopped after a write: what is written and the next command, one line
+            print(f"written: {openproject_ready.shown(error)}", file=out)
+            return cy.WRITTEN
+        except op.Unreachable as error:
+            # one line and a distinct code: the sessions keep their assignments (guide "When OpenProject does not answer")
+            print(f"unreachable: {openproject_ready.shown(error)}; nothing more done, run it again when OpenProject "
+                  "answers", file=out)
+            return openproject_cycle.UNREACHABLE
         except (op.OpenProjectError, op.NoToken, openproject_ready.Refused) as error:
             print(f"error: {openproject_ready.shown(error)}", file=out)   # an error identifier or login is the instance's
             return 1

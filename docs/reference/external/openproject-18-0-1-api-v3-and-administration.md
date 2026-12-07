@@ -172,6 +172,41 @@ status and this identifier.
   - statuses: New (default), In specification, …, Closed, On hold, Rejected;
   - demo labels: Website, Marketing, Speakers, Security, UX.
 - **No API creates API tokens.** A token is created in the user's own account page.
+- **Notifications, preferences and activities (the lead's cycle, TASK-096).** Read live on 2026-12-07 as the lead,
+  read-only:
+  - `GET /notifications`: elements with `id`, `reason`, `readIAN`, `createdAt` and the links `activity`, `actor`,
+    `project`, `resource` and `readIAN`. The filter `readIAN = f` works.
+  - `GET /my_preferences`: `notifications` holds one global entry (`_links.project.href` null). Its flags are `watched`,
+    `assignee`, `responsible`, `mentioned`, `shared` and the `workPackage*` events; the specification's example says
+    `involved` instead of the first two.
+  - `GET /work_packages/{id}/activities`: elements with `id`, `version`, `comment`, `details`, `internal`, `createdAt`
+    and the links `user` and `workPackage`.
+
+  From the specification (notifications.yml, notification.yml, notification_read.yml, my_preferences.yml):
+  - the filters are `id`, `project`, `readIAN`, `reason`, `resourceId` and `resourceType`; sorting is by `id`,
+    `reason` or `readIAN`;
+  - `POST /notifications/{id}/read_ian` answers 204;
+  - another user's notification answers 404;
+  - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
+  - `PATCH /my_preferences` takes the properties to change.
+
+  Read live at 20:15Z as the lead:
+  - a saved query's result elements carry `lockVersion`;
+  - `GET memberships` gives every principal and role a link title;
+  - a comment does not change a work package's `lockVersion`: a lead comment left it at 85, while the activities went
+    from 1 to 2 and the new one (`version` 2) was by users/me.
+
+  From OpenProject's documentation, not read on this instance: consecutive changes by one author within the journal
+  aggregation window (five minutes by default) become one activity, and notifications are created only after the
+  window.
+
+  Not read live:
+  - whether that PATCH replaces or merges the `notifications` list (the tool sends the whole list and reads it back);
+  - the wording of an activity's `details` (the cycle shows those that start with Status, Priority or Assignee);
+  - the reason OpenProject picks when several apply;
+  - this instance's aggregation window.
+
+  The lead cannot read other accounts' logins (user_model.yml).
 
 ## Verification
 
