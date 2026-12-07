@@ -103,6 +103,14 @@ class Fake:
         # 201 without it and without an error. The fake does the same and keeps a record here, (method, path, name),
         # so that a test can require it empty: a tool that writes a name the server ignores fails offline.
         self.ignored: list[tuple[str, str, str]] = []
+        # the MCP endpoint (TASK-096, `mcp` below): the tool calls received, the form a refusal takes ("tool error",
+        # as the v18.0.1 source answers; "isError", "jsonrpc", "http"), answers as an event stream, refusals no client
+        # can classify
+        self.mcp_calls: list[tuple[str, dict]] = []
+        self.mcp_refusal = "tool error"
+        self.mcp_stream = False
+        self.mcp_garble = False
+        self.time_entries: dict[int, dict] = {}
 
     # -- helpers ------------------------------------------------------------------------------------------------
     def new_id(self) -> int:
@@ -205,7 +213,8 @@ class Fake:
         self.log.append((method, url, dict(headers)))
         assert timeout and timeout > 0, "every call has a timeout"
         for token, uid in self.tokens.items():
-            if headers.get("Authorization") == "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode():
+            if headers.get("Authorization") == "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode() or \
+                    (path == "/mcp" and headers.get("Authorization") == f"Bearer {token}"):
                 self.me = uid
                 break
         else:
@@ -230,6 +239,8 @@ class Fake:
         self.after_commit.append([method, re.compile(path_regex), status, times])
 
     def dispatch(self, method, path, query, body, headers):
+        if path == "/mcp":
+            return self.mcp(method, body, headers)
         if not path.startswith(API + "/"):
             return self.error(404, "NotFound")
         payload = None
@@ -781,3 +792,212 @@ class Fake:
             elif b'name="file"' in head:
                 content = data
         return meta, content
+
+    # -- the native MCP endpoint (TASK-096) -----------------------------------------------------------------------
+    # POST /mcp as OpenProject 18.0.1 serves it (the lead's probes with the role accounts' tokens, 2026-12-07: the
+    # account's API token as Bearer, no session, JSON answers, the 25 tools of openproject_mcp.TOOLS) and as the
+    # v18.0.1 source writes it (app/services/mcp_tools/*.rb, lib/api/mcp.rb). Every writing tool goes through the API v3
+    # side of this fake (`route`), so the same permission rules (`denied`) and workflows (`refusal`) decide.
+    # Assumptions of the fake, 2026-12-07 (not read live):
+    # - a refused service answers an ordinary result {"error": <message>} with isError false (the source's
+    #   McpTools::Base#handle_request; its specs read `structuredContent.error`); `mcp_refusal` gives the other forms
+    #   ("isError", "jsonrpc", "http") for the tests; arguments the tool does not take answer isError (the mcp gem
+    #   validates the input schema; the source's specs show isError for an enum value outside the schema);
+    # - the Bearer token is taken on /mcp only (whether API v3 takes it too is not read; the API client sends Basic);
+    # - the initialized notification answers 202 with no body (the server returns nothing for a notification);
+    # - an internal comment is refused (WorkPackages::CreateNoteContract: Enterprise plan, project setting and
+    #   add_internal_comments; the Community edition never has the first);
+    # - search_users lists every account but the administrator; another account's login and e-mail are shown only
+    #   to a caller holding edit_work_packages somewhere (the probe saw them in the lead's items and not in the
+    #   worker's or the reader's; the rule 18.0.1 applies is not read);
+    # - create_time_entry needs log_time or log_own_time in the work package's project (the costs module's
+    #   permissions; no DokuLab role holds either).
+    def mcp(self, method, body, headers):
+        import openproject_mcp   # the tool list of the probe (scripts/openproject_mcp.py)
+
+        if method != "POST":
+            return 500, {}, b""   # GET /mcp answered 500 on 18.0.1 (2026-12-07)
+        message = json.loads(body.decode("utf-8"))
+        if "id" not in message:
+            return 202, {}, b""
+        rid, name = message["id"], message.get("method")
+        if name == "initialize":
+            return self.mcp_answer(rid, {"protocolVersion": "2025-06-18",
+                                         "capabilities": {"logging": {}, "prompts": {}, "resources": {}, "tools": {}},
+                                         "serverInfo": {"name": "openproject_mcp", "title": "OpenProject", "version": "1.0.0"}})
+        if name == "tools/list":
+            return self.mcp_answer(rid, {"tools": [
+                {"name": tool, "annotations": {"readOnlyHint": read_only},
+                 "inputSchema": {"type": "object", "properties": {a: {} for a in args}}}
+                for tool, (read_only, args) in openproject_mcp.TOOLS.items()]})
+        if name != "tools/call":
+            return self.mcp_answer(rid, error=(-32601, "Method not found"))
+        tool, args = message["params"]["name"], message["params"].get("arguments") or {}
+        self.mcp_calls.append((tool, dict(args)))
+        if tool not in openproject_mcp.TOOLS:
+            return self.mcp_answer(rid, error=(-32602, "Tool not found"))
+        if not set(args) <= set(openproject_mcp.TOOLS[tool][1]):
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": "Invalid arguments"}], "isError": True})
+        kind, data = getattr(self, "tool_" + tool)(**args)
+        if kind == "ok":
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": json.dumps(data)}],
+                                         "structuredContent": data, "isError": False})
+        if self.mcp_garble:   # a refusal the client cannot classify: neither of the four forms
+            return self.mcp_answer(rid, {"content": [], "isError": False})
+        if self.mcp_refusal == "isError":
+            return self.mcp_answer(rid, {"content": [{"type": "text", "text": data}], "isError": True})
+        if self.mcp_refusal == "jsonrpc":
+            return self.mcp_answer(rid, error=(-32600, data))
+        if self.mcp_refusal == "http":
+            return 403, {"Content-Type": "application/json"}, json.dumps(
+                {"jsonrpc": "2.0", "error": {"code": -32600, "message": data}}).encode()
+        error = {"error": data}
+        return self.mcp_answer(rid, {"content": [{"type": "text", "text": json.dumps(error)}],
+                                     "structuredContent": error, "isError": False})
+
+    def mcp_answer(self, rid, result=None, error=None):
+        message = {"jsonrpc": "2.0", "id": rid}
+        if error:
+            message["error"] = {"code": error[0], "message": error[1]}
+        else:
+            message["result"] = result
+        if self.mcp_stream:
+            return 200, {"Content-Type": "text/event-stream"}, \
+                f"event: message\ndata: {json.dumps(message)}\n\n".encode()
+        return 200, {"Content-Type": "application/json; charset=utf-8"}, json.dumps(message).encode()
+
+    def api(self, method, path, payload=None):
+        """The API v3 side, as the caller: (status, the answer's JSON or None)."""
+        try:
+            status, _, body = self.route(method, path, {}, payload, None, {})
+        except KeyError:
+            return 404, None
+        return status, (json.loads(body) if body else None)
+
+    @staticmethod
+    def written(status, data):
+        if status in (200, 201, 204):
+            return "ok", data or {}
+        identifier = str((data or {}).get("errorIdentifier", "")).rsplit(":", 1)[-1]
+        return "refused", f"{identifier} (the fake's API v3 answer {status})"
+
+    def visible_wp(self, wid):
+        wp = self.work_packages.get(int(wid)) if str(wid).isdigit() else None
+        if wp is None or not (self.users[self.me]["admin"] or self.may("view_work_packages", _id(wp["_links"]["project"]))):
+            return None
+        return wp
+
+    NOT_FOUND = "The given work package could not be found."
+
+    def user_full(self, user):
+        return {**self.user_repr(user), "email": user.get("email", f"{user['login']}@agents.invalid")}
+
+    def tool_current_user(self):
+        return "ok", self.user_full(self.users[self.me])
+
+    def tool_create_work_package(self, data):
+        return self.written(*self.api("POST", "/work_packages", data))
+
+    def tool_update_work_package(self, id, data):  # noqa: A002 (the tool's argument name)
+        if not self.visible_wp(id):
+            return "refused", self.NOT_FOUND
+        return self.written(*self.api("PATCH", f"/work_packages/{id}", data))
+
+    def tool_create_work_package_comment(self, work_package_id, comment, internal=False):
+        if not self.visible_wp(work_package_id):
+            return "refused", self.NOT_FOUND
+        if internal:
+            return "refused", "Internal comments require the Enterprise plan."
+        return self.written(*self.api("POST", f"/work_packages/{work_package_id}/activities", {"comment": {"raw": comment}}))
+
+    def tool_create_work_package_relation(self, from_work_package_id, to_work_package_id, type="relates",  # noqa: A002
+                                          description=None, lag=None):
+        if not self.visible_wp(from_work_package_id) or not self.visible_wp(to_work_package_id):
+            return "refused", self.NOT_FOUND
+        return self.written(*self.api("POST", f"/work_packages/{from_work_package_id}/relations",
+                                      {"type": type, "_links": {"to": _href("work_packages", to_work_package_id)}}))
+
+    def relation_for_change(self, id):  # noqa: A002
+        relation = self.relations.get(int(id))
+        if relation is None or not all(self.visible_wp(_id(relation["_links"][e])) for e in ("from", "to")):
+            return None, "The given relation could not be found."
+        project = _id(self.work_packages[int(_id(relation["_links"]["from"]))]["_links"]["project"])
+        if not (self.users[self.me]["admin"] or self.may("manage_work_package_relations", project)):
+            return None, "You are not authorized to access this resource."
+        return relation, None
+
+    def tool_update_work_package_relation(self, id, type=None, description=None, lag=None):  # noqa: A002
+        relation, refused = self.relation_for_change(id)
+        if relation is None:
+            return "refused", refused
+        if type:
+            relation["type"] = type
+        return "ok", relation
+
+    def tool_delete_work_package_relation(self, id):  # noqa: A002
+        relation, refused = self.relation_for_change(id)
+        if relation is None:
+            return "refused", refused
+        return "ok", self.relations.pop(relation["id"])
+
+    @staticmethod
+    def page(items, page=None, size=40):
+        page = int(page or 1)
+        return "ok", {"items": items[(page - 1) * size: page * size], "total": len(items)}
+
+    def tool_list_work_package_comments(self, work_package_id, page=None):
+        if not self.visible_wp(work_package_id):
+            return "refused", "Can't find given work package."
+        return self.page([a for a in self.activities.values() if a["_wp"] == int(work_package_id)], page)
+
+    def tool_list_work_package_relations(self, work_package_id):
+        if not self.visible_wp(work_package_id):
+            return "refused", "Can't find given work package."
+        return self.page([r for r in self.relations.values()
+                          if str(work_package_id) in (_id(r["_links"]["from"]), _id(r["_links"]["to"]))])
+
+    def tool_search_work_packages(self, project_id=None, page=None, **filters):
+        items = [{"id": w["id"], "subject": w.get("subject"), "lockVersion": w["lockVersion"],
+                  "_links": {k: v for k, v in w["_links"].items() if k in ("project", "status", "type", "author", "assignee")}}
+                 for w in self.work_packages.values() if self.visible_wp(w["id"])
+                 and (project_id is None or _id(w["_links"]["project"]) == str(project_id))]
+        return self.page(items, page)
+
+    def tool_search_users(self, page=None, search_term=None):
+        full = self.users[self.me]["admin"] or any(self.may("edit_work_packages", p) for p in self.projects)
+        items = []
+        for user in self.users.values():
+            if user["admin"]:
+                continue
+            if full or user["id"] == self.me:
+                items.append(self.user_full(user))
+            else:
+                items.append({"_type": "User", "id": user["id"], "name": user["name"], "avatar": "",
+                              "_links": {"self": _href("users", user["id"])}})
+        return self.page(items, page, size=100)
+
+    def tool_get_work_package_form(self, project_id=None, type_id=None, work_package_id=None):
+        admin = self.users[self.me]["admin"]
+        if work_package_id is not None:
+            wp = self.visible_wp(work_package_id)
+            if wp is None:
+                return "refused", self.NOT_FOUND
+            project = _id(wp["_links"]["project"])
+            if not (admin or self.may("edit_work_packages", project) or self.may("change_work_package_status", project)):
+                return "refused", "You are not allowed to edit this work package."
+            return "ok", {"_type": "Form", "_embedded": {"payload": {"subject": wp.get("subject")}, "schema": {}}}
+        if not (admin or self.may("add_work_packages", str(project_id))):
+            return "refused", "You are not allowed to create work packages in this project."
+        return "ok", {"_type": "Form", "_embedded": {"payload": {}, "schema": {}}}
+
+    def tool_create_time_entry(self, data):
+        wp = self.visible_wp(_id((data.get("_links") or {}).get("entity")))
+        if wp is None:
+            return "refused", self.NOT_FOUND
+        project = _id(wp["_links"]["project"])
+        if not (self.users[self.me]["admin"] or self.may("log_time", project) or self.may("log_own_time", project)):
+            return "refused", "You are not authorized to access this resource."
+        tid = self.new_id()
+        self.time_entries[tid] = {"_type": "TimeEntry", "id": tid, "hours": data.get("hours"),
+                                  "_links": {"self": _href("time_entries", tid)}}
+        return "ok", self.time_entries[tid]

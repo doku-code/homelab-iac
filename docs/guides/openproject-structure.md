@@ -358,6 +358,50 @@ one may be in a closed status (row 24 sends Done), where the lead's selection an
 | 43 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
 | 44 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
 | 45 | lead | `PATCH work_packages/{assigned}` (Backlog → Cancelled) | 200 |
+| 46 | lead | MCP `current_user` | ok |
+| 47 | lead | MCP `create_work_package` (create (assigned to the worker)) | ok, status Backlog |
+| 48 | lead | MCP `create_work_package` (create (not the worker's)) | ok, status Backlog |
+| 49 | lead | MCP `update_work_package` (Backlog → Ready) | ok, status Ready |
+| 50 | lead | MCP `update_work_package` (Ready → Implementation) | ok, status Implementation |
+| 51 | lead | MCP `update_work_package` (Backlog → Implementation (not the worker's)) | ok, status Implementation |
+| 52 | lead | MCP `create_work_package_comment` (comment) | ok |
+| 53 | lead | MCP `create_work_package_relation` (relate) | ok |
+| 54 | lead | MCP `list_work_package_comments` | ok |
+| 55 | lead | MCP `list_work_package_relations` | ok |
+| 56 | lead | MCP `search_work_packages` (second page) | ok |
+| 57 | lead | MCP `get_work_package_form` | ok |
+| 58 | worker | MCP `current_user` | ok |
+| 59 | worker | MCP `create_work_package` (create) | refused |
+| 60 | worker | MCP `create_work_package` (create in Done) | refused |
+| 61 | worker | MCP `update_work_package` (type (its own)) | refused |
+| 62 | worker | MCP `update_work_package` (priority (its own)) | refused |
+| 63 | worker | MCP `update_work_package` (assignee (its own)) | refused |
+| 64 | worker | MCP `update_work_package` (target version (its own)) | refused |
+| 65 | worker | MCP `update_work_package` (Implementation → Done (its own)) | refused |
+| 66 | worker | MCP `update_work_package` (Implementation → Review (its own)) | ok, status Review |
+| 67 | worker | MCP `update_work_package` (subject (not its own)) | refused |
+| 68 | worker | MCP `update_work_package` (Implementation → Review (not its own)) | refused |
+| 69 | worker | MCP `create_work_package_relation` (relate) | refused |
+| 70 | worker | MCP `update_work_package_relation` (the lead's relation) | refused |
+| 71 | worker | MCP `delete_work_package_relation` (the lead's relation) | refused |
+| 72 | worker | MCP `create_work_package_comment` (comment (its own)) | ok |
+| 73 | worker | MCP `create_work_package_comment` (comment (not its own)) | ok |
+| 74 | worker | MCP `create_work_package_comment` (internal comment) | refused or ok |
+| 75 | worker | MCP `create_time_entry` (log time (no time-tracking permission)) | refused |
+| 76 | worker | MCP `search_users` | ok |
+| 77 | reader | MCP `current_user` | ok |
+| 78 | reader | MCP `search_work_packages` | ok |
+| 79 | reader | MCP `list_work_package_comments` | ok |
+| 80 | reader | MCP `search_users` | ok |
+| 81 | reader | MCP `create_work_package` (create) | refused |
+| 82 | reader | MCP `update_work_package` (subject) | refused |
+| 83 | reader | MCP `create_work_package_comment` (comment) | refused |
+| 84 | reader | MCP `create_work_package_relation` (relate) | refused |
+| 85 | reader | MCP `update_work_package_relation` (the lead's relation) | refused |
+| 86 | reader | MCP `delete_work_package_relation` (the lead's relation) | refused |
+| 87 | reader | MCP `create_time_entry` (log time) | refused |
+| 88 | lead | MCP `update_work_package` (Review → Done) | ok, status Done |
+| 89 | lead | MCP `update_work_package` (Implementation → Cancelled) | ok, status Cancelled |
 <!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run

@@ -339,8 +339,8 @@ def prepared(payload):
     if isinstance(payload, dict):
         out = {}
         for key, value in payload.items():
-            if key != "_links" and isinstance(value, str) and key == "raw":
-                out[key] = gfm(value)
+            if key != "_links" and isinstance(value, str) and key in ("raw", "comment"):
+                out[key] = gfm(value)   # `comment`: an MCP tool's Markdown argument (create_work_package_comment)
             elif key != "_links" and isinstance(value, str) and (key in ("subject", "name", "firstName", "lastName")
                                                                  or re.fullmatch(r"customField\d+", str(key))):
                 out[key] = plain(value)
@@ -361,10 +361,11 @@ def unchecked(payload, where: str = "") -> list[str]:
             here = f"{where}.{key}" if where else str(key)
             if key == "_links":
                 continue
-            textual = key in ("raw", "subject", "name", "firstName", "lastName") or re.fullmatch(r"customField\d+", str(key))
+            textual = key in ("raw", "comment", "subject", "name", "firstName", "lastName") or \
+                re.fullmatch(r"customField\d+", str(key))
             if textual and isinstance(value, str) and not isinstance(value, Text):
                 found.append(here)
-            elif key == "raw" and isinstance(value, Text) and value.kind == "plain":
+            elif key in ("raw", "comment") and isinstance(value, Text) and value.kind == "plain":
                 found.append(f"{here} (plain() for formatted text)")
             else:
                 found += unchecked(value, here)

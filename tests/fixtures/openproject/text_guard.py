@@ -4,6 +4,7 @@ through it, so a text sent raw fails the test that sends it (a marker type, not 
 from __future__ import annotations
 
 import openproject_api as op
+import openproject_mcp
 import openproject_text as opt
 
 
@@ -23,3 +24,19 @@ class GuardedClient(op.Client):
             GuardedClient.checked += 1
         return super().request(method, path, payload, params=params, raw=raw, content_type=content_type,
                                accept_json=accept_json)
+
+
+class GuardedMcpClient(openproject_mcp.Client):
+    """The same refusal for an MCP tool call (TASK-096): its arguments' text (a subject, a comment) must have passed
+    plain() or gfm(), as an API v3 payload's."""
+
+    def call(self, tool, arguments):
+        bad = opt.unchecked(arguments)
+        if bad:
+            raise AssertionError(f"MCP {tool}: text sent without plain(), neutral() or gfm(): {', '.join(bad)}")
+        GuardedClient.checked += 1
+        return super().call(tool, arguments)
+
+
+def guarded_beside(api) -> GuardedMcpClient:
+    return GuardedMcpClient(api.base, api._bearer, transport=api.transport, timeout=api.timeout)
