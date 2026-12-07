@@ -1394,6 +1394,15 @@ WAIT_NOT_A_CHILD = ('if [ "${1-}" = -n ]; then return 127; fi; '
 WAIT_NOTICE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
                'if [ $# = 1 ] && [ $rc -gt 128 ]; then '
                'printf "merge-gate.sh: line 9: %s Killed   ( exec step )\\n" "$1" >&2; fi; return $rc')
+# Another child's notice where wait's complaints go, after a step's own 127 (its command not found): no line names the
+# waited pid, so the step keeps its status and its output (gate review round 2, minor 1).
+WAIT_OTHER_NOTICE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+                     'if [ $# = 1 ] && [ $rc = 127 ]; then '
+                     'printf "merge-gate.sh: line 9: 4%s Killed   ( exec other )\\n" "$1" >&2; fi; return $rc')
+# A writer that keeps wait's error output growing (a step of the same account can reach the descriptor through /proc):
+# here wait writes more lines than the gate reads (minor 2).
+WAIT_FLOOD = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+              'if [ $# = 1 ]; then for n in $(seq 1 40); do echo "noise $n" >&2; done; fi; return $rc')
 TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
 # Steps that end in the same instant: each says it started, then waits for the file the test creates once all three
 # run (no clock: a loaded runner only delays it); "oom" kills its own process group as the kernel's OOM killer would
@@ -1413,6 +1422,75 @@ NEWLINE_STEP = """\
           exec "$p"
 """
 TOGETHER_STEPS = "\n".join(f"      - name: together-{n}\n        run: make together-{n}-check" for n in ("a", "oom", "b"))
+
+
+def check_gate_review_points(tmp: Path):
+    """The round-2 review of the collection (TASK-112): a step's own 127 beside another child's notice is that step's
+    FAIL; wait's error output that keeps growing ends the gate; the watchdog never takes the pid of a step not
+    collected yet; a watchdog whose start could not be read is still stopped; an unreadable entry ends a step only when
+    it is another account's process."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-review"
+    missing = "      - name: missing\n        run: no-such-command-for-the-gate\n"
+    write_files(repo, toy_gate_files(marks) | {"Makefile": CONCURRENT_MAKEFILE, ".forgejo/workflows/validate.yml":
+                CONCURRENT_VALIDATE.format(marks=marks, middle=missing)})
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a step whose command does not exist")
+    gate = repo / "scripts/merge-gate.sh"
+
+    # Minor 1: the step's own 127 with another child's notice from wait: FAIL with its output, nothing lost.
+    result = run(["bash", str(gate), ".", "HEAD"], repo,
+                 dict(env, **{"BASH_FUNC_wait%%": f"() {{ {WAIT_OTHER_NOTICE}; }}"}), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1 and re.search(r"^merge-gate: FAIL step 4/\d+ validate\.yml: missing \(exit 127, ", out, re.M), out
+    assert "no-such-command-for-the-gate" in out and "lost the exit status" not in out, out
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+    # Minor 2: more lines than the gate reads: it stops, saying so, and never prints PASS.
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, **{"BASH_FUNC_wait%%": f"() {{ {WAIT_FLOOD}; }}"}), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1 and re.search(r"^merge-gate: FAIL: wait's error output after step \d+ keeps growing", out, re.M), out
+    assert "PASS" not in out, out
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+    text = gate.read_text()
+    collection = text[text.index("proc_start() {"):text.index("\n# What wait writes")]
+    stopping = text[text.index("stop_running() {"):text.index("\n# Alive:")]
+    prelude = ('set -euo pipefail\nus_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }\n'
+               'give_up() { echo "GAVE UP: $1"; exit 3; }\ndeclare -A pid_index=() termed=() started=()\n'
+               'stop_groups=() stop_grace=0 watchdog="" watchdog_started=""\n')
+
+    # Nit 3: the watchdog started under the pid of a step not collected yet is refused, as a step is. Every pid that
+    # comes next is registered as a step's (kill is a stub: nothing outside the test is signalled).
+    last = int(Path("/proc/sys/kernel/ns_last_pid").read_text())
+    limit = int(Path("/proc/sys/kernel/pid_max").read_text())
+    upcoming = " ".join(f"[{(last + n) % limit or 1}]=7" for n in range(1, 3001))
+    probe = run(["bash", "-c", prelude + "kill() { :; }\n" + collection + "\n" + stopping +
+                 f"\npid_index=({upcoming})\nstop_running\necho no refusal\n"], tmp, env, check=False)
+    assert probe.returncode == 3 and "GAVE UP: the watchdog was started under the pid of step 7" in probe.stdout, \
+        probe.stdout[-500:] + probe.stderr[-500:]
+
+    # Nit 4: a watchdog whose start time could not be read is stopped while it is the gate's live child; one whose
+    # recorded start differs (another process under the pid) is not.
+    probe = run(["bash", "-c", prelude + collection + "\nsleep 60 & watchdog=$!\n"
+                 'watchdog_started=""\nstop_watchdog\nrc=0; wait "$watchdog" || rc=$?; echo "unread $rc"\n'
+                 'sleep 60 & watchdog=$!\nwatchdog_started="1:1"\nstop_watchdog\n'
+                 'proc_start "$watchdog"; echo "other ${REPLY%% *}"; kill "$watchdog"\n'], tmp, env, check=False)
+    assert probe.returncode == 0 and "unread 143" in probe.stdout and re.search(r"^other [RS]$", probe.stdout, re.M), \
+        probe.stdout + probe.stderr
+
+    # Nit 5: an entry that is there but cannot be read (proc_start leaves REPLY empty): the gate's own process is asked
+    # again (not ended), another account's (kill -0 refused, as for pid 1 when not root) has ended.
+    probe = run(["bash", "-c", prelude + collection + "\nproc_start() { REPLY=\"\"; }\nsleep 60 & own=$!\n"
+                 'started[$own]="x"\nif step_ended "$own"; then echo "own ended"; else echo "own running"; fi\n'
+                 'started[1]="x"\nif step_ended 1; then echo "other ended"; else echo "other running"; fi\n'
+                 'builtin kill "$own"\n'], tmp, env, check=False)
+    assert probe.returncode == 0 and "own running" in probe.stdout, probe.stdout + probe.stderr
+    assert ("other running" if os.geteuid() == 0 else "other ended") in probe.stdout, probe.stdout
 
 
 def check_gate_collect(tmp: Path):
@@ -3812,7 +3890,7 @@ def run_isolated(check) -> tuple[str, float, str]:
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
 # check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
 # this process, as before.
-CHECKS = ("check_integration", "check_gate_collect", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
