@@ -7,12 +7,11 @@ status: planned
 priority: medium
 milestone: M020
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 depends_on:
 - TASK-050
-- TASK-052
 - TASK-057
 - TASK-061
 related:
@@ -70,6 +69,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | | not verified | | |
+| Records pass (TASK-114) | Dependency on TASK-052 removed: it is cancelled and superseded by TASK-061, which is listed | TASK-052 | 2026-12-07 |
 
 ## Completion summary
 

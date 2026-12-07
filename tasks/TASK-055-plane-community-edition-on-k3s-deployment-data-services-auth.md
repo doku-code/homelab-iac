@@ -3,11 +3,12 @@ id: TASK-055
 title: 'Plane Community Edition on k3s: deployment, data services, authentication and backups'
 summary: 'Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup.'
 type: task
-status: in-progress
+status: cancelled
+superseded_by: [TASK-098]
 priority: high
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - program
 depends_on: []
@@ -38,9 +39,9 @@ evidence: []
 program:
   repo: Homelab/homelab-iac
   stage: operational-verification
-  agent: task-055-godmode
-  workspace: /srv/agent-work/task-055-godmode
-  branch: task/task-055-godmode
+  agent: none
+  workspace: ''
+  branch: ''
   pr: direct merge to main (homelab-iac has no pull-request CI)
   ci: passed
   artifacts: []
@@ -136,6 +137,7 @@ Commands are fixed when the work is assigned; the release and consumer checks ar
 | Admin registration (user-facing) | root cause: welcome page links `/god-mode` (no slash) which renders blank; fix 7a7ed78 (Traefik redirectRegex for bare /god-mode and /spaces, tests/plane.py), reviewed (review-055g: ship), verified as claude-worker; live: open sign-up turned off in the instance configuration before the admin existed (ENABLE_SIGNUP row 1 → 0, cache cleared), uninvited sign-up refused; the operator registered the first administrator through /god-mode/ | `/api/instances/`: is_setup_done true, enable_signup false | 2026-12-04 |
 | Backup and restore (uploads) | bucket `uploads` copied out through a port-forward with rclone (S3 settings in the environment only), restored into a throw-away local server of the live image (pgsty/silo RELEASE.2026-09-16) and copied back: 0 objects on both sides, SHA256 lists equal; Plane has no attachment yet, so this proves the path, not content. Guide corrected: minio/mc is gone from Docker Hub, rclone instead | docs/guides/plane.md, .local/plane-backups/2026-12-04-restore-test | 2026-12-04 |
 | Backup (database) | not taken: `pg_dump` against 192.168.0.60 from the workstation times out (192.168.0.39 is not in `patroni_clients`); the guide's command was wrong and now says so. A dump on a database host needs root SSH there, not done without the operator's go | docs/guides/plane.md | 2026-12-04 |
+| Superseded by TASK-098 (records pass, TASK-114) | Delivered and kept until Plane is retired: Plane CE on k3s through Argo CD, its database on the shared PostgreSQL, cache, RabbitMQ and object storage placed, the Traefik route and CE sign-in, the offline manifest test. Stops here: the memory measurement and the backup and restore test of Plane; Plane's restore moves to TASK-098 (criterion 3, with TASK-093's backup: dump restored into a disposable PostgreSQL, 2026-12-05) | TASK-098 Context 'Plane-only work stops now'; TASK-093 evidence 2026-12-05 | 2026-12-07 |
 
 ## Completion summary
 
