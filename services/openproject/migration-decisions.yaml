@@ -1,0 +1,23 @@
+# Decisions of the OpenProject migration (TASK-095; docs/guides/openproject-migration.md "Decisions").
+#
+# Every CONFLICT or UNSUPPORTED line of `make openproject-migrate-plan` blocks apply until an entry here matches it
+# exactly: the same subject, field, plane and git values as the plan prints them (the plan writes the undecided
+# ones, ready to complete, to .local/openproject/<real|scratch>/decisions-todo.yaml). A value that changed since the
+# decision voids the entry: the line blocks again. Reviewed and committed by the lead; the manifest records this
+# file's SHA-256, so apply and verify run only with the version the plan was made with.
+#
+# choose:
+#   git      a record's field: Git's value is written; the Plane value is kept as a note on the work package
+#   exclude  a Plane-only object (item, second item, moved copy): not migrated
+#   note     the same, kept as a note on the work package `target: TASK-NNN`
+#   accept   a loss with its fallback (what the export cannot carry, a withheld record, an unknown reference)
+#   skip_relation  one relation not created (subject TASK-A, field `relation TASK-B`, plane '-', git blocked_by):
+#            a cycle, or a relation OpenProject refuses; noted on both work packages
+# Plane never wins by a decision: to keep Plane's value, correct the task record in Git, then plan again.
+format: homelab-iac-openproject-migration-decisions/1
+# The attachments Plane holds, counted in Plane by the lead or the operator at migration time, with the SHA-256 of
+# the final export they were counted with (sha256sum .local/plane-export/plane-export-<time>.json): the plan refuses
+# another export, and an attachments manifest with another count. Left empty until then:
+#   attachments: {count: N, export_sha256: <64 hex>, counted_by: <who>, counted_on: YYYY-MM-DD}
+attachments:
+decisions: []

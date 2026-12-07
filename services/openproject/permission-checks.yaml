@@ -1,0 +1,79 @@
+# The permission and transition table (docs/guides/openproject-structure.md "Permission checks"): every row runs
+# under a NON-administrator account holding one DokuLab role (an administrator bypasses roles and workflows, so its
+# answers prove nothing). `scripts/openproject-structure.py checks` runs the rows in order with the lead's, the
+# worker's and the reader's tokens and compares each status code; the tests run the same rows against the fake. The
+# guide's table is generated from this file.
+#
+# Placeholders: {project} the project below, {wp} {other} … ids saved by an earlier row (`save`), {lv} the
+# lockVersion of the row's work package read just before, {status:Name} {priority:Name} {type:Name} {role:Name}
+# {user:login} hrefs, {version} an open version visible in the project. `status` checks the created work package's
+# status. Nothing is deleted: the lead may not delete; the administrator removes the scratch work packages by hand.
+format: homelab-iac-openproject-permission-checks/1
+project: homelab-iac
+rows:
+  # the lead: what orchestration needs, along its workflow
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: wp, expect: [201], status: Backlog,
+     body: '{"subject": "permission check", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: other, expect: [201],
+     body: '{"subject": "permission check (not the worker''s)", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: edit,
+     body: '{"lockVersion": {lv}, "subject": "permission check (edited)"}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: assign,
+     body: '{"lockVersion": {lv}, "_links": {"assignee": {"href": "{user:dokulab-worker}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Backlog → Ready,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Ready → Implementation,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{other}", expect: [200], why: Backlog → Implementation,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: lead, method: POST, path: "work_packages/{wp}/activities", expect: [201], why: comment,
+     body: '{"comment": {"raw": "lead check"}}'}
+  - {role: lead, method: POST, path: "work_packages/{wp}/relations", expect: [201], why: relate,
+     body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{other}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: set version,
+     body: '{"lockVersion": {lv}, "_links": {"version": {"href": "{version}"}}}'}
+  # the lead cannot administer
+  - {role: lead, method: POST, path: memberships, expect: [403, 422], why: add a member,
+     body: '{"_links": {"project": {"href": "/api/v3/projects/{project}"}, "principal": {"href": "{user:dokulab-reader}"}, "roles": [{"href": "{role:DokuLab Lead}"}]}}'}
+  - {role: lead, method: PATCH, path: "projects/{project}", expect: [403, 422], why: edit the project,
+     body: '{"description": {"raw": "x"}}'}
+  - {role: lead, method: POST, path: users, expect: [403, 422], why: create an account,
+     body: '{"login": "permission-check", "email": "permission-check@agents.invalid", "firstName": "P", "lastName": "C", "status": "invited"}'}
+  # the reader: read only
+  - {role: reader, method: GET, path: "projects/{project}", expect: [200]}
+  - {role: reader, method: GET, path: "work_packages/{wp}", expect: [200]}
+  - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403], body: '{"comment": {"raw": "x"}}'}
+  - {role: reader, method: POST, path: "projects/{project}/work_packages", expect: [403, 422],
+     body: '{"subject": "x", "_links": {"type": {"href": "{type:Task}"}}}'}
+  # the worker: comment, create (in Backlog only), move its own work Implementation → Review, nothing else
+  - {role: worker, method: GET, path: "work_packages/{wp}", expect: [200]}
+  - {role: worker, method: POST, path: "work_packages/{wp}/activities", expect: [201], body: '{"comment": {"raw": "check"}}'}
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", save: mine, expect: [201], status: Backlog,
+     body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [422], why: created in Done,
+     body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: priority,
+     body: '{"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: subject,
+     body: '{"lockVersion": {lv}, "subject": "x"}'}
+  - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Implementation → Review (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [422], why: Review → Done,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{other}", expect: [422], why: Implementation → Review (not its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}'}
+  - {role: worker, method: DELETE, path: "work_packages/{wp}", expect: [403]}
+  - {role: worker, method: POST, path: memberships, expect: [403, 422], why: add a member,
+     body: '{"_links": {"project": {"href": "/api/v3/projects/{project}"}, "principal": {"href": "{user:dokulab-reader}"}, "roles": [{"href": "{role:DokuLab Lead}"}]}}'}
+  - {role: worker, method: POST, path: versions, expect: [403, 422], why: create a version,
+     body: '{"name": "permission check", "_links": {"definingProject": {"href": "/api/v3/projects/{project}"}}}'}
+  - {role: worker, method: POST, path: queries, expect: [403, 422], why: a public query,
+     body: '{"name": "permission check", "public": true}'}
+  # the lead approves, may not delete, and closes the scratch work
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Review → Done,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}'}
+  - {role: lead, method: DELETE, path: "work_packages/{wp}", expect: [403], why: the role leaves out delete_work_packages}
+  - {role: lead, method: PATCH, path: "work_packages/{other}", expect: [200], why: Implementation → Cancelled,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{mine}", expect: [200], why: Backlog → Cancelled,
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}

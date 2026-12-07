@@ -2462,6 +2462,14 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2698,6 +2706,14 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2708,6 +2724,10 @@
         {
           "from": "M025",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-api-v3",
+          "field": "related"
         },
         {
           "from": "TASK-056",
@@ -3446,6 +3466,14 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -3479,6 +3507,10 @@
         },
         {
           "from": "M023",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-api-v3",
           "field": "related"
         },
         {
@@ -4733,6 +4765,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -5862,6 +5898,178 @@
       ]
     },
     {
+      "id": "GUIDE-openproject-migration",
+      "title": "Migrating the task records into OpenProject",
+      "summary": "scripts/openproject-migrate.py plan|apply|verify: the 91 task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "plane",
+        "migration",
+        "work-packages",
+        "mapping",
+        "verification"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/openproject-migrate.py",
+        "scripts/plane_content.py",
+        "scripts/openproject_api.py",
+        "scripts/openproject_config.py",
+        "services/openproject/structure.yaml",
+        "tests/openproject-migrate.py",
+        "tests/fixtures/openproject"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-migration.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "program",
+        "migration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Migrating the task records into OpenProject",
+        "What is written, in order",
+        "What is not rendered",
+        "Text sent to OpenProject and notifications",
+        "History: what is not kept",
+        "Attachments",
+        "Files",
+        "Decisions",
+        "Commands",
+        "The scratch run first",
+        "The real run",
+        "The cutover freeze",
+        "Not verified against a live instance"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "ARCH-dokulab-program"
+        ],
+        "source_paths": [
+          "scripts/openproject-migrate.py",
+          "scripts/plane_content.py",
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "services/openproject/structure.yaml",
+          "tests/openproject-migrate.py",
+          "tests/fixtures/openproject"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-openproject-structure",
+      "title": "OpenProject structure as code",
+      "summary": "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "project-management",
+        "structure",
+        "roles",
+        "workflows",
+        "queries",
+        "boards",
+        "administration"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/openproject/structure.yaml",
+        "services/openproject/permissions-18.0.1.yaml",
+        "scripts/openproject_checklist.py",
+        "scripts/openproject_api.py",
+        "scripts/openproject_config.py",
+        "scripts/openproject-structure.py",
+        "tests/openproject-structure.py",
+        "tests/fixtures/openproject"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-structure.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject structure as code",
+        "Overview",
+        "Projects and the mapping of task records",
+        "Statuses",
+        "Types, priorities, labels, custom fields, versions",
+        "Roles and what Community Edition can express",
+        "Queries",
+        "Boards",
+        "Live checklist (the lead)",
+        "Permission checks with each role's token",
+        "Transition checks",
+        "Administration checklist",
+        "Not verified against a live instance"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-migration",
+          "REF-openproject-api-v3",
+          "ADR-021",
+          "ADR-022",
+          "ARCH-dokulab-program",
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration"
+        ],
+        "source_paths": [
+          "services/openproject/structure.yaml",
+          "services/openproject/permissions-18.0.1.yaml",
+          "scripts/openproject_checklist.py",
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "scripts/openproject-structure.py",
+          "tests/openproject-structure.py",
+          "tests/fixtures/openproject"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-api-v3",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
@@ -6048,6 +6256,14 @@
         },
         {
           "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
           "field": "related"
         },
         {
@@ -10145,6 +10361,71 @@
       "backrefs": [
         {
           "from": "GUIDE-openproject",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-openproject-api-v3",
+      "title": "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
+      "summary": "OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-0-1-api-v3-and-administration.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "api"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails), API v3",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1/docs/api/apiv3",
+      "version": "OpenProject 18.0.1 (tag v18.0.1)",
+      "headings": [
+        "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "ADR-022",
+          "ARCH-dokulab-program"
+        ],
+        "related_implementations": [
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "scripts/openproject-structure.py",
+          "services/openproject/structure.yaml",
+          "scripts/openproject_checklist.py",
+          "scripts/openproject-migrate.py",
+          "services/openproject/permissions-18.0.1.yaml",
+          "tests/fixtures/openproject/fake_openproject.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
           "field": "related"
         }
       ]
@@ -17977,6 +18258,7 @@
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -18045,6 +18327,8 @@
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -18255,6 +18539,7 @@
       "TASK-018"
     ],
     "api": [
+      "REF-openproject-api-v3",
       "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "architecture": [
@@ -18495,6 +18780,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -18559,6 +18845,8 @@
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -18749,6 +19037,7 @@
     ],
     "migration": [
       "ADR-001",
+      "GUIDE-openproject-migration",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "TASK-005",
       "TASK-019",
@@ -18809,8 +19098,11 @@
     "openproject": [
       "ADR-027",
       "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "TASK-092",
       "TASK-093",
       "TASK-094",
@@ -18929,6 +19221,8 @@
     "program": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "M017",
       "M018",
       "M019",
@@ -19045,6 +19339,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",

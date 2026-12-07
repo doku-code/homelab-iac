@@ -380,6 +380,15 @@ jobs:
       - name: Test the Plane views, pages and web-session module offline
         run: .venv/bin/python tests/plane-views.py
 
+      # OpenProject structure as code (TASK-094): the structure file against the registry and the task records, the
+      # API v3 client and plan/apply against a fake API object (no listener, no credential).
+      - name: Test the OpenProject structure, its API client and plan/apply offline
+        run: .venv/bin/python tests/openproject-structure.py
+
+      # The migration of the task records (TASK-095): renderer on the real records, plan/apply/verify against the fake.
+      - name: Test the OpenProject migration offline
+        run: .venv/bin/python tests/openproject-migrate.py
+
       # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
       # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
       - name: Contract test of the Plane adapter against the pinned doku-plane release

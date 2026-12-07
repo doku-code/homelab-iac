@@ -2632,6 +2632,94 @@ wiki-status:
 	$(VENV)/bin/python scripts/wiki-admin.py status
 
 # ─────────────────────────────────────────────
+# OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
+# through API v3 (projects, users, memberships, versions, labels, saved queries). The token is the lead's
+# administrator API token, OPENPROJECT_ADMIN_TOKEN in the secret store at /openproject; never an argument. Statuses,
+# types, roles, workflows and custom fields are entered by a person in the administration interface from
+# `make openproject-structure-checklist`; the plan verifies what the API can read and refuses to go on while it differs. Never deletes; a foreign object
+# with one of our names is reported and stops apply.
+# ─────────────────────────────────────────────
+
+OPENPROJECT_URL ?= https://openproject.doku-lab.net
+OPENPROJECT_STRUCTURE_REPORT := .local/openproject/structure-plan.json
+OPENPROJECT_STRUCTURE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
+
+.PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply openproject-structure-checklist
+
+# Offline: the structure file against the registry and tasks/, the client and plan/apply against a fake API object.
+# The administration steps (statuses, types, custom fields, roles, workflows): no connection, no credential.
+openproject-structure-checklist:
+	@$(VENV)/bin/python scripts/openproject-structure.py checklist
+
+openproject-structure-check:
+	$(VENV)/bin/python tests/openproject-structure.py
+
+# Read-only: what apply would create, the verification of the administration steps, boards and manual steps; also as JSON (the ids the
+# migration reuses: custom field keys, projects, versions).
+openproject-structure-plan:
+	@mkdir -p $(dir $(OPENPROJECT_STRUCTURE_REPORT))
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) plan --json $(OPENPROJECT_STRUCTURE_REPORT) \
+	  $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+
+openproject-structure-apply:
+	@test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes || (echo "Writing the structure to OpenProject needs OPENPROJECT_STRUCTURE_APPROVED=yes (look at openproject-structure-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) apply $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
+
+# The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
+# .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
+# OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
+# Plan writes .local/openproject/<real|scratch>/manifest.json; verify compares OpenProject with it (exit 2: differences).
+# Runs as the non-administrator service account dokulab-migration: its token is OPENPROJECT_MIGRATION_TOKEN in the
+# secret store at /openproject-migration (never the administrator token; the tool refuses an administrator).
+OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-export-*.json)))
+OPENPROJECT_ATTACHMENTS ?=
+OPENPROJECT_PREFIX ?=
+OPENPROJECT_MIGRATE_FLAGS ?=
+OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
+# The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
+OPENPROJECT_NO_PLANE_EXPORT ?=
+# OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
+OPENPROJECT_DECISIONS ?=
+OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-export,$(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT))) \
+  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX),--plane-sync-report $(PLANE_SYNC_REPORT)) \
+  $(if $(OPENPROJECT_DECISIONS),--decisions $(OPENPROJECT_DECISIONS))
+
+# The permission table (docs/guides/openproject-structure.md "Permission checks"), as the three non-administrator
+# role accounts: OPENPROJECT_LEAD_TOKEN at /openproject-lead, OPENPROJECT_WORKER_TOKEN and OPENPROJECT_READER_TOKEN
+# at /openproject-checks. It writes three scratch work packages in homelab-iac (the administrator deletes them).
+.PHONY: openproject-structure-checks
+openproject-structure-checks:
+	$(DOKU_SECRETS) run /openproject-lead /openproject-checks -- $(OPENPROJECT_STRUCTURE) checks
+
+# gfm() against OpenProject's renderer (docs/guides/openproject-migration.md, scratch run step 1b): in the scratch
+# hierarchy only (OPENPROJECT_PREFIX=scratch-, after openproject-structure-apply with it), as the lead
+# (OPENPROJECT_LEAD_TOKEN at /openproject-lead, refused if an administrator). Writes one work package in the scratch
+# sandbox project, one description per entry of tests/fixtures/openproject/text-corpus.yaml; deletes nothing.
+.PHONY: openproject-text-check
+openproject-text-check:
+	@test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes || (echo "Writing the text corpus to the scratch project needs OPENPROJECT_TEXT_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "The text check runs only in the scratch hierarchy: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)
+
+.PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
+
+openproject-migrate-check:
+	$(VENV)/bin/python tests/openproject-migrate.py
+
+openproject-migrate-plan:
+	@[[ -z "$(OPENPROJECT_PREFIX)" || "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "OPENPROJECT_PREFIX is like scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
+
+# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint). Differences with Plane are decided in
+# services/openproject/migration-decisions.yaml, never by a flag.
+openproject-migrate-apply:
+	@test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes || (echo "Writing the task records to OpenProject needs OPENPROJECT_MIGRATE_APPROVED=yes (look at openproject-migrate-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
+
+openproject-migrate-verify:
+	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(OPENPROJECT_MIGRATE_SOURCES)
+
+# ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce
 # rendered by kustomize with patches, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO. Installed and kept
 # in sync by Argo CD (services/argocd/apps/plane.yaml). Local Plane accounts only: single sign-on is not in the

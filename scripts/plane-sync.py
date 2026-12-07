@@ -955,9 +955,16 @@ def main_reconcile(argv: list[str]) -> int:
         print(f"plane-sync: {unknown_commits} description(s) link a commit this checkout does not know (fetch?): kept",
               file=sys.stderr)
     board = [entry for ident in sorted(boards) for entry in boards[ident]]
+    import datetime
+    import urllib.parse
+
+    # when and against what the run compared (read by openproject-migrate.py's precondition, TASK-095)
+    compared = {"generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "plane": {"host": urllib.parse.urlsplit(str(args.url)).hostname, "workspace": args.workspace,
+                          "project": args.project, "projects": sorted(result["projects"])}}
     report = {"mode": "apply" if args.apply else "dry-run", "ownership": args.ownership, "harness_clean": clean,
               "items": len(document["items"]), "modules": len(document["modules"]), **result,
-              "stale_labels": stale_labels(board)}
+              "stale_labels": stale_labels(board), **compared}
     text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
     sys.stdout.write(text)
     if args.report:
