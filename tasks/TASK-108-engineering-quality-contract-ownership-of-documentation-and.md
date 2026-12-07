@@ -20,7 +20,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 first part: the registry of the program document carries a maturity table (implemented, reviewed, merged, published, adopted, operationally verified, duplicates retired) per capability, reconciled against Forgejo''s API, the pins and imports of this repository and that day''s runs; the facts as read are kept by the lead. Open: the decision record, the standards with their checks, the recurring assurance'
 program:
   repo: homelab-iac
   stage: planned

@@ -21,7 +21,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 state as found: nothing existed; sdk_release_check.py lives in four copies with three contents (homelab-iac and the three Python SDK repositories); the three Python SDKs have five tags and no release page; no repository has a SECURITY.md or a pull request template. Started: repository doku-engineering seeded locally (not on Forgejo yet), worker clone and brief for the first increment (decision record, release-notes, the one release-check, repo-check with a drift baseline, templates). Topics set on the seven repositories and the missing description of homelab-iac through Forgejo''s API'
 program:
   repo: homelab-iac
   stage: planned
