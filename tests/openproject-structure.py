@@ -194,8 +194,13 @@ def test_worker_role_limits():
     for permission in ("add_work_packages", "edit_work_packages", "delete_work_packages", "manage_members",
                        "manage_public_queries", "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
         assert permission in cfg["worker_forbidden_permissions"] and permission not in worker, permission
-    for permission in ("view_work_packages", "add_work_package_comments", "change_work_package_status"):
-        assert permission in worker, permission
+    # the exact set, as for the reader: a permission added to the role fails here whether the forbidden list names it
+    assert worker == ["view_project", "view_members", "view_work_packages", "add_work_package_comments",
+                      "edit_own_work_package_comments", "add_work_package_attachments", "change_work_package_status",
+                      "work_package_assigned", "view_work_package_watchers"], worker
+    catalogue = oc.permission_catalogue()
+    assert set(cfg["worker_forbidden_permissions"]) <= set(catalogue), "the forbidden list names 18.0.1's permissions"
+    assert not set(cfg["worker_forbidden_permissions"]) & set(worker)
     closed = {s["name"] for s in cfg["statuses"] if s["category"] == "closed"}
     assert all(step["to"] not in closed and step["assignee"] is True for step in cfg["workflows"]["worker"])
     assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == {("Implementation", "Review")}
