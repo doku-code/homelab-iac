@@ -831,7 +831,8 @@ ci-base-digest:
 	@scripts/ci-base-digest.sh "$(CI_BASE_VERSION)"
 
 # ─────────────────────────────────────────────
-# SDK releases (TASK-113): the upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
+# SDK releases (TASK-113), and the engineering toolkit's (doku-platform/doku-engineering, TASK-110; SDK=doku-engineering):
+# the repository table is the uploader's REPOSITORIES. The upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
 # without any credential and leaves the files as the run's artifact; this target checks them against `git archive` of
 # the tag (scripts/sdk_release_check.py: the SDK's code is only read) and uploads them with hash-locked twine.
 # Without the approval it is a plan (everything but the upload, anonymous reads only, no credential needed):
@@ -843,7 +844,7 @@ SDK_UPLOAD_VENV := .local/sdk-upload-venv
 
 .PHONY: sdk-release-upload
 sdk-release-upload:
-	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-plane-sdk" >&2; exit 1;; esac
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk|doku-engineering) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk or doku-engineering" >&2; exit 1;; esac
 	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
 	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
 	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \

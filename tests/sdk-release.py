@@ -52,26 +52,31 @@ doku-netbox = "doku_netbox.cli:main"
 """
 
 
-def source_tree(version: str) -> dict[str, bytes]:
+def pyproject(distribution: str = DISTRIBUTION) -> str:
+    return PYPROJECT.replace("doku-netbox", distribution).replace("doku_netbox", distribution.replace("-", "_"))
+
+
+def source_tree(version: str, distribution: str = DISTRIBUTION) -> dict[str, bytes]:
+    module = distribution.replace("-", "_")
     return {
-        "pyproject.toml": PYPROJECT.encode(),
+        "pyproject.toml": pyproject(distribution).encode(),
         "LICENSE": b"MIT License\n",
-        "README.md": b"# doku-netbox\n",
-        f"src/{MODULE}/__init__.py": f'"""NetBox SDK."""\n\n__version__ = "{version}"\n'.encode(),
-        f"src/{MODULE}/cli.py": b"def main():\n    return 0\n",
-        f"src/{MODULE}/py.typed": b"",
+        "README.md": f"# {distribution}\n".encode(),
+        f"src/{module}/__init__.py": f'"""{distribution}."""\n\n__version__ = "{version}"\n'.encode(),
+        f"src/{module}/cli.py": b"def main():\n    return 0\n",
+        f"src/{module}/py.typed": b"",
     }
 
 
-def metadata(version: str, requires=None, extras=("test",)) -> str:
-    project = tomllib.loads(PYPROJECT)["project"]
-    lines = ["Metadata-Version: 2.4", f"Name: {DISTRIBUTION}", f"Version: {version}", "License-File: LICENSE"]
+def metadata(version: str, requires=None, extras=("test",), distribution: str = DISTRIBUTION) -> str:
+    project = tomllib.loads(pyproject(distribution))["project"]
+    lines = ["Metadata-Version: 2.4", f"Name: {distribution}", f"Version: {version}", "License-File: LICENSE"]
     if requires is None:
         requires = list(project["dependencies"])
         for extra, items in project["optional-dependencies"].items():
             requires += [f"{r}; extra == '{extra}'" for r in items]
     lines += [f"Requires-Dist: {r}" for r in requires] + [f"Provides-Extra: {e}" for e in extras]
-    return "\n".join(lines) + "\n\n# doku-netbox\n"
+    return "\n".join(lines) + f"\n\n# {distribution}\n"
 
 
 def record_hash(data: bytes) -> str:
@@ -79,13 +84,14 @@ def record_hash(data: bytes) -> str:
 
 
 def build(tree: dict[str, bytes], version: str, *, wheel_members=None, metadata_text=None, entry_points=None,
-          record=None, symlink=None, sdist_extra=None) -> dict[str, bytes]:
+          record=None, symlink=None, sdist_extra=None, distribution: str = DISTRIBUTION) -> dict[str, bytes]:
     """The wheel and the sdist hatchling would build from TREE, with optional tampering."""
+    MODULE = distribution.replace("-", "_")  # noqa: N806 - the module of this distribution
     info = f"{MODULE}-{version}.dist-info"
     members = {name.removeprefix("src/"): data for name, data in tree.items() if name.startswith(f"src/{MODULE}/")}
-    members[f"{info}/METADATA"] = (metadata_text or metadata(version)).encode()
+    members[f"{info}/METADATA"] = (metadata_text or metadata(version, distribution=distribution)).encode()
     members[f"{info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: hatchling 1.27.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
-    members[f"{info}/entry_points.txt"] = (entry_points or "[console_scripts]\ndoku-netbox = doku_netbox.cli:main\n").encode()
+    members[f"{info}/entry_points.txt"] = (entry_points or f"[console_scripts]\n{distribution} = {MODULE}.cli:main\n").encode()
     members[f"{info}/licenses/LICENSE"] = tree["LICENSE"]
     members.update(wheel_members or {})
     rows = [f"{name},{record_hash(data)},{len(data)}" for name, data in members.items()] + [f"{info}/RECORD,,"]
@@ -102,7 +108,7 @@ def build(tree: dict[str, bytes], version: str, *, wheel_members=None, metadata_
     top = f"{MODULE}-{version}"
     with tarfile.open(fileobj=sdist, mode="w:gz") as archive:
         files = dict(tree)
-        files["PKG-INFO"] = (metadata_text or metadata(version)).encode()
+        files["PKG-INFO"] = (metadata_text or metadata(version, distribution=distribution)).encode()
         files.update(sdist_extra or {})
         for name, data in files.items():
             entry = tarfile.TarInfo(f"{top}/{name}")
@@ -209,8 +215,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         state["requests"].append((self.path, self.headers.get("Authorization")))
         url = urllib.parse.urlsplit(self.path)
         path, query = url.path, urllib.parse.parse_qs(url.query)
-        api = f"/api/v1/repos/doku-automation/{REPOSITORY}"
-        git_prefix = f"/doku-automation/{REPOSITORY}.git/"
+        owner, repository, distribution = state["owner"], state["repository"], state["distribution"]
+        api = f"/api/v1/repos/{owner}/{repository}"
+        git_prefix = f"/{owner}/{repository}.git/"
         if state.get("deny") and (path.startswith(git_prefix) if state["deny"] == "git" else path.startswith(api)):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="fake"')
@@ -240,14 +247,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if match:
             data = state["zips"].get(int(match.group(1)))
             return self.reply(200, data, "application/zip") if data is not None else self.reply(404)
-        simple = f"/api/packages/doku-automation/pypi/simple/{DISTRIBUTION}/"
+        simple = f"/api/packages/doku-automation/pypi/simple/{distribution}/"
         if path == simple:
             if not state["registry"]:
                 return self.reply(404)
-            links = "".join(f'<a href="/api/packages/doku-automation/pypi/files/{DISTRIBUTION}/x/{n}#sha256='
+            links = "".join(f'<a href="/api/packages/doku-automation/pypi/files/{distribution}/x/{n}#sha256='
                             f'{hashlib.sha256(d).hexdigest()}">{n}</a>' for n, d in state["registry"].items())
             return self.reply(200, f"<html><body>{links}</body></html>".encode(), "text/html")
-        match = re.fullmatch(rf"/api/packages/doku-automation/pypi/files/{DISTRIBUTION}/x/([^/]+)", path)
+        match = re.fullmatch(rf"/api/packages/doku-automation/pypi/files/{distribution}/x/([^/]+)", path)
         if match and match.group(1) in state["registry"]:
             return self.reply(200, state["registry"][match.group(1)], "application/octet-stream")
         return self.reply(404)
@@ -342,7 +349,8 @@ def uploader_cases():
         mode = twine_dir / "twine-mode"
 
         dist = build(good_tree, "0.2.1")
-        state = {"bare": bare.resolve(), "tags": {"v0.2.1": good, "v0.2.9": good, "v0.3.0": side}, "main": good,
+        state = {"owner": "doku-automation", "repository": REPOSITORY, "distribution": DISTRIBUTION,
+                 "bare": bare.resolve(), "tags": {"v0.2.1": good, "v0.2.9": good, "v0.3.0": side}, "main": good,
                  "registry": {}, "requests": [],
                  "runs": [{"id": 11, "workflow_id": "release.yml", "commit_sha": good, "prettyref": "v0.2.1", "status": "success",
                            "is_fork_pull_request": False, "html_url": "http://x/run/11"},
@@ -394,7 +402,7 @@ def uploader_cases():
                 (dict(tag="v0.2.9"), "__version__ is ['0.2.1'], the tag says 0.2.9"),
                 (dict(tag="v0.4.0"), "not found"),
                 (dict(tag="0.2.1"), "is not vMAJOR.MINOR.PATCH"),
-                (dict(repository="doku-ansible-collection"), "SDK is one of"),
+                (dict(repository="doku-ansible-collection"), "'doku-ansible-collection' is not released this way"),
                 (dict(forgejo="http://git.example.invalid"), "https only"),
                 (dict(forgejo="https://git.example.invalid", approved=True), "an upload goes to https://git.doku-lab.net only"),
                 (dict(approved=True, credential=False), "set PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN"),
@@ -402,8 +410,10 @@ def uploader_cases():
                 (dict(approved=True, approval="true"), "--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes"),
             ]
             for arguments, needle in refusals:
+                state["requests"].clear()
                 code, output = upload(**arguments)
                 assert code == 1 and needle in output, (arguments, output)
+            assert state["requests"] == [], "a repository not in the table is refused before any read"
             # The artifact: expired, an extra file, a member in a directory, bytes that are not the tagged source.
             original = state["zips"][101]
             state["artifacts"][0]["expired"] = True
@@ -494,6 +504,87 @@ def uploader_cases():
           "existing version, tampered read back), the token only in twine's environment and never in any output")
 
 
+def load_uploader():
+    spec = importlib.util.spec_from_file_location("sdk_release_upload", UPLOADER)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclass resolves its annotations through the module
+    spec.loader.exec_module(module)
+    return module
+
+def toolkit_cases():
+    """The toolkit (TASK-110): its repository is doku-platform/doku-engineering, its registry doku-automation's. Every
+    read of the tag, the run and the artifact goes to doku-platform; the registry's page and the upload to
+    doku-automation; nothing to a doku-automation/doku-engineering repository or a doku-platform registry."""
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
+        print("SKIPPED the toolkit's upload against the fake Forgejo: no loopback in the merge gate's steps unit (CI runs it)")
+        return
+    uploader = load_uploader()
+    rows = {name: (r.owner, r.distribution, r.registry) for name, r in uploader.REPOSITORIES.items()}
+    assert rows == {"doku-secrets-sdk": ("doku-automation", "doku-secrets", "doku-automation"),
+                    "doku-netbox-sdk": ("doku-automation", "doku-netbox", "doku-automation"),
+                    "doku-plane-sdk": ("doku-automation", "doku-plane", "doku-automation"),
+                    "doku-engineering": ("doku-platform", "doku-engineering", "doku-automation")}, rows
+    name = "doku-engineering"
+    with tempfile.TemporaryDirectory(prefix="sdk-release-toolkit-") as directory:
+        base = Path(directory)
+        repo = base / "work"
+        repo.mkdir()
+        git("init", "-q", "-b", "main", cwd=repo)
+        tree = source_tree("0.1.0", name)
+        commit = commit_tree(repo, tree, "release 0.1.0")
+        git("tag", "-a", "v0.1.0", "-m", "doku-engineering 0.1.0", cwd=repo)
+        bare = base / "bare.git"
+        git("clone", "-q", "--bare", str(repo), str(bare), cwd=base)
+        git("update-server-info", cwd=bare)
+        twine = base / "twine"
+        twine.write_text(FAKE_TWINE.format(python=sys.executable, token=TOKEN))
+        twine.chmod(0o755)
+        (base / "twine-mode").write_text("ok")
+        dist = build(tree, "0.1.0", distribution=name)
+        state = {"owner": "doku-platform", "repository": name, "distribution": name, "bare": bare.resolve(),
+                 "tags": {"v0.1.0": commit}, "main": commit, "registry": {}, "requests": [],
+                 "runs": [{"id": 21, "workflow_id": "release.yml", "commit_sha": commit, "prettyref": "v0.1.0",
+                           "status": "success", "is_fork_pull_request": False}],
+                 "artifacts": [{"id": 201, "run_id": 21, "name": "dist", "expired": False}],
+                 "zips": {201: artifact_zip(dist)}}
+        server = Forgejo(state)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        clean = {k: v for k, v in os.environ.items() if k not in ("PACKAGE_UPLOAD_USER", "PACKAGE_UPLOAD_TOKEN", "SDK_RELEASE_UPLOAD_APPROVED")}
+
+        def upload(approved=False):
+            environment = {**clean, "SDK_RELEASE_FORGEJO_URL": url}
+            argv = [sys.executable, "-I", str(UPLOADER), "--repository", name, "--tag", "v0.1.0"]
+            if approved:
+                environment.update({"SDK_RELEASE_UPLOAD_APPROVED": "yes", "PACKAGE_UPLOAD_USER": USER, "PACKAGE_UPLOAD_TOKEN": TOKEN})
+                argv += ["--upload", "--twine", str(twine)]
+            result = subprocess.run(argv, capture_output=True, text=True, env=environment, timeout=120)
+            output = result.stdout + result.stderr
+            assert TOKEN not in output and "Traceback" not in output, output
+            return result.returncode, output
+
+        try:
+            code, output = upload()
+            assert code == 0 and f"doku-platform/{name} v0.1.0: commit {commit}" in output, output
+            assert f"to {url}/api/packages/doku-automation/pypi" in output and state["registry"] == {}, output
+            code, output = upload(approved=True)
+            assert code == 0 and "uploaded and read back: doku-engineering 0.1.0" in output, output
+            assert state["registry"] == dist
+            paths = [path for path, _ in state["requests"]]
+            assert any(p.startswith(f"/api/v1/repos/doku-platform/{name}") for p in paths)
+            assert any(p.startswith(f"/doku-platform/{name}.git/") for p in paths)
+            assert any(p.startswith(f"/api/packages/doku-automation/pypi/simple/{name}/") for p in paths)
+            assert any(p == f"/api/packages/doku-automation/pypi/upload/{n}" for p in paths for n in dist)
+            assert not [p for p in paths if "doku-automation/doku-engineering" in p or "/packages/doku-platform/" in p], paths
+            code, output = upload(approved=True)
+            assert code == 1 and "already holds doku-engineering 0.1.0" in output, output
+        finally:
+            server.shutdown()
+    print("PASS: the repository table (three SDKs on doku-automation; doku-engineering from doku-platform into "
+          "doku-automation's registry): the toolkit's tag, run and artifact read from doku-platform, its files checked, "
+          "uploaded to and read back from doku-automation, never twice")
+
+
 def make_cases():
     makefile = (ROOT / "Makefile").read_text()
     target = makefile[makefile.index("\nsdk-release-upload:"):].split("\n\n", 1)[0]
@@ -502,7 +593,10 @@ def make_cases():
     assert re.search(r"^SDK_RELEASE_CREDENTIAL := PACKAGE_UPLOAD_USER PACKAGE_UPLOAD_TOKEN$", makefile, re.M)
     assert "PACKAGE_UPLOAD" not in target.replace("$(SDK_RELEASE_CREDENTIAL)", ""), "the credential is never an argument"
     environment = {k: v for k, v in os.environ.items() if not k.startswith(("PACKAGE_UPLOAD", "SDK"))}
-    for variables, needle in ((["SDK=doku-other", "TAG=v1.0.0"], "Set SDK="), (["SDK=doku-netbox-sdk", "TAG=1.0"], "Set TAG="),
+    uploader = load_uploader()
+    listed = re.search(r'case "\$\(SDK\)" in ([a-z|-]+)\)', target).group(1).split("|")
+    assert listed == list(uploader.REPOSITORIES), (listed, "the Makefile's list is the uploader's table")
+    for variables, needle in ((["SDK=doku-other", "TAG=v1.0.0"], "Set SDK="), (["SDK=doku-automation", "TAG=v1.0.0"], "Set SDK="), (["SDK=doku-netbox-sdk", "TAG=1.0"], "Set TAG="),
                               (["SDK=doku-netbox-sdk", "TAG=v1.0.0", "SDK_RELEASE_UPLOAD_APPROVED=true"], "is yes or unset"),
                               (["SDK=doku-netbox-sdk", "TAG=v1.0.0", "SDK_RELEASE_UPLOAD_APPROVED=yes"], "Set PACKAGE_UPLOAD_USER")):
         result = subprocess.run(["make", "--no-print-directory", "sdk-release-upload", *variables], cwd=ROOT,
@@ -533,6 +627,7 @@ def make_cases():
 def main():
     checker_cases()
     uploader_cases()
+    toolkit_cases()
     make_cases()
 
 
