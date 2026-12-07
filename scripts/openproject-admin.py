@@ -410,13 +410,22 @@ class Admin:
             raise Stop(f"status {spec['name']}: read back differs in {', '.join(diff)}")
 
     # C: types ----------------------------------------------------------------------------------------------------
+    # 18.0.1 creation_wizard_controller#new: without `step` it renders the first step, `start` (no form); the details
+    # form is `?step=details` (Wizard::Steps::FIRST_EDITABLE). Its POST creates the type (create_type) and redirects
+    # to the next step; the remaining steps (defaults, form configuration, workflows, …) are optional.
+    WIZARD = "/types/creation_wizard/new?step=details"
+    TYPE_FIELDS = ["type[name]", "type[allow_project_variants]"]
+    TYPE_KNOWN = ["type[description]", "type[color_id]", "type[is_milestone]", "type[is_in_roadmap]"]
+
+    def type_form(self) -> web.Form:
+        page = self.s.get("type: creation wizard", self.WIZARD)
+        form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
+        form.require("type: creation form", self.WIZARD, self.TYPE_FIELDS, self.TYPE_KNOWN)
+        return form
+
     def types(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "types", "types")}
-        page = self.s.get("type: creation wizard", "/types/creation_wizard/new")
-        form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
-        form.require("type: creation form", "/types/creation_wizard", ["type[name]"],
-                     ["type[description]", "type[color_id]", "type[is_milestone]", "type[is_in_roadmap]",
-                      "type[allow_project_variants]"])
+        self.type_form()
         for name in oc.type_names(self.config):
             if name in found:
                 self.r.ok("type", name)
@@ -426,9 +435,10 @@ class Admin:
                 continue
             self.r.change("type", name, "create")
             if self.apply:
-                page = self.s.get("type: creation wizard", "/types/creation_wizard/new")
-                form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
-                self.s.submit(f"type {name}: create", form, [("type[name]", name)], as_offered=True)
+                form = self.type_form()
+                # project variants stay off (structure.yaml asks for none); the other fields as the wizard offers
+                self.s.submit(f"type {name}: create", form, [("type[name]", name), ("type[allow_project_variants]", "0")],
+                              as_offered=True)
                 found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "types", "types")}
                 if name not in found:
                     raise Stop(f"type {name}: created, but the type list does not show it")

@@ -242,6 +242,8 @@ class Fake:
                            f'<input type="checkbox" name="{esc(name)}" value="1"{" checked" if value else ""}>')
             elif kind == "box":       # a checkbox of a list (role[permissions][])
                 out.append(f'<input type="checkbox" name="{esc(name)}" value="{esc(value)}"{" checked" if extra else ""}>')
+            elif kind == "textarea":
+                out.append(f'<textarea name="{esc(name)}">{esc(value)}</textarea>')
             elif kind == "radio":
                 out.append(f'<input type="radio" name="{esc(name)}" value="{esc(value)}"{" checked" if extra else ""}>')
             elif kind == "select":
@@ -388,19 +390,25 @@ class Fake:
                               readonly=form.get("status[is_readonly]", ["0"])[-1] == "1")
                 return self.redirect("/statuses", session, 303)
         # types
-        if path == "/types/creation_wizard/new":
-            return ok(self.form_html(path, "/types/creation_wizard", [
-                ("text", "type[name]", "", "required"), ("hidden", "type[color_id]", "", None),
-                ("checkbox", "type[is_in_roadmap]", True, None), ("checkbox", "type[is_milestone]", False, None)]))
+        if path == "/types/creation_wizard/new":   # creation_wizard_controller#new: the start step has no form
+            if query.get("step", [""])[0] != "details":
+                return ok('<h1>New type</h1><a href="/types">Cancel</a>'
+                          '<a href="/types/creation_wizard/new?step=details">Next</a>')
+            return ok(self.form_html(path, "/types/creation_wizard", [   # the fields the live wizard showed
+                ("text", "type[name]", "", "required"), ("textarea", "type[description]", "", None),
+                ("hidden", "type[color_id]", "", None), ("checkbox", "type[is_milestone]", False, None),
+                ("checkbox", "type[is_in_roadmap]", True, None),
+                ("checkbox", "type[allow_project_variants]", True, None)]))   # pre-checked: the tool must say no
         if path == "/types/creation_wizard" and verb == "POST":
             name = form.get("type[name]", [""])[0]
             if not name or any(t["name"] == name for t in self.types.values()):
                 return self.page(422, '<div class="errorExplanation">Name has already been taken</div>', session)
             tid = self._type(name)
-            return self.redirect(f"/types/{tid}/creation_wizard", session)
+            self.types[tid]["allow_project_variants"] = form.get("type[allow_project_variants]", ["0"])[-1] == "1"
+            return self.redirect(f"/types/{tid}/creation_wizard?step=defaults", session, 303)
         m = re.fullmatch(r"/types/(\d+)/creation_wizard", path)
-        if m:
-            return ok("<h1>Type created</h1>")
+        if m:   # the next step (defaults); the type exists already
+            return ok("<h1>Defaults</h1>")
         m = re.fullmatch(r"/types/(\d+)/form_configuration/edit", path)
         if m:
             t = self.types[int(m.group(1))]

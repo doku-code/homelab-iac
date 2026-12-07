@@ -154,6 +154,9 @@ check(run.fake.workflows[task["workflow"]][(worker, "assignee")] ==
 check(not run.fake.workflows[task["workflow"]].get((worker, "always")), "apply: the worker has no Default-tab transition")
 details = next(g for g in run.fake.forms[task["form"]]["groups"] if g["key"] == "details")
 check(sum(k.startswith("custom_field") for k in details["items"]) == 2, "apply: both fields in the Task form's Details group")
+created_types = [t for t in run.fake.types.values() if "allow_project_variants" in t]
+check(len(created_types) == 5 and not any(t["allow_project_variants"] for t in created_types),
+      "apply: the five types are created through the wizard's details step, project variants off")
 check(run.fake.type_named("Technical Debt")["workflow"] == task["workflow"],
       "fake: a created type reuses the first workflow (18.0.1 CreationWizard)")
 
