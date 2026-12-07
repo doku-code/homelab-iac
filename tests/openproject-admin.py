@@ -375,6 +375,14 @@ idents2 = {p["identifier"] for p in r2.fake.projects.values()}
 check(code == 1 and "demo-project: PROBLEM has subprojects (demo-child)" in out2 and {"demo-project", "demo-child"} <= idents2
       and "your-scrum-project" not in idents2,
       f"a demonstration project with a subproject is a PROBLEM and kept; the other is deleted ({code}; {lines(out2, 'project ')})")
+r3 = Run()
+r3.fake.structure_apply()
+scrum_id = next(pid for pid, p in r3.fake.projects.items() if p["identifier"] == "your-scrum-project")
+r3.fake.add_project("scrum-archive", "Archived under the scrum demo", parent=scrum_id, archived=True)
+code, out3, err3 = r3("demo-apply")
+check(code == 1 and "your-scrum-project: PROBLEM has subprojects (scrum-archive)" in out3
+      and "your-scrum-project" in {p["identifier"] for p in r3.fake.projects.values()},
+      f"an archived subproject is seen too: its parent is kept ({code}; {lines(out3, 'your-scrum')})")
 check("other-team: not a DokuLab project: kept" in out, "a project that is neither DokuLab's nor a demo is reported, kept")
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")

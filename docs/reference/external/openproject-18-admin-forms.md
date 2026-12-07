@@ -198,3 +198,7 @@ Second administration apply (live checklist step 6) and the demonstration projec
     - Copying the first widget's options with another status id makes a valid column.
 14. **Demonstration projects.** `DELETE /api/v3/projects/:id` with the session (the documentation names an
     administrator, not the authentication).
+    - `/api/v3/projects` with the filter `active` = `f` lists the archived projects to an administrator. The tool
+      reads `t` and `f` separately and merges them, so an archived subproject keeps its demonstration parent. If
+      archived projects are not listed, an archived child goes unseen and is deleted with its parent: look under
+      Administration → Projects for archived children of the two before `demo-apply`.

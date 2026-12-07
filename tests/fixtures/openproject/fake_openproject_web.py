@@ -121,9 +121,10 @@ class Fake:
                               "types": {t["id"] for t in self.types.values() if t["name"] in types}}
         return pid
 
-    def add_project(self, ident, name, admin_member=False, parent=None):
+    def add_project(self, ident, name, admin_member=False, parent=None, archived=False):
         pid = self._project(ident, name, types=["Task", "Bug"])
         self.projects[pid]["parent"] = parent
+        self.projects[pid]["archived"] = archived
         if admin_member:
             self.memberships[next(self.counter)] = {"project": pid, "principal": 1}
         return pid
@@ -677,8 +678,10 @@ class Fake:
         if path == "/users":
             login = next((f["login"]["values"][0] for f in filters if "login" in f), None)
             return coll([self.user_json(u) for u in self.users.values() if login in (None, u["login"])])
-        if path == "/projects":
-            return coll([self.project_json(p) for p in self.projects.values()])
+        if path == "/projects":   # without an `active` filter only active projects (the open question, pessimistic)
+            active = next((f["active"]["values"] for f in filters if "active" in f), ["t"])
+            return coll([self.project_json(p) for p in self.projects.values()
+                         if ("f" if p.get("archived") else "t") in active])
         m = re.fullmatch(r"/projects/([^/]+)", path)
         if m:
             project = next((p for p in self.projects.values() if m.group(1) in (p["identifier"], str(p["id"]))), None)

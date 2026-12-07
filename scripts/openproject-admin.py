@@ -1091,7 +1091,10 @@ class Admin:
 
     def demo(self):
         self.start()
-        projects = collection(self.s, "projects", "projects")
+        # active and archived (an archived subproject is deleted with its parent too); one read per value, so a
+        # boolean filter that takes a single value still sees both
+        projects = list({str(p.get("id")): p for value in ("t", "f") for p in collection(
+            self.s, "projects", "projects", [{"active": {"operator": "=", "values": [value]}}])}.values())
         dokulab = {oc.project_spec(k, self.config)["identifier"] for k in oc.project_keys(self.config)}
         present = {str(p.get("identifier")): p for p in projects}
         absent = sorted(dokulab - set(present))
