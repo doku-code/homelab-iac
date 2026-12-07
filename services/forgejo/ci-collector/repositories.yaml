@@ -11,11 +11,12 @@ repositories:
   - {name: doku-automation/doku-tofu-modules, public: true}
   - {name: doku-automation/doku-ansible-collection, public: true}
   - {name: doku-platform/renovate-config, public: true}
-runner_labels: [homelab-iac, homelab-publish, homelab-deploy]
+  - {name: doku-platform/doku-engineering, public: true}
+runner_labels: [homelab-iac, homelab-publish, homelab-deploy, doku-ci, doku-platform-ci]
 # Runs counted per repository and invocation, oldest first (a backlog is worked off over several timer runs). At most
-# per repository: 20 runs pages + this many jobs requests + 20 tasks pages (+ the few runs in progress), so 7 x 80 =
-# 560 requests at 40; at a pessimistic 0.5 s each, 280 s of the unit's 600 s timeout.
-runs_per_pass: 40
+# per repository: 20 runs pages + this many jobs requests + 20 tasks pages (+ the few runs in progress), so 8 x 75 =
+# 600 requests at 35; at a pessimistic 0.5 s each, 300 s of the unit's 600 s timeout.
+runs_per_pass: 35
 # After an accepted push, reset VictoriaMetrics' rollup result cache (late samples show at once; the guide). Off until
 # the endpoint is verified live on the single-node VictoriaMetrics.
 reset_rollup_cache: false

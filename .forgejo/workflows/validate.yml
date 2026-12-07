@@ -292,6 +292,10 @@ jobs:
       - name: Test the scripts' shared Proxmox read client and job-metrics push offline
         run: .venv/bin/python tests/shared-clients.py
 
+      # Offline: an in-process stand-in for Forgejo's Actions API in the shapes read live; no listener, no network.
+      - name: Test the CI collector against a stand-in Forgejo API offline
+        run: .venv/bin/python tests/ci-collector.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline

@@ -554,7 +554,7 @@ which removes Podman's network rules while jobs run; the exporter's table is loa
 ## CI metrics (TASK-112)
 
 `scripts/ci-collector.py` reads the Actions runs of the repositories in
-`services/forgejo/ci-collector/repositories.yaml` (homelab-iac and the six engineering repositories) and the merge
+`services/forgejo/ci-collector/repositories.yaml` (homelab-iac and the seven engineering repositories) and the merge
 gate's reports in `.local/merge-gate`, and pushes them to VictoriaMetrics. Grafana's dashboard **CI** shows run queue
 time, run and job durations, failure rate, the runners' queues and the gate's steps. vmalert (group `automation`,
 warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minutes, or never has in seven days;
@@ -581,11 +581,11 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   dropped).
 - **State and progress.** `.local/ci-collector/state.json`: per repository the highest run id processed, the runs in
   progress and the end time of the recent runs counted, and the last gate report read. It advances only after
-  VictoriaMetrics accepted the push, so a failed push is retried whole. At most `runs_per_pass` (40) runs per
+  VictoriaMetrics accepted the push, so a failed push is retried whole. At most `runs_per_pass` (35) runs per
   repository are counted in one invocation, oldest first, and the state moves to the highest id counted: at most
-  20 runs pages, 40 jobs requests and 20 tasks pages per repository, 7 x 80 = 560 requests, 280 s at a pessimistic
+  20 runs pages, 35 jobs requests and 20 tasks pages per repository, 8 x 75 = 600 requests, 300 s at a pessimistic
   0.5 s each, inside the unit's 10-minute timeout. The first collection reads up to the newest 1000 runs and works
-  them off over several timer runs: the 844 runs of homelab-iac on 2026-12-07 take 22 passes, under two hours. A
+  them off over several timer runs: the 844 runs of homelab-iac on 2026-12-07 take 25 passes, about two hours. A
   run whose status is not a finished one stays pending (an unknown status word is counted in the report) and leaves
   the list a week after its creation; a run still waiting for a runner after a week leaves it too, and no longer
   counts in the waiting gauge. One invocation at a time: a second one, `make ci-collector` during a timer run

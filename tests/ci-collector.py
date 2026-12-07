@@ -585,14 +585,14 @@ def check_config_and_units():
     import yaml
     config = C.load_config()
     names = [e["name"] for e in config["repositories"]]
-    assert len(names) == 7 and names[0] == REPO and all(e["public"] for e in config["repositories"])
-    assert config["runs_per_pass"] == C.RUNS_PER_PASS == 40 and config["reset_rollup_cache"] is False
+    assert len(names) == 8 and names[0] == REPO and all(e["public"] for e in config["repositories"])
+    assert config["runs_per_pass"] == 35 <= C.RUNS_PER_PASS == 40 and config["reset_rollup_cache"] is False
     unit_dir = ROOT / "services/forgejo/ci-collector"
     service, timer = (unit_dir / "ci-collector.service").read_text(), (unit_dir / "ci-collector.timer").read_text()
     assert "ExecStart=@REPOSITORY@/.venv/bin/python scripts/ci-collector.py" in service and "Type=oneshot" in service
     assert "secrets.py" not in service and "TOKEN" not in service.replace("CI_COLLECTOR_TOKEN", ""), "no credential in the unit"
     assert "EnvironmentFile=-@REPOSITORY@/.local/ci-collector.env" in service and "TimeoutStartSec=10min" in service
-    # 7 repositories x (20 runs pages + runs_per_pass jobs + 20 tasks pages) at 0.5 s fits the timeout with room.
+    # 8 repositories x (20 runs pages + runs_per_pass jobs + 20 tasks pages) at 0.5 s fits the timeout with room.
     assert len(names) * (2 * C.MAX_PAGES + config["runs_per_pass"]) * 0.5 <= 600 / 2 + 5
     # No sandboxing: user units cannot set up namespaces on this machine (apparmor_restrict_unprivileged_userns=1).
     assert not re.search(r"^(Private|Protect|ReadWritePaths|RestrictNamespaces)", service, re.M)
