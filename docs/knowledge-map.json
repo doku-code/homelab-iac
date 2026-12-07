@@ -5218,6 +5218,7 @@
         "Integrating a change",
         "Session recovery",
         "Security boundaries",
+        "The lead's Auto Mode configuration",
         "Harness compatibility"
       ],
       "relations": {
@@ -10260,6 +10261,10 @@
         {
           "from": "TASK-085",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-121",
+          "field": "milestone"
         }
       ]
     },
@@ -10912,6 +10917,18 @@
         {
           "from": "TASK-118",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-119",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-120",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-122",
+          "field": "milestone"
         }
       ]
     },
@@ -11233,6 +11250,10 @@
         },
         {
           "from": "TASK-117",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-123",
           "field": "milestone"
         }
       ]
@@ -13945,6 +13966,10 @@
         {
           "from": "TASK-034",
           "field": "related"
+        },
+        {
+          "from": "TASK-120",
+          "field": "related"
         }
       ]
     },
@@ -16026,6 +16051,10 @@
         {
           "from": "TASK-048",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-121",
+          "field": "related"
         }
       ]
     },
@@ -16107,6 +16136,14 @@
         },
         {
           "from": "TASK-047",
+          "field": "related"
+        },
+        {
+          "from": "TASK-120",
+          "field": "related"
+        },
+        {
+          "from": "TASK-121",
           "field": "related"
         }
       ]
@@ -16423,6 +16460,10 @@
         {
           "from": "M021",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-123",
+          "field": "related"
         }
       ]
     },
@@ -18298,6 +18339,10 @@
         },
         {
           "from": "TASK-090",
+          "field": "related"
+        },
+        {
+          "from": "TASK-119",
           "field": "related"
         }
       ]
@@ -20274,6 +20319,10 @@
         {
           "from": "M027",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-123",
+          "field": "related"
         }
       ]
     },
@@ -20403,6 +20452,14 @@
         {
           "from": "TASK-118",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-119",
+          "field": "related"
+        },
+        {
+          "from": "TASK-122",
+          "field": "related"
         }
       ]
     },
@@ -20628,6 +20685,10 @@
         {
           "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-120",
+          "field": "related"
         }
       ]
     },
@@ -20680,6 +20741,10 @@
         {
           "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-123",
+          "field": "related"
         }
       ]
     },
@@ -20731,8 +20796,263 @@
         {
           "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-119",
+          "field": "related"
+        },
+        {
+          "from": "TASK-120",
+          "field": "related"
+        },
+        {
+          "from": "TASK-121",
+          "field": "related"
+        },
+        {
+          "from": "TASK-122",
+          "field": "related"
         }
       ]
+    },
+    {
+      "id": "TASK-119",
+      "title": "Merge gate without public registries at run time: provider and module mirror on the workstation",
+      "summary": "The gate's OpenTofu and Terraform inits fetch providers and a module from public registries on every run; a local, checksum-verified mirror removes that dependency",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md",
+      "tags": [
+        "ci",
+        "merge-gate",
+        "workstation",
+        "supply-chain"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Merge gate without public registries at run time: provider and module mirror on the workstation",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-079",
+          "TASK-118",
+          "TASK-112"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-120",
+      "title": "Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content",
+      "summary": "The workstation is the only managed host without Alloy, so the 2026-12-07 saturation was invisible; host metrics and system logs only, and a CPU and swap alert",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md",
+      "tags": [
+        "observability",
+        "workstation",
+        "alloy",
+        "alerting"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-118",
+          "TASK-116",
+          "TASK-020",
+          "TASK-048"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-121",
+      "title": "Cleanup of the lead's integration worktrees and candidate branches, with a dry run",
+      "summary": "One dry-run-first command removes an integration worktree under .local/integrate/ and its branch only when merged into main or named, never with uncommitted work",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md",
+      "tags": [
+        "orchestration",
+        "lead",
+        "git",
+        "cleanup"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M016",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Cleanup of the lead's integration worktrees and candidate branches, with a dry run",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-047",
+          "TASK-048",
+          "TASK-118"
+        ],
+        "milestone": [
+          "M016"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-122",
+      "title": "Orphan terraform-provider processes after interrupted validation and test runs",
+      "summary": "Interrupted runs leave terraform-provider-* processes: a signal reaches only the direct child; tests and Make checks run OpenTofu in their own process group",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md",
+      "tags": [
+        "tests",
+        "workstation",
+        "processes",
+        "opentofu"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Orphan terraform-provider processes after interrupted validation and test runs",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-118",
+          "TASK-112"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "TASK-123",
+      "title": "netbox-equivalence: the golden file no longer reproduces, the test runs nowhere",
+      "summary": "The golden file is not reproduced (the old script reads today's inventory) and the test runs nowhere; bind it to its inputs, run it in Validate, use it for TASK-117",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md",
+      "tags": [
+        "netbox",
+        "tests",
+        "sdk-adoption"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "netbox-equivalence: the golden file no longer reproduces, the test runs nowhere",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "TASK-117",
+          "TASK-053",
+          "TASK-110"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -21010,7 +21330,12 @@
       "TASK-115",
       "TASK-116",
       "TASK-117",
-      "TASK-118"
+      "TASK-118",
+      "TASK-119",
+      "TASK-120",
+      "TASK-121",
+      "TASK-122",
+      "TASK-123"
     ]
   },
   "by_tag": {
@@ -21049,13 +21374,15 @@
       "TASK-048"
     ],
     "alerting": [
-      "GUIDE-alerts"
+      "GUIDE-alerts",
+      "TASK-120"
     ],
     "alerts": [
       "TASK-104"
     ],
     "alloy": [
-      "TASK-020"
+      "TASK-020",
+      "TASK-120"
     ],
     "ansible": [
       "GUIDE-disposable-vm",
@@ -21184,7 +21511,8 @@
       "TASK-107",
       "TASK-112",
       "TASK-113",
-      "TASK-118"
+      "TASK-118",
+      "TASK-119"
     ],
     "cilium": [
       "ADR-019",
@@ -21194,6 +21522,9 @@
     "claude-code": [
       "GUIDE-engineering-orchestration",
       "TASK-047"
+    ],
+    "cleanup": [
+      "TASK-121"
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -21392,6 +21723,9 @@
       "TASK-100",
       "TASK-101"
     ],
+    "git": [
+      "TASK-121"
+    ],
     "gitops": [
       "ADR-005",
       "TASK-024"
@@ -21564,6 +21898,9 @@
     "layout": [
       "TASK-006"
     ],
+    "lead": [
+      "TASK-121"
+    ],
     "legacy": [
       "ADR-007",
       "INV-legacy-inventory"
@@ -21623,7 +21960,8 @@
     "merge-gate": [
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "TASK-090",
-      "TASK-118"
+      "TASK-118",
+      "TASK-119"
     ],
     "migration": [
       "ADR-001",
@@ -21657,7 +21995,8 @@
       "TASK-023",
       "TASK-025",
       "TASK-026",
-      "TASK-030"
+      "TASK-030",
+      "TASK-123"
     ],
     "network": [
       "ADR-019",
@@ -21687,7 +22026,8 @@
       "TASK-046",
       "TASK-091",
       "TASK-103",
-      "TASK-112"
+      "TASK-112",
+      "TASK-120"
     ],
     "openproject": [
       "ADR-027",
@@ -21719,7 +22059,8 @@
       "TASK-014",
       "TASK-015",
       "TASK-017",
-      "TASK-018"
+      "TASK-018",
+      "TASK-122"
     ],
     "operations": [
       "GUIDE-map-operations"
@@ -21734,7 +22075,8 @@
       "M025",
       "TASK-047",
       "TASK-096",
-      "TASK-097"
+      "TASK-097",
+      "TASK-121"
     ],
     "overview": [
       "DOC-project-overview"
@@ -21834,6 +22176,9 @@
     ],
     "probes": [
       "TASK-104"
+    ],
+    "processes": [
+      "TASK-122"
     ],
     "program": [
       "ADR-022",
@@ -22058,6 +22403,9 @@
       "TASK-107",
       "TASK-109"
     ],
+    "sdk-adoption": [
+      "TASK-123"
+    ],
     "secrets": [
       "ADR-004",
       "GUIDE-map-identity",
@@ -22123,10 +22471,15 @@
     "supply-chain": [
       "ADR-028",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
-      "TASK-113"
+      "TASK-113",
+      "TASK-119"
     ],
     "terraform": [
       "ADR-003"
+    ],
+    "tests": [
+      "TASK-122",
+      "TASK-123"
     ],
     "theme": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -22210,7 +22563,10 @@
       "GUIDE-handoff",
       "TASK-028",
       "TASK-048",
-      "TASK-118"
+      "TASK-118",
+      "TASK-119",
+      "TASK-120",
+      "TASK-122"
     ]
   },
   "broken_references": []

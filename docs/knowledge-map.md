@@ -25,15 +25,15 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M013 | active | medium | [NetBox inventory and IPAM](../milestones/M013-netbox-inventory-and-ipam.md) | blocked: 1, completed: 1 | NetBox runs on k3s as the inventory and IPAM source of truth, is populated from OpenTofu outputs and read-only Proxmox discovery, and Ansible can read its inventory from it. |
 | M014 | active | medium | [Single sign-on with Authentik](../milestones/M014-single-sign-on-with-authentik.md) | completed: 1 | Authentik runs on k3s and signs the operator in to the web interfaces of the platform; each new service is added to it in the same change, and every service keeps a local administrator. |
 | M015 | active | high | [Recovery-critical services outside k3s](../milestones/M015-recovery-critical-services-outside-k3s.md) | blocked: 2, completed: 2, in-progress: 2 | Edge proxy pair, then Phase, observability, Forgejo, Authentik and Vaultwarden on their own Proxmox guests (ADR-020). |
-| M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 3, in-progress: 1 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
+| M016 | active | high | [Engineering orchestration and the modular platform program](../milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) | completed: 3, in-progress: 1, planned: 1 | One lead Claude Code session coordinates up to four delegated agents across repositories, with a durable backlog in tasks/ and a verified recovery procedure; foundation for the modular SDK initiative. |
 | M017 | active | high | [Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](../milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) | cancelled: 3, completed: 1, in-progress: 3 | Program M02: organizations and repository conventions, native package publication from CI, Renovate proposing pull requests, Plane operational with API-driven task management. |
 | M018 | active | high | [Automation SDK foundation](../milestones/M018-automation-sdk-foundation.md) | cancelled: 3, completed: 3, in-progress: 1 | Program M03: independently versioned secrets and NetBox SDKs, reusable OpenTofu modules, an Ansible collection, a reusable automation runtime and a deployment engine. |
 | M019 | active | high | [First operational workflow: a disposable Linux VM end to end](../milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) | completed: 1, in-progress: 1, planned: 2 | Program M04: one documented CLI (later Windmill) provisions a disposable VM with inventory-based allocation, Phase credentials, OpenTofu, Ansible, monitoring and post-deployment verification. |
 | M023 | active | critical | [P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](../milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) | blocked: 1, cancelled: 1, completed: 3, in-progress: 4, planned: 5 | backup-pool carries the PBS datastore, shared Proxmox installation media and Garage S3; data services centralized, PostgreSQL first; backups proven by restores. |
-| M024 | active | high | [CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](../milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md) | blocked: 1, in-progress: 2, planned: 5 | Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability. |
+| M024 | active | high | [CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](../milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md) | blocked: 1, in-progress: 2, planned: 8 | Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability. |
 | M025 | active | high | [OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](../milestones/M025-openproject-replaces-plane-native-mcp-project-hierarchy-and.md) | in-progress: 5, planned: 2 | Replace Plane with self-hosted OpenProject Community Edition on k3s: deployment, migration of every task record, native MCP for lead and workers, cutover, Plane retirement |
 | M026 | active | high | [Platform accessibility and authentication: every service reachable, signed in and verified as a person uses it](../milestones/M026-platform-accessibility-and-authentication-every-service-reac.md) | in-progress: 5, planned: 1 | Inventory, Homepage, DNS, TLS and routes, Authentik, machine credentials, request logs and synthetic checks, so that each service is usable by its human and automated consumers |
-| M027 | active | high | [Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance](../milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md) | completed: 1, in-progress: 8, planned: 2 | Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection |
+| M027 | active | high | [Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance](../milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md) | completed: 1, in-progress: 8, planned: 3 | Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
 | M020 | planned | high | [Independent sandbox consumer](../milestones/M020-independent-sandbox-consumer.md) | planned: 1 | Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals. |
@@ -117,6 +117,11 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-104 | planned | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) | Probes that tell an expected login redirect from a failure, certificate expiry, redirect loops and latency per service, alerts without noise, and one overview of the platform |
 | TASK-108 | planned | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) | One ADR and the project instructions state who owns what (Git, Wiki.js, OpenProject), the six maturity stages of a package, the release, README and PR standards, and the review cadence |
 | TASK-114 | planned | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) | The program registry states what exists, superseded and Plane-only records are marked, completed records match their evidence, and checks keep it so, before the real migration plan |
+| TASK-119 | planned | high | M024 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | The gate's OpenTofu and Terraform inits fetch providers and a module from public registries on every run; a local, checksum-verified mirror removes that dependency |
+| TASK-120 | planned | high | M024 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | The workstation is the only managed host without Alloy, so the 2026-12-07 saturation was invisible; host metrics and system logs only, and a CPU and swap alert |
+| TASK-121 | planned | medium | M016 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | One dry-run-first command removes an integration worktree under .local/integrate/ and its branch only when merged into main or named, never with uncommitted work |
+| TASK-122 | planned | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | Interrupted runs leave terraform-provider-* processes: a signal reaches only the direct child; tests and Make checks run OpenTofu in their own process group |
+| TASK-123 | planned | high | M027 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | The golden file is not reproduced (the old script reads today's inventory) and the test runs nowhere; bind it to its inputs, run it in Validate, use it for TASK-117 |
 | TASK-001 | completed | critical | M000 | [Reset repository to the agent harness and record the rebuild direction](../tasks/TASK-001-repository-reset-and-alignment.md) | Install the agent harness, archive the legacy Codex workflow, and document vision, architecture, decisions and roadmap. |
 | TASK-006 | completed | critical | M001 | [Target repository layout, OpenTofu toolchain and management Make targets](../tasks/TASK-006-target-layout-and-service-contract.md) | Keep the terraform/ tree, pin OpenTofu 1.13.9 for new roots, add guarded mgmt-* Make targets and offline CI validation (make mgmt-check). |
 | TASK-007 | completed | critical | M001 | [Scoped Proxmox API token and SSH access for pve-management](../tasks/TASK-007-pve-management-access.md) | Define and verify the dedicated automation identity, role and token on pve-management, and SSH access for Ansible. |
@@ -418,9 +423,9 @@ _No commit records. Generate with `harness history sync`._
 - **adr**: TASK-108
 - **age**: ADR-004, TASK-011
 - **agents**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
-- **alerting**: GUIDE-alerts
+- **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
-- **alloy**: TASK-020
+- **alloy**: TASK-020, TASK-120
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
 - **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
@@ -438,9 +443,10 @@ _No commit records. Generate with `harness history sync`._
 - **capacity**: ADR-025
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, ADR-025, ADR-028, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113, TASK-118
+- **ci**: ADR-008, ADR-014, ADR-025, ADR-028, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113, TASK-118, TASK-119
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
+- **cleanup**: TASK-121
 - **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
 - **compose**: ADR-006
@@ -471,6 +477,7 @@ _No commit records. Generate with `harness history sync`._
 - **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
+- **git**: TASK-121
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
@@ -499,6 +506,7 @@ _No commit records. Generate with `harness history sync`._
 - **keepalived**: TASK-042
 - **kubernetes**: ADR-006, ADR-011, GUIDE-alerts
 - **layout**: TASK-006
+- **lead**: TASK-121
 - **legacy**: ADR-007, INV-legacy-inventory
 - **logging**: GUIDE-tracing-a-failed-request, TASK-103
 - **loki**: GUIDE-tracing-a-failed-request, TASK-020, TASK-046, TASK-103
@@ -511,19 +519,19 @@ _No commit records. Generate with `harness history sync`._
 - **maps**: TASK-035
 - **mcp**: ADR-027, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-096
 - **media**: GUIDE-media-stack, TASK-036
-- **merge-gate**: INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-090, TASK-118
+- **merge-gate**: INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-090, TASK-118, TASK-119
 - **migration**: ADR-001, GUIDE-openproject-migration, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033, TASK-093, TASK-095
 - **minio**: ARCH-data-services, REF-plane-external-s3-garage
 - **monitoring**: GUIDE-wiki, TASK-037, TASK-104
-- **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030
+- **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030, TASK-123
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
-- **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112
+- **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120
 - **openproject**: ADR-027, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
-- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
+- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations
-- **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097
+- **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
@@ -540,6 +548,7 @@ _No commit records. Generate with `harness history sync`._
 - **podman**: TASK-044
 - **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-openproject, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, TASK-018, TASK-038, TASK-092
 - **probes**: TASK-104
+- **processes**: TASK-122
 - **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-migration, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082, TASK-115, TASK-116, TASK-117
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028, TASK-105, TASK-106
@@ -566,6 +575,7 @@ _No commit records. Generate with `harness history sync`._
 - **runners**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-remote-validation-capacity-for-merge-candidates-and-its-trus
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-101
 - **sdk**: ARCH-dokulab-program, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, M016, TASK-089, TASK-107, TASK-109
+- **sdk-adoption**: TASK-123
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
 - **security**: ADR-008, ADR-025, ADR-028, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048, TASK-096, TASK-102, TASK-113
 - **service**: GUIDE-adding-a-service
@@ -578,8 +588,9 @@ _No commit records. Generate with `harness history sync`._
 - **status**: DOC-project-overview
 - **storage**: ADR-012, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, M023, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-017, TASK-105
 - **strategy**: ADR-001
-- **supply-chain**: ADR-028, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, TASK-113
+- **supply-chain**: ADR-028, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, TASK-113, TASK-119
 - **terraform**: ADR-003
+- **tests**: TASK-122, TASK-123
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **toolkit**: TASK-110
 - **traefik**: GUIDE-tracing-a-failed-request, TASK-021, TASK-022, TASK-042, TASK-103
@@ -595,7 +606,7 @@ _No commit records. Generate with `harness history sync`._
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
-- **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048, TASK-118
+- **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048, TASK-118, TASK-119, TASK-120, TASK-122
 
 ## By component
 
