@@ -70,7 +70,21 @@ def parse_output(lines) -> dict:
     out = {"steps": [], "tools": {}, "tools_verified": False, "timing": None, "result_line": None, "sha": None,
            "tree": None}
     by_index: dict[int, dict] = {}
+    seen: dict[int, int] = {}
     cases: dict[int, int] = {}
+
+    def record(step: dict) -> None:
+        # The gate prints one line per step; a step can print gate-shaped lines into the unit's output too. Every
+        # index seen more than once is marked conflicting, and a failed or cancelled line wins over any other.
+        index = step["index"]
+        seen[index] = seen.get(index, 0) + 1
+        rank = {"failed": 0, "cancelled": 1}
+        old = by_index.get(index)
+        if old is None or rank.get(step["result"], 2) < rank.get(old["result"], 2):
+            by_index[index] = step
+        if seen[index] > 1:
+            by_index[index]["conflicting"] = True
+
     for line in lines:
         line = line.rstrip("\n")
         if m := CANDIDATE.match(line):
@@ -91,8 +105,8 @@ def parse_output(lines) -> dict:
         elif m := FAIL.match(line):
             index = int(m.group(1))
             workflow, name = split_label(m.group(3))
-            by_index.setdefault(index, {"index": index, "workflow": text(workflow), "name": text(name),
-                                        "result": "failed", "exit": int(m.group(4)), "seconds": float(m.group(5))})
+            record({"index": index, "workflow": text(workflow), "name": text(name), "result": "failed",
+                    "exit": int(m.group(4)), "seconds": float(m.group(5))})
         elif m := STEP.match(line) or SKIP.match(line):
             word, index, label, detail = m.group(1).strip(), int(m.group(2)), m.group(4), m.group(5)
             workflow, name = split_label(label)
@@ -105,7 +119,7 @@ def parse_output(lines) -> dict:
                 step.update(result="cancelled", reason=text(detail), seconds=float(c.group(1) or 0))
             else:
                 continue
-            by_index.setdefault(index, step)
+            record(step)
         if len(by_index) >= MAX_STEPS:
             break
     for index, n in cases.items():
@@ -136,6 +150,7 @@ def totals(units: list[dict]) -> dict:
     for unit in units:
         for step in unit["steps"]:
             counts[step["result"]] = counts.get(step["result"], 0) + 1
+    counts["conflicting"] = sum(1 for unit in units for step in unit["steps"] if step.get("conflicting"))
     return {"units": len(units), "unit_seconds": round(sum(u["seconds"] for u in units), 1),
             "step_seconds_summed": round(sum(s["seconds"] for u in units for s in u["steps"]), 1),
             **{f"steps_{k}": v for k, v in counts.items()}}
@@ -228,7 +243,9 @@ def markdown(report: dict) -> str:
              f"- tools: {', '.join(f'{k} {v}' for k, v in report['tools'].items()) or 'not verified'}",
              f"- steps: {report['totals']['steps_ok']} ok, {report['totals']['steps_failed']} failed, "
              f"{report['totals']['steps_skipped']} skipped, {report['totals']['steps_cancelled']} cancelled; "
-             f"{report['totals']['step_seconds_summed']:.0f}s summed",
+             f"{report['totals']['step_seconds_summed']:.0f}s summed"
+             + (f"; {report['totals']['steps_conflicting']} with conflicting lines (a step printed gate-shaped lines)"
+                if report["totals"].get("steps_conflicting") else ""),
              "- memory peak of the steps unit: " + (f"{report['memory_peak_bytes'] / 2 ** 30:.2f} GiB (systemd)"
                                                     if report.get("memory_peak_bytes") is not None else
                                                     "not reported (systemd-run prints it from systemd 256 on)"), ""]

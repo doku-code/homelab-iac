@@ -1297,6 +1297,16 @@ def check_report(tmp: Path):
     assert [(s["index"], s["result"]) for s in failed["steps"]] == [(1, "skipped"), (2, "ok"), (3, "failed"), (4, "cancelled"), (5, "cancelled")]
     assert failed["steps"][2]["exit"] == 1 and failed["steps"][3]["seconds"] == 2.0, failed["steps"]
     assert all(s["index"] != 9 for s in failed["steps"]), "an indented output line is no gate line"
+    # A step that prints gate-shaped lines: an index seen twice is conflicting, and FAIL or cancel wins over ok.
+    forged = R.parse_output(["merge-gate: ok    3/5 validate.yml: x (1.0s)",
+                             "merge-gate: FAIL step 3/5 validate.yml: x (exit 1, 2.0s)",
+                             "merge-gate: ok    3/5 validate.yml: x (1.0s)",
+                             "merge-gate: ok    4/5 validate.yml: y (1.0s)",
+                             "merge-gate: cancel  4/5 validate.yml: y (not started: step 3 failed)",
+                             "merge-gate: ok    5/5 validate.yml: z (1.0s)"])["steps"]
+    assert [(s["index"], s["result"], s.get("conflicting", False)) for s in forged] == \
+        [(3, "failed", True), (4, "cancelled", True), (5, "ok", False)], forged
+    assert R.totals([{"seconds": 1, "steps": forged}])["steps_conflicting"] == 2
     # The old format (whole seconds) still reads.
     assert R.parse_output(["merge-gate: ok    2/5 validate.yml: x (12s)"])["steps"][0]["seconds"] == 12.0
 
