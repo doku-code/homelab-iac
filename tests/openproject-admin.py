@@ -429,12 +429,21 @@ r = Run()
 r.finish()
 r.fake.role_named("DokuLab Worker")[1]["permissions"].add("add_work_packages")
 code, out, err = r("plan")
-check(code == 1 and any("DokuLab Worker" in x and "extra add_work_packages; missing -" in x for x in lines(out, "DIFFERENT")),
-      f"plan: the worker's add_work_packages is an extra permission ({lines(out, 'DokuLab Worker')})")
+# exactly one DIFFERENT line (--correct roles corrects every role that differs: the live plan is the guard, and so
+# is this test), and apply updates the worker role only
+different_lines = lines(out, "DIFFERENT")
+check(code == 1 and len(different_lines) == 1 and "DokuLab Worker" in different_lines[0]
+      and "extra add_work_packages; missing -" in different_lines[0],
+      f"plan: exactly one DIFFERENT line, the worker's extra add_work_packages ({different_lines})")
+others = {name: set(r.fake.role_named(name)[1]["permissions"]) for name in
+          (spec["name"] for spec in CONFIG["roles"].values()) if name != "DokuLab Worker"}
 code, out, err = r("apply", "--correct", "roles")
+updated = [x for x in out.splitlines() if "updated" in x or ": correct" in x]
 check(code == 0 and "add_work_packages" not in r.fake.role_named("DokuLab Worker")[1]["permissions"]
-      and any("DokuLab Worker: updated (read back)" in x for x in lines(out, "role")),
-      f"apply --correct roles removes it ({code}; {err.strip()}; {lines(out, 'DokuLab Worker')})")
+      and any("DokuLab Worker: updated (read back)" in x for x in lines(out, "role"))
+      and updated and all("DokuLab Worker" in x for x in updated)
+      and all(set(r.fake.role_named(name)[1]["permissions"]) == held for name, held in others.items()),
+      f"apply --correct roles removes it and touches no other role ({code}; {err.strip()}; {updated})")
 different("custom-fields", lambda f: next(x for x in f.fields.values() if x["name"] == "Task identifier")
           .update(regexp="^T-[0-9]+$"), "field")
 
