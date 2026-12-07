@@ -878,6 +878,7 @@ ci-collector-baseline:
 # open session. `systemctl --user list-timers ci-collector.timer`; log: `journalctl --user -u ci-collector`.
 ci-collector-install:
 	@test "$(CI_COLLECTOR_INSTALL_APPROVED)" = yes || (echo "Approve the timer that pushes CI metrics every 5 minutes with CI_COLLECTOR_INSTALL_APPROVED=yes" >&2; exit 1)
+	@test ! -e .local/ci-collector.env || test "$$(stat -c %a .local/ci-collector.env)" = 600 || (echo ".local/ci-collector.env holds a token: chmod 600 it first" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/forgejo/ci-collector/ci-collector.service > "$(HOME)/.config/systemd/user/ci-collector.service"
 	@install -m 0644 services/forgejo/ci-collector/ci-collector.timer "$(HOME)/.config/systemd/user/ci-collector.timer"

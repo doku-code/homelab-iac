@@ -12,4 +12,5 @@ Type=oneshot
 WorkingDirectory=@REPOSITORY@
 EnvironmentFile=-@REPOSITORY@/.local/ci-collector.env
 ExecStart=@REPOSITORY@/.venv/bin/python scripts/ci-collector.py
-TimeoutStartSec=5min
+# 7 repositories x at most 80 requests (repositories.yaml, runs_per_pass) at 0.5 s: 280 s.
+TimeoutStartSec=10min

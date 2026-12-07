@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""CI metrics from Forgejo Actions to VictoriaMetrics (TASK-112): queue time, duration and conclusion per workflow and
-job, the running and waiting jobs per runner label, and the merge gate's steps from its own reports.
+"""CI metrics from Forgejo Actions to VictoriaMetrics (TASK-112): queue time, duration and conclusion per workflow,
+duration and conclusion per job, the running and waiting jobs per runner label, and the merge gate's steps from its
+own reports.
 
   ci-collector.py                 read the new runs, push, write .local/ci-collector/report.json, advance the state
   ci-collector.py --no-push       the same without the push; the state does not advance (a dry run)
@@ -9,9 +10,9 @@ job, the running and waiting jobs per runner label, and the merge gate's steps f
 
 Read-only against the Forgejo API (docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md),
 for the repositories of services/forgejo/ci-collector/repositories.yaml: anonymous for a public one, else the
-read-only token in CI_COLLECTOR_TOKEN, sent to git.doku-lab.net only and never printed. CI_COLLECTOR_FORGEJO_URL
-points the reads elsewhere (then no token is sent); CI_COLLECTOR_METRICS_URL=off disables the push
-(scripts/job_metrics.py's address otherwise). The systemd user timer is services/forgejo/ci-collector/.
+read-only token in CI_COLLECTOR_TOKEN, sent to git.doku-lab.net only, never on a redirect, never printed.
+CI_COLLECTOR_FORGEJO_URL points the reads elsewhere (then no token is sent); CI_COLLECTOR_METRICS_URL=off disables the
+push (scripts/job_metrics.py's address otherwise). The systemd user timer is services/forgejo/ci-collector/.
 
 Series (METRICS below, the dashboard's allow-list): labels only repository, workflow (the file), job, runner (the
 job's runs-on labels) and conclusion; never a commit, run number or branch, and a value that looks like one (a hex
@@ -21,14 +22,23 @@ window, which quantile_over_time and count_over_time give exactly from these sam
 series by its buckets and need cumulative counters restored from the state after every loss of it, and its quantiles
 are bucket estimates. The gauges (jobs running and waiting per label, the collector's own status) carry no timestamp.
 
-Idempotent: the state file (.local/ci-collector/state.json) holds per repository the highest run id read, the runs
-in progress and the end time of the last runs counted (a re-run, which Forgejo runs under the same id, ends at a new
-time and is counted again), and the last merge-gate report read. It advances only after an accepted push.
+Job times: a job carries none on Forgejo 17; its task does (the job's task_id is the task's id): duration =
+updated_at - run_started_at of a finished task whose status is the job's, inside the run's [started, stopped]. A job's
+queue time is not written: the API does not say when a job began to wait for a runner.
+
+Idempotent and bounded: the state file (.local/ci-collector/state.json) holds per repository the highest run id
+processed, the runs in progress and the end time of the last runs counted (a re-run, which Forgejo runs under the same
+id, ends at a new time and is counted again), and the last merge-gate report read. At most runs_per_pass runs per
+repository are counted in one invocation, oldest first, so a backlog (the first run, an outage) is worked off over
+several timer runs; the state advances only after an accepted push, and only to the highest run id processed.
+One invocation at a time (a lock in .local/ci-collector); a second one exits 0 with one line.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
+import http.client
 import importlib.util
 import json
 import math
@@ -50,17 +60,16 @@ GATE_REPORTS = ROOT / ".local/merge-gate"
 TOKEN_VARIABLE = "CI_COLLECTOR_TOKEN"
 
 LABELS = ("repository", "workflow", "job", "runner", "conclusion")
-# name -> (labels, help). Every series this script writes; the dashboard and the alert ask for nothing else
+# name -> (labels, help). Every series this script writes; the dashboard and the alerts ask for nothing else
 # (tests/observability.py).
 METRICS = {
     "homelab_ci_run_duration_seconds": (("repository", "workflow", "conclusion"), "a finished run, start to end, at its end"),
-    "homelab_ci_run_queue_seconds": (("repository", "workflow"), "a run's wait from creation to start, at its start"),
+    "homelab_ci_run_queue_seconds": (("repository", "workflow"), "a run's wait from creation to start, at its start (first attempt only)"),
     "homelab_ci_run_conclusion": (("repository", "workflow", "conclusion"), "1 per finished run, at its end"),
-    "homelab_ci_job_duration_seconds": (("repository", "workflow", "job", "runner", "conclusion"), "a finished job, at its end"),
-    "homelab_ci_job_queue_seconds": (("repository", "workflow", "job", "runner"), "a job's wait for a runner, at its start"),
+    "homelab_ci_job_duration_seconds": (("repository", "workflow", "job", "runner", "conclusion"), "a finished job (its task's times), at its end"),
     "homelab_ci_job_conclusion": (("repository", "workflow", "job", "runner", "conclusion"), "1 per finished job, at its end"),
     "homelab_ci_runner_jobs_running": (("runner",), "jobs a runner holds now, per runs-on label"),
-    "homelab_ci_runner_jobs_waiting": (("runner",), "jobs waiting for a runner now, per runs-on label"),
+    "homelab_ci_runner_jobs_waiting": (("runner",), "jobs waiting for a runner now (status waiting, not blocked), per runs-on label"),
     "homelab_ci_gate_step_seconds": (("repository", "workflow", "job", "conclusion"), "a merge-gate step (job: the step's name), at the gate's end"),
     "homelab_ci_collector_repository_ok": (("repository",), "1 when the last collection read the repository, else 0"),
     "homelab_ci_collector_last_run_timestamp_seconds": ((), "the end of the collector's last run"),
@@ -69,9 +78,10 @@ CONCLUSIONS = ("success", "failure", "cancelled", "skipped")
 IN_PROGRESS = ("waiting", "running", "blocked", "unknown")
 GATE_CONCLUSIONS = {"ok": "success", "failed": "failure", "cancelled": "cancelled"}
 
-PAGE_LIMIT = 50          # Forgejo's default MAX_RESPONSE_ITEMS
-FIRST_PAGES = 4          # a repository read for the first time: its newest 200 runs, not its whole history
-MAX_PAGES = 20           # later: at most 1000 new runs per repository and run
+PAGE_LIMIT = 50          # Forgejo's MAX_RESPONSE_ITEMS (limit=50 returns 50, read live 2026-12-07)
+MAX_PAGES = 20           # runs and tasks pages per repository and invocation: the newest 1000
+RUNS_PER_PASS = 40       # runs counted per repository and invocation (runs_per_pass in the configuration)
+PENDING_DAYS = 7         # a run not finished (or in a status word this script does not know) a week after its creation leaves
 SEEN_KEEP = 300          # end times kept per repository, to notice a re-run
 HISTORY_KEEP = 50        # successful durations kept per workflow and job, for --baseline
 MAX_SERIES = 2000        # distinct label sets per push; beyond them samples are dropped and reported
@@ -80,6 +90,12 @@ LABEL_MAX = 64
 BASELINE_RUNS, BASELINE_MIN = 20, 5
 # A run is reported slower than its baseline when both hold: the merge gate report's thresholds.
 WARN_PERCENT, WARN_SECONDS = 20.0, 30.0
+# VictoriaMetrics' rollup result cache: after a push of samples older than -search.cacheTimestampOffset (5m by
+# default), range results it cached for that window are not recomputed and miss them until the entry goes. Resetting
+# the cache after an accepted push makes the board show them at once. The path is not confirmed offline: off until the
+# lead has verified it live (reset_rollup_cache in the configuration).
+IMPORT_SUFFIX = "/api/v1/import/prometheus"
+RESET_ROLLUP_CACHE_PATH = "/internal/resetRollupResultCache"
 
 HEXISH = re.compile(r"(?<![0-9a-z])[0-9a-f]{7,64}(?![0-9a-z])", re.I)
 LONG_NUMBER = re.compile(r"\d{4,}")
@@ -89,42 +105,67 @@ class ApiError(Exception):
     pass
 
 
+class RedirectRefused(Exception):
+    pass
+
+
 # --- reading ---------------------------------------------------------------------------------------------------------
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """An authenticated request follows a redirect only to https on the same host; its token is an unredirected
+    header, so even then it is not sent again."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if "Authorization" in req.unredirected_hdrs:
+            old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            if new.scheme != "https" or new.netloc != old.netloc:
+                raise RedirectRefused(f"HTTP {code} to {new.scheme}://{new.netloc}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
 
 class Api:
     """GET against Forgejo's API; (status, JSON). The token goes only to FORGEJO and only when asked for."""
 
-    def __init__(self, base: str, token: str | None, timeout: float = 20.0):
+    def __init__(self, base: str, token: str | None, timeout: float = 20.0, handlers=()):
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
+        self.opener = urllib.request.build_opener(_Redirects, *handlers)
 
     def get(self, path: str, authenticated: bool = False):
-        headers = {"Accept": "application/json", "User-Agent": "homelab-ci-collector"}
+        request = urllib.request.Request(self.base + "/api/v1" + path,
+                                         headers={"Accept": "application/json", "User-Agent": "homelab-ci-collector"})
         if authenticated:
             if not self.token or self.base != FORGEJO:
                 raise ApiError("no token for this repository (CI_COLLECTOR_TOKEN, sent to git.doku-lab.net only)")
-            headers["Authorization"] = "token " + self.token
-        request = urllib.request.Request(self.base + "/api/v1" + path, headers=headers)
+            request.add_unredirected_header("Authorization", "token " + self.token)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310 - the configured Forgejo
+            with self.opener.open(request, timeout=self.timeout) as response:
                 return response.status, json.loads(response.read() or b"null")
         except urllib.error.HTTPError as error:
             return error.code, None
-        except (OSError, ValueError) as error:
+        except RedirectRefused as error:
+            raise ApiError(f"{path}: redirect refused ({error}); the token was not sent there") from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(f"{path}: {type(error).__name__}") from None
 
 
-def when(item: dict, *names: str) -> float | None:
-    """The first of the fields that holds a real time, as epoch seconds; None for absent, empty or Go's zero time."""
-    for name in names:
-        value = item.get(name)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-            return float(value)
-        if isinstance(value, str) and value and not value.startswith("0001-01-01"):
-            try:
-                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-    return None
+def when(item: dict, name: str, after: float | None = None) -> float | None:
+    """The field as epoch seconds; None when it is absent, null, empty, unreadable, at or before the epoch (an unset
+    time however it is written), or earlier than `after` (a run's creation)."""
+    value = item.get(name)
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+    elif isinstance(value, str) and value:
+        try:
+            seconds = datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    else:
+        return None
+    if seconds <= 0 or (after is not None and seconds < after):
+        return None
+    return seconds
 
 
 def bounded(value) -> str:
@@ -170,10 +211,33 @@ class Samples:
         return "".join(line + "\n" for line in self.lines)
 
 
-def record_run(samples: Samples, repository: str, run: dict, jobs: list, history: dict, report: dict) -> None:
+def run_times(run: dict) -> tuple[float | None, float | None, float | None]:
+    created = when(run, "created")
+    return created, when(run, "started", created), when(run, "stopped", created)
+
+
+def job_seconds(job: dict, task: dict | None, started: float | None, stopped: float | None, report: dict):
+    """(start, end) of a job from its task, or None: the task must be finished, in the job's status, and lie inside
+    the run's [started, stopped] (a later update of an old task, log expiry for one, is not an end)."""
+    if task is None:
+        if job.get("status") in ("success", "failure"):
+            report["jobs_without_times"] += 1  # it ran, and no task with its id was found on the pages read
+        return None
+    if task.get("status") not in CONCLUSIONS or task.get("status") != job.get("status"):
+        report["job_times_dropped"] += 1
+        return None
+    start, end = when(task, "run_started_at"), when(task, "updated_at")
+    if None in (start, end, started, stopped) or not started <= start <= end <= stopped:
+        report["job_times_dropped"] += 1
+        return None
+    return start, end
+
+
+def record_run(samples: Samples, repository: str, run: dict, jobs: list, tasks: dict, history: dict, report: dict,
+               rerun: bool = False) -> None:
     workflow = bounded(run.get("workflow_id"))
     outcome = conclusion(run.get("status"))
-    created, started, stopped = when(run, "created"), when(run, "started"), when(run, "stopped")
+    created, started, stopped = run_times(run)
     end = stopped or started or created
     if end is not None:
         samples.add("homelab_ci_run_conclusion", {"repository": repository, "workflow": workflow, "conclusion": outcome}, 1, end)
@@ -182,28 +246,24 @@ def record_run(samples: Samples, repository: str, run: dict, jobs: list, history
                     stopped - started, stopped)
         if outcome == "success":
             remember(history, workflow, int(run["id"]), stopped - started)
-    if created is not None and started is not None and started >= created:
+    # A re-run keeps the run's creation: its new start minus that is not a wait for a runner.
+    if not rerun and created is not None and started is not None:
         samples.add("homelab_ci_run_queue_seconds", {"repository": repository, "workflow": workflow}, started - created, started)
     for job in jobs:
         name, runner = bounded(job.get("name")), runner_label(job)
         result = conclusion(job.get("status"))
-        j_created = when(job, "created", "created_at")
-        j_started = when(job, "started", "started_at")
-        j_stopped = when(job, "stopped", "completed_at")
-        j_end = j_stopped or j_started or end
+        task_id = job.get("task_id")
+        # task_id 0: the job never got a runner (cancelled or skipped before it started): no duration
+        times = job_seconds(job, tasks.get(task_id), started, stopped, report) \
+            if isinstance(task_id, int) and task_id > 0 else None
         labels = {"repository": repository, "workflow": workflow, "job": name, "runner": runner}
+        j_end = times[1] if times else end
         if j_end is not None:
             samples.add("homelab_ci_job_conclusion", {**labels, "conclusion": result}, 1, j_end)
-        if j_started is None or j_stopped is None:
-            if result in ("success", "failure"):  # it ran: the API gave no times (skipped or cancelled may never start)
-                report["jobs_without_times"] += 1
-            continue
-        if j_stopped >= j_started:
-            samples.add("homelab_ci_job_duration_seconds", {**labels, "conclusion": result}, j_stopped - j_started, j_stopped)
+        if times:
+            samples.add("homelab_ci_job_duration_seconds", {**labels, "conclusion": result}, times[1] - times[0], times[1])
             if result == "success":
-                remember(history, f"{workflow}\t{name}", int(run["id"]), j_stopped - j_started)
-        if j_created is not None and j_started >= j_created:
-            samples.add("homelab_ci_job_queue_seconds", labels, j_started - j_created, j_started)
+                remember(history, f"{workflow}\t{name}", int(run["id"]), times[1] - times[0])
 
 
 def remember(history: dict, key: str, run_id: int, seconds: float) -> None:
@@ -216,25 +276,42 @@ def end_key(run: dict) -> str:
     return str(run.get("stopped") or f"{run.get('status')}@{run.get('updated')}")
 
 
-def collect_repository(api, entry: dict, state: dict, samples: Samples, runners: dict) -> dict:
+def read_tasks(get, needed: set) -> dict:
+    """The tasks with the needed ids, newest first, until all are found, a short page, a page that reaches below the
+    lowest id needed, or MAX_PAGES."""
+    found = {}
+    if not needed:
+        return found
+    lowest = min(needed)
+    for page in range(1, MAX_PAGES + 1):
+        status, body = get(f"/tasks?limit={PAGE_LIMIT}&page={page}")
+        if status != 200 or not isinstance(body, dict):
+            raise ApiError(f"tasks page {page}: HTTP {status}")
+        items = [t for t in body.get("workflow_runs") or [] if isinstance(t, dict) and isinstance(t.get("id"), int)]
+        found.update({t["id"]: t for t in items if t["id"] in needed})
+        if needed <= set(found) or len(items) < PAGE_LIMIT or min(t["id"] for t in items) < lowest:
+            break
+    return found
+
+
+def collect_repository(api, entry: dict, state: dict, samples: Samples, runners: dict, now: float,
+                       runs_per_pass: int = RUNS_PER_PASS) -> tuple[dict, dict | None]:
     """Reads one repository's new and re-run runs into samples; returns its report and its next state (applied by the
     caller only after an accepted push). The state passed in is not changed."""
     repository, private = entry["name"], not entry.get("public", False)
     owner_repo = "/".join(urllib.parse.quote(part, safe="") for part in repository.split("/"))
-    report = {"status": "ok", "runs_counted": 0, "reruns": 0, "in_progress": 0, "jobs_without_times": 0,
-              "pages": 0, "truncated": False}
+    report = {"status": "ok", "runs_counted": 0, "reruns": 0, "in_progress": 0, "unknown_status": 0, "abandoned": 0,
+              "jobs_without_times": 0, "job_times_dropped": 0, "left_for_next_pass": 0, "pages": 0, "truncated": False}
     last = int(state.get("last", 0))
     pending = {int(i) for i in state.get("pending", [])}
     seen = {int(k): v for k, v in state.get("seen", {}).items()}
     history = {k: [list(e) for e in v] for k, v in state.get("history", {}).items()}
 
     def get(path):
-        status, body = api.get(f"/repos/{owner_repo}/actions{path}", private)
-        return status, body
+        return api.get(f"/repos/{owner_repo}/actions{path}", private)
 
     runs = {}
-    pages = MAX_PAGES if last else FIRST_PAGES
-    for page in range(1, pages + 1):
+    for page in range(1, MAX_PAGES + 1):
         status, body = get(f"/runs?limit={PAGE_LIMIT}&page={page}")
         report["pages"] = page
         if status == 404 and page == 1:
@@ -247,7 +324,7 @@ def collect_repository(api, entry: dict, state: dict, samples: Samples, runners:
         if len(items) < PAGE_LIMIT or min((r["id"] for r in items), default=0) <= last:
             break
     else:
-        report["truncated"] = True  # more runs than the page limit allows: the oldest are not read
+        report["truncated"] = True  # more than MAX_PAGES pages of new runs: the oldest are not read
     for run_id in sorted(pending - set(runs)):
         status, body = get(f"/runs/{run_id}")
         if status == 200 and isinstance(body, dict) and body.get("id") == run_id:
@@ -255,35 +332,59 @@ def collect_repository(api, entry: dict, state: dict, samples: Samples, runners:
         elif status != 404:
             raise ApiError(f"run {run_id}: HTTP {status}")
 
-    next_pending = set()
+    next_pending, to_count = set(), []
     for run_id in sorted(runs):
         run = runs[run_id]
         status = run.get("status")
         if status not in CONCLUSIONS:
-            if status in IN_PROGRESS or status is None:
-                next_pending.add(run_id)
+            created = when(run, "created")
+            if created is not None and now - created > PENDING_DAYS * 86400:
+                report["abandoned"] += 1  # never finished, or a status word never learnt, within a week
+                continue
+            next_pending.add(run_id)
+            if status in IN_PROGRESS:
                 report["in_progress"] += 1
                 code, jobs = get(f"/runs/{run_id}/jobs")
                 for job in jobs if code == 200 and isinstance(jobs, list) else []:
-                    if isinstance(job, dict) and job.get("status") in ("running", "waiting", "blocked"):
+                    # blocked: waiting on its needs, not on a runner
+                    if isinstance(job, dict) and job.get("status") in ("running", "waiting"):
                         counts = runners.setdefault(runner_label(job), {"running": 0, "waiting": 0})
-                        counts["running" if job["status"] == "running" else "waiting"] += 1
+                        counts[job["status"]] += 1
+            else:
+                report["unknown_status"] += 1  # kept pending, counted here, until it ends or a week has passed
             continue
         key = end_key(run)
         if seen.get(run_id) == key:
             continue  # counted already
         if run_id <= last and run_id not in pending and run_id not in seen:
             continue  # older than this collector's memory
-        if run_id in seen:
-            report["reruns"] += 1  # counted before, ended again: a re-run (same id, a new attempt)
+        to_count.append(run_id)
+
+    counted, processed_to = to_count[:runs_per_pass], last
+    if len(to_count) > runs_per_pass:
+        report["left_for_next_pass"] = len(to_count) - runs_per_pass
+        # the next pass starts after the last run counted: the finished runs above it are read again from the pages
+        # then (their ids are above `last`); the runs in progress anywhere are pending already
+        processed_to = max(last, counted[-1])
+    else:
+        processed_to = max([last, *runs])
+    jobs_of = {}
+    for run_id in counted:
         code, jobs = get(f"/runs/{run_id}/jobs")
         if code != 200 or not isinstance(jobs, list):
             raise ApiError(f"run {run_id} jobs: HTTP {code}")
-        record_run(samples, entry["name"], run, [j for j in jobs if isinstance(j, dict)], history, report)
+        jobs_of[run_id] = [j for j in jobs if isinstance(j, dict)]
+    needed = {j["task_id"] for jobs in jobs_of.values() for j in jobs if isinstance(j.get("task_id"), int) and j["task_id"] > 0}
+    tasks = read_tasks(get, needed)
+    for run_id in counted:
+        rerun = run_id in seen
+        if rerun:
+            report["reruns"] += 1  # counted before, ended again: a re-run (same id, a new attempt)
+        record_run(samples, repository, runs[run_id], jobs_of[run_id], tasks, history, report, rerun)
         report["runs_counted"] += 1
-        seen[run_id] = key
+        seen[run_id] = end_key(runs[run_id])
     kept = sorted(seen)[-SEEN_KEEP:]
-    next_state = {"last": max([last, *runs]), "pending": sorted(next_pending),
+    next_state = {"last": processed_to, "pending": sorted(next_pending),
                   "seen": {str(k): seen[k] for k in kept}, "history": history}
     return report, next_state
 
@@ -317,6 +418,8 @@ def load_config(path: Path = CONFIG) -> dict:
     config = yaml.safe_load(path.read_text())
     names = [e["name"] for e in config["repositories"]]
     assert len(names) == len(set(names)) and all(re.fullmatch(r"[\w.-]+/[\w.-]+", n) for n in names), names
+    assert isinstance(config.get("runs_per_pass", RUNS_PER_PASS), int) and config.get("runs_per_pass", RUNS_PER_PASS) > 0
+    assert isinstance(config.get("reset_rollup_cache", False), bool)
     return config
 
 
@@ -326,10 +429,11 @@ def collect(api, config: dict, state: dict, gate_reports: Path, now: float) -> t
     report = {"started": now, "repositories": {}, "errors": 0}
     repositories = state.get("repositories", {})
     next_state = {"version": 1, "repositories": dict(repositories), "gate_last": state.get("gate_last", 0)}
+    per_pass = config.get("runs_per_pass", RUNS_PER_PASS)
     for entry in config["repositories"]:
         name = entry["name"]
         try:
-            result, repo_state = collect_repository(api, entry, repositories.get(name, {}), samples, runners)
+            result, repo_state = collect_repository(api, entry, repositories.get(name, {}), samples, runners, now, per_pass)
         except ApiError as error:
             result, repo_state = {"status": "error", "error": str(error)}, None
             report["errors"] += 1
@@ -360,8 +464,11 @@ def slower(latest: float, median: float) -> bool:
 
 
 def baseline(state: dict, runs: int = BASELINE_RUNS) -> dict:
-    """Per repository and workflow (and job): the latest successful duration against the median and p90 of the `runs`
-    successful ones before it; a warning when it is both WARN_PERCENT and WARN_SECONDS above the median."""
+    """Per repository and workflow (and job, from its task's times): the latest successful duration against the median
+    and p90 of the `runs` successful ones before it; a warning when it is both WARN_PERCENT and WARN_SECONDS above the
+    median."""
+    if runs < 1:
+        raise ValueError("runs must be at least 1")
     rows, warnings = [], []
     for repository, repo_state in sorted(state.get("repositories", {}).items()):
         for key, entries in sorted(repo_state.get("history", {}).items()):
@@ -402,7 +509,19 @@ def load_pusher():
     return module
 
 
-def run(args, api=None, push=None, now=None) -> int:
+def reset_rollup_cache(import_url: str, timeout: float = 10.0) -> str:
+    """One best-effort GET of VictoriaMetrics' cache reset beside the import URL; a description of the outcome."""
+    if not import_url.endswith(IMPORT_SUFFIX):
+        return "skipped: the import URL does not end in " + IMPORT_SUFFIX
+    url = import_url[: -len(IMPORT_SUFFIX)] + RESET_ROLLUP_CACHE_PATH
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 - the configured VictoriaMetrics
+            return f"done (HTTP {response.status})"
+    except Exception as error:  # noqa: BLE001 - never fails the run
+        return f"failed ({type(error).__name__})"
+
+
+def run(args, api=None, push=None, now=None, reset=reset_rollup_cache) -> int:
     local = Path(args.local)
     state = load_json(local / "state.json", {})
     if args.baseline:
@@ -416,6 +535,18 @@ def run(args, api=None, push=None, now=None) -> int:
         if not result["rows"]:
             print(f"ci-collector: no workflow has {BASELINE_MIN + 1} successful runs in the state yet")
         return 0
+    local.mkdir(parents=True, exist_ok=True)
+    with open(local / "lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("ci-collector: another collection is running (lock held); nothing done")
+            return 0
+        state = load_json(local / "state.json", {})  # read again under the lock
+        return collect_and_push(args, local, state, api, push, now, reset)
+
+
+def collect_and_push(args, local: Path, state: dict, api, push, now, reset) -> int:
     config = load_config(Path(args.config))
     if api is None:
         base = os.environ.get("CI_COLLECTOR_FORGEJO_URL", FORGEJO).rstrip("/")
@@ -437,25 +568,36 @@ def run(args, api=None, push=None, now=None) -> int:
             report["push_error"] = f"{type(error).__name__}: {error}"
     if report["pushed"]:
         write_json(local / "state.json", next_state)
+        if config.get("reset_rollup_cache", False):
+            report["rollup_cache_reset"] = reset(url)
     write_json(local / "report.json", report)
     for name, result in report["repositories"].items():
-        detail = result.get("error") or ", ".join(f"{k} {result[k]}" for k in ("runs_counted", "reruns", "in_progress",
-                                                                                 "jobs_without_times") if k in result)
+        detail = result.get("error") or ", ".join(f"{k} {result[k]}" for k in (
+            "runs_counted", "reruns", "in_progress", "unknown_status", "abandoned", "jobs_without_times",
+            "job_times_dropped", "left_for_next_pass") if result.get(k))
         print(f"ci-collector: {name}: {result['status']}{' (' + detail + ')' if detail else ''}"
               f"{' TRUNCATED' if result.get('truncated') else ''}")
     print(f"ci-collector: {report['samples']} samples, {report['dropped_samples']} dropped, gate reports "
           f"{report['gate_reports']}, pushed {'to ' + url if report['pushed'] else 'no'}; state "
-          f"{'advanced' if report['pushed'] else 'unchanged'}")
+          f"{'advanced' if report['pushed'] else 'unchanged'}"
+          f"{'; rollup cache reset ' + report['rollup_cache_reset'] if 'rollup_cache_reset' in report else ''}")
     if report.get("push_error"):
         print(f"ci-collector: push failed ({report['push_error']})", file=sys.stderr)
         return 1
     return 1 if report["errors"] else 0
 
 
+def positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--baseline", action="store_true")
-    parser.add_argument("--runs", type=int, default=BASELINE_RUNS, help="--baseline: the N successful runs before the latest")
+    parser.add_argument("--runs", type=positive, default=BASELINE_RUNS, help="--baseline: the N successful runs before the latest")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument("--config", default=str(CONFIG))
     parser.add_argument("--local", default=str(LOCAL))
