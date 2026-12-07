@@ -512,7 +512,9 @@ jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before chang
 and never kills, and the unit is collected before the lead could read it, so the gate prints its own cgroup's
 `memory.events` counters in the timing line (`memory_high=<n> memory_max=<n>`, or `memory_events=unavailable`) and the
 report keeps them: a peak near 6G with a long wall time, or `high` above 0, means the steps were throttled: lower the
-jobs.
+jobs. Steps now start with SIGPIPE at its default (before, they inherited systemd's `IgnoreSIGPIPE=yes`), so a
+`producer | head` under `pipefail` can exit 141 where it used to pass: compare such a failure with CI before blaming the
+gate.
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
