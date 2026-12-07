@@ -6,7 +6,8 @@
 #   /forgejo-runner/registry       REGISTRY_USERNAME, REGISTRY_READ_TOKEN (every runner)
 #   /forgejo-runner/connections    ci-runner-01's validation registrations: <env>_CONNECTION_UUID / _TOKEN
 #   /forgejo-runner/publish        ci-runner-01's publication registration: PUBLISH_HOMELAB_IAC_CONNECTION_UUID / _TOKEN
-#   /forgejo-runner/release        ci-runner-01's SDK release registrations: RELEASE_DOKU_<SDK>_SDK_CONNECTION_UUID / _TOKEN
+#   /forgejo-runner/release        ci-runner-01's SDK release registrations: RELEASE_DOKU_<SDK>_SDK_CONNECTION_UUID / _TOKEN,
+#                                  and the upload credential its jobs get: RELEASE_PACKAGE_PUBLISH_USER / _TOKEN
 #   /forgejo-runner/<host>         a pool runner: <HOST>_<env>_CONNECTION_UUID / _TOKEN, e.g. CI_RUNNER_02_HOMELAB_IAC_…
 #
 # Placement by trust (ADR-025):
@@ -28,13 +29,16 @@
 #            `make ci-runner-configure CI_RUNNER_PUBLISH=enabled`): when off, its service is stopped and disabled and its
 #            configuration (the registration) is removed from the VM.
 #   release  ci-runner-01 only, the label doku-release of the three Python SDK repositories (one repository
-#            registration each, TASK-113): their tag-push release jobs, the only jobs that receive PACKAGE_PUBLISH_*.
-#            No volume, no cache server, capacity 1. Off unless asked for, like publish (-e ci_runner_release_enabled=true,
-#            `make ci-runner-configure CI_RUNNER_RELEASE=enabled`).
-# No runner of this group stores an infrastructure, deployment or publication credential (ADR-008, ADR-014): a runner
-# holds its registrations and the registry read login only. Publication credentials are Forgejo repository secrets,
-# handed by Forgejo to the jobs that read them; the release workflows read them only in jobs on the trusted labels,
-# which only the publish and release processes serve, while they are on (docs/guides/ci-runners.md, "Trust model").
+#            registration each, TASK-113): the publish job of their release workflow. The process itself holds the
+#            package upload credential (job environment TWINE_USERNAME/TWINE_PASSWORD), not Forgejo: Forgejo hands
+#            every secret of a repository to every job of that repository, the pool's included. No volume, no cache
+#            server, capacity 1. Off unless asked for, like publish (-e ci_runner_release_enabled=true,
+#            `make ci-runner-configure CI_RUNNER_RELEASE=enabled`); off, its configuration (registrations and
+#            credential) is removed from the VM.
+# No runner of this group holds an infrastructure or deployment credential (ADR-008, ADR-014), and no validation
+# process holds a publication credential: the package upload credential exists on ci-runner-01, in the release
+# process's configuration, only while that process is on; the image publication credential is a Forgejo secret of
+# homelab-iac read only by publish-ci-base.yml on homelab-publish (docs/guides/ci-runners.md, "Trust model").
 - name: Configure the CI runners
   hosts: ci_runner
   become: true
@@ -316,6 +320,10 @@
           {{ ci_runner_host_connections.values() | map(attribute='env') | list
              + (ci_runner_host_publish.values() | map(attribute='env') | list if ci_runner_publish_enabled | bool else [])
              + (ci_runner_host_release.values() | map(attribute='env') | list if ci_runner_release_enabled | bool else []) }}
+        # The release process's upload credential: required and written only while releases are on.
+        ci_runner_release_credential_names: >-
+          {{ ['RELEASE_PACKAGE_PUBLISH_USER', 'RELEASE_PACKAGE_PUBLISH_TOKEN']
+             if ci_runner_release_enabled | bool and ci_runner_host_release | length > 0 else [] }}
         # The trusted labels (any runner's) and the validation labels (any runner's), by name.
         ci_runner_trusted_label_names: >-
           {{ (ci_runner_publish_connections.values() | list + ci_runner_release_connections.values() | list)
@@ -388,7 +396,7 @@
         that:
           - lookup('ansible.builtin.env', item) | trim | length > 0
         fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/registry and /forgejo-runner/connections, /forgejo-runner/publish, /forgejo-runner/release or /forgejo-runner/{{ inventory_hostname }})."
-      loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN']
+      loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN'] + ci_runner_release_credential_names
                 + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_UUID') | list
                 + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_TOKEN') | list }}"
       delegate_to: localhost
@@ -449,6 +457,16 @@
       ansible.builtin.set_fact:
         ci_runner_release_map: {}
       when: ci_runner_host_release | length == 0 or not ci_runner_release_enabled | bool
+
+    # Only the release process's jobs get it (runner.envs of release.yml, mode 0600, removed when the process is off).
+    - name: Hand the upload credential to the release process only
+      ansible.builtin.set_fact:
+        forgejo_runner_instance_envs: >-
+          {{ {'release': {
+               'TWINE_USERNAME': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_USER') | trim,
+               'TWINE_PASSWORD': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_TOKEN') | trim}}
+             if ci_runner_release_credential_names | length > 0 else {} }}
+      no_log: true
 
     - name: Require one distinct registration per connection, and the socket on the publication process only
       ansible.builtin.assert:

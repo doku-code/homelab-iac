@@ -41,7 +41,8 @@ OPTIONS = "--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-pare
 RUNNER_01 = {f"{p}_CONNECTION_{f}" for p in ("CEM", "CUSTOM_THEME", "OSS_ARCHIVE") for f in ("UUID", "TOKEN")}
 PUBLISH = {f"PUBLISH_HOMELAB_IAC_CONNECTION_{f}" for f in ("UUID", "TOKEN")}
 SDKS = ("doku-secrets-sdk", "doku-netbox-sdk", "doku-plane-sdk")
-RELEASE = {f"RELEASE_{s.upper().replace('-', '_')}_CONNECTION_{f}" for s in SDKS for f in ("UUID", "TOKEN")}
+RELEASE_CREDENTIAL = {"RELEASE_PACKAGE_PUBLISH_USER", "RELEASE_PACKAGE_PUBLISH_TOKEN"}
+RELEASE = {f"RELEASE_{s.upper().replace('-', '_')}_CONNECTION_{f}" for s in SDKS for f in ("UUID", "TOKEN")} | RELEASE_CREDENTIAL
 RUNNER_02 = {f"CI_RUNNER_02_{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "DOKU_AUTOMATION", "DOKU_PLATFORM") for f in ("UUID", "TOKEN")}
 REGISTRY = {"REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"}
 ALL = REGISTRY | RUNNER_01 | PUBLISH | RUNNER_02 | RELEASE
@@ -126,8 +127,15 @@ def static_checks(play, text):
     # The runners execute code from any branch and from fork pull requests: no infrastructure credential (ADR-008).
     # (The release registration of the doku-netbox SDK repository is a runner registration, not a NetBox credential.)
     scrubbed = text.replace("RELEASE_DOKU_NETBOX_SDK", "")
-    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH", "PACKAGE_PUBLISH_TOKEN"):
-        assert word not in scrubbed.replace("PACKAGE_PUBLISH_*", ""), f"{word} must never reach a CI runner"
+    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH"):
+        assert word not in scrubbed, f"{word} must never reach a CI runner"
+    # The package upload credential: read only for the release process, only while releases are on (TASK-113).
+    assert [line.strip() for line in text.splitlines() if "PACKAGE_PUBLISH" in line and not line.lstrip().startswith("#")] == [
+        "{{ ['RELEASE_PACKAGE_PUBLISH_USER', 'RELEASE_PACKAGE_PUBLISH_TOKEN']",
+        "'TWINE_USERNAME': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_USER') | trim,",
+        "'TWINE_PASSWORD': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_TOKEN') | trim}}"]
+    credential = next(t for t in play["pre_tasks"] if t["name"] == "Hand the upload credential to the release process only")
+    assert credential["no_log"] is True and "{'release': {" in credential["ansible.builtin.set_fact"]["forgejo_runner_instance_envs"]
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text), "no registration identity in Git"
     tasks = {task["name"]: task for task in play["pre_tasks"]}
     # The executed plays replace the visibility read (visibility_seam): the production task itself is held here. It is
@@ -434,8 +442,8 @@ def executed_checks(play):
     secrets = synthetic(ALL)
     (ROOT / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ci-runner-tests-", dir=ROOT / "tmp") as directory:
-        # Default: publication off, and its registration not even needed.
-        result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH}})
+        # Default: publication and releases off, and their registrations and credential not even needed.
+        result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH | RELEASE}})
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
         rendered = load(directory)
         assert set(rendered) == {"ci-runner-01-main", "ci-runner-01-publish", "ci-runner-01-release", "ci-runner-01-role",
@@ -458,6 +466,7 @@ def executed_checks(play):
             assert config["container"]["docker_host"] == "-" and config["container"]["privileged"] is False
             assert config["container"]["options"] == OPTIONS
             assert "cache" not in config, "validation keeps the runner's cache server"
+            assert "envs" not in config["runner"], "no job environment from a validation process"
             assert 'Environment="HOME=/var/lib/forgejo-runner"' in main["unit"] and "OOMScoreAdjust=-500" in main["unit"]
             for connection in config["server"]["connections"].values():
                 assert connection["url"] == "https://git.doku-lab.net/"
@@ -528,6 +537,12 @@ def executed_checks(play):
             prefix = "RELEASE_" + sdk.upper().replace("-", "_")
             assert connection["uuid"] == secrets[f"{prefix}_CONNECTION_UUID"] and connection["token"] == secrets[f"{prefix}_CONNECTION_TOKEN"]
         assert 'Environment="HOME=/var/lib/forgejo-runner/release"' in release["unit"] and "-c /etc/forgejo-runner/release.yml" in release["unit"]
+        # The upload credential: in the release process's configuration only.
+        assert release["config"]["runner"]["envs"] == {"TWINE_USERNAME": secrets["RELEASE_PACKAGE_PUBLISH_USER"],
+                                                       "TWINE_PASSWORD": secrets["RELEASE_PACKAGE_PUBLISH_TOKEN"]}
+        assert "envs" not in rendered["ci-runner-01-main"]["config"]["runner"]
+        assert "RELEASE_PACKAGE_PUBLISH" not in json.dumps(release["instance"]) and secrets["RELEASE_PACKAGE_PUBLISH_TOKEN"] not in json.dumps(release["instance"]), \
+            "the credential is not part of the instance (loops over instances print it)"
         assert set(rendered["ci-runner-01-main"]["config"]["server"]["connections"]) == {"cem", "forgejo-custom-theme", "oss-archive"}
         assert rendered["ci-runner-01-main"]["keep_images"] == sorted({CI_BASE_KEPT, "git.doku-lab.net/cem/cem-ci:1.0.3", node_by_digest})
 
@@ -591,6 +606,8 @@ def executed_checks(play):
             ("ci-base by tag on the pool", by_tag, secrets, "ci-runner-02,", (), digests),
             ("ci-base by tag on the trusted runner", by_tag, secrets, "ci-runner-01,", releasing, digests),
             ("a tag reference no longer accepted", not_accepted, secrets, "ci-runner-01,", (), digests),
+            ("missing upload credential when releases are on", play,
+             {k: v for k, v in secrets.items() if k != "RELEASE_PACKAGE_PUBLISH_TOKEN"}, "ci-runner-01,", releasing, environment),
             ("missing release token when releases are on", play,
              {k: v for k, v in secrets.items() if k != "RELEASE_DOKU_NETBOX_SDK_CONNECTION_TOKEN"}, "ci-runner-01,", releasing, environment),
             ("release and validation share a registration", play, {**secrets, "RELEASE_DOKU_SECRETS_SDK_CONNECTION_UUID": secrets["CEM_CONNECTION_UUID"]},

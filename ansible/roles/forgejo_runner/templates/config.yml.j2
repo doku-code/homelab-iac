@@ -8,6 +8,10 @@ runner:
   shutdown_timeout: {{ runner_instance.shutdown_timeout }}
 {% endif %}
   labels: []
+{% if forgejo_runner_instance_envs is defined and runner_instance.name in forgejo_runner_instance_envs %}
+  # Environment of every job this process runs (the release process's upload credential, TASK-113).
+  envs: {{ forgejo_runner_instance_envs[runner_instance.name] | to_json }}
+{% endif %}
 {% if runner_instance.cache_enabled is defined %}
 cache:
   enabled: {{ runner_instance.cache_enabled | bool | lower }}
