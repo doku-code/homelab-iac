@@ -5,6 +5,10 @@
 The callers keep their own tests (tests/netbox.py, disposable-vm.py, mgmt-control.py, pbs.py, media-audit.py,
 ci-runner.py, plane-broker.py); this file covers the shared modules, the two callers that wrap the reader's errors, and
 that VictoriaMetrics' address has one definition. tests/collection-adoption.py stops new copies from appearing.
+
+The merge gate's steps unit denies loopback: there the checks without a listener still run (the reader's code,
+defaults and TLS, the callers' construction, the metrics address and its switch) and the HTTP cases print SKIPPED (CI
+runs them).
 """
 import ast
 import importlib.util
@@ -77,9 +81,17 @@ def load(name, path):
     return module
 
 
-def reader():
+def reader_offline():
     source = (ROOT / "scripts/proxmox_read.py").read_text()
     assert source.count("urllib.request.Request(") == 1 and 'method="GET"' in source and not re.search(r'method="(?!GET)', source)
+    client = proxmox_read.ProxmoxReader("https://192.0.2.1:8006/", TOKEN)
+    assert TOKEN not in repr(client) and client.timeout == 20
+    assert client.context.verify_mode == ssl.CERT_REQUIRED and client.context.check_hostname, "TLS verified by default"
+    own = ssl.create_default_context()
+    assert proxmox_read.ProxmoxReader("https://192.0.2.1:8006", TOKEN, context=own, timeout=30).context is own
+
+
+def reader():
     with Server() as server:
         client = proxmox_read.ProxmoxReader(server.url + "/", TOKEN)
         assert client.get("/nodes") == {"path": "/api2/json/nodes", "query": {}}
@@ -94,19 +106,29 @@ def reader():
         methods = {method for method, _, _, _ in server.seen}
         assert methods == {"GET"}
         assert all(headers["Authorization"] == f"PVEAPIToken={TOKEN}" for _, _, headers, _ in server.seen)
-    assert TOKEN not in repr(client) and client.timeout == 20
-    assert client.context.verify_mode == ssl.CERT_REQUIRED and client.context.check_hostname, "TLS verified by default"
-    own = ssl.create_default_context()
-    assert proxmox_read.ProxmoxReader("https://192.0.2.1:8006", TOKEN, context=own, timeout=30).context is own
+
+
+def load_sync():
+    with mock.patch.dict(os.environ, {"NETBOX_SYNC_TOKEN": "x"}):
+        return load("netbox_sync_shared", "scripts/netbox-sync.py")
+
+
+def callers_offline():
+    """The callers build their reader as before: netbox-sync's timeout and TLS choices, pbs-proxmox's subclass."""
+    sync = load_sync()
+    proxmox = sync.Proxmox({"endpoint": "https://192.0.2.1:8006", "insecure": True}, TOKEN)
+    assert proxmox.reader.timeout == 30 and proxmox.context.verify_mode == ssl.CERT_NONE, "the old host's self-signed certificate"
+    verified = sync.Proxmox({"endpoint": "https://192.0.2.1:8006", "ca": "keys/pve-management-root-ca.crt"}, TOKEN)
+    assert verified.context.verify_mode == ssl.CERT_REQUIRED
+    pbs = load("pbs_proxmox_shared", "scripts/pbs-proxmox.py")
+    assert issubclass(pbs.Api, proxmox_read.ProxmoxReader)
 
 
 def callers():
     """The two callers that turn the reader's HTTP errors into their own, as before."""
     with Server() as server:
-        with mock.patch.dict(os.environ, {"NETBOX_SYNC_TOKEN": "x"}):
-            sync = load("netbox_sync_shared", "scripts/netbox-sync.py")
+        sync = load_sync()
         proxmox = sync.Proxmox({"endpoint": server.url, "insecure": True}, TOKEN)
-        assert proxmox.reader.timeout == 30 and proxmox.context.verify_mode == ssl.CERT_NONE, "the old host's self-signed certificate"
         assert proxmox.get("/version")["path"] == "/api2/json/version"
         try:
             proxmox.get("/missing")
@@ -120,8 +142,6 @@ def callers():
             assert str(error).startswith(f"GET {server.url}/api2/json/missing: HTTP 404"), error
         else:
             raise AssertionError("netbox-sync: an HTTP error is a RuntimeError")
-        verified = sync.Proxmox({"endpoint": server.url, "ca": "keys/pve-management-root-ca.crt"}, TOKEN)
-        assert verified.context.verify_mode == ssl.CERT_REQUIRED
 
         pbs = load("pbs_proxmox_shared", "scripts/pbs-proxmox.py")
         api = pbs.Api(server.url, TOKEN)
@@ -135,7 +155,7 @@ def callers():
         assert {method for method, _, _, _ in server.seen} == {"GET"}
 
 
-def metrics():
+def metrics_offline():
     assert job_metrics.IMPORT_URL == job_metrics.VICTORIAMETRICS_URL + "/api/v1/import/prometheus"
     with mock.patch.dict(os.environ, {}, clear=True):
         assert job_metrics.url_from("JOB_METRICS_URL") == job_metrics.IMPORT_URL
@@ -143,6 +163,13 @@ def metrics():
         assert job_metrics.url_from("JOB_METRICS_URL") is None
     with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "http://127.0.0.1:9/x"}):
         assert job_metrics.url_from("JOB_METRICS_URL") == "http://127.0.0.1:9/x"
+    pusher = load("job_success_metric_shared", "scripts/job-success-metric.py")
+    with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}), mock.patch.object(job_metrics, "push") as push:
+        pusher.main(["a", "b"])
+        push.assert_not_called()
+
+
+def metrics():
     with Server() as server:
         job_metrics.push('homelab_job_last_success_timestamp_seconds{job="j",instance="i"} 1\n', server.url + "/api/v1/import/prometheus")
         ((method, path, headers, body),) = server.seen
@@ -162,9 +189,6 @@ def metrics():
         with mock.patch.dict(os.environ, {"JOB_METRICS_URL": server.url + "/p"}):
             pusher.main(["netbox-autosync", "mgmt-control-01"])
         assert server.seen[0][1] == "/p" and server.seen[0][3].startswith(b'homelab_job_last_success_timestamp_seconds{job="netbox-autosync"')
-    with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}), mock.patch.object(job_metrics, "push") as push:
-        pusher.main(["a", "b"])
-        push.assert_not_called()
 
 
 def one_address():
@@ -182,10 +206,19 @@ def one_address():
 
 
 def main():
+    reader_offline()
+    callers_offline()
+    metrics_offline()
+    one_address()
+    # From here on loopback HTTP servers.
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED HTTP cases against loopback servers: no loopback in the merge gate's steps unit (CI runs it)")
+        print("PASS: the shared Proxmox reader and metrics push, their callers' construction and VictoriaMetrics' "
+              "address defined once (no loopback here)")
+        return
     reader()
     callers()
     metrics()
-    one_address()
     print("PASS: one GET-only Proxmox client and one job-metrics push for the scripts, VictoriaMetrics' address defined once")
 
 
