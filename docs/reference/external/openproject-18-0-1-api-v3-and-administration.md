@@ -67,7 +67,11 @@ Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` [verified: source]:
   `project` (null for global), `columns`, `sortBy` (`/api/v3/queries/sort_bys/<attr>-<asc|desc>`) and `groupBy`.
   The create schema says "There are additional properties not mentioned here" [verified: source,
   `components/schemas/query_create_form.yml`]. The tool posts to `/queries/form` first [inferred] and creates
-  nothing if the form reports validation errors.
+  nothing if the form reports validation errors. The operator's id is percent-encoded in its link, as the API's own
+  links carry it (`%3D`, `%21%2A`, `%2A`, `%3Et-`): `=`, `!*` and `*` are also taken raw, `>t-` is not (422
+  `ResourceTypeMismatch`: "a link like '/api/v3/queries/operators/:id' is expected"). `GET /api/v3/queries/operators`
+  is a 404; `GET /api/v3/queries/filter_instance_schemas/<filter>` lists a filter's operators [verified: live,
+  2026-12-07].
 
 ## Request
 
