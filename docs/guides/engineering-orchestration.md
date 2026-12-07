@@ -131,15 +131,24 @@ program:
 - **Ready work from OpenProject** (TASK-096): `make openproject-ready` (`OPENPROJECT_PREFIX=scratch-` for the scratch
   hierarchy; `OPENPROJECT_READY_JSON=.local/<file>` for a later consumer) runs as the lead's service account, read
   only. It reads the saved query "Dependency-ready work" (status Ready, no assignee, priority then id), the statuses
-  once, and each candidate's relations, and lists each candidate as `ready` (no blocker, or every blocker closed),
-  `blocked` (with the open blockers' ids) or `undecided` (its relations or a blocker's status could not be read:
-  never ready; exit 1 names it). It prints its request count: users/me, the global queries, one query read per page
-  of 100, the statuses, one relations read per candidate (64 for the scratch hierarchy's 117 work packages and 108
-  relations with 60 candidates, against the fake). It decides nothing else: not who takes the work (assignment with
-  `agent-worker.sh start … --task`), not review, and not the Git task records, which stay the source of selection
-  (`make program-board`) until the ownership transition. The query is global: its results span every project the
-  lead may see, the project column tells the scratch hierarchy (`[scratch] …`) from the real one. Subjects are data,
-  printed as plain text.
+  once, each candidate's relations and each blocker once, and lists each candidate as `ready` (no blocker, or every
+  blocker closed; a candidate that blocks others stays ready), `blocked` (with the open blockers' ids) or
+  `undecided`: its relations or a blocker's status could not be read, or the result is not Ready and unassigned by
+  its own links (the query was edited). Never ready by default. It also compares the stored query (filters, sort,
+  no hierarchy view) with `structure.yaml`. Exit 0 when everything was read and the query matches; 1 otherwise,
+  with a `not read: …` line for each problem (also a page shorter than asked while more remain), or when refused
+  (an administrator token, a missing or duplicated query); 2 on a configuration error of `structure.yaml`. The last
+  line breaks its request count down: users/me, the global queries, the query's pages of 100, the statuses, one
+  relations read per candidate, one read per distinct blocker (18.0.1 embeds no relation ends). On 2026-12-07 the
+  scratch hierarchy gave 12 candidates, 12 ready, in 24 requests (4 + 12 relations + 8 blocker reads before blockers
+  were read once per run). It cannot see a blocker in a project the lead may not view (OpenProject leaves such a
+  relation out): the lead is a member of every project of the hierarchy (`structure.yaml` `members`, asserted by
+  the structure tests). It decides nothing else: not who takes the work (assignment with `agent-worker.sh start …
+  --task`), not review, and not the Git task records, which stay the source of selection (`make program-board`)
+  until the ownership transition. The query is global: its results span every project the lead may see, the
+  project column tells the scratch hierarchy (`[scratch] …`) from the real one. Subjects are data: printed and
+  written to the JSON as sanitized plain text (no control or format character), cut at 60 characters in the table
+  only.
 
 ## Assigning work
 
