@@ -7,7 +7,7 @@ status: completed
 priority: medium
 milestone: M009
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-07
 tags: [windmill, netbox, automation]
 depends_on: [TASK-024, TASK-023]
 related: [ARCH-platform]
@@ -72,8 +72,8 @@ NetBox through the API, so automations stop carrying their own copies of infrast
 - [x] The whole NetBox content can be exported in a form Git can diff
 - [x] Windmill deployed from the repository through Argo CD, LAN only, without default credentials
 - [x] Scripts kept in Git and published from it; they read NetBox with a read-only token
-- [ ] The export pushed on a schedule to a private repository on Forgejo (needs the repository and a token)
-- [ ] A Windmill flow that triggers an approved runner workflow (M009)
+- [ ] The export pushed on a schedule to a private repository on Forgejo (needs the repository and a token) — the operator's (the repository and a write token; the export itself works)
+- [ ] A Windmill flow that triggers an approved runner workflow (M009) — moved to TASK-084 (the Windmill form and flow for the disposable VM workflow)
 
 ## Verification
 

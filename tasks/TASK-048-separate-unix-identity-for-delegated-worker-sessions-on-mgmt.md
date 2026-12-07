@@ -3,11 +3,11 @@ id: TASK-048
 title: Separate Unix identity for delegated worker sessions on mgmt-control-01
 summary: Worker sessions run as a user without the operator's SSH keys, kubeconfig, Phase/Infisical login, Forgejo credentials or .local; managed by the mgmt_control role.
 type: task
-status: in-progress
+status: completed
 priority: high
 milestone: M016
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags:
 - agents
 - security
@@ -35,17 +35,17 @@ verification_commands:
 evidence:
 - make agent-worker-configure 2026-12-04 ok=19 changed=12 failed=0
 - make agent-worker-probe 2026-12-04 0 failures
+- '2026-12-07: Records pass (TASK-114): criterion 2: Workers run as claude-worker since: TASK-050 ''Worker result | 5 commits (aae854c)'' and ''Lead verification (fresh clone, run as claude-worker)'' (2026-12-04); TASK-064 program.agent ''task-064-merge-gate (claude-worker, claude-opus-5-5, medium)''; TASK-109 ''2026-12-07 delivered by a worker (claude-opus-5-5, medium) and reviewed (opus, high; minors fixed)''. The ''Not logged in'' row is superseded; the login blocker removed (TASK-050, TASK-064, TASK-109)'
 program:
   repo: homelab-iac
-  stage: operational-verification
+  stage: done
   agent: lead
   workspace: ''
   branch: main
   pr: ''
   ci: none
   artifacts: []
-  blockers:
-  - 'claude-worker has no Claude Code login: the operator runs `sudo -iu claude-worker`, `cd /srv/agent-work && claude`, accepts the trust prompt and `/login`'
+  blockers: []
   authorization: 'granted 2026-12-04: operator (TASK-048 approved)'
   workstream: Engineering Platform
 ---
@@ -72,7 +72,7 @@ not isolation ([orchestration guide](../docs/guides/engineering-orchestration.md
 
 - [x] A worker user exists, managed by Ansible, without access to `~ubuntu/.ssh`, `.kube`, `.phase`,
       `.infisical`, `.git-credentials`, `.terraform.d` or `~/homelab-iac/.local`.
-- [ ] The lead starts a worker as that user in a clone it owns, messages it and reads its result (needs the
+- [x] The lead starts a worker as that user in a clone it owns, messages it and reads its result (needs the
       worker's Claude Code login).
 - [x] A probe as the worker user fails to read each credential path (`make agent-worker-probe`).
 - [x] The guide's launch command and boundary section describe the new identity.
@@ -113,4 +113,4 @@ make mgmt-check
 
 ## Completion summary
 
-_Not completed._ Remaining: the worker's Claude Code login (operator), then one real worker session.
+Completed 2026-12-07 (records pass, TASK-114). Earlier note: Remaining: the worker's Claude Code login (operator), then one real worker session.

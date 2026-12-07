@@ -7,7 +7,7 @@ status: completed
 priority: high
 milestone: M016
 created: 2026-12-05
-updated: '2026-12-05'
+updated: 2026-12-07
 tags: []
 depends_on: []
 related: []
@@ -25,6 +25,7 @@ evidence:
 - '2026-12-05 36 rewrites checked with dig on both servers: 0 mismatches; upstream resolution works on both'
 - '2026-12-05 make dns-configure-plan live: two plays (one per server), changed=1 each (the metadata refresh as check mode reports it), failed=0; AdGuard Home start time and desired.yaml time unchanged afterwards'
 - 'tests/dns.py: serial 1 and any_errors_fatal, the plan target adds --check, an unknown *_ARGS variable from the command line or the environment is refused'
+- '2026-12-07: records pass (TASK-114): the empty placeholder replaced by the four points of the title, each with the evidence above; the commits e319bc3a and dd668126 are on main'
 program:
   repo: homelab-iac
   stage: done
@@ -32,7 +33,7 @@ program:
   workspace: ''
   branch: ''
   pr: ''
-  ci: pending
+  ci: passed
   artifacts: []
   blockers: []
   authorization: 'granted 2026-12-05: the operator asked for this correction'
@@ -66,7 +67,10 @@ Relevant documents, prior decisions and existing implementations to reuse:
 
 ## Acceptance criteria
 
-- [ ]
+- [x] The change that applied is reconstructed and verified (journals, git diff, 36 rewrites with 0 mismatches; 2026-12-05 lines).
+- [x] A read-only plan target (`make dns-configure-plan` live changed nothing; 2026-12-05 line).
+- [x] An unknown `*_ARGS` variable is refused (Makefile guard; tests/dns.py).
+- [x] One resolver at a time: `serial: 1` and `any_errors_fatal` (tests/dns.py).
 
 ## Verification
 

@@ -7,7 +7,7 @@ status: completed
 priority: high
 milestone: M023
 created: 2026-12-04
-updated: '2026-12-05'
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -35,12 +35,13 @@ evidence:
 - '2026-12-05 live: make garage-selftest: 14 of 14 checks passed against https://s3.doku-lab.net (upload with Content-MD5, download SHA-256, list, multipart 2 parts 6291456 bytes, delete, each key refused on the other bucket with 403 AccessDenied, ListBuckets shows only its own)'
 - '2026-12-05 live: observability-agents on infra-observability-01 (metrics token file, scrape) and observability-configure (alert group garage) applied; VictoriaMetrics: up{job=garage}=1, cluster_healthy=1, no Garage alert firing; make netbox-plan: 0 to create, 0 to update'
 - '2026-12-05 health probe confirmed: probe_success{job=integrations/blackbox/garage} = 1 on http://192.168.0.13:30190/health (200 only with a write quorum), covered by the alert ServiceNotAnswering; the earlier not-found was a wrong label in the lead''s query. Not verified: metadata snapshot restore is not exercised; no scheduled end-to-end S3 check yet (the self-test runs on demand); one node, one copy on the USB disk: not resilient (guide)'
+- '2026-12-07: records pass (TASK-114): criteria 1 to 4 checked on the 2026-12-05 lines (install and plan without change; edge route and DNS; secrets in Phase and keys by code; self-test 14 of 14); criterion 5 partly, its reason on its line'
 program:
   repo: homelab-iac
   stage: done
-  agent: task-068-garage (claude-worker, claude-opus-5-5, medium)
-  workspace: /srv/agent-work/task-068-garage
-  branch: task/task-068-garage
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
   ci: passed
   artifacts: []
@@ -71,11 +72,11 @@ DokuLab has one S3 service, with credentials scoped per consumer.
 
 ## Acceptance criteria
 
-- [ ] Garage installed from the community catalog through code (`services/truenas/apps/garage.yaml` plus installation support in the tooling), single node, replication factor 1, data and metadata datasets
-- [ ] s3.doku-lab.net through the edge pair with TLS; path-style and virtual-host addressing as supported
-- [ ] admin token in Phase, never given to consumers; bucket and key per consumer, created by code
-- [ ] tests: upload, download, list, delete, multipart, integrity, and refusal on an unrelated bucket
-- [ ] Homepage card, NetBox, monitoring, catalog entry, backup of metadata, runbook
+- [x] Garage installed from the community catalog through code (`services/truenas/apps/garage.yaml` plus installation support in the tooling), single node, replication factor 1, data and metadata datasets
+- [x] s3.doku-lab.net through the edge pair with TLS; path-style and virtual-host addressing as supported — path style only; virtual-host style is not enabled (docs/guides/garage.md)
+- [x] admin token in Phase, never given to consumers; bucket and key per consumer, created by code
+- [x] tests: upload, download, list, delete, multipart, integrity, and refusal on an unrelated bucket
+- [ ] Homepage card, NetBox, monitoring, catalog entry, backup of metadata, runbook — partly: NetBox, monitoring and the health probe in the 2026-12-05 lines, the card in services/homepage/config/services.yaml, the catalog entry in docs/architecture/data-services.md, the runbook docs/guides/garage.md; not exercised: the metadata snapshot restore (2026-12-05 line)
 
 ## Verification
 
