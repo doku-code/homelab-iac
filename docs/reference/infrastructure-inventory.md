@@ -27,6 +27,16 @@ something, change it where it is owned, then run the reconciliation and this tar
 
 Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a record nobody has checked.
 
+While a Proxmox node is down, Proxmox still lists its guests but cannot describe them (no name, state `unknown`,
+no size). The reconciliation treats them as not observed: it plans and writes nothing about them (record, ports,
+disks, addresses, tunnel ends), reports none of them as gone or as differing from Git, and NetBox keeps what it
+holds. The same goes for a guest Proxmox reports in state `unknown` on a node that is up. `make netbox-plan` and the
+15-minute autosync print one line per node instead, for example `review: doku-lab: Proxmox node pve-core is offline:
+5 guest(s) not observed (306 ts-router-01, 311 k3s-server-02, …); NetBox keeps what it holds for them, …`. Everything
+else is applied, and the run succeeds, so `AutomationJobStale` stays quiet; the node's own alerts report the outage.
+Once the node is back and the next discovery describes its guests, they are compared again as before. A guest
+missing from the list of a node that is up is still reported as gone (`Not on Proxmox`).
+
 <!-- netbox:generated:start -->
 ## Devices
 

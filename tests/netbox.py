@@ -654,6 +654,134 @@ def reconciliation():
     assert sum(line.startswith("gone") for line in lines) == len(seed["retired"]) - 4
 
 
+OFFLINE_NODE = "pve-core"
+NODES = ("pve-compute", "pve-core", "pve-infra", "pve-lab", "pve-management")
+ON_CORE = [  # the five guests of pve-core on 2026-12-07: four the roots define, one discovered container (a tunnel end)
+    {"name": "k3s-server-02", "vmid": 311, "node": OFFLINE_NODE, "address": "192.168.0.41", "role": "k3s-server", "platform": "debian-13", "root": "k3s"},
+    {"name": "pg-01", "vmid": 361, "node": OFFLINE_NODE, "address": "192.168.0.61", "role": "postgresql", "platform": "debian-13", "root": "postgresql"},
+    {"name": "dns-01", "vmid": 370, "node": OFFLINE_NODE, "address": "192.168.0.70", "role": "dns", "platform": "debian-13", "root": "dns"},
+    {"name": "infra-edge-02", "vmid": 373, "node": OFFLINE_NODE, "address": "192.168.0.23", "role": "edge", "platform": "debian-13", "root": "edge"},
+]
+CORE_MACHINES = [MACHINES[0], *ON_CORE]  # with k3s-server-01 (310) on pve-lab, which stays observed
+
+
+def core_snapshot(offline=False, unknown=(), gone=(), memory_310=4096):
+    """doku-lab as `discover` writes it: five nodes, and the guests of pve-core either described (the node is up) or
+    as Proxmox lists them while the node is down: no name, state unknown, no size, no configuration."""
+    taken = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=6)).isoformat(timespec="seconds")
+    guests = [guest(310, "k3s-server-01", "pve-lab", ip="192.168.0.40/24", memory=memory_310), guest(999, "scratch", "pve-lab")]
+    for m in ON_CORE:
+        guests.append(guest(m["vmid"], m["name"], OFFLINE_NODE, kind="lxc" if m["vmid"] == 373 else "qemu", ip=m["address"] + "/24",
+                            memory=8192, disks=[("scsi0", 65536)] if m["vmid"] == 311 else ()))
+    guests.append(guest(306, "ts-router-01", OFFLINE_NODE, kind="lxc", ip="192.168.0.36/24", ostype="debian"))
+    if offline:
+        guests = [g if g["node"] != OFFLINE_NODE else
+                  {"vmid": g["vmid"], "name": None, "node": OFFLINE_NODE, "type": g["type"], "status": "unknown", "vcpus": None,
+                   "memory_mb": 0, "disk_mb": 0, "nics": [], "disks": [], "ostype": None} for g in guests]
+    for g in guests:
+        if g["vmid"] in unknown:
+            g.update(status="unknown", name=None, vcpus=None, memory_mb=0, disk_mb=0, nics=[], disks=[], ostype=None)
+            g.pop("onboot", None)
+    return {"doku-lab": {"taken": taken, "age_hours": 0.1, "cluster": "doku-lab",
+                         "nodes": [{"name": n, "online": not (offline and n == OFFLINE_NODE)} for n in NODES],
+                         "guests": sorted((g for g in guests if g["vmid"] not in gone), key=lambda g: g["vmid"])}}
+
+
+def offline_node():
+    """A node that is down (pve-core, 2026-12-07): Proxmox lists its guests without describing them. They are not
+    observed: nothing about them is planned or written, one review line names them, the other changes still apply,
+    and they are compared again once the node is back. A guest gone from a node that is up is still reported."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    overlay = {"306": {"hostname": "ts-router-01", "addresses": ["100.64.0.6"], "routes": ["192.168.0.0/24"],
+                       "dns_name": "ts-router-01.synthetic.ts.net", "version": "1.102.4", "online": True}}
+    api = FakeNetBox()
+
+    def run(apply, observed, machines=CORE_MACHINES):
+        return sync.reconcile(seed, machines, observed, api, apply, {}, overlay)
+
+    run(True, core_snapshot())
+    assert run(False, core_snapshot()).operations == [], "the healthy state is in NetBox"
+    vms = "virtualization/virtual-machines"
+    held = {vmid: api.get(vms, name=name) for vmid, name in ((311, "k3s-server-02"), (306, "ts-router-01"))}
+    before = copy.deepcopy(api.objects)
+    assert held[311]["memory"] == 8192 and api.get("virtualization/virtual-disks", virtual_machine=held[311]["id"])["size"] == 65536
+
+    # pve-core is down, and k3s-server-01 (on pve-lab) really changed: only that change is planned.
+    down = core_snapshot(offline=True, memory_310=8192)
+    plan = run(False, down)
+    names = ("k3s-server-02", "pg-01", "dns-01", "infra-edge-02", "ts-router-01", "None", "doku-lab 3")
+    assert plan.operations == ["update  vm k3s-server-01: memory: 4096 -> 8192"], plan.operations
+    line = ("doku-lab: Proxmox node pve-core is offline: 5 guest(s) not observed (306 ts-router-01, 311 k3s-server-02, 361 pg-01, 370 dns-01, "
+            "373 infra-edge-02); NetBox keeps what it holds for them, they are compared again once Proxmox describes them")
+    assert plan.review.count(line) == 1, plan.review
+    assert not [r for r in plan.review if r != line and any(name in r for name in names)], plan.review
+    assert not any("on Proxmox" in r or "not defined" in r or "nothing read" in r for r in plan.review), plan.review
+
+    # apply: that one write, nothing about the five guests (their records, ports, disks, addresses, tunnel end), and
+    # the command ends 0 with the review line printed.
+    writes = len(api.writes)
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY")}
+    printed = []
+    try:
+        sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: CORE_MACHINES), (lambda _: {})
+        sync.load_snapshots = lambda _: ({k: dict(v) for k, v in core_snapshot(offline=True, memory_310=8192).items()}, [])
+        sync.NetBox, sync.OVERLAY = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json"
+        sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+        sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
+        sync.main(["apply"])  # SystemExit here would be a failed autosync
+    finally:
+        del sync.print
+        sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+        for name, value in saved.items():
+            setattr(sync, name, value)
+    assert api.writes[writes:] == [("update", vms, api.get(vms, name="k3s-server-01")["id"])], api.writes[writes:]
+    assert f"review: {line}" in printed, printed
+    after = copy.deepcopy(api.objects)
+    after[vms] = [vm for vm in after[vms] if vm["name"] != "k3s-server-01"]
+    before[vms] = [vm for vm in before[vms] if vm["name"] != "k3s-server-01"]
+    assert after == before, "nothing else in NetBox changed"
+    assert run(False, down).operations == [], "and the next run while the node is down changes nothing"
+
+    # The node is back: its guests are compared again, as before (a size that changed meanwhile is written).
+    back = core_snapshot(memory_310=8192)
+    next(g for g in back["doku-lab"]["guests"] if g["vmid"] == 361)["memory_mb"] = 16384
+    plan = run(False, back)
+    assert plan.operations == ["update  vm pg-01: memory: 8192 -> 16384"] and not any("not observed" in r for r in plan.review), (plan.operations, plan.review)
+
+    # A guest gone from a node that is up is reported as before (a root's, and a discovered one flagged), even while
+    # pve-core is down.
+    gone = core_snapshot(offline=True, memory_310=8192, gone=(310, 999))
+    plan = run(False, gone)
+    assert "vm k3s-server-01: defined in Git (VMID 310) but not found on Proxmox" in plan.review
+    assert any(r.startswith("vm scratch (doku-lab 999): in NetBox but no longer on Proxmox") for r in plan.review), plan.review
+    assert any(op.startswith("update  vm scratch (doku-lab 999): status: 'active' -> 'decommissioning'") for op in plan.operations), plan.operations
+    assert not any(any(n in op for n in names[:5]) for op in plan.operations), plan.operations
+
+    # The rulings: a guest Proxmox reports as `unknown` on a node that is up is not observed either (Proxmox says it
+    # cannot describe it); a guest of a node that is down is not observed even if the resource list still carries
+    # values for it (its configuration, disks and ports cannot be read); a guest without a name on a node that is up,
+    # in a known state, is observed and today's review line stays.
+    plan = run(False, core_snapshot(unknown=(310,), memory_310=8192))
+    assert plan.operations == [] and ("doku-lab: Proxmox node pve-lab reports 1 guest(s) in state unknown: 1 guest(s) not observed (310 k3s-server-01); "
+                                      "NetBox keeps what it holds for them, they are compared again once Proxmox describes them") in plan.review, plan.review
+    cached = core_snapshot(offline=True)
+    for g in cached["doku-lab"]["guests"]:
+        if g["node"] == OFFLINE_NODE:
+            g.update(name={306: "ts-router-01"}.get(g["vmid"], next((m["name"] for m in ON_CORE if m["vmid"] == g["vmid"]), None)), vcpus=2, memory_mb=4096,
+                     disk_mb=32768, status="running")
+    plan = run(False, cached)
+    assert plan.operations == ["update  vm k3s-server-01: memory: 8192 -> 4096"] and line in plan.review, (plan.operations, plan.review)
+    nameless = core_snapshot(memory_310=8192)
+    next(g for g in nameless["doku-lab"]["guests"] if g["vmid"] == 310)["name"] = None
+    plan = run(False, nameless)
+    assert "vm k3s-server-01: name is 'k3s-server-01' in Git and None on Proxmox" in plan.review and not any("not observed" in r for r in plan.review)
+    # A snapshot without node states (written before they were recorded) behaves as before.
+    old = core_snapshot(memory_310=8192)
+    del old["doku-lab"]["nodes"]
+    assert run(False, old).operations == []
+
+
 def wireless_and_tunnels():
     """Wi-Fi networks come from the private file and sit on the radios; a tunnel's ends are what its members report."""
     seed = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
@@ -1350,6 +1478,7 @@ def main():
     sso_pipeline()
     make_guards()
     reconciliation()
+    offline_node()
     wireless_and_tunnels()
     allocation()
     host_facts()
