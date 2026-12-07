@@ -71,12 +71,35 @@ METRICS = {
     "homelab_ci_runner_jobs_running": (("runner",), "jobs a runner holds now, per runs-on label"),
     "homelab_ci_runner_jobs_waiting": (("runner",), "jobs waiting for a runner now (status waiting, not blocked), per runs-on label"),
     "homelab_ci_gate_step_seconds": (("repository", "workflow", "job", "conclusion"), "a merge-gate step (job: the step's name), at the gate's end"),
+    # A merge-gate unit's resources as the lead read them (TASK-118; job: "<label> <mode>", such as "main steps"), at the
+    # unit's end: the manager's CPU time and memory peak, the kernel's throttling and process peak, and the budget the
+    # gate inside derived (CPUs granted, concurrent steps, workers per step: TEST_JOBS).
+    "homelab_ci_gate_unit_cpu_seconds": (("repository", "job"), "a merge-gate unit's CPU time (the service manager's), at its end"),
+    "homelab_ci_gate_unit_throttled_seconds": (("repository", "job"), "CPU-seconds a merge-gate unit's quota held back (cpu.stat throttled_usec, summed over CPUs)"),
+    "homelab_ci_gate_unit_throttled_ratio": (("repository", "job"), "share of a merge-gate unit's periods its quota throttled (nr_throttled / nr_periods)"),
+    "homelab_ci_gate_unit_pids_peak": (("repository", "job"), "a merge-gate unit's peak number of processes and threads (pids.peak)"),
+    "homelab_ci_gate_unit_memory_peak_bytes": (("repository", "job"), "a merge-gate unit's memory peak (the service manager's)"),
+    "homelab_ci_gate_unit_cpus": (("repository", "job"), "the CPUs a merge-gate unit was granted (its cpu.max, else the processors)"),
+    "homelab_ci_gate_unit_jobs": (("repository", "job"), "the concurrent steps of a merge-gate unit (MERGE_GATE_JOBS or the default)"),
+    "homelab_ci_gate_unit_test_jobs": (("repository", "job"), "the workers per step in a merge-gate unit (TEST_JOBS, the bound)"),
     "homelab_ci_collector_repository_ok": (("repository",), "1 when the last collection read the repository, else 0"),
     "homelab_ci_collector_last_run_timestamp_seconds": ((), "the end of the collector's last run"),
 }
 CONCLUSIONS = ("success", "failure", "cancelled", "skipped")
 IN_PROGRESS = ("waiting", "running", "blocked", "unknown")
 GATE_CONCLUSIONS = {"ok": "success", "failed": "failure", "cancelled": "cancelled"}
+# A report's unit figure -> its series (TASK-118); a figure the report lacks (an older report, no reading) is skipped.
+GATE_UNIT_FIGURES = {
+    "homelab_ci_gate_unit_cpu_seconds": lambda u: u.get("cpu_seconds"),
+    "homelab_ci_gate_unit_throttled_seconds": lambda u: u.get("throttled_seconds"),
+    "homelab_ci_gate_unit_throttled_ratio": lambda u: (u["throttled_percent"] / 100
+                                                      if isinstance(u.get("throttled_percent"), (int, float)) else None),
+    "homelab_ci_gate_unit_pids_peak": lambda u: u.get("pids_peak"),
+    "homelab_ci_gate_unit_memory_peak_bytes": lambda u: u.get("memory_peak_bytes"),
+    "homelab_ci_gate_unit_cpus": lambda u: (u.get("budget") or {}).get("cpus"),
+    "homelab_ci_gate_unit_jobs": lambda u: (u.get("budget") or {}).get("jobs"),
+    "homelab_ci_gate_unit_test_jobs": lambda u: (u.get("budget") or {}).get("test_jobs"),
+}
 
 PAGE_LIMIT = 50          # Forgejo's MAX_RESPONSE_ITEMS (limit=50 returns 50, read live 2026-12-07)
 MAX_PAGES = 20           # runs and tasks pages per repository and invocation: the newest 1000
@@ -414,6 +437,16 @@ def collect_gate(samples: Samples, directory: Path, after: float) -> tuple[int, 
                 samples.add("homelab_ci_gate_step_seconds", {"repository": "Homelab/homelab-iac", "workflow": step.get("workflow"),
                                                              "job": step.get("name"), "conclusion": outcome},
                             float(step["seconds"]), float(data["finished"]))
+        # Every unit's resource figures, at the unit's own end (two attempts of one label differ in time).
+        for unit in data.get("units", []):
+            if not isinstance(unit, dict) or not isinstance(unit.get("label"), str) or not isinstance(unit.get("mode"), str):
+                continue
+            end = unit.get("end") if isinstance(unit.get("end"), (int, float)) else data["finished"]
+            for name, figure in GATE_UNIT_FIGURES.items():
+                value = figure(unit)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    samples.add(name, {"repository": "Homelab/homelab-iac", "job": f"{unit['label']} {unit['mode']}"},
+                                float(value), float(end))
     return len(reports), max([after, *(r["finished"] for r in reports)])
 
 
