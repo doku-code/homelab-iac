@@ -503,6 +503,13 @@ the skipped cases above: a step can print gate-shaped lines, so only the unit ti
 A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
 `scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.
 
+**When this takes effect** (established in the review of TASK-112). The integration of the change that brings
+concurrent steps and the report runs nothing concurrently and writes no report: the gate in its units is main's copy,
+whose parser writes no `concurrent.tsv`, and `lead-integrate.sh` is the lead's checkout of main, which has no report yet.
+The first concurrent run, the first report and the first memory peak come with the next integration. The lead then
+compares in the reports the steps unit's memory peak, the wall time and the self-skipped cases with the default of 4
+jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before changing the default.
+
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
 `/etc/at.allow` exists, at ignores `at.deny` and allows only the users listed there, and `claude-gate` is never
