@@ -12,6 +12,12 @@ localhost included. Needs `make collections` first.
 
 test_no_new_copies (TASK-109, audit A1-13) fails when a new copy of what a published package owns appears: a local
 VM module or inline VM root, a Proxmox or NetBox HTTP client, a role of the collection; allow-lists name today's state.
+It reads Python, shell, Jinja, YAML and Make files below scripts, services, windmill, ansible/roles,
+ansible/playbooks, terraform, modules and stacks, and the root Makefile (its curl and wget lines one by one). It
+works per file, so it cannot see a second client added inside a file that is already allow-listed (netbox-sync.py,
+sso-check.py, the shared client itself), a
+client in a form it does not search for (wget outside the Makefile, a binary, a container image), or code outside
+those directories (tests/ and docs/ are not scanned).
 """
 import hashlib
 import io
@@ -293,6 +299,8 @@ PROXMOX_CLIENTS = {
     "scripts/proxmox_read.py": "the shared GET-only Proxmox client of the scripts",
     "services/homepage/metrics/server.py": "runs in the Homepage pod, built from services/homepage/metrics alone: "
                                            "scripts/ is not on its path",
+    "scripts/sso-check.py": "signs in to Proxmox's web interface through Authentik (OpenID login, a session cookie) to "
+                            "prove SSO; not a token client",
 }
 NETBOX_HTTP = {
     "scripts/netbox-sync.py": "reads through doku-netbox; raw HTTP only for token provisioning and the prune DELETE, "
@@ -304,17 +312,27 @@ NETBOX_HTTP = {
     "scripts/proxmox_read.py": "names netbox-sync.py in its documentation only",
 }
 SCANNED = ("scripts", "services", "windmill", "ansible/roles", "ansible/playbooks", "terraform", "modules", "stacks")
-HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp\.client\b|^\s*import requests\b|\brequests\.(?:get|post|Session)\b", re.M)
+SCANNED_FILES = ("*.py", "*.sh", "*.j2", "*.yml", "*.yaml", "*.mk")  # and the root Makefile
+# Raw HTTP: urllib, http.client, requests and httpx (any verb), curl, and Ansible's uri module.
+HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp\.client\b|^\s*(?:import|from) (?:requests|httpx)\b"
+                       r"|\b(?:requests|httpx)\.(?:get|post|put|patch|delete|head|request|Session|Client)\b|\bcurl\s"
+                       r"|(?:^|\s)(?:ansible\.builtin\.)?uri:", re.M)
+# A Proxmox API client: the token header, the API path (a uri task or a curl call names it) or the proxmoxer library.
+PROXMOX_API = re.compile(r"PVEAPIToken|api2/json|\bproxmoxer\b")
 VM_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_vm"', re.M)
 MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
 
 
 def scanned(*patterns):
+    seen = set()
     for top in SCANNED:
         for pattern in patterns:
             for path in sorted((ROOT / top).rglob(pattern)):
-                if ".terraform" not in path.parts:
+                if ".terraform" not in path.parts and path not in seen:
+                    seen.add(path)
                     yield path, path.relative_to(ROOT).as_posix()
+    if "*.mk" in patterns:
+        yield ROOT / "Makefile", "Makefile"
 
 
 def test_no_new_copies():
@@ -335,9 +353,16 @@ def test_no_new_copies():
         f"headless-vm); gone, remove from INLINE_VM_ROOTS: {sorted(set(INLINE_VM_ROOTS) - found_roots)}")
 
     proxmox, netbox = set(), set()
-    for path, relative in scanned("*.py", "*.sh", "*.j2"):
+    for path, relative in scanned(*SCANNED_FILES):
         text = path.read_text(errors="replace")
-        if "PVEAPIToken" in text:
+        if relative == "Makefile":  # names NetBox in many targets: only its HTTP lines (curl, wget) count, each alone
+            for line in text.splitlines():
+                if re.search(r"\b(?:curl|wget)\s", line) and re.search(r"(?i)netbox", line):
+                    netbox.add(f"Makefile: {line.strip()[:60]}")
+                if PROXMOX_API.search(line):
+                    proxmox.add(f"Makefile: {line.strip()[:60]}")
+            continue
+        if PROXMOX_API.search(text):
             proxmox.add(relative)
         if re.search(r"(?i)netbox", text) and HTTP_CALL.search(text):
             netbox.add(relative)
