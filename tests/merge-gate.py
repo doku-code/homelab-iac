@@ -1270,9 +1270,14 @@ def check_gate_stop(tmp: Path):
     out, _ = gate_process.communicate(timeout=30)
     assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
     assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
-    naps = run(["pgrep", "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
-    assert not [p for p in naps if Path(f"/proc/{p}/environ").exists() and f"MERGE_GATE_TMPDIR={tmp}\0".encode() in
-                Path(f"/proc/{p}/environ").read_bytes()], "the watchdog's sleep ends with the watchdog"
+    # This test's own sleeps only (the machine is shared: another account's processes are neither ours nor readable).
+    naps = run(["pgrep", "-u", str(os.getuid()), "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
+    ours = []
+    for nap in naps:
+        with contextlib.suppress(OSError):  # gone since pgrep, or not readable
+            if f"MERGE_GATE_TMPDIR={tmp}\0".encode() in Path(f"/proc/{nap}/environ").read_bytes():
+                ours.append(nap)
+    assert not ours, "the watchdog's sleep ends with the watchdog"
 
     # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
