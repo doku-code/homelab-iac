@@ -32,6 +32,76 @@ exec "$@"
 """
 
 
+# Stub systemctl: the workers' slice is installed (LoadState loaded) unless $SLICE_MISSING exists (TASK-118).
+SYSTEMCTL_STUB = """\
+#!/usr/bin/env bash
+[ "$*" = "show -p LoadState --value -- ${AGENT_WORKER_SLICE:-dokulab-workers.slice}" ] || { echo "systemctl stub: $*" >&2; exit 64; }
+if [ -e "${SLICE_MISSING:-/nonexistent}" ]; then echo not-found; else echo loaded; fi
+"""
+# Stub systemd-run --scope: records its arguments in the sudo log, then runs what follows `--` in place.
+SYSTEMD_RUN_STUB = """\
+#!/usr/bin/env bash
+echo "systemd-run $*" >> "$SUDO_LOG"
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+"""
+
+
+def install_stubs(stubs: Path):
+    for name, text in (("sudo", SUDO_STUB), ("systemctl", SYSTEMCTL_STUB), ("systemd-run", SYSTEMD_RUN_STUB)):
+        (stubs / name).write_text(text)
+        (stubs / name).chmod(0o755)
+
+
+def check_slice():
+    """TASK-118: every command that acts as the worker runs in a scope of the workers' slice, through the lead's sudo,
+    then sudo -u to the worker; without the slice installed it refuses with one line naming the role and runs nothing
+    as the worker. prepare and configs need no worker command and run either way."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        stubs, area = tmp / "stubs", tmp / "area"
+        stubs.mkdir()
+        area.mkdir()
+        install_stubs(stubs)
+        (stubs / "claude").write_text('#!/usr/bin/env bash\n[ "$1" = agents ] && echo "[]"\nexit 0\n')
+        (stubs / "claude").chmod(0o755)
+        log = tmp / "sudo.log"
+        env = {**os.environ, "HOME": str(tmp), "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_REEXEC": "1",
+               "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(log), "SLICE_MISSING": str(tmp / "missing")}
+        helper = lambda *a, **e: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], env={**env, **e},  # noqa: E731
+                                                capture_output=True, text=True)
+        result = helper("list")
+        assert result.returncode == 0 and result.stdout.strip() == "[]", result
+        assert log.read_text().splitlines() == [
+            "-n systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
+        (tmp / "missing").touch()
+        log.write_text("")
+        for args in (("list",), ("wait", "one", "1"), ("logs", "one"), ("start", "one", "brief"), ("send", "one", "m"),
+                     ("fetch", "one"), ("stop", "one"), ("remove", "one"), ("probe",)):
+            result = helper(*args)
+            assert result.returncode == 2 and result.stdout == "", (args, result)
+            assert result.stderr == ("agent-worker: the workers' slice dokulab-workers.slice is not installed (LoadState "
+                                     "'not-found'): apply the agent_worker role (make agent-worker-configure); no worker "
+                                     "command runs outside the budget\n"), (args, result.stderr)
+        assert log.read_text() == "", "nothing ran as the worker"
+        assert helper("configs").returncode == 0, "configs acts as no worker"
+        # Another slice by name (as the role's agent_worker_slice): its own cgroup path; a malformed name is refused.
+        result = helper("list", AGENT_WORKER_SLICE="ci-agents.slice", SLICE_MISSING="")
+        assert result.returncode == 0 and "--slice=ci-agents.slice" in log.read_text(), result
+        result = helper("list", AGENT_WORKER_SLICE="../x.slice")
+        assert result.returncode == 2 and "invalid slice name" in result.stderr, result
+    helper = (ROOT / "scripts/agent-worker.sh").read_text()
+    # The slice's cgroup as systemd nests it (a dash is a level), and the probe's check against it.
+    assert 'SLICE_CGROUP+="/$_part.slice"' in helper
+    probe = helper[helper.index("  probe)"):helper.index("  configs)")]
+    assert 'if [[ $cgroup =~ ^$SLICE_CGROUP/[^/]+\\.scope$ ]]' in probe and "a worker command runs outside $SLICE" in probe
+    assert helper.count('"${in_slice[@]}" sudo -n -u "$WORKER" -H') == 2, "as_worker and worker_git, nothing else"
+    assert len(re.findall(r"(?<![\w-])sudo -n -u \"\$WORKER\"", helper)) == 2, "no other way to act as the worker"
+
+
 def check_fetch():
     """fetch: the worker (sudo -u) bundles its branch into the lead's file; the lead fetches only from that file."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -41,8 +111,7 @@ def check_fetch():
         (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
         stubs = tmp / "stubs"
         stubs.mkdir()
-        (stubs / "sudo").write_text(SUDO_STUB)
-        (stubs / "sudo").chmod(0o755)
+        install_stubs(stubs)
         area = tmp / "area"
         area.mkdir()
         # prepare needs the Plane relay as the role makes it: a copy of the helper with its two fixed relay lines
@@ -227,9 +296,10 @@ def check_role_check_mode():
                 if key in task:
                     yield from walk(task[key], own)
     acting = {"Install the worker's missing tools", "Start a sandboxed unit as the gate",
-              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced"}
+              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced",
+              "Start a probe unit named like a gate unit", "Start a scope in the workers' slice"}
     seen = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
             module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
@@ -255,6 +325,71 @@ def check_role_check_mode():
         assert "when" not in tasks[name] and "check_mode" not in tasks[name], name
     # The gate's tasks come after the relay: their getent lookups replace getent_passwd, which the relay consumes.
     assert names.index(relay_uid) < names.index("Set up the merge gate's account, directories and pinned tools (TASK-064)")
+
+
+def check_budget():
+    """TASK-118: the role owns the execution budget, exactly two files of /etc/systemd, from its defaults (the values
+    the lead installed by hand after the saturation of 2026-12-07); a change reloads the manager before the proofs,
+    which read back what the kernel enforces and fail the play otherwise."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert (defaults["agent_gate_cpu_quota"], defaults["agent_gate_cpu_weight"], defaults["agent_gate_io_weight"],
+            defaults["agent_gate_nice"]) == (500, 30, 30, 10), defaults
+    assert defaults["agent_worker_slice"] == "dokulab-workers.slice"
+    assert (defaults["agent_worker_slice_cpu_quota"], defaults["agent_worker_slice_cpu_weight"],
+            defaults["agent_worker_slice_io_weight"], defaults["agent_worker_slice_memory_high"]) == (400, 50, 50, "6G")
+    main_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    assert main_tasks[-1].get("ansible.builtin.import_tasks") == "budget.yml", "after the gate's account (the probe runs as it)"
+    tasks = yaml.safe_load((ROLE / "tasks/budget.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    # Only these paths of /etc/systemd, in the whole role: every file, copy, template or lineinfile target there.
+    def targets(entries):
+        for task in entries:
+            for key in ("block", "always", "rescue"):
+                yield from targets(task.get(key, []))
+            for module, args in task.items():
+                if module.startswith("ansible.builtin.") and isinstance(args, dict):
+                    yield from (args[k] for k in ("path", "dest") if isinstance(args.get(k), str))
+    paths = set()
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+        paths |= {t for t in targets(yaml.safe_load((ROLE / "tasks" / name).read_text())) if "/etc/systemd" in t}
+    assert paths == {"/etc/systemd/system/merge-gate-.service.d", "/etc/systemd/system/merge-gate-.service.d/10-budget.conf",
+                     "/etc/systemd/system/{{ agent_worker_slice }}"}, paths
+    gate = by_name["Install the gate units' budget (CPU quota, weights, priority)"]["ansible.builtin.copy"]
+    assert gate["dest"] == "/etc/systemd/system/merge-gate-.service.d/10-budget.conf" and gate["mode"] == "0644"
+    assert gate["content"].splitlines()[1:] == ["[Service]", "CPUQuota={{ agent_gate_cpu_quota }}%",
+                                                "CPUWeight={{ agent_gate_cpu_weight }}", "IOWeight={{ agent_gate_io_weight }}",
+                                                "Nice={{ agent_gate_nice }}"], gate["content"]
+    slice_unit = by_name["Install the workers' slice"]["ansible.builtin.copy"]
+    assert slice_unit["dest"] == "/etc/systemd/system/{{ agent_worker_slice }}"
+    for line in ("[Slice]", "CPUQuota={{ agent_worker_slice_cpu_quota }}%", "CPUWeight={{ agent_worker_slice_cpu_weight }}",
+                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}"):
+        assert line in slice_unit["content"].splitlines(), line
+    # The reload before the proofs, when either file changed (a task, not a handler: handlers run after the proofs).
+    names = [t["name"] for t in tasks]
+    reload = by_name["Reload the service manager when the budget changed"]
+    assert reload["ansible.builtin.systemd_service"] == {"daemon_reload": True}
+    assert "agent_budget_gate.changed" in reload["when"] and "agent_budget_slice.changed" in reload["when"]
+    assert names.index("Reload the service manager when the budget changed") < names.index("Prove the budget applies")
+    proof = by_name["Prove the budget applies"]
+    assert proof["when"] == "not ansible_check_mode"
+    probe, scope = proof["block"]
+    argv = probe["ansible.builtin.command"]["argv"]
+    # Named like a gate unit (the drop-in applies), never like one of lead-integrate.sh's (which it would stop).
+    unit = next(a for a in argv if a.startswith("--unit="))[len("--unit="):]
+    assert unit.startswith("merge-gate-") and not re.fullmatch(
+        r"merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+", unit), unit
+    integrate = (ROOT / "scripts/lead-integrate.sh").read_text()
+    assert "^merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+\\.service$" in integrate
+    assert "cpu.max" in argv[-1] and "cpu.weight" in argv[-1] and "$19" in argv[-1]
+    for needle in ("agent_budget_gate_cpu_max", "agent_gate_cpu_weight", "agent_gate_nice", ".rc != 0"):
+        assert needle in probe["failed_when"], needle
+    argv = scope["ansible.builtin.command"]["argv"]
+    assert argv[:5] == ["sudo", "-n", "systemd-run", "--scope", "--quiet"] and "--slice={{ agent_worker_slice }}" in argv
+    for needle in ("agent_budget_slice_cgroup", "agent_budget_slice_cpu_max", "human_to_bytes", ".rc != 0"):
+        assert needle in scope["failed_when"], needle
+    # The expected cpu.max of a quota in percent, and the slice's cgroup path, as the proof computes them.
+    assert proof["vars"]["agent_budget_gate_cpu_max"] == "{{ agent_gate_cpu_quota * 1000 }} 100000"
+    assert "split('-')" in proof["vars"]["agent_budget_slice_cgroup"]
 
 
 def main():
@@ -364,6 +499,8 @@ def main():
 
     check_fetch()
     check_role_check_mode()
+    check_budget()
+    check_slice()
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()

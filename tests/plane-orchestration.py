@@ -1462,7 +1462,9 @@ def test_agent_worker():
         (stand_ins / "claude").write_text(f'#!/bin/sh\necho "claude $*" >> "{log}"\n[ "$1" = agents ] && echo "[]"\nexit 0\n')
         recorder = tmp / "python"
         recorder.write_text(f'#!/bin/sh\necho "plane-task $*" >> "{log}"\nexit ${{PLANE_EXIT:-0}}\n')
-        for path in (stand_ins / "sudo", stand_ins / "claude", recorder):
+        # The workers' slice is installed (TASK-118: agent-worker.sh refuses a worker command without it).
+        (stand_ins / "systemctl").write_text('#!/bin/sh\necho loaded\n')
+        for path in (stand_ins / "sudo", stand_ins / "claude", stand_ins / "systemctl", recorder):
             path.chmod(0o755)
         brief = tmp / "brief.md"
         brief.write_text("brief\n")

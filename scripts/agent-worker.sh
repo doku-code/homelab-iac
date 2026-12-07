@@ -25,6 +25,12 @@
 # learn the slug. The relay lives outside the work area and only the agent_worker role creates it: the relay root
 # root's 0755 with lead-uid (the lead's uid), the spool root and the mirror the lead's, 2750 in the work group.
 # prepare refuses any other layout before it clones anything.
+#
+# Every command run as the worker runs in a scope of the slice dokulab-workers.slice (TASK-118: the workstation's
+# execution budget, its CPU quota, weights and memory from the agent_worker role): `sudo -n systemd-run --scope
+# --slice=...`, then `sudo -u` to the worker. Without the slice installed, every command that acts as the worker refuses
+# with one line naming the role (no silent run outside the budget); probe also checks that a worker command's cgroup is
+# inside the slice.
 set -euo pipefail
 # Nothing this script starts needs the Plane key or an event spec (plane_event fetches the key itself).
 unset PLANE_API_KEY PLANE_TASK_SPEC PLANE_TASK_CHILD
@@ -34,6 +40,12 @@ ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
 LEAD_HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 GROUP=${AGENT_WORKER_GROUP:-agent-work}
+# The workers' slice (ansible/roles/agent_worker agent_worker_slice) and its cgroup: a-b.slice lies below a.slice.
+SLICE=${AGENT_WORKER_SLICE:-dokulab-workers.slice}
+[[ $SLICE =~ ^[A-Za-z0-9_.]+(-[A-Za-z0-9_.]+)*\.slice$ ]] || { echo "agent-worker: invalid slice name '$SLICE'" >&2; exit 2; }
+SLICE_CGROUP="" _part=""
+for _word in $(tr '-' ' ' <<<"${SLICE%.slice}"); do _part+=${_part:+-}$_word; SLICE_CGROUP+="/$_part.slice"; done
+unset _part _word
 # The Plane relay: fixed, never from the environment (tests/plane-broker.py runs a copy with these two lines changed).
 RELAY=/srv/plane-relay
 RELAY_OWNER=0
@@ -47,7 +59,14 @@ fi
 
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
-as_worker() { sudo -n -u "$WORKER" -H bash -lc "$1"; }
+# In a scope of the workers' slice, as the lead's sudo starts it (the scope's processes are root's until sudo -u).
+in_slice=(sudo -n systemd-run --quiet --scope --slice="$SLICE" --)
+need_slice() {  # the slice must be installed: refuse otherwise (one line, naming the role)
+  local state
+  state=$(systemctl show -p LoadState --value -- "$SLICE" 2>/dev/null || true)
+  [[ $state == loaded ]] || die "the workers' slice $SLICE is not installed (LoadState '${state:-unknown}'): apply the agent_worker role (make agent-worker-configure); no worker command runs outside the budget"
+}
+as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1"; }
 # A clone's .git/config is the worker's to write. The lead's git never reads a clone once the worker can write it:
 # prepare finishes every lead-side git call before the clone is shared, fetch takes a bundle the worker writes (as
 # itself) to the lead's own file. `configs` reports clones whose config sets an executable option at all.
@@ -60,7 +79,7 @@ git_said() {
   [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed ':a; s/\xc2[\x80-\x9f]//g; ta' | tail -n 5 \
     | LC_ALL=C cut -b1-300 | sed 's/^/agent-worker:   git: /' >&2
 }
-worker_git() { sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
+worker_git() { "${in_slice[@]}" sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
 EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
 read_regular() {  # read_regular <path>: its content, if it is a regular file (no link followed) of at most 1 MiB
   python3 -I -c '
@@ -134,6 +153,7 @@ if [[ $cmd =~ ^(start|stop|remove)$ ]]; then
   set -- ${rest[@]+"${rest[@]}"}
   [[ -z $TASK || $TASK =~ ^TASK-[0-9]+$ ]] || die "--task needs a task id (TASK-<n>), not '$TASK'"
 fi
+[[ ! $cmd =~ ^(start|send|list|wait|logs|fetch|stop|remove|probe)$ ]] || need_slice
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
@@ -317,6 +337,10 @@ PY"
     sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")  # O_EXCL, unpredictable: never an entry a worker planted
     deny "rename the lead's entries in the work area (sticky)" "mv '$sticky' '$sticky.moved'"
     rm -f -- "$sticky" "$sticky.moved"
+    # The budget (TASK-118): a worker command's cgroup is a scope below the workers' slice.
+    cgroup=$(as_worker "sed -n 's/^0:://p' /proc/self/cgroup" 2>/dev/null || true)
+    if [[ $cgroup =~ ^$SLICE_CGROUP/[^/]+\.scope$ ]]; then echo "ok   a worker command runs in $SLICE ($cgroup)"
+    else echo "FAIL a worker command runs outside $SLICE (cgroup '${cgroup:-unread}', expected below $SLICE_CGROUP)"; fails=$((fails + 1)); fi
     # The worker must still be able to work in the shared area.
     if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
       echo "ok   work area writable by the worker"
@@ -327,5 +351,5 @@ PY"
     [[ $fails -eq 0 ]]
     ;;
   configs) check_configs && echo "ok   no clone's Git config sets an executable option" ;;
-  *) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
