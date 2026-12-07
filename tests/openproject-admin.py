@@ -375,6 +375,16 @@ check(re.search(r"\(Task[^)]*\)/DokuLab Lead/always: 132 transitions$", out, re.
       and re.search(r"\(Feature\)/DokuLab Lead/always: set 132 transitions$", out, re.M),
       f"run 3's state: Task's Lead/always ok, the others set ({lines(out, 'Lead/always')})")
 
+# -- run 3's read-ahead pages: the account form as the live one (avatar form first, user[assign_random_password]) -----
+r = Run()
+r.fake.random_password_checked = True   # even pre-checked, the random-password box is never sent (it would be mailed)
+r("apply")
+r.fake.structure_apply()
+code, out, err = r("apply")
+check(code == 0 and len(r.fake.outbox) == len(CONFIG["users"]) and not r.leaked(),
+      f"accounts: user[assign_random_password] is never sent; only each invited user's throw-away first password is "
+      f"mailed ({code}; {err.strip()}; {len(r.fake.outbox)} mailed)")
+
 # every other state reader: a control rendered disabled where 18.0.1 renders none is a form PROBLEM in the plan, before
 # any write (a disabled control would otherwise read as unchecked)
 def disabled_reader(label, spoil, field):

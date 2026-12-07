@@ -1010,7 +1010,8 @@ class Admin:
             form.require(f"account {login}: edit form", f"/users/{user['id']}",
                          ["user[password]", "user[password_confirmation]", "user[force_password_change]"],
                          ["user[login]", "user[firstname]", "user[lastname]", "user[mail]", "user[admin]",
-                          "user[ldap_auth_source_id]", "user[language]", "assign_random_password", "send_information"])
+                          "user[ldap_auth_source_id]", "user[language]", "user[department_id]",
+                          "user[assign_random_password]", "send_information"])
             # attributes_form.rb:73 disables the box only on the administrator's own account: read as shown, and a
             # disabled one is a form PROBLEM (a DokuLab account is never the signed-in administrator)
             if form.shown(f"account {login}: edit form", f"/users/{user['id']}/edit", "user[admin]") == "1":
@@ -1032,7 +1033,9 @@ class Admin:
 
     def enable_account(self, user: dict, path: str, var: str, hold_older: bool = False):
         login, uid = user["login"], user["id"]
-        skip = {"send_information", "assign_random_password"}
+        # never sent, whatever the page pre-checks: the random password is mailed, and so is send_information's. Live
+        # run 3: authentication_form.rb scopes the first to the model (user[assign_random_password]), not the second
+        skip = {"send_information", "user[assign_random_password]", "assign_random_password"}
         # An invited user's first password activates the account, forces a change and is mailed (reference,
         # users_controller#update): it is thrown away; the second round (the account is active, send_information is
         # never sent) sets a fresh password, the only one that ever signs in.
