@@ -46,6 +46,8 @@ _MCP_KEYS = {"role", "tool", "resource", "args", "expect", "why", "save", "statu
              "control", "reason", "record"}
 # the work package an MCP row's {lv} is read from: its `id` or `work_package_id` argument
 _MCP_TARGET = re.compile(r'"(?:id|work_package_id)":\s*\{([a-z_]+)\}')
+# an API v3 relation creation: `readback: relations` counts the relations involving its work package before and after
+_RELATIONS_PATH = re.compile(r"work_packages/\{[a-z_]+\}/relations")
 PREFIX = {"pass": "ok  ", "fail": "FAIL", "unconfirmed": "open", "recorded": "rec ", "pending": "wait"}
 # the writing tools a refused row may call: each has a read-back through the lead's API v3 client (snapshot()), or
 # none the lead's role can ever make (BLIND: such a row is recorded and its line says so)
@@ -86,10 +88,54 @@ def load(path: Path = CHECKS, expected: dict | None = None) -> dict:
             raise ValueError(f"{path.name}: row {n} needs role ({'/'.join(ROLES)}), method, path and expect")
         if "upload" in row and (row["method"] != "POST" or "body" in row or not _FILE_NAME.fullmatch(str(row["upload"]))):
             raise ValueError(f"{path.name}: row {n}: an upload is a POST without a body, its file name [A-Za-z0-9._-]")
-        if "readback" in row and (row["method"] not in ("PATCH", "DELETE") or any(c < 400 for c in row["expect"])
-                                  or not re.fullmatch(r"[A-Za-z]+(\.[A-Za-z]+)*", str(row["readback"]))):
+        if "readback" in row and any(c < 400 for c in row["expect"]):
+            raise ValueError(f"{path.name}: row {n}: a read-back guards a refused row")
+        if row.get("readback") == "relations":
+            if row["method"] != "POST" or not _RELATIONS_PATH.fullmatch(row["path"]):
+                raise ValueError(f"{path.name}: row {n}: the relations read-back guards a POST work_packages/{{x}}/relations")
+        elif "readback" in row and (row["method"] not in ("PATCH", "DELETE")
+                                    or not re.fullmatch(r"[A-Za-z]+(\.[A-Za-z]+)*", str(row["readback"]))):
             raise ValueError(f"{path.name}: row {n}: a read-back guards a refused PATCH or DELETE (a field name, dotted)")
+        if "echo" in row and (not row.get("body") or any(c >= 300 for c in row["expect"])
+                              or not isinstance(sent_value(json.loads(_PLACEHOLDER.sub("0", row["body"])), str(row["echo"])), str)):
+            raise ValueError(f"{path.name}: row {n}: an echo checks a 2xx row's answer against a text its body sends")
+        if row.get("readback") == "relations":
+            check_relation_control(path, n, row, data["rows"])
     return data
+
+
+def relation_pair(row: dict) -> frozenset | None:
+    """The two placeholders an API v3 relation creation relates ({other} → {wp}), or None for another row."""
+    start = re.fullmatch(r"work_packages/\{([a-z_]+)\}/relations", str(row.get("path", "")))
+    end = re.search(r'"to":\s*\{"href":\s*"/api/v3/work_packages/\{([a-z_]+)\}"', str(row.get("body", "")))
+    if row.get("method") != "POST" or not start or not end or "tool" in row:
+        return None
+    return frozenset((start.group(1), end.group(1)))
+
+
+def check_relation_control(path: Path, n: int, row: dict, rows: list):
+    """18.0.1 refuses a relation with 422 for a missing permission and for a pair already related alike: the refused row
+    needs a pair no earlier lead row relates and a later lead row making the same call that must succeed (its control)."""
+    pair = relation_pair(row)
+    if pair is None:
+        raise ValueError(f"{path.name}: row {n}: the relations read-back needs a body relating to a saved work package")
+    if any(r.get("role") == "lead" and relation_pair(r) == pair for r in rows[:n - 1]):
+        raise ValueError(f"{path.name}: row {n}: an earlier lead row relates the same pair: its 422 would prove nothing")
+    if not any(r.get("role") == "lead" and r.get("method") == row["method"] and r.get("path") == row["path"]
+               and r.get("body") == row.get("body") and r.get("expect") == [201] and "readback" not in r for r in rows[n:]):
+        raise ValueError(f"{path.name}: row {n}: needs a later lead row with the same method, path and body expecting 201 "
+                         "(its control)")
+
+
+def sent_value(body, field: str):
+    """The text a body sends for the answer's `field`: `comment.raw` is sent as `comment` (18.0.1's comment edit takes
+    a string) or as the dotted path itself."""
+    head = field.split(".")[0]
+    if isinstance(body, dict) and isinstance(body.get(head), str):
+        return body[head]
+    for part in field.split("."):
+        body = body.get(part) if isinstance(body, dict) else None
+    return body
 
 
 def check_mcp_row(path: Path, n: int, row: dict, rows: list, expected: dict):
@@ -282,9 +328,28 @@ def read_field(ctx: Context, path: str, field: str):
         value = ctx.lead.get(path) or {}
     except op.OpenProjectError as error:
         return Unreadable(f"unreadable ({error.status})")
+    value = read_path(value, field)
+    return value if value is not None else Unreadable("not in the answer")
+
+
+def read_path(value, field: str):
     for part in field.split("."):
         value = value.get(part) if isinstance(value, dict) else None
-    return value if value is not None else Unreadable("not in the answer")
+    return value
+
+
+def read_back(ctx: Context, path: str, readback: str):
+    """The value a refused API v3 row must leave as it was: a field of the object at `path`, or with `relations` the
+    number of relations involving the work package of `work_packages/{id}/relations` (18.0.1 refuses a relation with
+    422, for a missing permission and for a pair already related alike: the count shows that nothing was created)."""
+    if readback != "relations":
+        return read_field(ctx, path, readback)
+    wid = integer_id(path.split("/")[1])
+    try:
+        found = ctx.lead.get("relations", params={"filters": [{"involved": {"operator": "=", "values": [wid]}}]}) or {}
+    except op.OpenProjectError as error:
+        return Unreadable(f"unreadable ({error.status})")
+    return known(found.get("total"))
 
 
 def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[str | None, str]:
@@ -297,7 +362,7 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
     except (ValueError, KeyError) as error:
         print(f"error: row {n}: {error}", file=out)
         return None, ""
-    before = read_field(ctx, path, row["readback"]) if row.get("readback") else None
+    before = read_back(ctx, path, row["readback"]) if row.get("readback") else None
     try:
         if row.get("upload"):
             raw, content_type = upload(row["upload"])
@@ -306,7 +371,9 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
             answer = clients[row["role"]].request(row["method"], path, body)
         status = clients[row["role"]].last_status
     except op.OpenProjectError as error:
-        answer, status = None, error.status
+        answer, status, message = None, error.status, error.message
+    else:
+        message = None
     good = status in row["expect"]
     # a write that succeeds holds what it sent: 18.0.1 answers 200 to a link it does not know and drops it
     # (`version`, 2026-12-07), so a 2xx alone does not prove the row
@@ -325,10 +392,21 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
         if ctx.status_name(answer) != row["status"]:
             good = False
             status = f"{status}, status {ctx.status_name(answer)}"
+    if good and row.get("echo"):   # the answer holds the text sent (never printed)
+        if not isinstance(answer, dict):
+            good, status = False, f"{status}, the answer is not an object ({row['echo']} not compared)"
+        elif read_path(answer, row["echo"]) != sent_value(body, row["echo"]):
+            good, status = False, f"{status}, {row['echo']} is not the text sent"
+        else:
+            status = f"{status}, {row['echo']} as sent"
     if row.get("readback"):   # a refused edit leaves the object as it was, read by the lead before and after
-        after = read_field(ctx, path, row["readback"])
+        if message:   # the refusal's own words (a 422 for a permission and for a related pair differ only there)
+            status = f"{status} ({mcp.short(message)})"
+        after = read_back(ctx, path, row["readback"])
         if isinstance(before, Unreadable):
             good, status = False, f"{status}, read-back blind before the call: {row['readback']} {before}"
+        elif isinstance(after, Unreadable):
+            good, status = False, f"{status}, read-back blind after the call: {row['readback']} {after}"
         elif before != after:
             good, status = False, f"{status}, wrote: {path} {row['readback']} changed"
         else:

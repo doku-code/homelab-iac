@@ -35,8 +35,10 @@ notifications (GET /api/v3/notifications, `readIAN = f`) are what the others did
   structure.yaml names them; Review and Done are a status change of the assigned work package, not a release). Then the
   line `dokulab-cycle: release session=<slug>`. A work package that is not assigned (an assignment stopped after its
   line) only gets the line.
-- `notifications`: plans (default) or applies the global entry of the lead's own my_preferences from structure.yaml
-  `lead_notifications`; read back after the write; idempotent.
+- `notifications`: plans (default) or applies the global entry of the lead's own preferences from structure.yaml
+  `lead_notifications`; read back after the write; idempotent. The path is users/me/preferences: on 18.0.1 the
+  specification's my_preferences answers a redirect to it (GET 301, PATCH 308, read live 2026-12-07), and the client
+  never follows a redirect on a write.
 
 A line counts only when the lead's account wrote it and the comment's whole text (stripped) is the line: a lead message
 that quotes a line counts for nothing.
@@ -82,6 +84,9 @@ ACTIVE_KEY = "active-assignments"
 COMMENT_WIDTH = 300        # a comment in the inbox; the whole one is in OpenProject
 DETAIL_PROPERTIES = ("Status", "Priority", "Assignee")
 MAX_IDS = 100
+# the lead's own preferences: 18.0.1 serves them here; the specification's my_preferences redirects to this path (GET
+# 301, PATCH 308, read live 2026-12-07) and the client refuses a redirect on a write
+PREFERENCES = "users/me/preferences"
 # OpenProject's journal aggregation window is five minutes by default (its documentation; this instance's setting is
 # read once by the lead in Administration and must be at most MARGIN): an activity changed within MARGIN may still
 # grow, and its notification may not exist yet.
@@ -799,10 +804,10 @@ def notification_differences(prefs: dict, wanted: dict) -> list[tuple[str, objec
 def notifications(client: op.Client, config: dict, out, apply: bool = False) -> int:
     rd.lead_identity(client, config)
     wanted = config["lead_notifications"]
-    prefs = client.get("my_preferences") or {}
+    prefs = client.get(PREFERENCES) or {}
     diffs = notification_differences(prefs, wanted)
     if diffs and diffs[0][0] == "(global entry)":
-        print("refused: my_preferences has no global notification entry (project null): set any notification once "
+        print("refused: the preferences have no global notification entry (project null): set any notification once "
               "in My account → Notifications, then plan again", file=out)
         return 1
     for name, old, new in diffs:
@@ -815,8 +820,8 @@ def notifications(client: op.Client, config: dict, out, apply: bool = False) -> 
         return 0
     entries = prefs["notifications"] if isinstance(prefs.get("notifications"), list) else [prefs["notifications"]]
     sent = [dict(e, **wanted) if e is _global_entry(prefs) else e for e in entries]
-    client.request("PATCH", "my_preferences", {"notifications": sent})
-    left = notification_differences(client.get("my_preferences") or {}, wanted)
+    client.request("PATCH", PREFERENCES, {"notifications": sent})
+    left = notification_differences(client.get(PREFERENCES) or {}, wanted)
     if left:
         print(f"refused: read back, still different: {', '.join(n for n, _, _ in left)}", file=out)
         return 1

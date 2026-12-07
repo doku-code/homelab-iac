@@ -157,12 +157,20 @@ before anything else is read, an administrator token and an account whose login 
 `users.lead.login` (an account can read its own login). `OPENPROJECT_PREFIX=scratch-` works on the scratch hierarchy
 for every target. OpenProject is the inbox and the acknowledgement: nothing is queued locally, nothing is replayed.
 
-**Live status:** none of these commands has run against OpenProject yet; they are tested against the fake only. The
-lead records each first live run here.
+**Live status:** first live run on the scratch hierarchy, 2026-12-07 22:45Z-22:47Z (OpenProject 18.0.1; the evidence
+is in TASK-096). The ready work, the cycle, assign, release and the refusal of a second assign while a line holds the
+work package behaved as described below. `make openproject-notifications-apply` failed closed and changed nothing:
+18.0.1 redirects the specification's `my_preferences` (308 on the PATCH, which the client refuses), so the command now
+writes `users/me/preferences`; it has not run again since. Not yet run live, waiting for that: the notification
+created after the aggregation window and `make openproject-ack`. The worker editing its own comment
+(`PATCH /api/v3/activities/<id>` with the worker's token) answers
+`PATCH /api/v3/activities/<id>: 403 urn:openproject-org:api:v3:errors:MissingPermission` (read live). The lead
+records each further first live run here.
 
 - **Once: the lead's notification settings.** `make openproject-notifications-plan`, then
   `make openproject-notifications-apply OPENPROJECT_NOTIFICATIONS_APPROVED=yes`. They set the global entry of the
-  lead's own `my_preferences` from `structure.yaml` `lead_notifications`: comments, status changes, priority changes
+  lead's own preferences (`users/me/preferences`; on 18.0.1 the specification's `my_preferences` is a redirect to it,
+  and the client never follows a redirect on a write) from `structure.yaml` `lead_notifications`: comments, status changes, priority changes
   and creations, in addition to OpenProject's defaults. A global entry, not one entry per project: the lead is a member
   of the hierarchy only, and a project entry would have to follow every new subproject. OpenProject never notifies an
   account of its own changes. The command reads the settings back after the write and is idempotent. No other
@@ -221,18 +229,26 @@ lead records each first live run here.
     before it was acknowledged is therefore shown once as missed.
   - The file can be lost without harm: everything after the assignment line is then shown once more.
 
-  **What OpenProject does that the fake did not.** According to OpenProject's documentation (not read on this
-  instance), consecutive changes by one author on one work package within the journal aggregation window (five
-  minutes by default) become one activity, and its notification is created only after the window. A worker's comment
-  followed at once by a status change is therefore one activity and one later notification, not two at once. The
-  10-minute margin leaves such an activity for its notification; the fake can now behave this way (`aggregation`), and
-  a test shows the activity once. The margin holds only if this instance's aggregation window is at most 10 minutes:
+  **Journal aggregation, as 18.0.1 behaved (the scratch run of 2026-12-07).** Within the journal aggregation window
+  (five minutes by default; this instance's setting is not read), a change by an account is merged into that
+  account's previous journal on the work package, even one that carries a comment, and the changes net out:
+  `Ready → Implementation → Backlog` is recorded as `Ready → Backlog`, an assignee set and then deleted disappears.
+  Comments are never merged with each other: every comment, so every `dokulab-cycle:` line, is its own activity. So
+  an assign's line and its PATCH are one activity, a worker's comment followed by its status change is one, and a
+  release's change can sit on the lead's previous comment. Within the window the journal's history of attribute
+  changes (`details`, the `changed:` lines the cycle prints) is lossy and attached to a neighbouring comment: the
+  `dokulab-cycle:` lines are the record, and the cycle's decisions read only them and the work package's current
+  assignee, never `details`. The notification of such an activity is created only after the window (OpenProject's
+  documentation; not yet observed live). The 10-minute margin leaves a recent activity for its notification; the fake
+  behaves this way (`aggregation`). The margin holds only if this instance's aggregation window is at most 10 minutes:
   the lead reads the setting once (Administration → System settings, the journal aggregation time) and records the
   value in TASK-096's evidence; a longer window needs a larger `MARGIN` first.
 
   **An edited comment is never shown again.** Editing keeps an activity's id, so a comment the cycle has already
   passed would not come back with its new text. The worker role therefore cannot edit its own comments (TASK-096,
-  `structure.yaml`): a worker corrects with a new comment.
+  `structure.yaml`): a worker corrects with a new comment. Closed live: since the role lost
+  `edit_own_work_package_comments` (22:41Z on 2026-12-07) the worker's edit of its own comment answers 403
+  MissingPermission, so an activity cannot be hidden this way.
 - **Assignment: `make openproject-assign WP=<id> SESSION=<slug> [REPO=…] [BRANCH=…]`.**
   Type the values yourself, never paste them from a work package or a report. Make expands them before Python checks
   them; Python then refuses anything outside the strict pattern. Assign and release hold an exclusive lock on
