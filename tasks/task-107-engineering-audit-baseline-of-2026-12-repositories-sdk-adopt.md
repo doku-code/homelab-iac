@@ -4,7 +4,7 @@ description: 'Point-in-time audit with revisions and evidence: inventory, adopti
 published: true
 tags:
 - task
-- planned
+- in-progress
 - audit
 - sdk
 - ci
@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # TASK-107 — Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject
 
-> **ID:** TASK-107 · **Type:** task · **Status:** planned · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [e4417b87df33](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4417b87df3355704bc2fe084cf297ffe7a32c85/tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md) · `tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md)
+> **ID:** TASK-107 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2a5197db3953](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a5197db395331de5ab66847c96737ae98f29031/tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md) · `tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md)
 >
 > **Related:** [TASK-105 — Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](/tasks/task-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest)
 
@@ -63,7 +63,9 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Four audit parts delivered by independent read-only auditors (65 findings: 13 high, 31 medium, 21 low, none critical) | documents under `docs/investigations/engineering-audit-2026-12-*` | worker branches `audit-1` to `audit-4`, evidence pack of 2026-12-07 | 2026-12-07 |
+| Significant findings checked live by the lead (publication exposure, package names on pypi.org, Wiki.js state, merge-gate step times, timers) | recorded in the executive assessment | [assessment](/docs/investigations/engineering-audit-2026-12-executive-assessment-and-remediati) | 2026-12-07 |
+| Remediation backlog registered | TASK-108 to TASK-114 and the existing tasks named in the assessment | milestone M027 | 2026-12-07 |
 
 ## Completion summary
 

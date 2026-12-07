@@ -10,25 +10,25 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [8d659dde310b](https://git.doku-lab.net/Homelab/homelab-iac/commit/8d659dde310bcc8c2df2a463139fc7893462ad4f). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [1b54bd23754d](https://git.doku-lab.net/Homelab/homelab-iac/commit/1b54bd23754d671aefd6cc3804971fd0e01363e6). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Domains
 
-- [Infrastructure architecture](/domains/architecture) (10)
+- [Infrastructure architecture](/domains/architecture) (12)
 - [Proxmox hosts and cluster](/domains/proxmox) (24)
 - [Networking and DNS](/domains/network) (11)
 - [TrueNAS and storage](/domains/storage) (16)
 - [Kubernetes and GitOps](/domains/kubernetes) (20)
-- [Platform services](/domains/services) (26)
-- [Databases and data services](/domains/data-services) (14)
-- [Garage object storage](/domains/garage) (8)
-- [Backup and recovery](/domains/recovery) (16)
-- [Forgejo and CI/CD](/domains/forgejo) (19)
-- [Plane and orchestration](/domains/plane) (13)
-- [SDK catalog and interfaces](/domains/sdk) (25)
-- [Procedures](/domains/procedures) (22)
-- [Troubleshooting](/domains/troubleshooting) (7)
-- [Security and access](/domains/security) (17)
+- [Platform services](/domains/services) (28)
+- [Databases and data services](/domains/data-services) (17)
+- [Garage object storage](/domains/garage) (11)
+- [Backup and recovery](/domains/recovery) (19)
+- [Forgejo and CI/CD](/domains/forgejo) (22)
+- [Plane and orchestration](/domains/plane) (14)
+- [SDK catalog and interfaces](/domains/sdk) (29)
+- [Procedures](/domains/procedures) (24)
+- [Troubleshooting](/domains/troubleshooting) (12)
+- [Security and access](/domains/security) (18)
 - [Decisions and contracts](/domains/decisions) (28)
 
 ## Start here
@@ -56,7 +56,7 @@ editor: markdown
 
 | Repository | Published revision | Documents |
 |------------|--------------------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [8d659dde310b](https://git.doku-lab.net/Homelab/homelab-iac/commit/8d659dde310bcc8c2df2a463139fc7893462ad4f) | 235 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [1b54bd23754d](https://git.doku-lab.net/Homelab/homelab-iac/commit/1b54bd23754d671aefd6cc3804971fd0e01363e6) | 246 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.0.0 at [0fc8fce241ff](https://git.doku-lab.net/doku-platform/renovate-config/commit/0fc8fce241ffefb35ae61c33b4b5372658c82616) | 1 |
 | [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.0.0 at [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/a13b0a54412c07e89b2116868f01f3630098ffab) | 5 |

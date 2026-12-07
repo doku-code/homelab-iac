@@ -11,13 +11,13 @@ tags:
 - s3
 - truenas
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-05T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Garage v2 admin API
 
-> **ID:** REF-garage-v2-admin-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [0ea93b4a26c1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0ea93b4a26c1310f858e8a1a763a6ee8f2a3cdb6/docs/reference/external/garage-v2-admin-api.md) · `docs/reference/external/garage-v2-admin-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/garage-v2-admin-api.md)
+> **ID:** REF-garage-v2-admin-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [9b29c557ca17](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9b29c557ca173fdbeeb419c9b6f1cdebf9c3b2cb/docs/reference/external/garage-v2-admin-api.md) · `docs/reference/external/garage-v2-admin-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/garage-v2-admin-api.md)
 >
 > **Related:** [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](/tasks/task-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
 
@@ -63,7 +63,8 @@ All are `GET /v2/<Name>?query` or `POST /v2/<Name>` with a JSON body. [verified:
 | `POST /v2/UpdateClusterLayout` | `{"roles": [{"id", "zone", "capacity", "tags": []}]}`; capacity in bytes (SI), `null` = gateway; all fields required | staged layout |
 | `POST /v2/ApplyClusterLayout` | `{"version": <current + 1>}` (safety check) | `layout`, `message` (do not parse) |
 | `GET /v2/ListBuckets` | (`offset`, `limit` optional) | `[{id, globalAliases[], localAliases[]}]` |
-| `GET /v2/GetBucketInfo` | `id` or `globalAlias` or `search` | `keys[]`: `accessKeyId`, `name`, `permissions {read, write, owner}` |
+| `GET /v2/GetBucketInfo` | `id` or `globalAlias` or `search` | `keys[]`: `accessKeyId`, `name`, `permissions {read, write, owner}`; `quotas {maxSize, maxObjects}` (null when unset) |
+| `POST /v2/UpdateBucket?id=<id>` | `{"quotas": {"maxSize": <bytes>, "maxObjects": <n>}}`: both values given, or null to remove (an absent one counts as null); other fields (`websiteAccess`, `corsRules`, `lifecycleRules`) optional, unchanged when absent | bucket info (TASK-070: the size quota only) [verified: OpenAPI v2.6.0, 2026-12-05] |
 | `POST /v2/CreateBucket` | `{"globalAlias": "<name>"}` | `id` |
 | `GET /v2/ListKeys` | — | `[{id, name, expired}]`; names are **not unique** |
 | `POST /v2/CreateKey` | `{"name": "<name>"}` (body type `UpdateKeyRequestBody`: `allow`/`deny` `{createBucket}`, `expiration`, `neverExpires`) | `accessKeyId`, `secretAccessKey` |
