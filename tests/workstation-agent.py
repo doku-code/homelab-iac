@@ -262,12 +262,12 @@ def run_with(tokens, data):
         """[(text) | ('value', expr) | ('if'/'with', expr, body, otherwise)] up to end/else."""
         items = []
         while pos < len(tokens):
-            token = tokens[pos]
+            piece = tokens[pos]
             pos += 1
-            if not token.startswith("{{"):
-                items.append(token)
+            if not piece.startswith("{{"):
+                items.append(piece)
                 continue
-            action = token[2:-2].strip()
+            action = piece[2:-2].strip()
             if action in ("end", "else"):
                 return items, pos, action
             kind = re.match(r"(if|with) (.*)", action)
