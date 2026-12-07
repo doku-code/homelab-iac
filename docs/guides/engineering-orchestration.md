@@ -710,7 +710,8 @@ A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out
 **Which parser runs where.** `lead-integrate.sh` runs `merge-gate-steps.py` on the lead's side, as the lead, from
 one file of its private directory: main's parser outside bootstrap, the candidate's only in bootstrap (main has no gate
 yet, and the lead accepted the candidate's with `--accept-gate-change`). Every lead-side call goes to that file:
-`--check-workflow-tree`, `--harness-config-diff`, `--workflow-changes`, `--gate-network`, `--emit` (the plan),
+`--check-workflow-tree`, `--harness-config-diff`, `--workflow-changes`, `--list` (the plan's check), `--gate-network`,
+`--emit` (the plan),
 `--unit-network`, `--cpu-budget` (the figures read during a unit) and `--check-maps-patch` (a stale-maps patch, also when
 the candidate's unit returned it). `copy_gate` stages a commit's gate files in a directory of their own, so copying an
 accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
@@ -734,7 +735,9 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
   depends on Claude Code: if it handed sessions to a supervisor that was already running outside the slice, they
   would run there. `probe` therefore checks two things: a fresh worker command's cgroup is a scope directly in the
   slice, and so is every running process of the worker, read from `/proc` (read-only). A process outside the slice
-  fails the probe, naming its pid and cgroup. With no process running, the probe says no session was checked. Only a
+  fails the probe, naming its pid and cgroup (control characters removed). With no process running, the probe says
+no session was checked. It fails closed when `pgrep` errs (an exit status other than 0 or 1), when `/proc` hides
+other accounts' processes (hidepid), or when a running process's cgroup cannot be read. Only a
   probe run while sessions run proves where they run; that has not been verified live yet.
 
 A change reloads the service manager, and the play fails unless a probe unit named like a gate unit
@@ -792,8 +795,12 @@ and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's valu
 change); the slice's are role variables.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
-unit has no delegation to leave it. On TERM or Ctrl-C, bash runs the script's trap once the unit's pipeline returns.
-The trap ends the cgroup sampler, stops the unit, writes the report and removes the run's files. If the script is
+unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so
+`kill <lead pid>` alone waits for the unit to end (up to `RuntimeMaxSec=2h`). To interrupt a run now, stop its unit
+first (`sudo systemctl stop merge-gate-…`, the name the script printed): the pipeline then returns and the trap runs
+at once. Ctrl-C reaches the whole process group, `systemd-run` included; whether that client stops the unit when
+interrupted has not been verified live, so stop the unit if the script does not end. The trap ends the cgroup
+sampler, stops the unit, writes the report and removes the run's files. If the script is
 killed without its trap (SIGKILL; a reboot ends everything), the following happens:
 
 - The transient unit can run on until it ends or reaches `RuntimeMaxSec=2h`.
@@ -803,11 +810,13 @@ killed without its trap (SIGKILL; a reboot ends everything), the following happe
 - The code copies (`/srv/merge-gate/code.*`, lead-owned) and the private directory stay behind.
 
 One integration per gate tree holds `/srv/merge-gate/.integrate.lock` (beside the checkout's lock), so the next run
-takes both locks and then:
+takes both locks and then (the lock and `.units` are made with umask 027 and refused, like the gate root's other
+entries, when their owner, group or mode differ):
 
 1. stops each loaded unit that this gate tree recorded in `/srv/merge-gate/.units` before starting it, and only
    those: a unit of another gate root, a unit started by hand and the role's probe unit are never stopped. It stops
-   them as root with `systemctl`, as the trap does, and then clears the record;
+   them as root with `systemctl`, as the trap does, and then clears the record. When `systemctl list-units` fails,
+   the run stops there and keeps the record, so a retry still stops the unit;
 2. removes the lead's `code.XXXXXX` directories;
 3. removes its `.private.XXXXXX` directories, now beside the stamps.
 
