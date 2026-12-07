@@ -43,7 +43,7 @@ administration forms of OpenProject 18.0.1 as a browser does. Everything below w
 | File | Relied on |
 |---|---|
 | `config/routes.rb`, `app/controllers/statuses_controller.rb` | `GET /statuses/new`; `POST /statuses` redirects to the index; `GET /statuses/:id/edit`; `PATCH /statuses/:id` (form `_method`), 303. Administrators only. |
-| `app/forms/statuses/form.rb`, `app/models/permitted_params.rb` (`status`) | `status[name]` (required), `status[default_done_ratio]` (required), `status[category]` (radio), `status[is_default]`, `status[is_readonly]`, `status[excluded_from_totals]` (check boxes with a hidden `0`), `status[color_id]` |
+| `app/forms/statuses/form.rb`, `app/models/permitted_params.rb` (`status`) | `status[name]` (required), `status[default_done_ratio]` (required), `status[category]` (radio), `status[is_default]`, `status[is_readonly]`, `status[excluded_from_totals]` (check boxes with a hidden `0`), `status[color_id]`. `is_default` is rendered disabled (box and hidden `0`) on the status that is the default (form.rb:74, `already_default_status?` 126-128): a default is unmarked only by marking another status. `is_readonly` is disabled without the Enterprise feature or on the default status (85, 130-135). The tool reads both as shown and sends neither when disabled (a browser sends nothing; `update` takes `permitted_params.status`, which needs neither, controller line 67). Confirmed live 2026-12-07. |
 | `app/models/status.rb` | `enum :category, { to_do, in_progress, closed }`. `after_save :unmark_old_default_value`: a new default unmarks the old one. |
 
 ## Types (checklist C)
@@ -142,9 +142,8 @@ In the order the lead meets them. First administration plan and apply (live chec
    with a redirect away from `/login` on success.
 2. **Form markup.** The Primer forms render a `required` attribute on required inputs, and Rails check boxes render
    a hidden `0` before the box. The form check depends on both.
-   - On the edit page of the status that is the default now, `status[is_default]` may be disabled. If it is, the
-     read back of the default flag reads the hidden `0`, and making Backlog the default (or checking it again)
-     stops with "read back differs in default".
+   - Settled live (run 2, 2026-12-07): the default status's `status[is_default]` is disabled, box and hidden `0`;
+     see Statuses.
 3. **Custom field list.** `/admin/settings/work_package_custom_fields` links each field's edit page with the field
    name as the link text.
 4. **Type wizard.** A type created by the wizard's first step alone (no further wizard step) is complete and

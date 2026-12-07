@@ -280,6 +280,52 @@ def different(cls, spoil, word):
 
 
 different("statuses", lambda f: f.status_named("Done").update(category="in_progress"), "status")
+
+# -- the default status: 18.0.1 renders its own box checked and disabled, its hidden companion disabled too -----------
+f = fw.Fake(CONFIG)
+f.session_csrf = "csrf"
+check('disabled="disabled" type="checkbox" name="status[is_default]" value="1" checked' in
+      f.status_form("/statuses/1/edit", "/statuses/1", f.status_named("New")),
+      "fake: the default status's box is rendered checked and disabled (app/forms/statuses/form.rb:74)")
+r = Run()
+code, out, err = r("apply")
+check(code == 2 and "status     Backlog: created (read back)" in out and r.fake.status_named("Backlog")["default"],
+      f"apply creates Backlog as the default and reads the disabled box back ({code}; {err.strip()})")
+check(not r.fake.disabled_sent, f"apply sends no field the form disables ({r.fake.disabled_sent})")
+r = Run()   # live run 2: Backlog exists and is the default already
+r.fake._status("Backlog", "to_do", default=True)
+code, out, err = r("plan")
+check("status     Backlog: ok" in out and len([x for x in lines(out, "status ") if x.endswith(": create")]) == 11,
+      f"plan: Backlog ok (already the default), 11 statuses to create ({lines(out, 'status ')[:2]})")
+code, out, err = r("apply")
+check(code == 2 and not r.fake.disabled_sent and "type       Technical Debt: created (read back)" in out,
+      f"apply goes on past the statuses ({code}; {err.strip()}; {r.fake.disabled_sent})")
+r.fake.status_named("Backlog").update(category="in_progress")   # a correction of the default status itself
+code, out, err = r("apply", "--correct", "statuses")
+check(code in (0, 2) and r.fake.status_named("Backlog")["category"] == "to_do" and r.fake.status_named("Backlog")["default"]
+      and not r.fake.disabled_sent, f"correcting the default status sends no is_default, it stays the default ({code}; {err.strip()})")
+r = Run()   # the file asks to unmark a default: not possible on its own form, said in the plan line
+r.fake._status("Done", "done", default=True)
+code, out, err = r("plan")
+done = lines(out, "status     Done")
+check(done and "is the default; it cannot be unmarked on its own form" in done[0] and "marking Backlog" in done[0],
+      f"plan: a default the file does not want is named, not submitted ({done})")
+code, out, err = r("apply")
+check(r.fake.status_named("Backlog")["default"] and not r.fake.status_named("Done")["default"] and not r.fake.disabled_sent,
+      "apply: marking Backlog the default unmarks Done (after_save :unmark_old_default_value)")
+r = Run()   # a disabled control the tool does not expect is a form PROBLEM in the plan
+r.fake._status("Backlog", "to_do", default=True)
+r.fake.disable_field(f"/statuses/{r.fake.status_named('Backlog')['id']}/edit", "status[excluded_from_totals]")
+code, out, err = r("plan")
+hit = [x for x in lines(out, "form       ") if "PROBLEM" in x]
+check(code == 1 and hit and "status[excluded_from_totals] is rendered disabled" in hit[0],
+      f"plan: an unexpected disabled control is a form PROBLEM ({code}; {hit})")
+page = web.Page(200, "/x", f.form_html("/x", "/x", [("text", "a[b]", "1", "disabled")]).encode(), [])
+try:
+    web.Session.submit(None, "x", page.forms[0], [("a[b]", "2")])
+    check(False, "submit refuses a value for a disabled field")
+except web.FormMismatch as error:
+    check("renders disabled" in str(error), f"submit refuses a value for a disabled field ({error})")
 different("roles", lambda f: f.role_named("DokuLab Worker")[1]["permissions"].add("edit_work_packages"), "role")
 different("custom-fields", lambda f: next(x for x in f.fields.values() if x["name"] == "Task identifier")
           .update(regexp="^T-[0-9]+$"), "field")

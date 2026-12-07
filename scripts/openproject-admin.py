@@ -342,18 +342,27 @@ class Admin:
     STATUS_KNOWN = ["status[color_id]"]
 
     def status_state(self, sid: str) -> tuple[web.Form, dict]:
-        page = self.s.get("status: edit page", f"/statuses/{sid}/edit")
+        """The state as the edit page shows it. 18.0.1 app/forms/statuses/form.rb renders `is_default` disabled on the
+        status that is the default (lines 74, 126-128: it cannot be unmarked on its own form) and `is_readonly`
+        disabled without the Enterprise feature or on the default status (lines 85, 130-135); both carry state, so
+        they are read as shown. Any other control rendered disabled is a form PROBLEM."""
+        path = f"/statuses/{sid}/edit"
+        page = self.s.get("status: edit page", path)
         form = page.form("status: edit page", f"/statuses/{sid}")
         form.require("status: edit form", f"/statuses/{sid}", self.STATUS_FIELDS, self.STATUS_KNOWN)
-        return form, {"name": form.value("status[name]"), "category": form.value("status[category]"),
-                      "default": form.value("status[is_default]") == "1",
-                      "excluded": form.value("status[excluded_from_totals]") == "1",
-                      "readonly": form.value("status[is_readonly]") == "1"}
+        shown = lambda name, locked=False: form.shown("status: edit form", path, name, allow_disabled=locked)  # noqa: E731
+        return form, {"name": shown("status[name]"), "category": shown("status[category]"),
+                      "default": shown("status[is_default]", True) == "1",
+                      "excluded": shown("status[excluded_from_totals]") == "1",
+                      "readonly": shown("status[is_readonly]", True) == "1"}
 
-    def status_values(self, spec: dict, default: bool) -> list[tuple[str, str]]:
-        return [("status[name]", spec["name"]), ("status[category]", spec["category"]),
-                ("status[is_default]", "1" if default else "0"), ("status[is_readonly]", "0"),
-                ("status[excluded_from_totals]", "1" if spec.get("excluded_from_totals") else "0")]
+    def status_values(self, spec: dict, default: bool, form: web.Form) -> list[tuple[str, str]]:
+        """What a browser sends: nothing for a control the form disables (the default status's own `is_default`
+        stays as it is; `is_readonly` without the Enterprise feature)."""
+        values = [("status[name]", spec["name"]), ("status[category]", spec["category"]),
+                  ("status[is_default]", "1" if default else "0"), ("status[is_readonly]", "0"),
+                  ("status[excluded_from_totals]", "1" if spec.get("excluded_from_totals") else "0")]
+        return [(n, v) for n, v in values if not form.disabled(n)]
 
     def statuses(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "statuses", "statuses")}
@@ -373,7 +382,8 @@ class Admin:
                     page = self.s.get("status: new page", "/statuses/new")
                     form = page.form("status: new page", "/statuses", "POST")
                     form.require("status: new form", "/statuses", self.STATUS_FIELDS, self.STATUS_KNOWN)
-                    self.s.submit(f"status {name}: create", form, self.status_values(spec, want_default), as_offered=True)
+                    self.s.submit(f"status {name}: create", form, self.status_values(spec, want_default, form),
+                                  as_offered=True)
                     found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "statuses", "statuses")}
                     if name not in found:
                         raise Stop(f"status {name}: created, but the status list does not show it")
@@ -388,14 +398,24 @@ class Admin:
                 wrong.append(f"excluded from totals {state['excluded']}")
             if state["readonly"]:
                 wrong.append("read-only")
+            if state["default"] and not want_default:
+                # 18.0.1 disables the default status's own box: it is unmarked only by marking another one
+                default = next((s["name"] for s in self.config["statuses"] if s.get("default")), None)
+                self.r.ok("status", name, f"is the default; it cannot be unmarked on its own form (18.0.1): "
+                          + (f"marking {default} as the default unmarks it" if default else "mark another status as "
+                             "the default by hand"))
+                if not wrong:
+                    continue
             if wrong and "statuses" not in self.correct:
                 self.r.different("status", name, ", ".join(wrong), "statuses")
+            elif wrong and state["readonly"] and form.disabled("status[is_readonly]"):
+                self.r.problem("status", name, "read-only, and its form disables the read-only box: unmark it by hand")
             elif wrong or (want_default and not state["default"]):
                 what = ("correct " + ", ".join(wrong)) if wrong else "make it the default (unmarks the seeded one)"
                 self.r.change("status", name, what)
                 if self.apply:
-                    self.s.submit(f"status {name}: update", form, self.status_values(spec, want_default or state["default"]),
-                                  as_offered=True)
+                    self.s.submit(f"status {name}: update", form,
+                                  self.status_values(spec, want_default or state["default"], form), as_offered=True)
                     self.check_status(found[name], spec, want_default or state["default"])
                     self.r.ok("status", name, "updated (read back)")
             else:

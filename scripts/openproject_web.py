@@ -54,6 +54,10 @@ class FormMismatch(WebError):
     """The page does not have the form the tool knows (another version, another setting): stopped before submitting."""
 
 
+def verb_of(form, method=None) -> str:
+    return (method or form.method or "POST").upper()
+
+
 def redact(text: str) -> str:
     return _TOKENISH.sub("…", text)
 
@@ -125,6 +129,32 @@ class Form:
         if f.kind in ("checkbox", "radio"):
             values = self.checked(name)
             return values[-1] if values else None
+        return f.value
+
+    def disabled(self, name: str) -> bool:
+        """The page renders the control `name` disabled (its hidden companion aside): a browser sends nothing for it."""
+        return any(f.disabled for f in self.fields if f.name == name and f.kind != "hidden")
+
+    def shown(self, step: str, path: str, name: str, allow_disabled: bool = False) -> str | None:
+        """What the page shows for `name`, disabled or not (state, not submission: value() and defaults() skip
+        disabled fields as a browser does). A check box: its value when checked, "0" when not; a radio group: the
+        checked value; a select: the selected option. A control rendered disabled that the caller does not expect
+        (`allow_disabled`) is a FormMismatch: its state may not be what the tool would read."""
+        same = [f for f in self.fields if f.name == name and f.kind != "hidden"]
+        if not same:
+            return None
+        if not allow_disabled and any(f.disabled for f in same):
+            raise FormMismatch(step, self.method, path, None,
+                               detail=f"{name} is rendered disabled, which the tool does not expect there")
+        if any(f.kind in ("checkbox", "radio") for f in same):
+            checked = [f.value for f in same if f.kind in ("checkbox", "radio") and f.checked]
+            if checked:
+                return checked[-1]
+            return "0" if any(f.kind == "checkbox" for f in same) else None
+        f = same[0]
+        if f.kind == "select":
+            chosen = [v for v, _, sel in f.options if sel]
+            return chosen[0] if chosen else (f.options[0][0] if f.options else "")
         return f.value
 
     def defaults(self, skip: set[str] = frozenset()) -> list[tuple[str, str]]:
@@ -398,6 +428,10 @@ class Session:
         if urllib.parse.urlsplit(form.action).query and not path:
             action += "?" + urllib.parse.urlsplit(form.action).query
         names = {name for name, _ in values}
+        locked = sorted(n for n in names if form.disabled(n))
+        if locked:   # a browser sends nothing for a disabled control; the tool never does either
+            raise FormMismatch(step, verb_of(form, method), action, None,
+                               detail="the tool would send " + ", ".join(locked) + ", which the form renders disabled")
         base = form.defaults(skip=names) if as_offered else [(n, v) for n, v in form.hidden() if n not in names]
         fields = base + list(values)
         verb = (method or form.method or "POST").upper()
