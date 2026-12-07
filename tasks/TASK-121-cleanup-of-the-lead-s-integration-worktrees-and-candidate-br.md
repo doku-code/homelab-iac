@@ -116,11 +116,12 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| offline test | `PASS` (5 functions) | `tests/lead-cleanup.py` | 2026-12-07 |
+| offline test | `PASS` (10 functions, after review 121) | `tests/lead-cleanup.py` | 2026-12-07 |
 | mutation check | 18 of 18 caught (each guard broken in turn: unreadable commit as merged, `.venv` link exception, dirty, locked, held lock, active unit, nothing readable, live session, `--keep`, link followed, loose shape, session list failure, a row without state, young `.verify`, live job, branch held elsewhere, named unmerged branch, dry run applying) | worker's scratch run, not committed | 2026-12-07 |
 | `bash -n`, `shellcheck` | no output, rc 0 | `scripts/lead-cleanup.sh` | 2026-12-07 |
 | `tests/tempdirs.py` | `PASS: tests leave nothing in TMPDIR …` | — | 2026-12-07 |
 | `make -n lead-cleanup LEAD_CLEANUP_ARGS='workers --keep a'` | `scripts/lead-cleanup.sh workers --keep a` | Makefile | 2026-12-07 |
+| review 121 (security), round 1 | two majors, five minors, three nits; all ten fixed in one commit each, every one with a test that fails on the commit before it (observed: the test run against the previous script fails, then passes): 1 the integration lock held for the whole run (`flock`, the gate root's absence no longer counts as checked), 2 a job's `tmp` only with its own finished `state.json` naming the same session and the list agreeing, the jobs part refused when a live background session has no job directory, 3 no `git worktree prune`, 4 `LEAD_CLEANUP_ARGS` single-quoted into the recipe and only word-split, 5 `neutralize` copied from `lead-integrate.sh` and compared by the test, 6 a directory a kept link resolves to stays, 7 tests for ignored entries and outside-prefix branches (prune scope and the fail-open case in 3 and 1), 8 `--keep` with a newline refused, 9 `refname:lstrip=2`, 10 the worker's processes from `/` | `/srv/agent-work/.121-lead-cleanup-review.md` (not in the repository); branch `task/task-121-lead-cleanup` | 2026-12-07 |
 | live dry run (both parts) | not verified: the worker has no sudo and does not run against the lead's checkout; the lead runs `make lead-cleanup` and `make lead-cleanup LEAD_CLEANUP_ARGS=workers` | — | — |
 
 ## Completion summary
@@ -128,5 +129,5 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 _Not completed:_ implemented and tested offline (the branch `task/task-121-lead-cleanup`); the remaining step is the
 lead's live dry run of both parts, then an apply. Two observations for it: lead-integrate.sh takes its lock in
 `.local/merge-gate/.integrate.lock` of the checkout, so the command checks that one and the gate root's
-(`/srv/merge-gate/.integrate.lock`, which the lead's account may not be able to read: a NOTE, the other checks
-decide); a failed `merge-gate-*` unit is only a NOTE, an active, activating or deactivating one refuses.
+(`/srv/merge-gate/.integrate.lock`, flocked read-only when it exists); since review 121 the checkout's lock is held
+for the whole run. A failed `merge-gate-*` unit is only a NOTE; an active, activating or deactivating one refuses.
