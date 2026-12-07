@@ -10,4 +10,7 @@ Type=oneshot
 WorkingDirectory=@REPOSITORY@
 Environment=PATH=@PATH@
 ExecStart=/bin/bash -c 'scripts/secrets.py run /pve-management /netbox -- make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes'
+# After a successful run only: its time to VictoriaMetrics, so AutomationJobStale fires when the sync has not
+# succeeded for 30 minutes (on 2026-12-05/07 it failed 120 runs in a row unnoticed). A failed push changes nothing.
+ExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync mgmt-control-01
 TimeoutStartSec=10min
