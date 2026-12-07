@@ -85,6 +85,14 @@ alloy_agent_workstation_journal_max_age: 1m
 # /media and /srv/agent-work: their paths are chosen by whoever mounts them and would become `mountpoint` labels.
 # /home itself, a partition, stays measured. Regular expressions, joined with |.
 alloy_agent_workstation_fs_types_exclude: [fuse, "fuse[.].+"]
+# tmpfs on the workstation (TASK-125): its /tmp is a 7.6 GB tmpfs where the sessions' scratch directories live (5.6 GB
+# of finished sessions' were found on 2026-12-07), and a full /tmp fails every session's and the gate's writes at
+# once: measured, with the alert TmpfsFilling. Every other tmpfs series is dropped by relabelling: /run (systemd's and
+# the services' runtime state, a few MB; the sessions do not write there), /run/user/<uid> (an account's runtime
+# directory: sockets, a few MB; its path names the account), /dev/shm (POSIX shared memory, freed when its processes
+# exit; its use is memory, which MemoryAvailableLow already reads). Those are also below /run and /dev, which
+# mount_points_exclude leaves out on every host. Other hosts exclude tmpfs entirely, unchanged.
+alloy_agent_workstation_tmpfs_mountpoints: [/tmp]
 alloy_agent_workstation_mount_points_exclude: [home, media, srv/agent-work]
 # Units of systemd's state-change lines that stay out all the same: the operator's login sessions and user managers.
 alloy_agent_journal_systemd_skip: "(session-[0-9]+[.]scope|user@[0-9]+[.]service|user-runtime-dir@[0-9]+[.]service)"

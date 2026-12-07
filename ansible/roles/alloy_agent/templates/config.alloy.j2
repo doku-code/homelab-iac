@@ -33,6 +33,30 @@ prometheus.relabel "host" {
     target_label = "instance"
     replacement  = "{{ inventory_hostname }}"
   }
+{% if alloy_agent_workstation | bool %}
+
+  // Of tmpfs, /tmp only (TASK-125, alloy_agent_workstation_tmpfs_mountpoints): a tmpfs series at any other path is
+  // dropped, whatever mounted it. The marker label is set, read and removed here; it never leaves the agent.
+  rule {
+    source_labels = ["fstype", "mountpoint"]
+    separator     = ";"
+    regex         = {{ ('tmpfs;(' ~ (alloy_agent_workstation_tmpfs_mountpoints | map('regex_escape') | join('|')) ~ ')') | to_json }}
+    target_label  = "__tmpfs_measured"
+    replacement   = "yes"
+  }
+
+  rule {
+    source_labels = ["fstype", "__tmpfs_measured"]
+    separator     = ";"
+    regex         = "tmpfs;"
+    action        = "drop"
+  }
+
+  rule {
+    regex  = "__tmpfs_measured"
+    action = "labeldrop"
+  }
+{% endif %}
 }
 
 prometheus.exporter.unix "host" {
@@ -61,7 +85,7 @@ prometheus.exporter.unix "host" {
   // Network mounts (fs type nfs/nfs4) and the Proxmox storage mounts under /mnt/pve are never statted: a stalled NAS
   // would otherwise stall the scrape (TASK-067, the shared storage media).
   filesystem {
-    fs_types_exclude     = "^(tmpfs|devtmpfs|overlay|squashfs|proc|sysfs|cgroup2?|nsfs|nfs4?|efivarfs|vfat|ramfs|autofs|tracefs|debugfs|securityfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|devpts|binfmt_misc{% if alloy_agent_workstation | bool %}|{{ alloy_agent_workstation_fs_types_exclude | join('|') }}{% endif %})$"
+    fs_types_exclude     = "^({% if not alloy_agent_workstation | bool %}tmpfs|{% endif %}devtmpfs|overlay|squashfs|proc|sysfs|cgroup2?|nsfs|nfs4?|efivarfs|vfat|ramfs|autofs|tracefs|debugfs|securityfs|pstore|bpf|configfs|fusectl|mqueue|hugetlbfs|devpts|binfmt_misc{% if alloy_agent_workstation | bool %}|{{ alloy_agent_workstation_fs_types_exclude | join('|') }}{% endif %})$"
     mount_points_exclude = "^/(dev|proc|sys|run|mnt/pve|var/lib/(kubelet|rancher|containerd)/.+)($|/){% if alloy_agent_workstation | bool %}|^/({{ alloy_agent_workstation_mount_points_exclude | join('|') }})/{% endif %}"
   }
 

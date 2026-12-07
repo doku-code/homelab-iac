@@ -433,15 +433,47 @@ def test_workstation_filesystems(head):
         found = dict(re.findall(r'^\s*(fs_types_exclude|mount_points_exclude)\s*=\s*(".*")$', text, re.M))
         return {name: json.loads(value) for name, value in found.items()}
     workstation, other = excludes(head[WORKSTATION]), excludes(head["storage-01"])
-    for fstype in ("fuse", "fuse.sshfs", "fuse.rclone", "tmpfs", "nfs4"):
+    for fstype in ("fuse", "fuse.sshfs", "fuse.rclone", "devtmpfs", "nfs4"):
         assert re.search(workstation["fs_types_exclude"], fstype), fstype
-    for fstype in ("ext4", "btrfs", "xfs", "zfs"):
+    for fstype in ("ext4", "btrfs", "xfs", "zfs", "tmpfs"):  # tmpfs: statted, then /tmp only kept (TASK-125)
         assert not re.search(workstation["fs_types_exclude"], fstype), fstype
+    assert re.search(other["fs_types_exclude"], "tmpfs"), "the other hosts still exclude tmpfs"
     for path in ("/home/ubuntu/remote", "/media/ubuntu/usb-disk", "/srv/agent-work/task-1/mnt", "/run/user/1000", "/mnt/pve/x"):
         assert re.search(workstation["mount_points_exclude"], path), path
     for path in ("/", "/home", "/boot/efi", "/srv", "/srv/agent-work", "/var"):
         assert not re.search(workstation["mount_points_exclude"], path), path
     assert not re.search(other["fs_types_exclude"], "fuse.sshfs") and not re.search(other["mount_points_exclude"], "/home/x")
+
+
+def metric_relabel(text, labels):
+    """The rules of `prometheus.relabel "host"` on one series: replace (the default), keep, drop, labeldrop; RE2 full-match."""
+    labels = dict(labels)
+    for body in re.findall(r"\n  rule \{\n(.*?)\n  \}", block(text, 'prometheus.relabel "host" {'), re.S):
+        rule = {name: json.loads(value) for name, value in re.findall(r"^\s*(\w+)\s*=\s*(.+)$", body, re.M)}
+        action, regex = rule.get("action", "replace"), rule.get("regex", "(.*)")
+        if action == "labeldrop":
+            labels = {k: v for k, v in labels.items() if not re.fullmatch(regex, k)}
+            continue
+        value = rule.get("separator", ";").join(labels.get(name, "") for name in rule.get("source_labels", []))
+        match = re.fullmatch(regex, value)
+        if action == "keep" and not match or action == "drop" and match:
+            return None
+        if action == "replace" and match:
+            labels[rule["target_label"]] = re.sub(r"\$(\d+)", lambda m: match.group(int(m.group(1))) or "", rule.get("replacement", "$1"))
+    return labels
+
+
+def test_workstation_tmpfs(head):
+    # TASK-125: of tmpfs, /tmp only reaches VictoriaMetrics from the workstation; no marker label leaves the agent
+    series = lambda fstype, mountpoint: {"__name__": "node_filesystem_avail_bytes", "fstype": fstype, "mountpoint": mountpoint}  # noqa: E731
+    kept = metric_relabel(head[WORKSTATION], series("tmpfs", "/tmp"))
+    assert kept == {**series("tmpfs", "/tmp"), "instance": WORKSTATION}, kept
+    for mountpoint in ("/run", "/run/user/1000", "/dev/shm", "/run/lock", "/var/tmp", "/tmp/x", "/tmpfoo", "/srv/agent-work/s/tmp"):
+        assert metric_relabel(head[WORKSTATION], series("tmpfs", mountpoint)) is None, mountpoint
+    for mountpoint in ("/", "/srv/agent-work"):
+        assert metric_relabel(head[WORKSTATION], series("ext4", mountpoint)) == {**series("ext4", mountpoint), "instance": WORKSTATION}
+    assert metric_relabel(head[WORKSTATION], {"__name__": "node_load1"}) == {"__name__": "node_load1", "instance": WORKSTATION}
+    assert "__tmpfs_measured" not in block(head["storage-01"], 'prometheus.relabel "host" {')
 
 
 def test_alloy_groups(head):
@@ -488,6 +520,7 @@ def main():
     test_workstation_process(head)
     test_workstation_filesystems(head)
     test_alloy_groups(head)
+    test_workstation_tmpfs(head)
     test_no_process_collection(head)
     test_workstation_write_path(head)
     test_playbook_and_make()
