@@ -622,7 +622,12 @@ def locked_metrics(config, runner=run, now=None):
                                 "failed": archiver["failed"]})
     elif archiver_read:
         # A standby now (or archiving no longer in effect): the last values belong to its time as primary. Kept, they
-        # would be compared days later, when it is promoted again, against a new archiver (a false gap).
+        # would be compared days later, when it is promoted again, against a new archiver (a false gap). Also removed on
+        # the real primary when a metrics run falls in the window where Patroni restarts it: Patroni starts PostgreSQL
+        # read-only, then promotes, so pg_is_in_recovery() reads true for a moment (crash recovery refuses connections
+        # instead: psql fails, Failure, the file is kept). The cost is one run without a previous state, which skips the
+        # "advanced over failing pushes" sign once; pgBackRest's drop line in its log and the segments behind still
+        # report a drop, so a missed PostgreSQLWALDropped needs all three to miss together. Accepted.
         try:
             os.remove(state_path)
         except FileNotFoundError:
