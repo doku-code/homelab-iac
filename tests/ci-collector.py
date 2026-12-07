@@ -242,6 +242,18 @@ def check_in_progress_waiting_and_rerun():
     assert (f"/repos/{REPO}/actions/runs/5", False) in api.calls and report["repositories"][REPO]["pages"] == 2
     assert report["repositories"][REPO]["runs_counted"] == 40 and after["repositories"][REPO]["pending"] == []
 
+    # More than a pass's cap of finished runs at or below the mark (pending runs that all ended during an outage):
+    # those beyond the cap stay pending and are counted in the next passes, each exactly once.
+    many = [run_of(i) for i in range(1, 101)]
+    api = FakeApi({REPO: repo_of(many, two_jobs=False)})
+    state = {"repositories": {REPO: {"last": 100, "pending": list(range(1, 51)), "seen": {}, "history": {}}}}
+    ids = []
+    for _ in range(3):
+        samples, report, state = collect(api, state)
+        ids += [ts for _, _, ts in parse(samples.text()).get("homelab_ci_run_conclusion", [])]
+    assert sorted(ids) == sorted(C.when(r, "stopped") * 1000 for r in many[:50]), (len(ids), len(set(ids)))
+    assert state["repositories"][REPO]["pending"] == [] and state["repositories"][REPO]["last"] == 100
+
     # A pending run that was deleted: dropped from the state, no error.
     del runs[2]
     _, report, state3 = collect(FakeApi(repos), state)
@@ -353,7 +365,7 @@ class Recorder:
     (status, extra header lines, body). urllib's own redirect and error processing run on top; nothing leaves."""
 
     def __init__(self, answer):
-        self.seen, self.answer = [], answer
+        self.seen, self.answer, self.bodies, self.responses = [], answer, [], []
         recorder = self
 
         class Https(urllib.request.HTTPSHandler):
@@ -369,18 +381,20 @@ class Recorder:
         self.seen.append((req.full_url, {k.lower(): v for k, v in req.header_items()}))
         status, header_lines, body = self.answer(req.full_url)
         headers = email.parser.Parser(_class=http.client.HTTPMessage).parsestr(header_lines + "Content-Type: application/json\n\n")
-        response = urllib.response.addinfourl(io.BytesIO(body), headers, req.full_url, status)
+        self.bodies.append(io.BytesIO(body))
+        response = urllib.response.addinfourl(self.bodies[-1], headers, req.full_url, status)
         response.msg = "Moved" if 300 <= status < 400 else "OK"
+        self.responses.append(response)  # held, so that only an explicit close closes it (not reference counting)
         return response
 
 
 def check_redirects_keep_the_token():
     base = C.FORGEJO + "/api/v1/repos/o/private/actions/runs"
 
-    def answer_with(location):
+    def answer_with(location, code=301):
         def answer(url):
             if url.startswith(base):
-                return 301, f"Location: {location}\n", b""
+                return code, f"Location: {location}\n", b""
             return 200, "", b'{"workflow_runs": []}'
         return answer
     # Same host, https: followed, and the token is not sent again.
@@ -400,6 +414,15 @@ def check_redirects_keep_the_token():
             assert "secret-token" not in str(error) and len(recorder.seen) == 1, recorder.seen
         else:
             assert location.startswith("/") and result[0] == 200 and "authorization" not in recorder.seen[1][1]
+    # A 307 (and every 30x urllib follows) goes through the same check; the refused answer is closed.
+    recorder = Recorder(answer_with("https://elsewhere.invalid/x", code=307))
+    try:
+        C.Api(C.FORGEJO, "secret-token", handlers=recorder.handlers).get("/repos/o/private/actions/runs", authenticated=True)
+    except C.ApiError as error:
+        assert "HTTP 307 to https://elsewhere.invalid" in str(error) and len(recorder.seen) == 1
+    else:
+        raise AssertionError("a 307 to another host was followed with a token")
+    assert recorder.bodies[0].closed, "the refused redirect's answer is closed"
     # An unauthenticated request follows redirects as urllib does (no token to keep).
     recorder = Recorder(answer_with("https://elsewhere.invalid/x"))
     assert C.Api(C.FORGEJO, None, handlers=recorder.handlers).get("/repos/o/private/actions/runs")[0] == 200

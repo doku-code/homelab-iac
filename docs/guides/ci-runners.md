@@ -587,12 +587,15 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   0.5 s each, inside the unit's 10-minute timeout. The first collection reads up to the newest 1000 runs and works
   them off over several timer runs: the 844 runs of homelab-iac on 2026-12-07 take 22 passes, under two hours. A
   run whose status is not a finished one stays pending (an unknown status word is counted in the report) and leaves
-  the list a week after its creation. One invocation at a time: a second one, `make ci-collector` during a timer run
+  the list a week after its creation; a run still waiting for a runner after a week leaves it too, and no longer
+  counts in the waiting gauge. One invocation at a time: a second one, `make ci-collector` during a timer run
   for one, exits 0 with one line.
 - **Re-runs.** Forgejo re-runs a run under the same id; the collector counts it again when it ends at a new time,
   without a queue sample (its creation is the first attempt's). Two limits: a re-run of a run older than the pages
   read in that pass (usually only the newest page) is not noticed; and the re-run semantics are not verified live,
-  because no re-run existed to read on 2026-12-07.
+  because no re-run existed to read on 2026-12-07. A re-run of a run whose end the state no longer holds (more than
+  300 runs later) and that is first seen in progress is counted as a first attempt, with a queue sample from the first
+  attempt's creation.
 - **Late samples.** A sample is pushed after its own time: a run's queue sample at its start, minutes before the run
   ends; a run up to the timer's 5 minutes after its end; a backlog days later. VictoriaMetrics caches range-query
   results for windows older than `-search.cacheTimestampOffset` (5 minutes by default), so an open board can miss

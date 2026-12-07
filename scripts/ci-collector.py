@@ -119,6 +119,7 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         if "Authorization" in req.unredirected_hdrs:
             old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
             if new.scheme != "https" or new.netloc != old.netloc:
+                fp.close()  # the 30x answer is not read further
                 raise RedirectRefused(f"HTTP {code} to {new.scheme}://{new.netloc}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -366,6 +367,9 @@ def collect_repository(api, entry: dict, state: dict, samples: Samples, runners:
         # the next pass starts after the last run counted: the finished runs above it are read again from the pages
         # then (their ids are above `last`); the runs in progress anywhere are pending already
         processed_to = max(last, counted[-1])
+        # a finished run at or below the mark that did not fit (a pending run fetched by id, a re-run) is not on the
+        # pages read next time: it stays pending, fetched by id and counted in a later pass
+        next_pending |= {i for i in to_count[runs_per_pass:] if i <= processed_to}
     else:
         processed_to = max([last, *runs])
     jobs_of = {}
