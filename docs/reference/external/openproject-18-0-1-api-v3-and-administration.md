@@ -190,11 +190,21 @@ status and this identifier.
   - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
   - `PATCH /my_preferences` takes the properties to change.
 
+  Read live at 20:15Z as the lead:
+  - a saved query's result elements carry `lockVersion`;
+  - `GET memberships` gives every principal and role a link title;
+  - a comment does not change a work package's `lockVersion`: a lead comment left it at 85, while the activities went
+    from 1 to 2 and the new one (`version` 2) was by users/me.
+
+  From OpenProject's documentation, not read on this instance: consecutive changes by one author within the journal
+  aggregation window (five minutes by default) become one activity, and notifications are created only after the
+  window.
+
   Not read live:
   - whether that PATCH replaces or merges the `notifications` list (the tool sends the whole list and reads it back);
   - the wording of an activity's `details` (the cycle shows those that start with Status, Priority or Assignee);
   - the reason OpenProject picks when several apply;
-  - the link titles of memberships as the lead sees them.
+  - this instance's aggregation window.
 
   The lead cannot read other accounts' logins (user_model.yml).
 
