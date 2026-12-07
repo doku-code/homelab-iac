@@ -227,7 +227,8 @@ def ci():
     r = 'repository=~"$repository"'
     b.row("Now")
     b.stat("Jobs waiting for a runner", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), ("yellow", 1), ("red", 4)],
-           description="Jobs of every collected repository that no runner has picked up yet, at the collector's last run (every 5 minutes).")
+           description="Jobs in status waiting (not blocked on their needs) of the collected repositories only, at the collector's last run "
+                       "(every 5 minutes). Another repository's jobs on a shared label are not counted.")
     b.stat("Jobs running", "sum(last_over_time(homelab_ci_runner_jobs_running[10m]))")
     b.stat("Failed runs, 24 h", f'sum(count_over_time(homelab_ci_run_conclusion{{conclusion="failure",{r}}}[24h])) or vector(0)',
            steps=[("green", None), ("yellow", 1), ("red", 5)])
@@ -240,9 +241,8 @@ def ci():
            [("green", None), ("yellow", 900), ("red", 1800)], description="Over 30 minutes: CiCollectorNotRunning (make ci-collector-install).")
     b.row("Queue time")
     b.graph("Run queue time, p90 per workflow (6 h windows)", [(f"quantile_over_time(0.9, homelab_ci_run_queue_seconds{{{r}}}[6h])", "{{repository}} {{workflow}}")], "s",
-            description="From a run's creation to its start.")
-    b.graph("Longest job wait per runner label (1 h windows)", [(f"max by (runner) (max_over_time(homelab_ci_job_queue_seconds{{{r}}}[1h]))", "{{runner}}")], "s",
-            description="From a job's creation to a runner taking it. Empty while the API gives jobs no times (see the collector's report).")
+            w=24, description="From a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not "
+            "say when a job began to wait; the waiting gauges under Runners show the queue.")
     b.row("Durations")
     b.graph("Run duration, median per workflow (successful, 1 day windows)",
             [(f'quantile_over_time(0.5, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s")
@@ -268,7 +268,7 @@ def ci():
     b.graph("Gate duration per integration", [('homelab_merge_gate_duration_seconds{job="merge-gate"}', "{{result}}")], "s", w=8)
     b.graph("The ten slowest gate steps (1 day windows)", [('topk(10, max_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[1d]))', "{{workflow}}: {{job}}")], "s", w=16,
             description="From the gate's reports in .local/merge-gate; job is the step's name.")
-    b.table("Gate steps at the last integration, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
+    b.table("Gate steps: each step's latest duration within 7 days, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
             steps=[("text", None), ("yellow", 120), ("red", 300)])
     return b
 

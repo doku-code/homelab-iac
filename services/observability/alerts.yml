@@ -655,6 +655,13 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "The CI collector has not pushed for over 30 minutes: the CI dashboard is stale (journalctl --user -u ci-collector on the workstation; make ci-collector-install)"}
+      # A repository of services/forgejo/ci-collector/repositories.yaml that no push of the last hour could read
+      # (deleted or renamed: 404; private without a token; Forgejo failing): its CI panels stop while the collector runs.
+      - alert: CiRepositoryUnreadable
+        expr: 'max_over_time(homelab_ci_collector_repository_ok[1h]) == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The CI collector has not read {{ $labels.repository }} for an hour (deleted, renamed, private without a token, or Forgejo failing): .local/ci-collector/report.json on the workstation"}
       # AutomationJobStale sees only a job that pushed a success in the last seven days: one that never ran (or never
       # succeeded) has no series, and one silent for a week drops out of its window. The jobs expected to report are
       # named here: the NetBox sync (every 15 minutes, success only) and the wiki publication's freshness check.

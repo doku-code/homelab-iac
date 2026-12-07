@@ -74,7 +74,7 @@
         "x": 0,
         "y": 1
       },
-      "description": "Jobs of every collected repository that no runner has picked up yet, at the collector's last run (every 5 minutes).",
+      "description": "Jobs in status waiting (not blocked on their needs) of the collected repositories only, at the collector's last run (every 5 minutes). Another repository's jobs on a shared label are not counted.",
       "targets": [
         {
           "refId": "A",
@@ -459,11 +459,11 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 6
       },
-      "description": "From a run's creation to its start.",
+      "description": "From a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not say when a job began to wait; the waiting gauges under Runners show the queue.",
       "targets": [
         {
           "refId": "A",
@@ -506,61 +506,6 @@
     },
     {
       "id": 10,
-      "type": "timeseries",
-      "title": "Longest job wait per runner label (1 h windows)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 6
-      },
-      "description": "From a job's creation to a runner taking it. Empty while the API gives jobs no times (see the collector's report).",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max by (runner) (max_over_time(homelab_ci_job_queue_seconds{repository=~\"$repository\"}[1h]))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{runner}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 11,
       "type": "row",
       "title": "Durations",
       "collapsed": false,
@@ -573,7 +518,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 11,
       "type": "timeseries",
       "title": "Run duration, median per workflow (successful, 1 day windows)",
       "datasource": {
@@ -628,7 +573,7 @@
       }
     },
     {
-      "id": 13,
+      "id": 12,
       "type": "timeseries",
       "title": "Run duration, p90 per workflow (successful, 1 day windows)",
       "datasource": {
@@ -683,7 +628,7 @@
       }
     },
     {
-      "id": 14,
+      "id": 13,
       "type": "table",
       "title": "Slowest jobs, p90 over 7 days (successful)",
       "datasource": {
@@ -761,7 +706,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 14,
       "type": "row",
       "title": "Failures",
       "collapsed": false,
@@ -774,7 +719,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 15,
       "type": "timeseries",
       "title": "Failure rate per workflow (1 day windows)",
       "datasource": {
@@ -831,7 +776,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 16,
       "type": "timeseries",
       "title": "Finished runs per day, by conclusion",
       "datasource": {
@@ -886,7 +831,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 17,
       "type": "table",
       "title": "Jobs that failed, 7 days",
       "datasource": {
@@ -964,7 +909,7 @@
       }
     },
     {
-      "id": 19,
+      "id": 18,
       "type": "row",
       "title": "Runners",
       "collapsed": false,
@@ -977,7 +922,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 19,
       "type": "timeseries",
       "title": "Jobs running per label",
       "datasource": {
@@ -1032,7 +977,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 20,
       "type": "timeseries",
       "title": "Jobs waiting per label",
       "datasource": {
@@ -1087,7 +1032,7 @@
       }
     },
     {
-      "id": 22,
+      "id": 21,
       "type": "timeseries",
       "title": "Saturation: share of time a job waited (1 h)",
       "datasource": {
@@ -1144,7 +1089,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 22,
       "type": "row",
       "title": "The merge gate",
       "collapsed": false,
@@ -1157,7 +1102,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 23,
       "type": "timeseries",
       "title": "Gate duration per integration",
       "datasource": {
@@ -1212,7 +1157,7 @@
       }
     },
     {
-      "id": 25,
+      "id": 24,
       "type": "timeseries",
       "title": "The ten slowest gate steps (1 day windows)",
       "datasource": {
@@ -1267,9 +1212,9 @@
       }
     },
     {
-      "id": 26,
+      "id": 25,
       "type": "table",
-      "title": "Gate steps at the last integration, slowest first",
+      "title": "Gate steps: each step's latest duration within 7 days, slowest first",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

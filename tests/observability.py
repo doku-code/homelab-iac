@@ -240,7 +240,7 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, label_replace, time. Staleness: an
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, label_replace, time. Staleness: an
     instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
     TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
                        r'|(?P<op>==|!=|<=|>=|=~|!~|[-+*/<>(){}\[\],=])|(?P<id>[A-Za-z_:][A-Za-z0-9_:]*))')
@@ -320,7 +320,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "label_replace", "time"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "label_replace", "time"):
             self.take()
             self.take("(")
             args = []
@@ -401,6 +401,8 @@ class PromQL:
                 return [({}, self.eval(args[0], series, at))]
             if name == "count_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
+            if name == "max_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "absent":
                 if self.eval(args[0], series, at):
                     return []
@@ -788,8 +790,18 @@ def ci_metrics():
     assert all(p["datasource"]["uid"] == "prometheus" for p in board["panels"] if p["type"] != "row")
     rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]]
     ci_rules = [r for r in rules if "homelab_ci_" in r["expr"]]
-    assert [r["alert"] for r in ci_rules] == ["CiCollectorNotRunning"] and ci_rules[0]["labels"]["severity"] == "warning"
+    assert [r["alert"] for r in ci_rules] == ["CiCollectorNotRunning", "CiRepositoryUnreadable"], [r["alert"] for r in ci_rules]
+    assert all(r["labels"]["severity"] == "warning" and r["annotations"]["summary"] for r in ci_rules)
     assert "absent_over_time(homelab_ci_collector_last_run_timestamp_seconds[7d])" in ci_rules[0]["expr"] and "> 1800" in ci_rules[0]["expr"]
+    # A repository the collector could not read at any push of the last hour (deleted, renamed, private without a
+    # token, Forgejo failing), one alert per repository; one read in the hour, or no push at all, is not this rule's.
+    unreadable, noon = ci_rules[1], hm("12:00")
+    pushes = [series_of(hm("10:00"), noon, {"__name__": "homelab_ci_collector_repository_ok", "repository": "Homelab/homelab-iac"}, 1.0, step=300),
+              series_of(hm("10:00"), noon, {"__name__": "homelab_ci_collector_repository_ok", "repository": "doku-automation/gone"}, 0.0, step=300),
+              series_of(hm("10:00"), noon, {"__name__": "homelab_ci_collector_repository_ok", "repository": "doku-platform/flaky"},
+                        lambda t: 1.0 if t == hm("11:10") else 0.0, step=300)]
+    assert firing(unreadable, pushes, noon) == {(("repository", "doku-automation/gone"),)}, firing(unreadable, pushes, noon)
+    assert not firing(unreadable, pushes, noon + 3 * 3600), "no push for hours: CiCollectorNotRunning's, not this one's"
     queries = [(t["expr"], t.get("legendFormat", "")) for p in board["panels"] for t in p.get("targets", [])]
     queries += [(v["query"]["query"], "") for v in board["templating"]["list"]] + [(r["expr"], "") for r in ci_rules]
     asked = set()
