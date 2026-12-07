@@ -373,6 +373,10 @@ jobs:
       - name: Test Plane's object-storage migration tool and its settings offline
         run: .venv/bin/python tests/plane-objects.py
 
+      # Offline only: a fake Forgejo and registry on 127.0.0.1, a fake twine, a sentinel credential (TASK-113).
+      - name: Test the SDK release check and the workstation upload offline
+        run: .venv/bin/python tests/sdk-release.py
+
       # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |

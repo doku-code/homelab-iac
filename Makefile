@@ -763,7 +763,7 @@ CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID C
 CI_RUNNER_PUBLISH ?= disabled
 CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
-.PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure
+.PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure ci-base-digest
 
 # Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
 # pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
@@ -819,6 +819,40 @@ ci-runner-configure:
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
 	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
+
+# Read-only, anonymous: the digest of a published ci-base version, as the line ci_runner_ci_base_image takes
+# (configure-ci-runner.yml). Refuses a version the registry does not hold.
+#   make ci-base-digest CI_BASE_VERSION=1.1.0
+ci-base-digest:
+	@test -n "$(CI_BASE_VERSION)" || (echo "Set CI_BASE_VERSION=<published version>, e.g. 1.1.0" >&2; exit 1)
+	@scripts/ci-base-digest.sh "$(CI_BASE_VERSION)"
+
+# ─────────────────────────────────────────────
+# SDK releases (TASK-113): the upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
+# without any credential and leaves the files as the run's artifact; this target checks them against `git archive` of
+# the tag (scripts/sdk_release_check.py: the SDK's code is only read) and uploads them with hash-locked twine.
+# Without the approval it is a plan (everything but the upload, anonymous reads only, no credential needed):
+#   make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2
+#   scripts/secrets.py run /forgejo-packages -- make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2 SDK_RELEASE_UPLOAD_APPROVED=yes
+# Store path /forgejo-packages: PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN (a token with write:package only).
+SDK_RELEASE_CREDENTIAL := PACKAGE_UPLOAD_USER PACKAGE_UPLOAD_TOKEN
+SDK_UPLOAD_VENV := .local/sdk-upload-venv
+
+.PHONY: sdk-release-upload
+sdk-release-upload:
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-plane-sdk" >&2; exit 1;; esac
+	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
+	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
+	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \
+	  for v in $(SDK_RELEASE_CREDENTIAL); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /forgejo-packages)" >&2; exit 1; }; done; \
+	  lock="$$(sed -n 's/.*--python-version \([0-9]*\.[0-9]*\).*/\1/p' requirements-sdk-upload.txt | head -n 1)"; \
+	  have="$$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"; \
+	  test -n "$$lock" && test "$$lock" = "$$have" || { echo "requirements-sdk-upload.txt is locked for Python $$lock, python3 is $$have: regenerate it (docs/guides/ci-runners.md, SDK releases: first setup)" >&2; exit 1; }; \
+	  python3 -m venv --clear "$(SDK_UPLOAD_VENV)"; \
+	  "$(SDK_UPLOAD_VENV)/bin/python" -m pip install --quiet --isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt; \
+	fi
+	@SDK_RELEASE_UPLOAD_APPROVED="$(SDK_RELEASE_UPLOAD_APPROVED)" python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
+	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
 
 # ─────────────────────────────────────────────
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more

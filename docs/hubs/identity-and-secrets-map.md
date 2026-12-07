@@ -57,6 +57,7 @@ The table lists paths, never values.
 | `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-configure`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
+| `/forgejo-packages` | `make sdk-release-upload` |
 | `/forgejo-runner/ci-runner-02` | `make ci-runner-pool-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/publish` | `make ci-runner-configure` |

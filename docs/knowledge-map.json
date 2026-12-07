@@ -678,6 +678,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -2482,6 +2486,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -3144,6 +3152,7 @@
       ],
       "relations": {
         "related": [
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "ADR-020",
@@ -3157,13 +3166,18 @@
           "TASK-077",
           "TASK-078",
           "TASK-079",
-          "TASK-081"
+          "TASK-081",
+          "TASK-113"
         ],
         "related_milestones": [
           "M024"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related"
+        },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
@@ -3333,6 +3347,61 @@
         {
           "from": "TASK-098",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-028",
+      "title": "Package and image publication credentials live in Phase and are used from the workstation",
+      "summary": "No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md",
+      "tags": [
+        "ci",
+        "security",
+        "packages",
+        "supply-chain"
+      ],
+      "component": "ci",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Package and image publication credentials live in Phase and are used from the workstation",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008",
+          "ADR-021",
+          "ADR-025",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa"
+        ],
+        "related_tasks": [
+          "TASK-113"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
         }
       ]
     },
@@ -4701,7 +4770,7 @@
     {
       "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
+      "summary": "Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -4712,7 +4781,13 @@
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
         "scripts/ci-runner-pool-preflight.py",
-        "tests/ci-runner.py"
+        "scripts/ci-base-digest.sh",
+        "scripts/sdk-release-upload.py",
+        "scripts/sdk_release_check.py",
+        "services/ci-images/base/Dockerfile",
+        ".forgejo/workflows/publish-ci-base.yml",
+        "tests/ci-runner.py",
+        "tests/sdk-release.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4734,7 +4809,13 @@
       "headings": [
         "CI runners: the pool, the publication process, rebuild and capacity expansion",
         "What runs where",
+        "Trust model (Forgejo 17.0.1, forgejo-runner 13.0.0)",
+        "SDK releases (TASK-113, audit A2-01)",
+        "Image publication: the same cure, proposed (design only)",
         "First deployment (TASK-078), in order",
+        "A new ci-base version (TASK-113, audit A2-03)",
+        "SDK releases: first setup (TASK-113)",
+        "An SDK release",
         "Rebuild a runner",
         "Add capacity",
         "Clean-up and limits"
@@ -4742,6 +4823,7 @@
       "relations": {
         "related": [
           "ADR-025",
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -4753,12 +4835,22 @@
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
           "scripts/ci-runner-pool-preflight.py",
-          "tests/ci-runner.py"
+          "scripts/ci-base-digest.sh",
+          "scripts/sdk-release-upload.py",
+          "scripts/sdk_release_check.py",
+          "services/ci-images/base/Dockerfile",
+          ".forgejo/workflows/publish-ci-base.yml",
+          "tests/ci-runner.py",
+          "tests/sdk-release.py"
         ]
       },
       "backrefs": [
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -19746,6 +19838,14 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
           "field": "related_tasks"
         },
@@ -19864,7 +19964,8 @@
       "ADR-024",
       "ADR-025",
       "ADR-026",
-      "ADR-027"
+      "ADR-027",
+      "ADR-028"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -20227,6 +20328,7 @@
       "ADR-008",
       "ADR-014",
       "ADR-025",
+      "ADR-028",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
@@ -20785,6 +20887,7 @@
     ],
     "packages": [
       "ADR-021",
+      "ADR-028",
       "ARCH-dokulab-program",
       "M016"
     ],
@@ -21095,6 +21198,7 @@
     "security": [
       "ADR-008",
       "ADR-025",
+      "ADR-028",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
@@ -21146,6 +21250,7 @@
       "ADR-001"
     ],
     "supply-chain": [
+      "ADR-028",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "TASK-113"
     ],
