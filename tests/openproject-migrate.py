@@ -71,7 +71,7 @@ mig = load("openproject_migrate", ROOT / "scripts/openproject-migrate.py")
 
 # Speed, not behaviour (cProfile, after the YAML memo above): the rest went to rendering the same unchanged task
 # records again for every plan, apply and verify (render_records, and plane_description.verify re-rendering each of
-# the 64 Plane descriptions). Both are memoised in this test process by their exact inputs: the checkout's root, the
+# the Plane descriptions, one per program record). Both are memoised in this test process by their exact inputs: the checkout's root, the
 # path, modification time and size of every file under tasks/, milestones/ and docs/ (a change to any is a miss),
 # the commit and configuration, and for a verdict the description's HTML and task id. Callers get copies.
 def _tree_state(root: Path) -> str:
@@ -284,7 +284,15 @@ def test_renderer_on_real_records():
         assert record["source"] == f"homelab-iac:{record['path']}@{COMMIT}"
     first = by_id["TASK-001"]["description"]
     assert "[wiki](https://wiki.doku-lab.net/tasks/" in first
-    assert sum(r["acceptance"] for r in RECORDS) >= 80
+    # every record whose file has acceptance criteria with text keeps them (counted from the files, not pinned; a
+    # template's empty `- [ ]` section is not rendered)
+    def has_criteria(path):
+        body = path.read_text().split("\n---\n", 1)[-1]
+        heading = mig.ACCEPTANCE.search(body)
+        section = re.split(r"^#{1,3} ", body[heading.end():], maxsplit=1, flags=re.M)[0] if heading else ""
+        return bool(re.search(r"\w", re.sub(r"^\s*[-*]\s*(\[[ xX]\])?", "", section, flags=re.M)))
+    criteria = [p for p in sorted((ROOT / "tasks").glob("*.md")) if has_criteria(p)]
+    assert criteria and sum(r["acceptance"] for r in RECORDS) == len(criteria)
     assert {r["status"] for r in RECORDS} >= {"Done", "Ready", "Backlog", "Integration / Operational Verification"}
     # the renderer's Plane mode is unchanged
     body = "## A\n\n| h | v |\n|---|---|\n| a | b |\n\n- [ ] open\n  - nested\n"
@@ -334,12 +342,16 @@ def test_plan_is_a_dry_run():
     code, out = w.run("plan", "--export", str(export))
     assert code == 0, out
     assert len(w.writes()) == before, "plan writes nothing to OpenProject"
-    assert f"plan: {len(RECORDS)} record(s) (64 with a program block, 27 older)" in out or "with a program block" in out
+    program = sum(1 for r in RECORDS if r["program"])
+    assert f"plan: {len(RECORDS)} record(s) ({program} with a program block, {len(RECORDS) - program} older)" in out, out
     assert f"plan: {len(RECORDS)} to create, 0 already in OpenProject" in out
-    # The counts follow the task records of the checkout (91 records and 88 pairs on 2026-12-05; more since): every
-    # depends_on entry of Git is kept, none is lost on the way to a relation.
-    pairs = sum(len(r["raw_depends_on"]) for r in RECORDS)
-    assert pairs >= 88 and pairs == sum(len(r["depends_on"]) for r in RECORDS), "every pair of today's records is valid"
+    # The counts follow the task records of the checkout, read from the files themselves: every record file becomes a
+    # work package and every depends_on entry of Git is kept, none is lost on the way to a relation.
+    files = sorted((ROOT / "tasks").glob("*.md"))
+    assert len(RECORDS) == len(files), "every record file in tasks/ is a work package"
+    pairs = sum(len((yaml.safe_load(p.read_text().split("---\n", 2)[1]) or {}).get("depends_on") or []) for p in files)
+    assert pairs and pairs == sum(len(r["raw_depends_on"]) for r in RECORDS) == sum(len(r["depends_on"]) for r in RECORDS), \
+        "every pair of today's records is valid and kept"
     assert f"{pairs} blocked-by relation(s) ({pairs} depends_on entries in Git)" in out, "raw and kept counts: all kept"
     assert "CONFLICT" not in out, "the fixture export agrees with Git"
     losses = len(mig.PLANE_FACTS)
@@ -597,7 +609,9 @@ def test_verify_depth():
     w.plan("--attachments", str(files), attachments=1)
     assert w.run("apply", "--attachments", str(files))[0] == 0
     code, out = w.run("verify", "--attachments", str(files))
-    assert code == 0 and "verify: equal" in out and "export 64 item(s), 1 comment(s): 64 items and 1 comments imported" in out, out
+    items = sum(1 for r in RECORDS if r["program"])   # the fixture export: one item per program record
+    assert code == 0 and "verify: equal" in out and \
+        f"export {items} item(s), 1 comment(s): {items} items and 1 comments imported" in out, out
     blocked = next(r for r in RECORDS if r["depends_on"])
     free = [r for r in RECORDS if not r["depends_on"] and r["id"] != first["id"]]
     milestone = next(r for r in RECORDS if r["milestone"])
@@ -1157,7 +1171,8 @@ def test_relation_graph():
                               "choose": "skip_relation", "reason": "OpenProject refuses it", "date": "2026-12-06", "by": "t"})
     w.decisions.write_text(yaml.safe_dump(data))
     code, out = w.run("plan")
-    assert code == 0 and "- 1 skipped by decision = 87 kept" in out and "UNDECIDED" not in out, out
+    pairs = sum(len(r["depends_on"]) for r in RECORDS)
+    assert code == 0 and f"- 1 skipped by decision = {pairs - 1} kept" in out and "UNDECIDED" not in out, out
     assert w.run("apply")[0] == 0
     wa, wb = w.wp(a), w.wp(b)
     assert not mig.relation_exists(mig.involved(client(w.fake), str(wa["id"])), str(wa["id"]), str(wb["id"]))

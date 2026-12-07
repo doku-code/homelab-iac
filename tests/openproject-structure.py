@@ -100,7 +100,7 @@ def seeded_fake():
 def test_structure_file():
     cfg = config()
     tasks = oc.task_records(ROOT)
-    assert len(tasks) >= 91, "every task record is read"
+    assert tasks and len(tasks) == len(list((ROOT / "tasks").glob("*.md"))), "every task record is read"
     assert oc.record_problems(cfg, tasks) == []
     assert oc.registry_problems(cfg, ROOT) == [], "one subproject per registry repository, no other"
     spellings = {t["program"]["repo"] for t in tasks if isinstance(t.get("program"), dict)}
@@ -124,7 +124,7 @@ def test_structure_file():
     # categories are the three of 18.0.1 and every status has one
     assert {s["category"] for s in cfg["statuses"]} == set(oc.CATEGORIES)
     assert [s["name"] for s in cfg["statuses"] if s.get("default")] == ["Backlog"]
-    assert len(oc.milestone_records(ROOT)) >= 25
+    assert len(oc.milestone_records(ROOT)) == len(list((ROOT / "milestones").glob("*.md"))) > 0
     assert oc.version_name({"id": "M023", "title": "P0 storage"}) == "M023 P0 storage"
     # the validation catches what matters
     for mutate, needle in (
