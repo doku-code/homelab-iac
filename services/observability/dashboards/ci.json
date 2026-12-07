@@ -1483,7 +1483,7 @@
         "x": 0,
         "y": 85
       },
-      "description": "The service manager's memory peak of the unit (MemoryHigh 6G and MemoryMax 8G for the steps unit).",
+      "description": "The service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).",
       "targets": [
         {
           "refId": "A",

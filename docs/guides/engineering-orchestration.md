@@ -552,7 +552,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
              -p Environment=MERGE_GATE_NO_LOOPBACK=1
      -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<mode and gate letters>.<time>.<pid>   (short: a socket path in the steps' TMPDIR is limited to 107 bytes)
-     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0077
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=5G -p TasksMax=4096 -p UMask=0077
      -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
      -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
      </dev/null
@@ -739,9 +739,9 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=8G`
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=5G`
 holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
-7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
+7.9 of 9 GB, so the steps unit also gets `MemoryHigh=4G` (both from the measured peaks, below), above which the kernel reclaims and slows the unit before
 anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
 and the stamp names it as an override). Each step's output goes to its own log; the `ok`, `skip`, `FAIL` and `cancel`
 lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
@@ -811,7 +811,8 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
 - `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
   name starts with `merge-gate-`: the units `lead-integrate.sh` starts, the role's probe unit, and any other unit
   given such a name (so no other unit is). Each gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
-- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
+- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`,
+  `MemoryMax=infinity` (no hard limit, on purpose: see the memory below).
   `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
   --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
   is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
@@ -870,12 +871,20 @@ throttled in more than 25 % of its periods: then the budget set the pace, not th
 exports them as `homelab_ci_gate_unit_*{repository,job="<label> <mode>"}` (the CI dashboard's row "The merge gate's
 budget"). Older reports and units files still read.
 
-**Memory, a proposal** (15.4 GiB now; not applied, the role's defaults keep the interim values). Keep about 3.5 GiB
-for the desktop, the lead's session and the system. The steps unit keeps `MemoryHigh=6G`, and `MemoryMax` drops from
-8G to 7G until the reports' peaks say otherwise. The workers' slice gets `MemoryHigh=5G` and `MemoryMax=6G`: four
-sessions of about 0.5 GiB and one test run of 1 to 2 GiB. That gives 6 + 5 = 11 GiB of high marks with 4.4 GiB left,
-and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's values are in `lead-integrate.sh` (a gate
-change); the slice's are role variables.
+**Memory, from the measured peaks** (TASK-118, 2026-12-07; the workstation has 15.4 GiB). The steps unit's memory
+peak under the CPU budget (the manager's summary, page cache included, 4 jobs; the budget allows 5 at most) was 2.3,
+1.9 and 1.7 GiB. The steps unit gets `MemoryHigh=4G` (about 1.7 times the highest) and `MemoryMax=5G`; the checks
+unit `MemoryMax=5G`. Past its `MemoryMax` the kernel kills inside the unit and the unit fails: a failed gate run, main
+does not move, nothing else is touched. The workers' slice keeps `MemoryHigh=6G` (no measured figure says otherwise)
+and gets **no** `MemoryMax`: past a slice's `MemoryMax` the kernel's OOM killer picks the process with the highest
+score in the whole slice (the largest: often a session itself, not the test that grew), and with this machine's
+`DefaultOOMPolicy=stop` the manager then stops that process's whole scope, which can be a session with its running
+commands and uncommitted work, whichever worker caused the pressure. `MemoryHigh` only reclaims and slows; the
+kernel's global OOM killer stays the last resort. So 4 + 6 = 10 GiB of high marks leave 5.4 GiB for the desktop, the
+lead's session and the system. The gate's values are in `lead-integrate.sh` (a gate change, tested by
+`expected_unit_argv`); the slice's are the role's, read back by its proof (`memory.high`, and `memory.max` = `max`).
+A report with `memory_high` above 0 says the steps were throttled: lower the jobs, or raise `MemoryHigh` from the
+peaks.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
 unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so

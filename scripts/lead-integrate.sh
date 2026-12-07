@@ -125,7 +125,7 @@ stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/li
 # these are searched; the full search runs before the first unit and after the last, before main moves.
 write_set=${MERGE_GATE_WRITE_SET:-/tmp /var/tmp /dev/shm}  # an override for the offline tests
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
-runtime_max=2h memory_max=8G tasks_max=4096
+runtime_max=2h memory_max=5G tasks_max=4096
 # The kernel keyrings (TASK-124): systemd's default KeyringMode=private gives each unit a session keyring of its own, but
 # the gate account's user keyring and persistent keyring are shared by all its units and no search between units sees
 # them. No step uses keyrings, so both units refuse the three calls that reach them (EPERM, not a SIGSYS kill): no unit
@@ -133,7 +133,11 @@ runtime_max=2h memory_max=8G tasks_max=4096
 keyring_calls="add_key keyctl request_key"
 # The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
 # memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
-memory_high=6G
+# From the measured peaks (TASK-118, 2026-12-07, the steps unit under the CPU budget: 2.3, 1.9 and 1.7 GiB, page cache
+# included, 4 jobs; the budget allows 5 at most): MemoryHigh about 1.7 times the highest, MemoryMax one more GiB. Past
+# MemoryMax the kernel kills inside the unit and the unit fails: a failed gate run, main does not move. The workers'
+# slice (the agent_worker role) keeps MemoryHigh=6G: 4 + 6 GiB of high marks leave 5.4 of the workstation's 15.4 GiB.
+memory_high=4G
 # The units' resource figures for the report (TASK-118): the lead reads each unit's cgroup counters every few seconds
 # while it runs (sample_unit below); LEAD_INTEGRATE_CGROUP_ROOT exists for the offline tests' fake tree.
 sample_every=${LEAD_INTEGRATE_SAMPLE_SECONDS:-2}

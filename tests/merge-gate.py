@@ -3206,9 +3206,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}", *home_bind,
-            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G",
+            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=5G",
             # The steps unit is throttled before its cap: the machine is shared (TASK-112 review round 1).
-            *(["-p", "MemoryHigh=6G"] if mode == "steps" else []), "-p", "TasksMax=4096",
+            *(["-p", "MemoryHigh=4G"] if mode == "steps" else []), "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
             "-p", "Environment=LANG=C.UTF-8",
