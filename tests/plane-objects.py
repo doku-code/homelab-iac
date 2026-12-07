@@ -32,6 +32,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 SCRIPT = [sys.executable, str(ROOT / "scripts/plane-objects.py")]
 CONFIG = yaml.safe_load((ROOT / "services/plane/object-store.yaml").read_text())
 CRONJOB = yaml.safe_load((ROOT / "services/plane/mirror/cronjob.yaml").read_text())
@@ -495,7 +499,7 @@ def standard_library_only():
     code = ("import sys; sys.modules['yaml'] = None; sys.argv = ['plane-objects.py', 'mirror']; import runpy; "
             f"runpy.run_path({str(ROOT / 'services/plane/mirror/plane-objects.py')!r}, run_name='__main__')")
     result = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True,
-                            env={"PATH": os.environ["PATH"]}, cwd="/")
+                            env={"PATH": os.environ["PATH"], "TMPDIR": os.environ["TMPDIR"]}, cwd="/")
     assert result.returncode == 1 and "not in the environment: PLANE_OBJECTS_GARAGE_URL" in result.stderr, result.stderr
 
 
@@ -577,7 +581,7 @@ def configuration():
 
 def make_targets():
     makefile = (ROOT / "Makefile").read_text()
-    bare = {"PATH": os.environ["PATH"], "HOME": "/nonexistent"}
+    bare = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "TMPDIR": os.environ["TMPDIR"]}
 
     def make(*args, env=None):
         return subprocess.run(["make", "--no-print-directory", *args], cwd=ROOT, capture_output=True, text=True, env={**bare, **(env or {})})

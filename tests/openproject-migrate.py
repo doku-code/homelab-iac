@@ -24,6 +24,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
 sys.path.insert(2, str(ROOT / "tests/fixtures/fake-doku-plane"))  # doku-plane's Markdown, for the description check
@@ -1621,7 +1625,7 @@ def test_wiring():
     assert "openproject-migrate" in (ROOT / "harness.yaml").read_text()
     assert "openproject-migrate" in (ROOT / "AGENTS.md").read_text()
     answer = subprocess.run(["make", "--no-print-directory", "openproject-migrate-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "TMPDIR": os.environ["TMPDIR"]})
     assert answer.returncode != 0 and "OPENPROJECT_MIGRATE_APPROVED=yes" in answer.stderr
     source = (ROOT / "scripts/openproject-migrate.py").read_text()
     assert "eval(" not in source and "exec(" not in source
