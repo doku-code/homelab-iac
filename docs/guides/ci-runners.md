@@ -558,7 +558,7 @@ which removes Podman's network rules while jobs run; the exporter's table is loa
 gate's reports in `.local/merge-gate`, and pushes them to VictoriaMetrics. Grafana's dashboard **CI** shows run queue
 time, run and job durations, failure rate, the runners' queues and the gate's steps. vmalert (group `automation`,
 warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minutes, or never has in seven days;
-`CiRepositoryUnreadable` when no push of the last hour could read a listed repository.
+`CiRepositoryUnreadable` when no push of the last hour could read a listed repository; the regression warnings below.
 
 - **What it reads.** GET only; anonymous for a public repository. A private one needs a read-only token
   (`read:repository`) as `CI_COLLECTOR_TOKEN` in `.local/ci-collector.env` (mode 0600, written by the operator;
@@ -602,11 +602,26 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   late samples until its cache entry goes. `reset_rollup_cache: true` in `repositories.yaml` makes the collector
   reset that cache once after each accepted push (`/internal/resetRollupResultCache`, best effort, never failing the
   run); it is off until the endpoint is verified live on the single-node VictoriaMetrics.
-- **Open: duplicates.** A crash, or a push that VictoriaMetrics accepted but answered too late, between the push and
-  the state write pushes the same samples again; deleting the state re-reads runs. VictoriaMetrics runs without
-  `-dedup.minScrapeInterval` (read 2026-12-07), so `count_over_time` counts such duplicates twice. The fix,
-  `-dedup.minScrapeInterval=1ms` (identical timestamps kept once), restarts the database: a separate change of the
-  observability role, not made yet.
+- **Duplicates.** What the code guarantees: a sample is pushed again only after a crash, or a push VictoriaMetrics
+  accepted but answered too late, between the push and the state write (the state then does not advance and the
+  next timer run pushes the same runs, same timestamps, same values); deleting the state re-reads runs. Nothing
+  else repeats a sample. VictoriaMetrics runs without `-dedup.minScrapeInterval` (read 2026-12-07); its
+  documentation says it then keeps every ingested sample, so such a repeat is stored twice (not read live). Effect:
+  `count_over_time` counts that pass twice (the failure-rate and runs-per-day panels; the regression warnings'
+  minimum of 5 and 10 runs is reached sooner); a median weighs the repeated runs twice, a small shift since a pass
+  repeats whole. Live read: `/api/v1/export?match[]=homelab_ci_gate_step_seconds{job="<a step>"}` lists the stored
+  timestamps (a repeat shows the same timestamp twice); `count_over_time(homelab_ci_gate_step_seconds{job="<a step>"}[7d])`
+  against the reports in `.local/merge-gate`. The fix, `-dedup.minScrapeInterval=1ms` (identical timestamps kept
+  once), restarts the database: a separate change of the observability role, not made.
+- **The rollup cache after a backfill.** What the code guarantees: samples arrive late (a queue sample minutes
+  after its time, a run up to 5 minutes after its end, the first collection a day of gate reports at once) and the
+  collector resets the cache only with `reset_rollup_cache: true` (off). What depends on it: the board's range
+  queries (they may miss late samples until their cache entry goes) and, if VictoriaMetrics' instant-query cache
+  for long windows applies to `count_over_time` (`-search.minWindowForInstantRollupOptimization`, 3 h by default,
+  per its documentation, not read live), the warnings' run counts: a missed late sample makes a count lower, so a
+  warning starts later, never earlier. The medians and the thresholds do not depend on it. Live read: the flag's
+  value in `http://<victoria-metrics>:8428/flags`, and the same `count_over_time(...[14d] offset 1d)` with and
+  without `&nocache=1` on `/api/v1/query`: equal means nothing to reset.
 - **Running it.** `make ci-collector` (once; `CI_COLLECTOR_METRICS_URL=off` writes the report and leaves the state),
   `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` (user timer, every 5 minutes;
   `journalctl --user -u ci-collector`). The unit has no sandboxing options: user units cannot set up namespaces on
@@ -615,3 +630,28 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   the median and p90 of the 20 successful runs before the latest (nearest rank), from the state file only. A line is
   a warning when the latest is both 20 % and 30 s above the median, the merge gate report's thresholds. Its exit
   status is always 0; `--runs` below 1 is a usage error.
+- **Regression warnings.** `CiGateStepSlower` (per gate step), `CiWorkflowSlower` (per workflow's successful runs)
+  and `CiQueueSlower` (per workflow's queue time, first attempts), in `services/observability/alerts.yml`: warnings,
+  never a gate or a failing check. Each compares the median of the last day with the median of the 14 days before it
+  (`quantile_over_time(0.5, …[1d])` against `…[14d] offset 1d`: one sample per run at an irregular time is read only
+  by a window function; an instant query finds a sample only within the 5-minute staleness interval after a run).
+  It fires when the last day is both 1.5 times (twice for the queue) and 60 s (gate step) or 120 s (run, queue)
+  above, with at least 5 runs in the day and 10 in the baseline, successful runs only, held for 6 hours: one slow run
+  moves neither median. A firing warning stays firing for 60 hours after its condition stops (`keep_firing_for`): a
+  quiet weekend (under 5 runs in a day, about 50 hours) neither resolves it nor restarts its clock; a regression that
+  ends resolves 60 hours later; a quiet stretch over 60 hours resets it. The reasons for each number are beside the
+  rules. A new or renamed step or workflow has no baseline and no warning until 10 successful runs lie in the 14 days
+  before the last day. The dashboard's row **Regressions** shows both windows; its table lists the most regressed
+  gate step first. Alertmanager sends one message per rule and repeats it once a day.
+  - *Limits.* A lasting regression becomes the baseline after about a week (once regressed runs are half the
+    window) and the warning then resolves by itself; a gradual one (a few percent a day) never fires, since the
+    baseline follows it. The main confounder is load: gate steps are timed on the workstation, whatever runs beside
+    them, and a whole day of heavy parallel work (several workers, an integration as `claude-gate`) can lift many
+    steps at once. A load warning names many unrelated steps at once (one message listing them) and fades when the
+    gate runs on a quiet stretch; a code regression names one step or a few related ones, starts with a merge that
+    touched them, and stays. The workstation has no metrics agent (`OBS_AGENT_ROOTS`), so no panel shows its load:
+    the day's worker sessions (`scripts/agent-worker.sh list`) and its journal say what ran beside the gate.
+  - *Work package.* The lead's manual act until the backlog is in OpenProject (the lead's decision, recorded in
+    TASK-112): a warning firing for 3 days (gaps of a quiet weekend included, see above) becomes one work package per
+    alert name and step or workflow (search it first; the alert's labels are its title), linking the dashboard row.
+    The window to act is therefore roughly days 3 to 8, before the baseline absorbs the regression.

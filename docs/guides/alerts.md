@@ -18,7 +18,8 @@ source_paths: [services/observability/alerts.yml, ansible/roles/observability/te
 The rules are `services/observability/alerts.yml`, evaluated every minute by vmalert on `infra-observability-01`
 (outside k3s, [ADR-020](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md));
 Alertmanager (`ansible/roles/observability/templates/alertmanager.yml.j2`) sends everything to one Discord channel,
-one message per alert name and severity (`group_by`), a critical one again every hour. `tests/observability.py`
+one message per alert name and severity (`group_by`), a critical one again every hour, the CI regression warnings
+once a day ([CI runners](ci-runners.md)). `tests/observability.py`
 checks each rule's shape, that every series a rule reads is collected, and the inhibitions. This page covers the
 rules added after the outage of 2026-12-07; the others are described with their service
 ([PostgreSQL backups](postgresql-backups.md), [Plane](plane.md), [wiki](wiki.md),
@@ -222,7 +223,10 @@ fires for each source.
   `infra-observability-01`) probes `https://192.168.0.45:6443/readyz` and each server's `:6443/readyz` every 15 s
   (module `k3s_api`, 200 or 401 is an answer).
 - Rules and inhibitions: `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (restarts vmalert and
-  Alertmanager; pending `for` timers start again).
+  Alertmanager; pending `for` timers start again). The new rules file is first checked by the pinned vmalert's dry run
+  (`validate:` on the task "Copy the alert rules"): vmalert does not start with a file it cannot load, and then no
+  alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
+  the deployed file and the running vmalert stay as they were, and no restart happens.
 
 ## Safe delivery test
 

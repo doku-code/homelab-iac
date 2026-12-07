@@ -5160,6 +5160,8 @@
         "scripts/plane-board.py",
         "scripts/plane-task.py",
         "scripts/plane_broker.py",
+        "scripts/openproject_ready.py",
+        "scripts/openproject_cycle.py",
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
@@ -5190,6 +5192,7 @@
         "Limits",
         "Workspaces",
         "Program backlog",
+        "The cycle on OpenProject",
         "Assigning work",
         "Message loop",
         "Integrating a change",
@@ -5221,6 +5224,8 @@
           "scripts/plane-board.py",
           "scripts/plane-task.py",
           "scripts/plane_broker.py",
+          "scripts/openproject_ready.py",
+          "scripts/openproject_cycle.py",
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
@@ -10784,6 +10789,10 @@
         },
         {
           "from": "TASK-090",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-118",
           "field": "milestone"
         }
       ]
@@ -20251,6 +20260,10 @@
         {
           "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-118",
+          "field": "depends_on"
         }
       ]
     },
@@ -20526,6 +20539,52 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-118",
+      "title": "Merge-gate execution budget on the workstation, redundant validation and remote validation capacity",
+      "summary": "The gate and the workers' local runs get an enforced CPU and memory budget, the gate's stacked parallelism and repeated work are audited and removed without weakening a check, heavy validation moves to runner capacity with evidence bound to the candidate, and the gate report gains CPU time, process peak and repeated work",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md",
+      "tags": [
+        "ci",
+        "performance",
+        "merge-gate",
+        "workstation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Merge-gate execution budget on the workstation, redundant validation and remote validation capacity",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-112"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -20801,7 +20860,8 @@
       "TASK-114",
       "TASK-115",
       "TASK-116",
-      "TASK-117"
+      "TASK-117",
+      "TASK-118"
     ]
   },
   "by_tag": {
@@ -20973,7 +21033,8 @@
       "TASK-090",
       "TASK-107",
       "TASK-112",
-      "TASK-113"
+      "TASK-113",
+      "TASK-118"
     ],
     "cilium": [
       "ADR-019",
@@ -21409,7 +21470,8 @@
       "TASK-036"
     ],
     "merge-gate": [
-      "TASK-090"
+      "TASK-090",
+      "TASK-118"
     ],
     "migration": [
       "ADR-001",
@@ -21557,7 +21619,8 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028",
-      "TASK-112"
+      "TASK-112",
+      "TASK-118"
     ],
     "pgbackrest": [
       "ARCH-backup-and-recovery",
@@ -21991,7 +22054,8 @@
       "ADR-009",
       "GUIDE-handoff",
       "TASK-028",
-      "TASK-048"
+      "TASK-048",
+      "TASK-118"
     ]
   },
   "broken_references": []

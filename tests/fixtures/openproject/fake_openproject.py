@@ -16,6 +16,7 @@ Authorization header. Seeded content: `seed_standard()` (OpenProject's standard 
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import re
@@ -126,6 +127,24 @@ class Fake:
         self.mcp_expected = yaml.safe_load((Path(__file__).resolve().parents[3] / "services/openproject/mcp-18.0.1.yaml")
                                            .read_text())
         self.time_entries: dict[int, dict] = {}
+        # The lead's cycle (TASK-096). `journal` False keeps the stores as the migration's tests count them; True makes
+        # each work package change and comment an activity with `details` and a notification for each other member
+        # whose settings ask for it (one per activity and recipient; the order of reasons is an assumption, not read).
+        self.journal = False
+        self.notifications: dict[int, dict] = {}
+        self.preferences: dict[int, list] = {}   # user id → my_preferences `notifications` (default: DEFAULT_NOTIFY)
+        # The journal clock: each journal one second later. `aggregation` (seconds, None for off) behaves as OpenProject
+        # does by its documentation (not read on this instance): consecutive changes of one author on one work package
+        # within the window become one activity (a second comment starts a new one), and the notifications of an
+        # activity are created only when the window has passed since its last change (`advance(seconds)`).
+        self.clock = datetime.datetime(2026, 12, 7, 20, 0, tzinfo=datetime.timezone.utc)
+        self.aggregation: int | None = None
+        self.pending: dict[int, datetime.datetime] = {}   # activity id → when its notifications are created
+
+    # 18.0.1, the lead's account (read live 2026-12-07): one global entry, these values.
+    DEFAULT_NOTIFY = {"watched": True, "assignee": True, "responsible": True, "mentioned": True, "shared": True,
+                      "workPackageCreated": False, "workPackageCommented": False, "workPackageProcessed": False,
+                      "workPackagePrioritized": False, "workPackageScheduled": False}
 
     # -- helpers ------------------------------------------------------------------------------------------------
     def new_id(self) -> int:
@@ -336,7 +355,7 @@ class Fake:
             if method == "GET":
                 project = (flt.get("project") or {}).get("values", [None])[0]
                 items = [m for m in self.memberships.values() if project is None or _id(m["_links"]["project"]) == str(project)]
-                return self.collection(items, query)
+                return self.collection([self.membership_titled(m) for m in items], query)
             if method == "POST":
                 project, principal = _id(payload["_links"]["project"]), _id(payload["_links"]["principal"])
                 if any(_id(m["_links"]["project"]) == project and _id(m["_links"]["principal"]) == principal
@@ -375,9 +394,162 @@ class Fake:
                 return self.ok(version)
         if head == "queries":
             return self.route_queries(method, parts, query, payload, flt)
+        if head == "notifications":
+            return self.route_notifications(method, parts, query, flt)
+        if head == "my_preferences":
+            entries = self.preferences.setdefault(self.me, [dict(self.DEFAULT_NOTIFY, _links={"project": {"href": None}})])
+            if method == "PATCH":
+                # update_my_preferences: the properties sent replace the stored ones; `notifications` as the list
+                # sent (whether 18.0.1 merges or replaces the list is not read: the tool sends the whole list)
+                entries[:] = [dict(e) for e in payload.get("notifications", entries)]
+            return self.ok({"_type": "UserPreferences", "notifications": entries,
+                            "_links": {"self": {"href": f"{API}/my_preferences"}, "user": _href("users", self.me)}})
         if head == "grids" and method == "GET":
             return self.collection(list(self.grids.values()), query)
         return self.route_work(method, parts, query, payload, raw, headers, flt)
+
+    def membership_titled(self, membership):
+        """A membership as the collection shows it: the principal's name and each role's name as link titles."""
+        links = dict(membership["_links"])
+        user = self.users.get(int(_id(links["principal"]) or 0))
+        if user:
+            links["principal"] = dict(links["principal"], title=user["name"])
+        links["roles"] = [dict(r, title=self.roles.get(int(_id(r)), {}).get("name", "")) for r in links["roles"]]
+        return {**membership, "_links": links}
+
+    # -- notifications (TASK-096) --------------------------------------------------------------------------------
+    # notifications.yml, notification.yml, notification_read.yml (18.0.1): the recipient's own only (another's is
+    # 404), filters id and readIAN (`f`/`t`), sortBy id; reason, readIAN, createdAt and the links activity, actor,
+    # project, resource (read live 2026-12-07 as the lead: these fields, one unread `watched`).
+    def route_notifications(self, method, parts, query, flt):
+        mine = [n for n in self.notifications.values() if n["_recipient"] == self.me]
+        if len(parts) == 1 and method == "GET":
+            for name, spec in flt.items():
+                if name == "readIAN":
+                    mine = [n for n in mine if n["readIAN"] == (spec["values"][0] in ("t", "true", True))]
+                elif name == "id":
+                    mine = [n for n in mine if str(n["id"]) in [str(v) for v in spec["values"]]]
+                else:
+                    return self.error(400, "InvalidQuery")
+            for attribute, direction in reversed(json.loads(query.get("sortBy", "[]"))):
+                if attribute != "id":
+                    return self.error(400, "InvalidQuery")
+                mine = sorted(mine, key=lambda n: n["id"], reverse=direction == "desc")
+            return self.collection([self.notification_repr(n) for n in mine], query)
+        found = next((n for n in mine if parts[1].isdigit() and n["id"] == int(parts[1])), None)
+        if found is None:
+            return self.error(404, "NotFound")
+        if len(parts) == 2 and method == "GET":
+            return self.ok(self.notification_repr(found))
+        if parts[2:] == ["read_ian"] and method == "POST":
+            found["readIAN"] = True
+            return 204, {}, b""
+        raise KeyError(parts)
+
+    def notification_repr(self, item):
+        wp = self.work_packages.get(item["_wp"])
+        actor = self.users.get(item["_actor"]) or {}
+        return {"_type": "Notification", **{k: v for k, v in item.items() if not k.startswith("_")},
+                "_links": {"self": _href("notifications", item["id"]), "activity": _href("activities", item["_activity"]),
+                           "actor": dict(_href("users", item["_actor"]), title=actor.get("name", "")),
+                           "project": _href("projects", item["_project"]),
+                           "resource": dict(_href("work_packages", item["_wp"]), **({"title": wp["subject"]} if wp else {})),
+                           "readIAN": {"href": f"{API}/notifications/{item['id']}/read_ian", "method": "post"}}}
+
+    def settings(self, uid) -> dict:
+        entries = self.preferences.get(uid) or [dict(self.DEFAULT_NOTIFY)]
+        return next((e for e in entries if not ((e.get("_links") or {}).get("project") or {}).get("href")), entries[0])
+
+    @staticmethod
+    def stamp(when: datetime.datetime) -> str:
+        return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def record(self, wp: dict, comment: str | None = None, details: list | None = None, created=False, assigned=None):
+        """One journal by the caller: a new activity, or with `aggregation` the caller's last one on this work package
+        when it changed within the window; its notifications now, or after the window (journal True only)."""
+        self.clock += datetime.timedelta(seconds=1)
+        last = max((a for a in self.activities.values() if a["_wp"] == wp["id"]), key=lambda a: a["id"], default=None)
+        if self.aggregation and last is not None and last.get("_actor") == self.me and not (comment and last["comment"]["raw"]) \
+                and self.clock - last["_changed"] <= datetime.timedelta(seconds=self.aggregation):
+            last["details"] += [{"format": "custom", "raw": d} for d in details or []]
+            if comment:
+                last["comment"] = {"format": "markdown", "raw": comment}
+                last["_type"] = "Activity::Comment"
+            last["_assigned"] = assigned if assigned is not None else last["_assigned"]
+            last["_changed"], last["updatedAt"] = self.clock, self.stamp(self.clock)
+            self.pending[last["id"]] = self.clock + datetime.timedelta(seconds=self.aggregation)
+            return last["id"]
+        aid = self.new_id()
+        version = 1 + sum(1 for a in self.activities.values() if a["_wp"] == wp["id"])
+        self.activities[aid] = {"_type": "Activity::Comment" if comment else "Activity", "id": aid, "_wp": wp["id"],
+                                "version": version, "comment": {"format": "markdown", "raw": comment or ""},
+                                "details": [{"format": "custom", "raw": d} for d in details or []], "internal": False,
+                                "createdAt": self.stamp(self.clock), "updatedAt": self.stamp(self.clock),
+                                "_actor": self.me, "_changed": self.clock, "_assigned": assigned, "_created": created,
+                                "_links": {"user": _href("users", self.me), "workPackage": _href("work_packages", wp["id"])}}
+        if self.aggregation:
+            self.pending[aid] = self.clock + datetime.timedelta(seconds=self.aggregation)
+        else:
+            self.notify(aid)
+        return aid
+
+    def advance(self, seconds: int):
+        """The clock moves on; the notifications whose window has passed are created."""
+        self.clock += datetime.timedelta(seconds=seconds)
+        for aid, due in sorted(self.pending.items()):
+            if due <= self.clock:
+                del self.pending[aid]
+                self.notify(aid)
+
+    def notify(self, aid: int):
+        """One notification per other member whose settings ask for it, one reason each (the order is an assumption)."""
+        act = self.activities[aid]
+        wp = self.work_packages[act["_wp"]]
+        project = _id(wp["_links"]["project"])
+        changed = {d["raw"].split(" ", 1)[0] for d in act["details"]}
+        for uid in list(self.users):
+            if uid == act["_actor"] or not self.may_as(uid, "view_work_packages", project):
+                continue
+            prefs = self.settings(uid)
+            reasons = [("assigned", act["_assigned"] == uid and prefs.get("assignee")),
+                       ("watched", uid in self.watchers.get(wp["id"], set()) and prefs.get("watched")),
+                       ("commented", bool(act["comment"]["raw"]) and prefs.get("workPackageCommented")),
+                       ("processed", "Status" in changed and prefs.get("workPackageProcessed")),
+                       ("prioritized", "Priority" in changed and prefs.get("workPackagePrioritized")),
+                       ("created", act["_created"] and prefs.get("workPackageCreated"))]
+            reason = next((r for r, on in reasons if on), None)
+            if reason:
+                nid = self.new_id()
+                self.notifications[nid] = {"id": nid, "reason": reason, "readIAN": False,
+                                           "createdAt": self.stamp(self.clock), "_recipient": uid,
+                                           "_actor": act["_actor"], "_wp": wp["id"], "_activity": aid, "_project": project}
+
+    def activity_repr(self, act: dict) -> dict:
+        """An activity as API v3 shows it: the author's name as the link title, none of the fake's own keys."""
+        user = act["_links"]["user"]
+        return dict({k: v for k, v in act.items() if k not in ("_actor", "_changed", "_assigned", "_created")},
+                    _links=dict(act["_links"], user=dict(user, title=self.users.get(int(_id(user)), {}).get("name", ""))))
+
+    def may_as(self, uid, permission, project) -> bool:
+        me, self.me = self.me, uid
+        try:
+            return self.may(permission, project)
+        finally:
+            self.me = me
+
+    def changes(self, wp: dict, links: dict) -> tuple[list[str], int | None]:
+        """The details of a change of these links ("Status changed from Ready to Implementation"; OpenProject's wording
+        in the activity's formattable `raw` is an assumption of the fake), and the new assignee."""
+        out, assigned = [], None
+        for name, store, label in (("status", self.statuses, "Status"), ("priority", self.priorities, "Priority")):
+            if name in links and _id(links[name]) != _id(wp["_links"].get(name)):
+                old = store.get(int(_id(wp["_links"].get(name)) or 0), {}).get("name", "")
+                out.append(f"{label} changed from {old} to {store.get(int(_id(links[name])), {}).get('name', '')}")
+        if "assignee" in links and _id(links["assignee"]) != _id(wp["_links"].get("assignee")):
+            new = _id(links["assignee"])
+            assigned = int(new) if new else None
+            out.append(f"Assignee set to {self.users[int(new)]['name']}" if new else "Assignee deleted")
+        return out, assigned
 
     def user_repr(self, user):
         return {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
@@ -529,6 +701,8 @@ class Fake:
                 key = lambda w: self.priorities.get(int(_id(w["_links"].get("priority")) or 0), {}).get("position", 0)  # noqa: E731
             elif attribute == "id":
                 key = lambda w: w["id"]  # noqa: E731
+            elif attribute == "updatedAt":   # "Active assignments" (the fake writes updatedAt on a PATCH)
+                key = lambda w: str(w.get("updatedAt") or "")  # noqa: E731
             else:
                 return self.error(400, "InvalidQuery", f"the fake does not sort by {attribute}")
             items = sorted(items, key=key, reverse=direction == "desc")
@@ -547,7 +721,8 @@ class Fake:
         """A work package as a collection or an embedding shows it: its links carry the linked resource's title
         (link.yml: `title`), here for the links the selection prints."""
         stores = {"project": (self.projects, "name"), "type": (self.types, "name"), "priority": (self.priorities, "name"),
-                  "status": (self.statuses, "name"), "targetVersions": (self.versions, "name")}
+                  "status": (self.statuses, "name"), "targetVersions": (self.versions, "name"),
+                  "assignee": (self.users, "name")}
         links = dict(wp["_links"])
         for name, (store, attribute) in stores.items():
             def title(link):
@@ -794,12 +969,17 @@ class Fake:
                 refused = self.refusal(payload, wp)
                 if refused:
                     return self.error(422, refused)
+                if self.journal:
+                    details, assigned = self.changes(wp, payload.get("_links") or {})
+                    if details:
+                        self.record(wp, details=details, assigned=assigned)
                 for key, value in payload.items():
                     if key == "_links":
                         wp["_links"].update(self.known_links(method, "/".join(parts), value))
                     elif key != "lockVersion":
                         wp[key] = value
                 wp["lockVersion"] += 1
+                wp["updatedAt"] = f"2026-12-07T21:{wp['lockVersion'] % 60:02d}:{wid % 60:02d}Z"
                 return self.ok(wp)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "form" and method == "POST":
             # POST work_packages/{id}/form (18.0.1, seen live): the payload as the server would take it, its unknown
@@ -858,10 +1038,13 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
             wid = int(parts[1])
             if method == "GET":
-                found = [a for a in self.activities.values() if a["_wp"] == wid]
-                if self.activities_without_total:   # a test: an answer without its counts
-                    return self.ok({"_type": "Collection", "_embedded": {"elements": found}})
-                return self.collection(found, query)
+                items = [self.activity_repr(a) for a in self.activities.values() if a["_wp"] == wid]
+                if self.activities_without_total:   # a test (TASK-096 MCP rows): an answer without its counts
+                    return self.ok({"_type": "Collection", "_embedded": {"elements": items}})
+                return self.collection(items, query)
+            if method == "POST" and self.journal:
+                aid = self.record(self.work_packages[wid], comment=payload["comment"]["raw"])
+                return self.ok(self.activity_repr(self.activities[aid]), 201)
             if method == "POST":
                 aid = self.new_id()
                 self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"],
@@ -895,6 +1078,11 @@ class Fake:
             activity = self.activities[int(parts[1])]
             activity["comment"] = payload["comment"]
             return self.ok(activity)
+        if head == "activities" and len(parts) == 2 and method == "GET":   # the permission rows' read-back
+            activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
+            if activity is None or self.visible_wp(activity["_wp"]) is None:
+                return 404, {}, b""
+            return self.ok(self.activity_repr(activity))
         if head == "attachments" and len(parts) == 2 and method == "DELETE":
             del self.attachments[int(parts[1])]
             return 204, {}, b""

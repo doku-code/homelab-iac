@@ -62,6 +62,8 @@ rows:
   - {role: reader, method: GET, path: "work_packages/{wp}", expect: [200]}
   # a comment refused as 404, not 403, on 18.0.1 (live, 2026-12-07): a refusal either way
   - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403, 404], body: '{"comment": {"raw": "x"}}'}
+  - {role: reader, method: PATCH, path: "activities/{comment}", expect: [403, 404], why: edit the lead's comment,
+     readback: comment.raw, body: '{"comment": {"raw": "edited by the reader"}}'}
   - {role: reader, method: POST, path: "projects/{project}/work_packages", expect: [403, 422],
      body: '{"subject": "x", "_links": {"type": {"href": "{type:Task}"}}}'}
   # the worker: comment, move its own work Implementation → Review, nothing else. It creates nothing: 18.0.1 takes
@@ -69,7 +71,8 @@ rows:
   # A refusal of creation is 403 (MissingPermission); 422 is accepted as the reader's row does, since the API may
   # refuse the project link instead (no project the user may add to); never a 2xx.
   - {role: worker, method: GET, path: "work_packages/{wp}", expect: [200]}
-  - {role: worker, method: POST, path: "work_packages/{wp}/activities", expect: [201], body: '{"comment": {"raw": "check"}}'}
+  - {role: worker, method: POST, path: "work_packages/{wp}/activities", expect: [201], why: comment, save: worker_comment,
+     body: '{"comment": {"raw": "check"}}'}
   - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create,
      body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}}}'}
   - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create in Done,
@@ -92,8 +95,13 @@ rows:
      body: '{"user": {"href": "{user:dokulab-lead}"}}'}
   - {role: worker, method: DELETE, path: "work_packages/{other}/watchers/{user_id:dokulab-lead}", expect: [403],
      why: remove the lead as watcher}
+  # comments stay as written (the lead's decision, TASK-096: an edited comment keeps its activity id, so the lead would
+  # never be shown it again): no edit of the lead's comment, nor of its own (no edit_own_work_package_comments); the
+  # lead reads the text back before and after each refusal, and edits its own comment as the control (row below)
   - {role: worker, method: PATCH, path: "activities/{comment}", expect: [403], why: edit the lead's comment,
-     body: '{"comment": {"raw": "edited by the worker"}}'}
+     readback: comment.raw, body: '{"comment": {"raw": "edited by the worker"}}'}
+  - {role: worker, method: PATCH, path: "activities/{worker_comment}", expect: [403], why: edit its own comment,
+     readback: comment.raw, body: '{"comment": {"raw": "edited by the worker"}}'}
   # attachments: the worker holds add_work_package_attachments, project-wide, so 201 on any work package it sees
   # (Community Edition cannot scope it); the specification's refusal text names edit or add work package instead,
   # so 403 is accepted too until the first live run reads the answer
@@ -115,7 +123,10 @@ rows:
      body: '{"name": "permission check", "_links": {"definingProject": {"href": "/api/v3/projects/{project}"}}}'}
   - {role: worker, method: POST, path: queries, expect: [403, 422], why: a public query,
      body: '{"name": "permission check", "public": true}'}
-  # the lead approves, may not delete, and closes the scratch work
+  # the lead approves, may not delete, and closes the scratch work; the control of the comment rows: the same edit is
+  # valid, the lead may make it (edit_work_package_comments)
+  - {role: lead, method: PATCH, path: "activities/{comment}", expect: [200], why: edit its own comment (the control),
+     body: '{"comment": {"raw": "edited by the lead"}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Review → Done,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}'}
   - {role: lead, method: DELETE, path: "work_packages/{wp}", expect: [403], why: the role leaves out delete_work_packages}
@@ -161,31 +172,31 @@ rows:
   # the worker: what its API v3 rows allow and refuse, through the tools. If a creation row fails, its line names the
   # work package, whose status shows whether MCP creation applied the workflow (API v3 creation does not).
   - {role: worker, tool: current_user, expect: [ok], login: dokulab-worker, shows: [login, mail]}
-  - {role: worker, tool: create_work_package, expect: [refused], control: 48, why: create,
+  - {role: worker, tool: create_work_package, expect: [refused], control: 51, why: create,
      args: '{"data": {"subject": "permission check (MCP, not the worker''s)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}}}}'}
-  - {role: worker, tool: create_work_package, expect: [refused], control: 91, why: create in Done,
+  - {role: worker, tool: create_work_package, expect: [refused], control: 94, why: create in Done,
      args: '{"data": {"subject": "permission check (MCP, created in Done)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 92, why: type (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 95, why: type (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"type": {"href": "{type:Bug}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 93, why: priority (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 96, why: priority (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 102, why: assignee (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 105, why: assignee (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"assignee": {"href": "{user:dokulab-lead}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 94, why: target version (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 97, why: target version (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"targetVersions": [{"href": "{version}"}]}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 103, why: Implementation → Done (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 106, why: Implementation → Done (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}}'}
   - {role: worker, tool: update_work_package, expect: [ok], status: Review, why: Implementation → Review (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 95, why: subject (not its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 98, why: subject (not its own),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, not the worker''s, renamed)"}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 97, why: Implementation → Review (not its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 100, why: Implementation → Review (not its own),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}}'}
   # to the third work package, which nothing relates to yet: the lead's control makes the same relation afterwards
-  - {role: worker, tool: create_work_package_relation, expect: [refused], control: 100, why: relate,
+  - {role: worker, tool: create_work_package_relation, expect: [refused], control: 103, why: relate,
      args: '{"from_work_package_id": {mwp}, "to_work_package_id": {third}, "type": "relates"}'}
-  - {role: worker, tool: update_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
-  - {role: worker, tool: delete_work_package_relation, expect: [refused], control: 99, why: the lead's relation, args: '{"id": {relation}}'}
+  - {role: worker, tool: update_work_package_relation, expect: [refused], control: 101, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
+  - {role: worker, tool: delete_work_package_relation, expect: [refused], control: 102, why: the lead's relation, args: '{"id": {relation}}'}
   - {role: worker, tool: create_work_package_comment, expect: [ok], why: comment (its own),
      args: '{"work_package_id": {mwp}, "comment": "worker check (MCP)"}'}
   # add_work_package_comments is project-wide (as through API v3): a comment on any work package the worker sees
@@ -208,16 +219,16 @@ rows:
   - {role: reader, tool: list_work_package_comments, expect: [ok], args: '{"work_package_id": {mwp}}'}
   - {role: reader, tool: search_users, expect: [ok], hides: [login, mail]}
   - {role: reader, resource: user, args: '{"id": "{user_id:dokulab-lead}"}', expect: [ok, empty], record: true, hides: [login, mail]}
-  - {role: reader, tool: create_work_package, expect: [refused], control: 48, why: create,
+  - {role: reader, tool: create_work_package, expect: [refused], control: 51, why: create,
      args: '{"data": {"subject": "permission check (MCP, not the worker''s)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}}}}'}
-  - {role: reader, tool: update_work_package, expect: [refused], control: 96, why: subject,
+  - {role: reader, tool: update_work_package, expect: [refused], control: 99, why: subject,
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, assigned to the worker, renamed)"}}'}
-  - {role: reader, tool: create_work_package_comment, expect: [refused], control: 52, why: comment,
+  - {role: reader, tool: create_work_package_comment, expect: [refused], control: 55, why: comment,
      args: '{"work_package_id": {mwp}, "comment": "lead check (MCP)"}'}
-  - {role: reader, tool: create_work_package_relation, expect: [refused], control: 100, why: relate,
+  - {role: reader, tool: create_work_package_relation, expect: [refused], control: 103, why: relate,
      args: '{"from_work_package_id": {mwp}, "to_work_package_id": {third}, "type": "relates"}'}
-  - {role: reader, tool: update_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
-  - {role: reader, tool: delete_work_package_relation, expect: [refused], control: 99, why: the lead's relation, args: '{"id": {relation}}'}
+  - {role: reader, tool: update_work_package_relation, expect: [refused], control: 101, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
+  - {role: reader, tool: delete_work_package_relation, expect: [refused], control: 102, why: the lead's relation, args: '{"id": {relation}}'}
   - {role: reader, tool: create_time_entry, expect: [refused], record: true, why: log time,
      args: '{"data": {"hours": "PT1H", "_links": {"entity": {"href": "/api/v3/work_packages/{mwp}"}}}}'}
   # the lead's controls, with the refused rows' own arguments (after them, so the worker's flow is untouched); then

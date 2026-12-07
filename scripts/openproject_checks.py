@@ -86,6 +86,9 @@ def load(path: Path = CHECKS, expected: dict | None = None) -> dict:
             raise ValueError(f"{path.name}: row {n} needs role ({'/'.join(ROLES)}), method, path and expect")
         if "upload" in row and (row["method"] != "POST" or "body" in row or not _FILE_NAME.fullmatch(str(row["upload"]))):
             raise ValueError(f"{path.name}: row {n}: an upload is a POST without a body, its file name [A-Za-z0-9._-]")
+        if "readback" in row and (row["method"] not in ("PATCH", "DELETE") or any(c < 400 for c in row["expect"])
+                                  or not re.fullmatch(r"[A-Za-z]+(\.[A-Za-z]+)*", str(row["readback"]))):
+            raise ValueError(f"{path.name}: row {n}: a read-back guards a refused PATCH or DELETE (a field name, dotted)")
     return data
 
 
@@ -272,6 +275,18 @@ def lock_version(ctx: Context, saved_key: str | None):
     return (ctx.lead.get(f"work_packages/{ctx.saved[saved_key]}") or {}).get("lockVersion")
 
 
+def read_field(ctx: Context, path: str, field: str):
+    """One field of an object, read through the lead's API v3 client (a dotted name: `comment.raw`); Unreadable when
+    the lead cannot read it."""
+    try:
+        value = ctx.lead.get(path) or {}
+    except op.OpenProjectError as error:
+        return Unreadable(f"unreadable ({error.status})")
+    for part in field.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value if value is not None else Unreadable("not in the answer")
+
+
 def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[str | None, str]:
     """One API v3 row: (pass or fail, the observed status text); (None, "") after an error line."""
     target = re.match(r"work_packages/\{([a-z_]+)\}", row["path"])
@@ -282,6 +297,7 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
     except (ValueError, KeyError) as error:
         print(f"error: row {n}: {error}", file=out)
         return None, ""
+    before = read_field(ctx, path, row["readback"]) if row.get("readback") else None
     try:
         if row.get("upload"):
             raw, content_type = upload(row["upload"])
@@ -309,6 +325,14 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
         if ctx.status_name(answer) != row["status"]:
             good = False
             status = f"{status}, status {ctx.status_name(answer)}"
+    if row.get("readback"):   # a refused edit leaves the object as it was, read by the lead before and after
+        after = read_field(ctx, path, row["readback"])
+        if isinstance(before, Unreadable):
+            good, status = False, f"{status}, read-back blind before the call: {row['readback']} {before}"
+        elif before != after:
+            good, status = False, f"{status}, wrote: {path} {row['readback']} changed"
+        else:
+            status = f"{status}, {row['readback']} unchanged"
     code = re.match(r"\d{3}", str(status))
     if not good and row["method"] == "POST" and code and 200 <= int(code.group()) < 300:
         status = f"{status}{created(answer)}"   # a creation that should have been refused: name what it left

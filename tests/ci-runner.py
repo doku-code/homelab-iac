@@ -412,6 +412,18 @@ def synthetic(names):
     return values
 
 
+def printed(result, secrets, lines=15, width=3000):
+    """What a run printed, for an assertion's message: its exit code and the last lines of stdout and stderr, bounded,
+    with the (synthetic) secret values blanked anyway."""
+    def last(text):
+        text = "\n".join((text or "").splitlines()[-lines:])[-width:]
+        for value in secrets.values():
+            text = text.replace(value, "[secret]")
+        return text
+
+    return f"exit {result.returncode}\n--- stdout (last {lines} lines)\n{last(result.stdout)}\n--- stderr\n{last(result.stderr)}"
+
+
 def load(directory):
     return {path.stem: json.loads(path.read_text()) for path in Path(directory).glob("ci-runner-0*.json")}
 
@@ -574,9 +586,11 @@ def executed_checks(play):
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             results = list(pool.map(lambda refusal: subprocess.run(**refusal[2]), refusals))
         for (label, task, _), refused in zip(refusals, results):
-            assert refused.returncode != 0, label
-            failed = re.findall(r"^TASK \[(.*?)\]", refused.stdout.split("fatal:")[0], re.M)[-1]
-            assert failed == task, f"{label}: stopped at {failed!r}, not at {task!r}"
+            assert refused.returncode != 0, f"{label}: not refused\n{printed(refused, secrets)}"
+            started = re.findall(r"^TASK \[(.*?)\]", refused.stdout.split("fatal:")[0], re.M)
+            assert started, f"{label}: no task started before the failure\n{printed(refused, secrets)}"
+            failed = started[-1]
+            assert failed == task, f"{label}: stopped at {failed!r}, not at {task!r}\n{printed(refused, secrets)}"
             assert "synthetic-" not in refused.stdout + refused.stderr, f"{label}: a secret reached the output"
             print(f"PASS: refused, {label}")
 
