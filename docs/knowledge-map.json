@@ -11988,7 +11988,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-001-repository-reset-and-alignment.md",
       "tags": [
         "harness",
@@ -12052,7 +12052,7 @@
       "title": "Live read-only inventory of Proxmox hosts, guests and storage",
       "summary": "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory.",
       "importance": null,
-      "lifecycle": "archived",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
@@ -12091,6 +12091,9 @@
         "depends_on": [
           "TASK-001"
         ],
+        "superseded_by": [
+          "TASK-030"
+        ],
         "milestone": [
           "M000"
         ]
@@ -12103,10 +12106,6 @@
         {
           "from": "M000",
           "field": "related_tasks"
-        },
-        {
-          "from": "TASK-005",
-          "field": "depends_on"
         }
       ]
     },
@@ -12234,14 +12233,14 @@
       "title": "Migration order and bootstrap credential requirements",
       "summary": "Decide the service migration order and list every bootstrap credential and recovery prerequisite.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-005-migration-order-and-bootstrap-credentials.md",
       "tags": [
         "planning",
@@ -12272,7 +12271,6 @@
           "ADR-004"
         ],
         "depends_on": [
-          "TASK-002",
           "TASK-003",
           "TASK-004"
         ],
@@ -12299,7 +12297,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-006-target-layout-and-service-contract.md",
       "tags": [
         "layout",
@@ -13507,7 +13505,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md",
       "tags": [
         "ingress",
@@ -14271,6 +14269,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-002",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-031",
           "field": "related"
         }
@@ -14527,7 +14529,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md",
       "tags": [
         "documentation",
@@ -14602,7 +14604,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md",
       "tags": [
         "media",
@@ -14666,7 +14668,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md",
       "tags": [
         "truenas",
@@ -14783,7 +14785,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md",
       "tags": [
         "theme",
@@ -15184,7 +15186,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md",
       "tags": [
         "vaultwarden",
@@ -15256,7 +15258,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md",
       "tags": [
         "authentik",
@@ -15504,7 +15506,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md",
       "tags": [
         "agents",
@@ -15781,7 +15783,7 @@
       "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
       "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
       "importance": null,
-      "lifecycle": "archived",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
@@ -15814,6 +15816,9 @@
           "ARCH-dokulab-program",
           "ADR-021"
         ],
+        "superseded_by": [
+          "TASK-061"
+        ],
         "milestone": [
           "M018"
         ]
@@ -15824,19 +15829,7 @@
           "field": "related_tasks"
         },
         {
-          "from": "TASK-053",
-          "field": "depends_on"
-        },
-        {
           "from": "TASK-058",
-          "field": "depends_on"
-        },
-        {
-          "from": "TASK-059",
-          "field": "depends_on"
-        },
-        {
-          "from": "TASK-061",
           "field": "depends_on"
         }
       ]
@@ -15853,7 +15846,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
       "tags": [
         "program"
@@ -15880,7 +15873,6 @@
           "ADR-021"
         ],
         "depends_on": [
-          "TASK-052",
           "TASK-049",
           "TASK-061"
         ],
@@ -15976,14 +15968,14 @@
       "title": "Plane Community Edition on k3s: deployment, data services, authentication and backups",
       "summary": "Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md",
       "tags": [
         "program"
@@ -16017,6 +16009,9 @@
           "ADR-015",
           "ADR-017",
           "ADR-020"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "related_implementations": [
           "services/plane",
@@ -16066,14 +16061,14 @@
       "title": "Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments",
       "summary": "A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md",
       "tags": [
         "program"
@@ -16106,6 +16101,9 @@
         "depends_on": [
           "TASK-055",
           "TASK-063"
+        ],
+        "superseded_by": [
+          "TASK-097"
         ],
         "milestone": [
           "M017"
@@ -16162,7 +16160,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md",
       "tags": [
         "program"
@@ -16337,7 +16335,6 @@
         ],
         "depends_on": [
           "TASK-050",
-          "TASK-052",
           "TASK-057",
           "TASK-061"
         ],
@@ -16455,9 +16452,6 @@
           "ADR-021",
           "TASK-058"
         ],
-        "depends_on": [
-          "TASK-052"
-        ],
         "milestone": [
           "M018"
         ]
@@ -16470,6 +16464,10 @@
         {
           "from": "M018",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-052",
+          "field": "superseded_by"
         },
         {
           "from": "TASK-053",
@@ -16497,7 +16495,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md",
       "tags": [
         "program",
@@ -16550,14 +16548,14 @@
       "title": "doku-plane 0.2.0: orchestration capabilities of the Plane SDK",
       "summary": "Ready-work queries, assignment labels, comments, guarded state and priority transitions, modules and cycles, field ownership and conflict detection; reviewed release.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk.md",
       "tags": [],
       "component": null,
@@ -16581,6 +16579,9 @@
           "TASK-056",
           "ADR-022",
           "GUIDE-plane"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "milestone": [
           "M018"
@@ -17161,14 +17162,14 @@
       "title": "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
       "summary": "Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
       "tags": [
         "program"
@@ -17198,6 +17199,9 @@
         "depends_on": [
           "TASK-068",
           "TASK-069"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "related_tests": [
           "tests/plane-objects.py",
@@ -17623,7 +17627,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
       "tags": [
         "program"
@@ -18110,14 +18114,14 @@
       "title": "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
       "summary": "Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
       "tags": [],
       "component": null,
@@ -18144,6 +18148,9 @@
         ],
         "depends_on": [
           "TASK-056"
+        ],
+        "superseded_by": [
+          "TASK-095"
         ],
         "milestone": [
           "M017"
@@ -18264,14 +18271,14 @@
       "title": "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
       "summary": "SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md",
       "tags": [
         "plane",
@@ -18298,6 +18305,9 @@
           "ADR-022",
           "TASK-087",
           "GUIDE-plane"
+        ],
+        "superseded_by": [
+          "TASK-097"
         ],
         "milestone": [
           "M018"
@@ -18693,6 +18703,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-087",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-097",
           "field": "depends_on"
         }
@@ -18837,6 +18851,14 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-056",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-089",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-098",
           "field": "depends_on"
         }
@@ -18904,6 +18926,18 @@
         {
           "from": "M026",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-055",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-063",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-071",
+          "field": "superseded_by"
         }
       ]
     },
@@ -19303,7 +19337,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md",
       "tags": [
         "proxmox",
@@ -19430,7 +19464,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
       "tags": [
         "audit",
