@@ -151,13 +151,14 @@ documentation at that tag only while the tag still points at that commit.
 | Repository | Purpose | Package / artifact | Version | Consumers | Status | Task |
 |---|---|---|---|---|---|---|
 | `Homelab/homelab-iac` | authoritative infrastructure consumer | none | n/a | operator | live, public | |
-| `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 merged, not published (publishing bot) | homelab-iac (planned) | public | TASK-050, TASK-051 |
+| `doku-automation/doku-secrets-sdk` | secret-store client (Phase, recovery bundle) | PyPI `doku-secrets` | 0.1.0 published (tag v0.1.0, commit d161b01327a80a267cd848b18793260d1e4b0250; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/secrets.py`, every Make target that reads a secret) | public | TASK-050, TASK-051 |
 | `doku-automation/doku-netbox-sdk` | inventory, IPAM, reconciliation, disposable leases | PyPI `doku-netbox` | 0.2.1 published (tag v0.2.1, commit 9f332b17e26884ec4400ebae2d23bf175b356bf8; wheel and sdist pinned by hash) | homelab-iac (`requirements-doku.txt`: `scripts/netbox-sync.py`, `scripts/disposable-vm.py`) | public | TASK-052, TASK-053, TASK-061 |
-| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.0.0 (commit 0fc8fce241ffefb35ae61c33b4b5372658c82616) | Renovate | public | TASK-054 |
-| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.0.0 (commit a13b0a54412c07e89b2116868f01f3630098ffab) | homelab-iac (disposable-vm root, in progress) | public | TASK-057 |
-| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39bd6799d66d8cc60d88a4d6efa019) | homelab-iac (planned) | public | TASK-060 |
-| `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | in development | lead session | public, created 2026-12-04 | TASK-056 |
-| `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created | TASK-059 |
+| `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.1.0 (commit ced0678ff0eaae510b3a960abbc9efce2b23d554) | Renovate; the repositories extend it at v1.1.0, the collection still at v1.0.0, doku-tofu-modules unpinned (audit A1-10) | public | TASK-054 |
+| `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.2.0 (commit 15582e400df366af5116ab06013421ba67064988) | homelab-iac: `disposable-vm` and `ci-runner-pool` roots (v1.1.0, neither holds applied guests); `deploy-runner` moves to it with TASK-109 | public | TASK-057, TASK-109 |
+| `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39bd6799d66d8cc60d88a4d6efa019; archive pinned by checksum) | homelab-iac (`ansible/requirements-doku.yml`: twelve playbooks use its roles) | public | TASK-060 |
+| `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | 0.3.0 published (tag v0.3.0, commit 0ce9d769e79fccb4d632541a0c7f3cbf095b77a0); 0.2.0 was never tagged or published | homelab-iac (`scripts/plane_api.py` and the Plane tooling; the timer is off) | public, **being retired: OpenProject replaces Plane (M025); no new consumer; TASK-098** | TASK-056, TASK-098 |
+| `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created (not to be created to fill this row: audit of 2026-12-07) | TASK-059 |
+| container image `ci-base` (built from `services/ci-images/base` of homelab-iac; package of the user `doku-code`, no repository of its own) | the image every CI job runs in | OCI image | 1.0.0, built by hand on 2026-09-20, referenced by tag (audit A2-03) | both runners' labels | rebuilt and pinned by digest with TASK-113 | TASK-113 |
 
 Organizations `doku-automation` and `doku-platform` were created private on 2026-12-04 and made **public** on the
 same day, after the audit below.
