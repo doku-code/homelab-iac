@@ -499,7 +499,7 @@ def test_script():
 
     # main(): a failed backup prints the line the log alert matches, and still writes the metrics.
     with tempfile.TemporaryDirectory() as directory:
-        saved = (run_module.settings, run_module.backup, run_module.run)
+        saved = (run_module.settings, run_module.backup, run_module.run, run_module.expire)
         run_module.settings = lambda env=os.environ: {**config, "metrics_directory": directory}
         run_module.run = FakeCommands(info=INFO)
         try:
@@ -529,8 +529,19 @@ def test_script():
             pattern, exclusion = log_alert_pattern()
             assert not re.search(pattern, line)
             assert re.search(exclusion, "pgbackrest-backup@auto.service: Main process exited, code=exited, status=75/TEMPFAIL")
+            # The manual expire's path through main: undecided is 75 with its own line, a failure 1.
+            def expire_failing(*_args, **_kwargs):
+                raise run_module.Failure("pgbackrest expire exited 56")
+            run_module.expire = undecided
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["expire", "1"]) == 75
+            assert out.getvalue().startswith("pgbackrest-run: expire NOT DECIDED: Patroni's API"), out.getvalue()
+            run_module.expire = expire_failing
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["expire", "1"]) == 1
+            assert out.getvalue().startswith("pgbackrest-run: expire FAILED: "), out.getvalue()
         finally:
-            run_module.settings, run_module.backup, run_module.run = saved
+            run_module.settings, run_module.backup, run_module.run, run_module.expire = saved
 
     # Metrics: the newest good backup of each type; a backup with errors does not count.
     archiver = run_module.read_archiver(FakeCommands())
