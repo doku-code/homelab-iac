@@ -6489,6 +6489,9 @@
         "scripts/openproject_web.py",
         "tests/openproject-admin.py",
         "scripts/openproject_api.py",
+        "scripts/openproject_mcp.py",
+        "scripts/openproject_checks.py",
+        "services/openproject/permission-checks.yaml",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
         "tests/openproject-structure.py",
@@ -6522,6 +6525,7 @@
         "Live checklist (the lead)",
         "Permission checks with each role's token",
         "Transition checks",
+        "MCP",
         "Administration",
         "Administration checklist",
         "Not verified against a live instance"
@@ -6545,6 +6549,9 @@
           "scripts/openproject_web.py",
           "tests/openproject-admin.py",
           "scripts/openproject_api.py",
+          "scripts/openproject_mcp.py",
+          "scripts/openproject_checks.py",
+          "services/openproject/permission-checks.yaml",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
           "tests/openproject-structure.py",
@@ -11707,7 +11714,8 @@
         "Usage example",
         "Known limitations",
         "Verification",
-        "Native MCP endpoint (read without credentials on 2026-12-07)"
+        "Native MCP endpoint (read without credentials on 2026-12-07)",
+        "The tools in the v18.0.1 source (read 2026-12-07)"
       ],
       "relations": {
         "related": [
@@ -11723,7 +11731,8 @@
           "scripts/openproject_checklist.py",
           "scripts/openproject-migrate.py",
           "services/openproject/permissions-18.0.1.yaml",
-          "tests/fixtures/openproject/fake_openproject.py"
+          "tests/fixtures/openproject/fake_openproject.py",
+          "scripts/openproject_mcp.py"
         ]
       },
       "backrefs": [

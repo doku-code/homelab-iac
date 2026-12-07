@@ -9,7 +9,7 @@ created: 2026-12-05
 updated: 2026-12-07
 tags: [guide, openproject, program]
 topics: [openproject, project-management, structure, roles, workflows, queries, boards, administration]
-source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject-admin.py, scripts/openproject_web.py, tests/openproject-admin.py, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
+source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject-admin.py, scripts/openproject_web.py, tests/openproject-admin.py, scripts/openproject_api.py, scripts/openproject_mcp.py, scripts/openproject_checks.py, services/openproject/permission-checks.yaml, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
 related: [GUIDE-openproject-migration, REF-openproject-api-v3, REF-openproject-18-admin-forms, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
 ---
 
@@ -302,13 +302,17 @@ What remains for a person: nothing in a normal run. These lines ask for a decisi
 tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
 and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
 the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
-to the file. Expected: one `ok` line per row, then `checks: 45 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
-lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled), all created by the
-lead, with the lead's attachment (row 11) and the worker's (row 33, while it succeeds): the lead may not delete them
-(row 43), the administrator does (Work packages → the three → Delete; the attachments go with them). A creation row
+to the file. Rows 1 to 45 call API v3, rows 46 to 89 the same roles' tools through the native MCP endpoint
+([MCP](#mcp)). Expected: one `MCP <role>: openproject_mcp 1.0.0, protocol …` line per role, one `ok` line per row,
+then `checks: 89 row(s) (45 API v3, 44 MCP), 0 unexpected`, exit 0 (exit 2 lists `FAIL` lines). The run leaves three
+scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled) and two in `dokulab-sandbox` (Done, Cancelled,
+with a relation and comments), all created by the lead, with the lead's attachment (row 11) and the worker's (row 33,
+while it succeeds): the lead may not delete them (row 43), the administrator does (Work packages → the five →
+Delete; the attachments go with them). A creation row
 that FAILs with a 2xx (rows 23, 24: the worker created a work package) names what it created in its FAIL line
-(`201, created /api/v3/work_packages/<id>`): such work packages are left for the administrator to delete too, and
-one may be in a closed status (row 24 sends Done), where the lead's selection and the migration's queries read it.
+(`201, created /api/v3/work_packages/<id>`; through MCP, rows 59 and 60, `ok, created …`): such work packages are left
+for the administrator to delete too, and one may be in a closed status (rows 24 and 60 send Done), where the lead's
+selection and the migration's queries read it.
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
@@ -416,6 +420,74 @@ role reaches every DokuLab status; the reader's none. The permission table above
 (allowed), Review → Done (refused) and a work package not assigned to the worker (refused). Also, for each workflow the eight types use
 (the administration plan names them: `workflow #<id> (<types>)/…`), repeat the worker's Implementation → Review on
 one scratch work package of a type that uses it: 200 each.
+
+## MCP
+
+OpenProject 18.0.1 (Community edition) serves the Model Context Protocol at `POST /mcp`: `openproject_mcp` 1.0.0,
+protocol 2025-06-18, streamable HTTP without a session, 25 tools of which 9 write (`create_work_package`,
+`update_work_package`, `create_work_package_comment`, the three relation tools and the three time-entry tools); no
+tool deletes a work package or touches a role, member or project
+([reference](../reference/external/openproject-18-0-1-api-v3-and-administration.md)).
+
+**Identities.** No new account or application: the three service accounts' API tokens (lead, worker, reader) are
+taken as `Authorization: Bearer`, and a tool acts as the token's account (`current_user` answered each token with its
+own account, 2026-12-07). The worker's token reaches every writing tool the lead's does, so only the role decides
+what a worker may do through MCP, as through API v3: hence the rows below, run before any worker session is given the
+endpoint.
+
+**The rows.** Rows 46 to 89 of the [permission table](#permission-checks-with-each-roles-token) call the tools with
+each role's token (`scripts/openproject_mcp.py`: `initialize`, then `tools/call`; JSON or an event stream, at most
+4 MiB and 60 s per answer, no call retried, the token never printed). A row expects `ok`, `refused` or either. A
+refusal counts in any of four forms and the line names which: an HTTP status (403, 404, 422), a JSON-RPC error, a
+result with `isError`, or an ordinary result `{"error": "<message>"}`, which is how every 18.0.1 tool answers a
+refusal by the service behind it (`app/services/mcp_tools/base.rb` in the v18.0.1 source: expect
+`refused (tool error: …)` lines). Any other answer (401, 429, 5xx, no structured result, an error that is not a
+message) is `unclassified` and fails the row. A row that should have been refused and was not names what it left:
+`ok, created /api/v3/work_packages/<id>`, `changed …` or `deleted …`. Where API v3 and MCP could differ, a row
+records it:
+
+- creation (rows 59, 60): `create_work_package` calls the same creation service as API v3 (source), so the workflow
+  is not expected to apply at creation either; both must be refused, and a failed one names the work package, whose
+  status shows what MCP did;
+- users (rows 76, 80): `search_users` has a visibility rule of its own (it listed four users to every role, while
+  `GET /api/v3/users` refuses the lead); the rows assert that no other account's item holds `login` or `email`, by
+  the keys, never printing a value;
+- comments (row 73): the worker's comment on a work package not assigned to it, expected `ok` as through API v3
+  (`add_work_package_comments` is project-wide);
+- internal comments (row 74): either answer is accepted; the v18.0.1 source refuses an internal comment without the
+  Enterprise feature, without the project's setting and without `add_internal_comments`
+  (`WorkPackages::CreateNoteContract`), so the Community edition is expected to refuse it with a tool error.
+
+Observed (2026-12-07, read-only, each role's token): `initialize`, `tools/list`, `current_user` (the token's own
+account), `search_projects`, `search_work_packages`, `search_versions`, `list_statuses`, and `search_users` (the
+worker's and the reader's items with `id`, `name` and `avatar` only). Not observed: every writing tool, the form a
+refusal takes live, the workflow on MCP creation, internal comments, time entries, paging; the lead's first run of
+rows 46 to 89 reads them.
+
+**Connecting a Claude Code session.** Not done: the repository holds no MCP configuration and no session is
+configured. Whether a worker session gets the token at all is the lead's decision after the live rows: worker
+sessions run as one Unix account, so a token one worker session can read, every worker session can (no per-agent
+isolation), and it gives the worker role, never the lead's. Claude Code's documented mechanism (`claude mcp add
+--help` of Claude Code 2.1.335, and [Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp), read
+2026-12-07):
+
+```sh
+claude mcp add --transport http --scope local openproject https://<instance>/mcp   --header 'Authorization: Bearer ${OPENPROJECT_WORKER_TOKEN}'
+```
+
+- Read: `--transport http` and `--header` (`-H`, repeatable) are in the help text and the documentation's example
+  (`--header "Authorization: Bearer your-token"`); `--scope` is `local` (the default, kept in `~/.claude.json` under
+  the project's path), `user` (`~/.claude.json`, every project) or `project` (a `.mcp.json` in the repository: not
+  for this one). The documentation describes `${VAR}` and `${VAR:-default}` expansion in a server's `headers` for
+  `.mcp.json` files, and says that in a remote server's headers Claude Code's own credential variables (such as
+  `ANTHROPIC_API_KEY`) read as empty while another name expands; an unset variable leaves the text unexpanded, with a
+  warning in `claude mcp list`.
+- Not verified: that a header added this way, single-quoted so the shell leaves it alone, is stored as the
+  reference and expanded at connection for a local- or user-scope server (the documentation states expansion for
+  `.mcp.json` and, for `command` and `args`, for entries in `~/.claude.json`). Check that the stored entry holds the
+  reference, not a value, before relying on it. The documented alternative is `headersHelper` (set through
+  `claude mcp add-json`): a command run at each connection that prints `{"Authorization": "Bearer …"}`, within
+  10 seconds; at local or user scope it keeps the session's environment.
 
 ## Administration
 
@@ -651,7 +723,12 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
   `add_work_package_attachments` also deletes is unknown, so 403 and 204 are accepted).
 - Open after the lead's first live run of the table: narrow rows 23 and 24 to the code observed (or check the
   error identifier, `MissingPermission` against `PropertyConstraintViolation`), and the same for rows 19, 25, 33
-  and 34, which accept two codes until then.
+  and 34, which accept two codes until then, and row 74 (an internal comment through MCP: `ok` or `refused`).
+- Every MCP row (46 to 89): no writing tool has been called live ([MCP](#mcp) lists what was read). The fake's
+  `POST /mcp` decides through its API v3 rules; what it assumes is listed in a comment beside it, dated: a refusal
+  as a result `{"error": …}`, the Bearer token on `/mcp` only, the initialized notification answered 202, an
+  internal comment refused, `search_users` showing another account's login and e-mail only to a role with
+  `edit_work_packages`, time entries needing `log_time` or `log_own_time`.
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
   - whether an administrator bypasses workflows (the tools never run as one);
