@@ -49,7 +49,9 @@ while (($#)); do
     --apply) apply=1 ;;
     --name) [[ $part == worktrees ]] || die "--name is for the worktrees part"; names+=("${2:?--name needs a value}"); shift ;;
     --keep) [[ $part == workers ]] || die "--keep is for the workers part"
-            IFS=, read -r -a more <<<"${2:?--keep needs a value}"; keeps+=("${more[@]}"); shift ;;
+            # the whole value, newlines included (read stops at the first one otherwise): each slug is checked below
+            IFS=, read -r -d '' -a more < <(printf '%s' "${2:?--keep needs a value}") || true
+            keeps+=("${more[@]}"); shift ;;
     -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
     *) die "unknown argument '$(show "$1")' (see --help)" ;;
   esac

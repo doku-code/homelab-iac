@@ -539,6 +539,8 @@ def test_usage():
     assert w.run("--keep", "x").returncode == 2
     assert w.run("workers", "--name", "x").returncode == 2
     assert w.run("workers", "--keep", "../x").returncode == 2
+    assert w.run("workers", "--keep", "a\nb").returncode == 2, "a newline in --keep dropped the slug after it"
+    assert w.run("workers", "--keep", "a,b\n").returncode == 2
     assert w.run("--bogus").returncode == 2
     # not from a worktree of the lead's checkout
     wt = w.worktree("elsewhere")
