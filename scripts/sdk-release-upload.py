@@ -257,6 +257,8 @@ def run(args: argparse.Namespace) -> int:
         raise Stop(f"TAG {args.tag!r} is not vMAJOR.MINOR.PATCH")
     secrets = ("", "")
     if args.upload:
+        if os.environ.get("SDK_RELEASE_UPLOAD_APPROVED") != "yes":
+            raise Stop("--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes in the environment (make sdk-release-upload passes it)")
         secrets = tuple(os.environ.get(name, "").strip() for name in CREDENTIAL)
         if not all(secrets):
             raise Stop(f"set {' and '.join(CREDENTIAL)} (store path /forgejo-packages: "

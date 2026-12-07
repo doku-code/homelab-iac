@@ -851,7 +851,7 @@ sdk-release-upload:
 	  python3 -m venv --clear "$(SDK_UPLOAD_VENV)"; \
 	  "$(SDK_UPLOAD_VENV)/bin/python" -m pip install --quiet --isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt; \
 	fi
-	@python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
+	@SDK_RELEASE_UPLOAD_APPROVED="$(SDK_RELEASE_UPLOAD_APPROVED)" python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
 	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
 
 # ─────────────────────────────────────────────

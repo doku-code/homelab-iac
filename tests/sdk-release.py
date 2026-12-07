@@ -344,13 +344,16 @@ def uploader_cases():
         server = Forgejo(state)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_address[1]}"
-        clean = {k: v for k, v in os.environ.items() if k not in ("PACKAGE_UPLOAD_USER", "PACKAGE_UPLOAD_TOKEN")}
+        clean = {k: v for k, v in os.environ.items() if k not in ("PACKAGE_UPLOAD_USER", "PACKAGE_UPLOAD_TOKEN", "SDK_RELEASE_UPLOAD_APPROVED")}
 
-        def upload(tag="v0.2.1", approved=False, credential=True, repository=REPOSITORY, forgejo=url, twine_mode="ok"):
+        def upload(tag="v0.2.1", approved=False, credential=True, repository=REPOSITORY, forgejo=url, twine_mode="ok",
+                   approval="yes"):
             mode.write_text(twine_mode)
             environment = {**clean, "SDK_RELEASE_FORGEJO_URL": forgejo}
             argv = [sys.executable, "-I", str(UPLOADER), "--repository", repository, "--tag", tag]
             if approved:
+                if approval:
+                    environment["SDK_RELEASE_UPLOAD_APPROVED"] = approval
                 argv += ["--upload", "--twine", str(twine)]
                 if credential:
                     environment.update({"PACKAGE_UPLOAD_USER": USER, "PACKAGE_UPLOAD_TOKEN": TOKEN})
@@ -381,6 +384,8 @@ def uploader_cases():
                 (dict(forgejo="http://git.example.invalid"), "https only"),
                 (dict(forgejo="https://git.example.invalid", approved=True), "an upload goes to https://git.doku-lab.net only"),
                 (dict(approved=True, credential=False), "set PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN"),
+                (dict(approved=True, approval=""), "--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes"),
+                (dict(approved=True, approval="true"), "--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes"),
             ]
             for arguments, needle in refusals:
                 code, output = upload(**arguments)
