@@ -59,6 +59,10 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `MemoryAvailableCritical` | critical | under 10 % for 5 minutes: without swap the page cache is all that is left | the same, then move or stop the largest workload |
 | `MemoryStalling` | warning | tasks waited for memory over 10 % of the time (PSI some, 5 minutes) | `cat /proc/pressure/memory`; the memory alerts above |
 | `MemoryThrashing` | critical | over 30 % (56 % on 2026-12-07): load climbs, services time out | as above; expect `HostOomKill` |
+| `CpuPressureHigh` | warning | tasks waited for a CPU over 60 % of the time (PSI cpu some, 5 minutes) for 30 minutes: longer than one merge-gate unit at its budget (TASK-120) | `top`; on the workstation `systemd-cgtop`: the merge gate's units and `dokulab-workers.slice` |
+| `CpuSaturated` | critical | over 90 % for 15 minutes: a runnable task waits nearly all the time (the workstation on 2026-12-07: load above 20 on 12 CPUs); holds `CpuPressureHigh` | as above; stop or pause the largest consumer |
+| `SwapFilling` | warning | three quarters of the swap used for 30 minutes (hosts without swap give no series) | `free -h`; the memory alerts say whether it thrashes |
+| `SwapNearlyFull` | critical | 95 % for 10 minutes: the next allocation without a page is the OOM killer's (the workstation's 4 GiB were full on 2026-12-07); holds `SwapFilling` | as above; expect `HostOomKill` |
 | `HostOomKill` | warning | the kernel's global OOM killer ran (any host, agent counter `node_vmstat_oom_kill`) | `journalctl -k -g 'Out of memory'` on the host: what was killed |
 | `KubernetesApiDown` | critical | `https://192.168.0.45:6443` (kube-vip) gives no answer for 2 minutes, probed from the observability VM | `KubernetesApiServerNotAnswering`, `EtcdNoLeader`; `journalctl -u k3s` on the servers |
 | `KubernetesApiServerNotAnswering` | warning | one server's port 6443 gives no answer for 3 minutes | `systemctl status k3s` and `journalctl -u k3s` on it |

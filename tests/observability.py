@@ -241,7 +241,8 @@ class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
     + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
-    between ranks, as Prometheus), label_replace, time. Staleness: an
+    between ranks, as Prometheus), label_replace, time, rate (the increase between the first and last sample of the
+    window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
     instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
     TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
                        r'|(?P<op>==|!=|<=|>=|=~|!~|[-+*/<>(){}\[\],=])|(?P<id>[A-Za-z_:][A-Za-z0-9_:]*))')
@@ -321,7 +322,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time", "rate"):
             self.take()
             self.take("(")
             args = []
@@ -398,6 +399,15 @@ class PromQL:
             _, name, args = node
             if name == "time":
                 return float(at)
+            if name == "rate":
+                _, matchers, window, offset = args[0]
+                result, end = [], at - offset
+                for labels, samples in series:
+                    inside = [(t, v) for t, v in samples if end - window < t <= end]
+                    if self.matches(labels, matchers) and len(inside) >= 2:
+                        rise = sum(b - a if b >= a else b for (_, a), (_, b) in zip(inside, inside[1:]))
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, rise / (inside[-1][0] - inside[0][0])))
+                return result
             if name == "vector":
                 return [({}, self.eval(args[0], series, at))]
             if name == "count_over_time":
@@ -809,6 +819,72 @@ def outage_rules():
     assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
 
 
+def workstation_rules():
+    """CPU pressure and swap (TASK-120), replayed: the workstation on 2026-12-07 (TASK-118's record: 12 CPUs saturated,
+    load above 20, steal 11 to 12 %, 4 GiB of swap full, rebooted at 21:04), an ordinary day under the CPU budget, a
+    host without swap; and the disk rule at the root filesystem's 76 % of that day and at 90 %. The pressure figures
+    are not in the record (the host sent no metrics): saturation is modelled as a runnable task waiting 97 % of the
+    time, the budgeted day as 30 % with one merge-gate unit at 80 % for 25 minutes (the host's pressure under the
+    budget was not measured: TASK-120's open item)."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    expected = {"CpuPressureHigh": ("warning", "30m", "rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.60"),
+                "CpuSaturated": ("critical", "15m", "rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.90"),
+                "SwapFilling": ("warning", "30m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.75"),
+                "SwapNearlyFull": ("critical", "10m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.95"),
+                "DiskAlmostFull": ("warning", "15m", "(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85")}
+    for name, (severity, wait, expr) in expected.items():
+        assert (rules[name]["labels"]["severity"], rules[name]["for"], rules[name]["expr"]) == (severity, wait, expr), name
+    # the collectors the rules read: pressure and meminfo on every agent, filesystem too
+    collectors = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["alloy_agent_collectors"]
+    assert {"pressure", "meminfo", "filesystem"} <= set(collectors)
+    host = {"instance": "mgmt-control-01"}
+    gib = 2 ** 30
+
+    def pressure(share_at):
+        """A PSI counter (seconds waited) whose rate at t is share_at(t), sampled every 30 s."""
+        def counter(t):
+            return sum(share_at(s) * 30 for s in range(hm("12:00"), t, 30))
+        return counter
+
+    saturated = lambda t: 0.97 if hm("19:00") <= t < hm("21:04") else 0.20  # noqa: E731
+    swap_free = lambda t: 4 * gib if t < hm("19:30") else max(0.0, 4 * gib * (1 - (t - hm("19:30")) / 1800))  # noqa: E731
+    day = [series_of(hm("12:00"), hm("21:03"), {"__name__": "node_pressure_cpu_waiting_seconds_total", **host}, pressure(saturated)),
+           series_of(hm("12:00"), hm("21:03"), {"__name__": "node_memory_SwapTotal_bytes", **host}, 4 * gib),
+           series_of(hm("12:00"), hm("21:03"), {"__name__": "node_memory_SwapFree_bytes", **host}, swap_free)]
+    at = hm("20:55")
+    for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+        assert firing(rules[name], day, at) == {(("instance", "mgmt-control-01"),)}, f"{name} silent on 2026-12-07"
+    assert not firing(rules["CpuSaturated"], day, hm("19:10")), "15 minutes first"
+    # an ordinary day under the budget: pressure 30 %, one gate unit at 80 % for 25 minutes; swap 1 of 4 GiB
+    gate = lambda t: 0.80 if hm("14:00") <= t < hm("14:25") else 0.30  # noqa: E731
+    ordinary = [series_of(hm("12:00"), hm("18:00"), {"__name__": "node_pressure_cpu_waiting_seconds_total", **host}, pressure(gate)),
+                series_of(hm("12:00"), hm("18:00"), {"__name__": "node_memory_SwapTotal_bytes", **host}, 4 * gib),
+                series_of(hm("12:00"), hm("18:00"), {"__name__": "node_memory_SwapFree_bytes", **host}, 3 * gib)]
+    for minute in range(hm("13:00"), hm("18:00"), 300):
+        for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+            assert not firing(rules[name], ordinary, minute), f"{name} fires on an ordinary day at {minute}"
+    # a host without swap: no series, no alert
+    noswap = [series_of(hm("12:00"), hm("14:00"), {"__name__": n, "instance": "k3s-server-01"}, 0.0)
+              for n in ("node_memory_SwapTotal_bytes", "node_memory_SwapFree_bytes")]
+    assert not firing(rules["SwapNearlyFull"], noswap, hm("14:00")) and not firing(rules["SwapFilling"], noswap, hm("14:00"))
+    # the disk: the workstation's root at 76 % (28 GB free) does not fire DiskAlmostFull (over 85 % for 15 minutes); 90 % does
+    root = {"instance": "mgmt-control-01", "mountpoint": "/", "fstype": "ext4"}
+    size = 117 * 10 ** 9
+
+    def disk(used):
+        return [series_of(hm("12:00"), hm("13:00"), {"__name__": "node_filesystem_size_bytes", **root}, size),
+                series_of(hm("12:00"), hm("13:00"), {"__name__": "node_filesystem_avail_bytes", **root}, size * (1 - used))]
+    assert not firing(rules["DiskAlmostFull"], disk(0.76), hm("13:00"))
+    assert firing(rules["DiskAlmostFull"], disk(0.90), hm("13:00")) == {tuple(sorted(root.items()))}
+    # the critical level holds the warning of the same host
+    inhibit = yaml.safe_load(render_vm("alertmanager.yml.j2"))["inhibit_rules"]
+    for source, target in (("CpuSaturated", "CpuPressureHigh"), ("SwapNearlyFull", "SwapFilling")):
+        assert {"source_matchers": [f'alertname="{source}"'], "target_matchers": [f'alertname="{target}"'], "equal": ["instance"]} in inhibit
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+        assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
+
+
 def ci_metrics():
     """The CI dashboard and its alert (TASK-112): every series they ask for is on the allow-list, the series
     scripts/ci-collector.py writes (its METRICS) and the merge gate report's push; every label they match, group or
@@ -1000,6 +1076,7 @@ def ci_regressions():
 def main():
     resolver_probe()
     outage_rules()
+    workstation_rules()
     fixture_rules()
     ci_metrics()
     ci_regressions()
