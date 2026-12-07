@@ -74,12 +74,18 @@ whose subject, name, custom field value or formatted `raw` text did not:
   the same; any other URL-looking text is escaped. A link (text, destination, optional title) keeps its destination
   only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` that does not start with
   `//` or with `/` and a backslash (no backtick in the link, no reference definition in the document), and only if
-  it is inert like a kept URL, its title does not end in an escaped quote and its line holds no unescaped `|`: when
-  CommonMark reads no link the destination is text (review round 1, 18.0.1: `[x](#12 "a\")` and the table row
-  `| [a|b](#12) |` linked work package 12). So a relative `#12` or `user#4` is never kept, nor a link in a table
-  row; the cost: such a link shows as its Markdown text, with `!#12` for `#12`. Text and title are escaped; otherwise
+  it is inert like a kept URL, its title has no backslash before its closing quote and its line holds no unescaped
+  `|`: when CommonMark reads no link the destination is text (review round 1, 18.0.1: `[x](#12 "a\")` and the
+  table row `| [a|b](#12) |` linked work package 12; OpenProject's renderer takes the longest title it can, so
+  any backslash there may stretch the title to a later quote). A relative destination starting with `www.`, in any
+  case, is never kept: as text it autolinks (review round 2, 18.0.1: a link to `www.x.example` whose title ended in `\\"` became a
+  link to `http://www.x.example`). So a relative `#12` or `user#4` is never kept, nor a strict URL holding a form
+  after punctuation (`[a](https://x.example/#12)`, `[k](https://x.example/a.#3)` in `t-auto-3`), nor a link in a
+  table row; the cost: such a link shows as its Markdown text, with `!#12` for `#12`. Text and title are escaped; otherwise
   the `[` is escaped and the construct is text. A form after `_` gets its `!` as after other punctuation (an
-  unescaped `_` may vanish as emphasis: `_#12_` linked #12); the visible `!` is the accepted cost. A kept URL or destination holds no
+  unescaped `_` may vanish as emphasis: `_#12_` linked #12), and so does `r12` before `_` or any other non-letter;
+  the visible `!` is the accepted cost, also where OpenProject leaves it (it consumes `!` only where a form would
+  link: `==x==!#12`, `[^1]!#12` and `&amp;!#12` show the `!`, 18.0.1, `t-word-1`). A kept URL or destination holds no
   character reference: an `&` only as a query separator directly followed by a name of `[A-Za-z0-9_.-]` and `=`.
   An image is never kept, whatever its destination (a remote image would load for every reader): its `[` is
   escaped and it stays text. What stays text must not become a link another way (OpenProject 18.0.1, 2026-12-07):
@@ -286,9 +292,12 @@ fields, labels and users are the instance's, shared with the real run; versions 
    Keep the dump (`OPENPROJECT_TEXT_DUMP`, `--dump <file>`: a new file under `.local/` only, never overwritten,
    written also when the run stops, then with `"complete": false`) as the run's evidence. It holds no text of the
    instance: the text of every link OpenProject made (work package, user, version, project), mention and macro, and
-   every `aria-label`, `title` and `data-*` value (hover-card URLs) are replaced. Its `openproject` field is the
-   pinned image tag the Make target passes (`--openproject-version`; API v3 shows `coreVersion` to administrators
-   only, so the lead's runs of 2026-12-07 wrote "unknown"). For a new OpenProject
+   every `aria-label`, `title` and `data-*` value (hover-card URLs) are replaced. Its `openproject_pinned` field
+   is the image tag pinned in Git that the Make target passes (`--openproject-version`), not what the instance runs
+   (API v3 shows `coreVersion` to administrators only, so the lead's runs of 2026-12-07 wrote "unknown"). A dump
+   that cannot be written is reported (`dump not written`) without hiding the error that stopped a run. The
+   redaction covers links, mentions, macros, `opce-*` elements and those attributes only: read a dump before it
+   becomes a fixture. For a new OpenProject
    version it becomes the fixture `tests/fixtures/openproject/rendered-<version>.json`: check it holds nothing of
    the instance but ids, then add the decoration it shows and a test like `test_rendered_fixture` in
    `tests/openproject-structure.py`, which runs today's verdict over 18.0.1's HTML.
@@ -308,6 +317,14 @@ fields, labels and users are the instance's, shared with the real run; versions 
    `c@\_x.example`). Expected after review round 1's fix, each `ok`: those five, `t-code-1` and `t-url-3` (ok
    already: code links nothing, a bare URL with `#12` after a letter is one link), `plane-01-as-plane` to
    `plane-14-as-plane` (ok in the probe), `quoted-1` and `quoted-2`.
+
+   The lead's rerun of 2026-12-07 18:50Z (gfm() of 59794424, work package 164, 18.0.1): `text-check: 83
+   entr(ies), 77 adversarial, plane or quoted, 0 rendered more than plain Markdown`. The probe of 18:56Z
+   (review round 2's inputs): a link to `www.x.example` whose title ended in `\\"` rendered an autolink of the destination left as
+   text (now `t-title-1`, fixed); the four-column table, `t-word-1` and `t-auto-5` rendered plain; `r12_` stayed
+   text only because the scratch project has no repository (`t-r-1` proves its `!` offline only). Expected now:
+   `text-check: 87 entr(ies), 81 adversarial, plane or quoted, 0 rendered more than plain Markdown`. The fixture
+   keeps `t-dest-2` as 18.0.1 rendered it, with two columns; the corpus entry has four.
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
    only to try the tool before an export exists). The counts follow the task records of the checkout and grow with
    them: N records (`ls tasks/*.md | wc -l`), P of them with a program block, D `depends_on` entries. At commit
@@ -438,8 +455,11 @@ owns ending the freeze.
   nothing; a bare `https://x.example/a#12` is one link to that URL; the rerun after the decoration allow-list gave
   60 entries, 54 judged, 0 failing, with version "unknown" (no `coreVersion` for the lead). Plane text through
   neutral() (`plane-01` to `plane-14`) rendered no link.
-- For `gfm()`: whether OpenProject's renderer agrees with rule A after review round 1's changes, by `make
-  openproject-text-check` (expected summary in step 1b); that four leading spaces still make a code block (`gfm()`
+- Observed after review round 1 (18:50Z, work package 164): the text check passed, 83 entries, 77 judged, 0
+  failing; the probe of 18:56Z showed the relative `www.` destination of `t-title-1` autolinked once it became text.
+- For `gfm()`: whether OpenProject's renderer agrees with rule A after review round 2's changes, by `make
+  openproject-text-check` (expected summary in step 1b); a revision link `r12` (the scratch project has no
+  repository); that four leading spaces still make a code block (`gfm()`
   escapes inside indented code too: the `!` would show there); that storage and the editor keep U+2060; and that a
   description survives storage byte for byte apart from line ends and trailing white space (verify compares its
   SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
