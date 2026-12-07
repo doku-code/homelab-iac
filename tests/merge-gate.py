@@ -1493,12 +1493,13 @@ def check_gate_review_points(tmp: Path):
                'stop_groups=() stop_grace=0 watchdog="" watchdog_started=""\n')
 
     # Nit 3: the watchdog started under the pid of a step not collected yet is refused, as a step is. Every pid that
-    # comes next is registered as a step's (kill is a stub: nothing outside the test is signalled).
-    last = int(Path("/proc/sys/kernel/ns_last_pid").read_text())
-    limit = int(Path("/proc/sys/kernel/pid_max").read_text())
-    upcoming = " ".join(f"[{(last + n) % limit or 1}]=7" for n in range(1, 3001))
+    # comes next is registered as a step's (kill is a stub: nothing outside the test is signalled). The probe learns
+    # the next pid from a child of its own, never from /proc/sys: the gate's unit (ProcSubset=pid) hides it. pid_max is
+    # unknown there too, so the lowest pids are registered as well, where the numbers start again after a wrap.
+    upcoming = ': & last=$!; wait "$last"\n' \
+               'for ((n = 1; n <= 3000; n++)); do pid_index[$((last + n))]=7; pid_index[$((n + 1))]=7; done\n'
     probe = run(["bash", "-c", prelude + "kill() { :; }\n" + collection + "\n" + stopping +
-                 f"\npid_index=({upcoming})\nstop_running\necho no refusal\n"], tmp, env, check=False)
+                 f"\n{upcoming}stop_running\necho no refusal\n"], tmp, env, check=False)
     assert probe.returncode == 3 and "GAVE UP: the watchdog was started under the pid of step 7" in probe.stdout, \
         probe.stdout[-500:] + probe.stderr[-500:]
 
@@ -1512,13 +1513,16 @@ def check_gate_review_points(tmp: Path):
         probe.stdout + probe.stderr
 
     # Nit 5: an entry that is there but cannot be read (proc_start leaves REPLY empty): the gate's own process is asked
-    # again (not ended), another account's (kill -0 refused, as for pid 1 when not root) has ended.
-    probe = run(["bash", "-c", prelude + collection + "\nproc_start() { REPLY=\"\"; }\nsleep 60 & own=$!\n"
+    # again (not ended), another account's (kill -0 refused) has ended. The other account's process is a second child
+    # of the probe whose kill -0 a stub refuses: who owns pid 1 differs between CI, a worker and the gate's unit
+    # (PrivatePIDs=yes: the gate itself, as claude-gate).
+    probe = run(["bash", "-c", prelude + collection + "\nproc_start() { REPLY=\"\"; }\nsleep 60 & own=$!\nsleep 60 & other=$!\n"
+                 'kill() { if [[ $1 == -0 && $2 == "$other" ]]; then return 1; fi; builtin kill "$@"; }\n'
                  'started[$own]="x"\nif step_ended "$own"; then echo "own ended"; else echo "own running"; fi\n'
-                 'started[1]="x"\nif step_ended 1; then echo "other ended"; else echo "other running"; fi\n'
-                 'builtin kill "$own"\n'], tmp, env, check=False)
+                 'started[$other]="x"\nif step_ended "$other"; then echo "other ended"; else echo "other running"; fi\n'
+                 'builtin kill "$own" "$other"\n'], tmp, env, check=False)
     assert probe.returncode == 0 and "own running" in probe.stdout, probe.stdout + probe.stderr
-    assert ("other running" if os.geteuid() == 0 else "other ended") in probe.stdout, probe.stdout
+    assert "other ended" in probe.stdout, probe.stdout
 
 
 def check_gate_collect(tmp: Path):
