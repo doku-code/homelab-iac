@@ -22,12 +22,15 @@
 #   - .venv and .local/tofu-check of a clone <root>/<slug>/ and of its .claude/worktrees/<name>/, for clones with no
 #     listed session that is not finished (`scripts/agent-worker.sh list`; unreadable: refused) and not in --keep;
 #     exact shapes only, anything else is reported and left; a .venv link is removed as a link;
-#   - <worker home>/.claude/jobs/<id>/tmp of a job whose session is not live (state.json and timeline.jsonl stay);
+#   - <worker home>/.claude/jobs/<id>/tmp of a job whose own state.json (read as the worker, strict JSON, its
+#     sessionId starting with <id>) shows a finished state and that the session list does not show live
+#     (state.json and timeline.jsonl stay); anything unreadable or mismatched is kept, and the jobs part is refused
+#     when a background session the list shows as not finished has no job directory;
 #   - <root>/.verify.* directories older than a day.
 #   Never on another filesystem (`find -xdev`, the device compared, `rm -rf --one-file-system`).
 #
-# Exit status: 0 for a dry run or a clean apply; 1 when a name the lead gave was refused (dry run included) or a
-# removal failed; 2 usage; 3 the whole run refused (gate running, session list unreadable, not the main checkout).
+# Exit status: 0 for a dry run or a clean apply; 1 when a name the lead gave was refused (dry run included), a
+# removal failed or the jobs part was refused; 2 usage; 3 the whole run refused (gate running, session list unreadable, not the main checkout).
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -60,7 +63,7 @@ g() { git_ -C "$repo" "$@"; }
 
 human() { if [[ $1 == - ]]; then printf -; elif [[ $1 =~ ^[0-9]+$ ]]; then numfmt --to=iec --suffix=B -- "$1"; else printf '?'; fi; }
 free_of() { df -B1 --output=avail -- "$1" 2>/dev/null | sed -n '2{s/[^0-9]//g;p}'; }
-rows=() total=0 count=0 failed=0 named_refused=0
+rows=() total=0 count=0 failed=0 named_refused=0 jobs_refused=""
 row() {  # row <what> <state> <bytes|-> <action>
   rows+=("$(printf '%-72s  %-44s  %9s  %s' "$(show "$1")" "$(show "$2")" "$(human "$3")" "$4")")
 }
@@ -264,8 +267,10 @@ workers_part() {
   as_worker find "$root" -xdev -mindepth 1 -maxdepth 1 -name '.verify.*' -printf '%y %D %T@ %p\0' > "$list/verify" \
     || refuse "the worker could not list $root"
   local jobs=$home/.claude/jobs
-  : > "$list/jobs"
+  : > "$list/jobs"; : > "$list/jobdirs"
   if jobs_dev=$(as_worker find "$jobs" -maxdepth 0 -type d -printf '%D' 2>/dev/null) && [[ -n $jobs_dev ]]; then
+    as_worker find "$jobs" -xdev -mindepth 1 -maxdepth 1 -printf '%y %D %p\0' > "$list/jobdirs" \
+      || refuse "the worker could not list $jobs"
     as_worker find "$jobs" -xdev -mindepth 2 -maxdepth 2 -name tmp -printf '%y %D %p\0' > "$list/jobs" \
       || refuse "the worker could not list $jobs"
   else
@@ -294,15 +299,22 @@ for r in rows:
     for k in ("name",):
         if isinstance(r.get(k), str) and slug_re.match(r[k]):
             print("slug", r[k], state)
-    for k in ("id", "sessionId"):
-        if isinstance(r.get(k), str) and re.fullmatch(r"[0-9a-f-]{1,64}", r[k]):
-            print("job", r[k][:8], state)
+    ids = {r[k][:8] for k in ("id", "sessionId") if isinstance(r.get(k), str) and re.fullmatch(r"[0-9a-f-]{8,64}", r[k])}
+    for job in ids:
+        print("job", job, state)
+    # a background session (or one of no stated kind) that is not finished must have its job directory
+    if r.get("kind") in (None, "background"):
+        sid = r.get("sessionId") if isinstance(r.get("sessionId"), str) else r.get("id")
+        good = isinstance(sid, str) and re.fullmatch(r"[0-9a-f]{8}([0-9a-f-]{0,56})", sid)
+        print("need", sid[:8] if good else "?", state)
 ' "$root" <<<"$json") || refuse "the session list could not be parsed: nothing is touched"
-  local -A live_slug=() live_job=() keep=()
+  local -A live_slug=() live_job=() keep=() job_dir=()
   local kind id state k
+  local -a needed=()
   while read -r kind id state; do
     [[ $kind == slug ]] && live_slug[$id]=$state
     [[ $kind == job ]] && live_job[$id]=$state
+    [[ $kind == need ]] && needed+=("$id $state")
   done <<<"$live"
   for k in "${keeps[@]}"; do keep[$k]=1; done
 
@@ -336,16 +348,55 @@ for r in rows:
     row "$path" "$([[ $t == l ]] && echo 'a link (its target stays)' || echo 'no live session')" "$size" "$action"
   done < "$list/clones"
 
+  # the job directories: <8 hex>, the first 8 characters of the session id (read on the workstation, 2026-12-07)
+  while IFS= read -r -d '' e; do
+    t=${e%% *}; e=${e#* }; path=${e#* }; rel=${path#"$jobs"/}
+    if [[ $path == "$jobs"/* && $rel =~ ^[0-9a-f]{8}$ && $t == d ]]; then job_dir[$rel]=1
+    else row "$path" "not a job directory" - "kept (reported)"; fi
+  done < "$list/jobdirs"
+  for e in "${needed[@]}"; do
+    id=${e%% *}
+    [[ -n ${job_dir[$id]:-} ]] || jobs_refused+="${jobs_refused:+; }a ${e#* } session ($id) has no job directory"
+  done
+  # finished: the job's own state.json and the session list agree
+  job_state() {  # job_state <id>: "ok <state>" or "bad <reason>", from the job's state.json read as the worker
+    as_worker head -c 65537 -- "$jobs/$1/state.json" 2>/dev/null | python3 -I -c '
+import json, re, sys
+data = sys.stdin.buffer.read()
+try:
+    doc = json.loads(data.decode("utf-8")) if len(data) <= 65536 else None
+except ValueError:
+    doc = None
+if not isinstance(doc, dict):
+    print("bad state.json unreadable"); raise SystemExit
+sid, state = doc.get("sessionId"), doc.get("state")
+if not (isinstance(sid, str) and re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]{0,56}", sid) and sid[:8] == sys.argv[1]):
+    print("bad state.json names another session"); raise SystemExit
+if not (isinstance(state, str) and re.fullmatch(r"[a-z_-]{1,32}", state)):
+    print("bad state.json has no state"); raise SystemExit
+print("ok", state)' "$1" || echo "bad state.json unreadable"
+  }
+  local js
   while IFS= read -r -d '' e; do
     t=${e%% *}; e=${e#* }; dev=${e%% *}; path=${e#* }; rel=${path#"$jobs"/}
-    if [[ $path != "$jobs"/* || ! $rel =~ $shape_j ]]; then row "$path" "not a job's tmp" - "kept (reported)"; continue; fi
+    if [[ $path != "$jobs"/* || ! $rel =~ $shape_j ]]; then
+      [[ $rel =~ ^[0-9a-f]{8}/ ]] && row "$path" "not a job's tmp" - "kept (reported)"
+      continue
+    fi
     id=${BASH_REMATCH[1]}
+    if [[ -n $jobs_refused ]]; then row "$path" "jobs part refused" - kept; continue; fi
     if [[ $dev != "$jobs_dev" ]]; then row "$path" "another filesystem" - kept; continue; fi
     if [[ $t != d ]]; then row "$path" "type $t, not a directory" - "kept (reported)"; continue; fi
     if [[ -n ${live_job[$id]:-} ]]; then row "$path" "session ${live_job[$id]}" - kept; continue; fi
+    js=$(job_state "$id")
+    if [[ $js == bad* ]]; then row "$path" "${js#bad }" - "kept (reported)"; continue; fi
+    case ${js#ok } in
+      done|stopped|failed|killed|exited|completed) ;;
+      *) row "$path" "job state ${js#ok }" - kept; continue ;;
+    esac
     size=$(size_of d "$path")
     remove d "$path" "$size"
-    row "$path" "job not live" "$size" "$action"
+    row "$path" "job ${js#ok }, not live" "$size" "$action"
   done < "$list/jobs"
 
   while IFS= read -r -d '' e; do
@@ -372,5 +423,7 @@ echo "lead-cleanup: $([[ $apply == 1 ]] && echo removed || echo 'would remove') 
 echo "lead-cleanup: free space on $where: before $(human "${before:-?}"), after $(human "${after:-?}")"
 ((named_refused)) && echo "lead-cleanup: a name you gave was refused (see REFUSED above)"
 ((failed)) && echo "lead-cleanup: a removal failed (see FAILED above)"
+[[ -n $jobs_refused ]] && echo "lead-cleanup: REFUSED the jobs part, every job's tmp kept: $(show "$jobs_refused")"
 ((named_refused || failed)) && exit 1
+[[ -z $jobs_refused ]] || exit 1
 exit 0

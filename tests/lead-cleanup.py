@@ -31,7 +31,7 @@ SUDO = """#!/bin/bash
 printf '%s\\0' "$@" >> "$FAKE_SUDO_LOG"; printf '\\0' >> "$FAKE_SUDO_LOG"
 [[ $1 == -n && $2 == -u && $3 == "$FAKE_WORKER" && $4 == -- ]] || { echo "fake sudo: unexpected $*" >&2; exit 97; }
 shift 4
-case $1 in find|du|rm) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
+case $1 in find|du|rm|head) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
 exec "$@"
 """
 SYSTEMCTL = """#!/bin/bash
@@ -289,6 +289,18 @@ def make_dir(path: Path, content: str = "x" * 4096) -> Path:
     return path
 
 
+def make_job(jobs: Path, name: str, state: str | None, session: str | None = None, raw: str | None = None) -> Path:
+    """jobs/<name>/{tmp,state.json,timeline.jsonl} as on the workstation: state.json holds sessionId, state, name, cwd."""
+    tmp = make_dir(jobs / name / "tmp")
+    if raw is not None:
+        (jobs / name / "state.json").write_text(raw)
+    elif state is not None:
+        sid = session or f"{name}-9db2-4c3e-8f00-0123456789ab"
+        (jobs / name / "state.json").write_text(json.dumps({"sessionId": sid, "state": state, "name": name, "cwd": "/"}))
+    (jobs / name / "timeline.jsonl").write_text("")
+    return tmp
+
+
 def test_workers_area():
     w = World("part2")
     a = w.area
@@ -314,15 +326,14 @@ def test_workers_area():
     new_verify = make_dir(a / ".verify.efgh5678")
     relay = make_dir(a / ".relay/x/.venv")  # a dot directory of the area: not a clone
     jobs = w.home / ".claude/jobs"
-    done_tmp = make_dir(jobs / "aaaaaaaa/tmp")
-    (jobs / "aaaaaaaa/state.json").write_text("{}")
-    (jobs / "aaaaaaaa/timeline.jsonl").write_text("")
-    live_tmp = make_dir(jobs / "bbbbbbbb/tmp")
+    done_tmp = make_job(jobs, "aaaaaaaa", "done")
+    live_tmp = make_job(jobs, "bbbbbbbb", "working")
     odd_job = make_dir(jobs / "not-a-job/tmp")
     w.sessions.write_text(json.dumps([
-        {"id": "bbbbbbbb", "cwd": str(a / "clone-live/.claude/worktrees/x"), "state": "blocked", "name": "clone-live"},
-        {"id": "aaaaaaaa", "cwd": str(a / "clone-a"), "state": "done", "name": "clone-a"},
-        {"id": "cccccccc", "cwd": str(a / "clone-b"), "state": "done", "name": "clone-b"},
+        {"id": "bbbbbbbb", "sessionId": "bbbbbbbb-1111-2222-3333-444455556666", "kind": "background",
+         "cwd": str(a / "clone-live/.claude/worktrees/x"), "state": "blocked", "name": "clone-live"},
+        {"id": "aaaaaaaa", "kind": "background", "cwd": str(a / "clone-a"), "state": "done", "name": "clone-a"},
+        {"id": "cccccccc", "kind": "background", "cwd": str(a / "clone-b"), "state": "done", "name": "clone-b"},
     ]))
 
     before = w.listing()
@@ -341,7 +352,7 @@ def test_workers_area():
     assert "younger than a day" in line_of(out, ".verify.efgh5678 ")
     assert "would remove" in line_of(out, "aaaaaaaa/tmp ")
     assert "session blocked" in line_of(out, "bbbbbbbb/tmp ")
-    assert "not a job's tmp" in line_of(out, "not-a-job/tmp ")
+    assert "not a job directory" in line_of(out, "/jobs/not-a-job ")
     assert ".git/sub" not in out and ".relay" not in out
 
     w.run("workers", "--apply", "--keep", "clone-keep", check_rc=0)
@@ -358,7 +369,7 @@ def test_workers_area():
     calls = [c.split("\0") for c in w.sudo_log.read_text().split("\0\0") if c]  # one call: its arguments, then an empty one
     assert calls
     for c in calls:
-        assert c[:4] == ["-n", "-u", WORKER, "--"] and c[4] in ("find", "du", "rm"), c
+        assert c[:4] == ["-n", "-u", WORKER, "--"] and c[4] in ("find", "du", "rm", "head"), c
         if c[4] == "rm":
             assert c[5:7] in (["-rf", "--one-file-system"], ["-f", "--"]), c
             assert "--" in c[5:8], c
@@ -372,6 +383,7 @@ def test_workers_link_target_stays():
     link.parent.mkdir()
     link.symlink_to(target)
     w.sessions.write_text(json.dumps([{"id": "dddddddd", "cwd": str(w.area / "clone-live"), "state": "idle"}]))
+    make_job(w.home / ".claude/jobs", "dddddddd", "idle")
     w.run("workers", "--apply", check_rc=0)
     assert not link.is_symlink() and (target / "file").exists()
 
@@ -379,7 +391,7 @@ def test_workers_link_target_stays():
 def test_workers_session_list_unreadable():
     w = World("nolist")
     venv = make_dir(w.area / "clone-a/.venv")
-    tmp = make_dir(w.home / ".claude/jobs/aaaaaaaa/tmp")
+    tmp = make_job(w.home / ".claude/jobs", "aaaaaaaa", "done")
     w.sessions.unlink()
     done = w.run("workers", "--apply", check_rc=3)
     assert "session list" in done.stderr, done.stderr
@@ -392,6 +404,44 @@ def test_workers_session_list_unreadable():
     w.sessions.write_text(json.dumps([{"id": "aaaaaaaa", "cwd": str(w.area / "clone-a")}]))
     w.run("workers", "--apply", check_rc=0)
     assert venv.exists() and tmp.exists()
+
+
+def test_jobs_fail_closed():
+    """A job's tmp goes only when its own state.json is finished, names the same session, and the list agrees."""
+    w = World("jobs")
+    jobs = w.home / ".claude/jobs"
+    gone = make_job(jobs, "33333333", "done")
+    working = make_job(jobs, "dddddddd", "working")  # absent from the list (or listed done): its own state decides
+    other = make_job(jobs, "eeeeeeee", "done", session="ffffffff-0000-0000-0000-000000000000")
+    broken = make_job(jobs, "11111111", None, raw="{not json")
+    missing = make_job(jobs, "22222222", None)
+    nostate = make_job(jobs, "44444444", None, raw=json.dumps({"sessionId": "44444444-0000"}))
+    w.sessions.write_text(json.dumps([
+        {"id": "dddddddd", "sessionId": "dddddddd-0000", "kind": "background", "state": "done", "cwd": "/x"},
+        {"id": "12345678", "sessionId": "12345678-0000", "kind": "interactive", "state": "idle", "cwd": "/x"},
+    ]))
+    out = w.run("workers", "--apply", check_rc=0).stdout
+    assert not gone.exists(), out
+    for kept in (working, other, broken, missing, nostate):
+        assert kept.exists(), f"{kept} removed\n{out}"
+    assert "job state working" in line_of(out, "dddddddd/tmp ")
+    assert "names another session" in line_of(out, "eeeeeeee/tmp ")
+    assert "unreadable" in line_of(out, "11111111/tmp ") and "unreadable" in line_of(out, "22222222/tmp ")
+    assert "has no state" in line_of(out, "44444444/tmp ")
+    assert (jobs / "33333333/state.json").exists() and (jobs / "33333333/timeline.jsonl").exists()
+
+    # a background session that is not finished and has no job directory: the mapping is wrong, the jobs part refused
+    again = make_job(jobs, "55555555", "done")
+    w.sessions.write_text(json.dumps([
+        {"id": "99999999", "sessionId": "99999999-0000", "kind": "background", "state": "working", "cwd": "/x"}]))
+    done = w.run("workers", "--apply", check_rc=1)
+    assert again.exists(), done.stdout
+    assert "jobs part refused" in line_of(done.stdout, "55555555/tmp ")
+    assert "REFUSED the jobs part" in done.stdout and "(99999999) has no job directory" in done.stdout
+    # the same with a session id that is not an id at all
+    w.sessions.write_text(json.dumps([{"id": "zz", "state": "working", "cwd": "/x"}]))
+    w.run("workers", "--apply", check_rc=1)
+    assert again.exists()
 
 
 def test_usage():
