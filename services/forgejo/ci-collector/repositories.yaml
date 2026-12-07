@@ -1,0 +1,21 @@
+# The repositories scripts/ci-collector.py reads (TASK-112): their Actions runs, read-only, from git.doku-lab.net.
+# public: true reads anonymously; false needs CI_COLLECTOR_TOKEN (a read-only token, read:repository) in the
+# environment, and is skipped without it. A repository that answers 404 (deleted, renamed) is reported and skipped.
+# runner_labels: the labels always written, with zero when no job runs or waits on them (a new label a job asks for
+# is added on its own).
+repositories:
+  - {name: Homelab/homelab-iac, public: true}
+  - {name: doku-automation/doku-secrets-sdk, public: true}
+  - {name: doku-automation/doku-netbox-sdk, public: true}
+  - {name: doku-automation/doku-plane-sdk, public: true}
+  - {name: doku-automation/doku-tofu-modules, public: true}
+  - {name: doku-automation/doku-ansible-collection, public: true}
+  - {name: doku-platform/renovate-config, public: true}
+runner_labels: [homelab-iac, homelab-publish, homelab-deploy]
+# Runs counted per repository and invocation, oldest first (a backlog is worked off over several timer runs). At most
+# per repository: 20 runs pages + this many jobs requests + 20 tasks pages (+ the few runs in progress), so 7 x 80 =
+# 560 requests at 40; at a pessimistic 0.5 s each, 280 s of the unit's 600 s timeout.
+runs_per_pass: 40
+# After an accepted push, reset VictoriaMetrics' rollup result cache (late samples show at once; the guide). Off until
+# the endpoint is verified live on the single-node VictoriaMetrics.
+reset_rollup_cache: false

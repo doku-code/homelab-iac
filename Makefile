@@ -859,6 +859,35 @@ sdk-release-upload:
 	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
 
 # ─────────────────────────────────────────────
+# CI metrics (TASK-112): scripts/ci-collector.py reads the Forgejo Actions runs of the repositories in
+# services/forgejo/ci-collector/repositories.yaml (GET only, anonymous for public ones) and the merge gate's reports
+# in .local/merge-gate, and pushes queue time, duration, conclusion and the runners' queues to VictoriaMetrics
+# (dashboard "CI", alert CiCollectorNotRunning). A user timer runs it every 5 minutes on the workstation.
+#   make ci-collector                  one collection now (CI_COLLECTOR_METRICS_URL=off: no push, state unchanged)
+#   make ci-collector-baseline         median and p90 of the last 20 successful runs; warnings only, never fails
+#   make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes
+# ─────────────────────────────────────────────
+.PHONY: ci-collector ci-collector-baseline ci-collector-install
+
+ci-collector:
+	@$(VENV)/bin/python scripts/ci-collector.py
+
+ci-collector-baseline:
+	@$(VENV)/bin/python scripts/ci-collector.py --baseline
+
+# Installs and starts the timer for this user (units in services/forgejo/ci-collector/), and lets it run without an
+# open session. `systemctl --user list-timers ci-collector.timer`; log: `journalctl --user -u ci-collector`.
+ci-collector-install:
+	@test "$(CI_COLLECTOR_INSTALL_APPROVED)" = yes || (echo "Approve the timer that pushes CI metrics every 5 minutes with CI_COLLECTOR_INSTALL_APPROVED=yes" >&2; exit 1)
+	@test ! -e .local/ci-collector.env || test "$$(stat -c %a .local/ci-collector.env)" = 600 || (echo ".local/ci-collector.env holds a token: chmod 600 it first" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/forgejo/ci-collector/ci-collector.service > "$(HOME)/.config/systemd/user/ci-collector.service"
+	@install -m 0644 services/forgejo/ci-collector/ci-collector.timer "$(HOME)/.config/systemd/user/ci-collector.timer"
+	@sudo loginctl enable-linger "$(USER)"
+	@systemctl --user daemon-reload && systemctl --user enable --now ci-collector.timer
+	@systemctl --user list-timers ci-collector.timer --no-pager | sed -n 1,2p
+
+# ─────────────────────────────────────────────
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
 # runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
 # registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
