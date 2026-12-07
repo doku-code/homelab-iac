@@ -8700,7 +8700,7 @@
     {
       "id": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "title": "Remote validation capacity for merge candidates and its trust model",
-      "summary": "Can the merge gate's heavy steps run on the runner pool or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)",
+      "summary": "Can the merge gate's heavy steps run on the Forgejo runners or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)",
       "importance": 3,
       "lifecycle": "active",
       "topics": [

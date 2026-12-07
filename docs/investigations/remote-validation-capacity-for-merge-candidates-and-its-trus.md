@@ -1,7 +1,7 @@
 ---
 id: INV-remote-validation-capacity-for-merge-candidates-and-its-trus
 title: Remote validation capacity for merge candidates and its trust model
-summary: Can the merge gate's heavy steps run on the runner pool or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)
+summary: Can the merge gate's heavy steps run on the Forgejo runners or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)
 type: investigation
 status: current
 importance: 3
@@ -59,37 +59,44 @@ Every statement about Forgejo carries one of these marks:
 | What it reads from unit output (forgeable by a step, so guarded) | `CHECKS-PASS` and `PASS` lines, each required exactly once with this exact sha, tree, base, `plan=lead` and `tools=verified`. The skipped-case lines, which must add up to `cases_skipped`. `MAPS-STALE` with the patch lines. The timing line. The exit status alone decides pass or fail; a forged second result line refuses the run. | `only_result`, `check_pass`, `collect_skipped` |
 | What the stamp binds | `.local/merge-gate/<sha>.ok`: sha, tree, ref, source, base, date, both result lines, gate-change notes, plan notes, scan exceptions, skipped cases, network limit, environment overrides, maps stat. It does **not** bind a hash of the gate code, plan, harness or tools, nor the unit properties. | lead-integrate.sh:944-965; audit 6 |
 | What the pre-push hook binds | A push to `main` needs `<sha>.ok` with `tree=` equal to the pushed tree. `--no-verify` skips it (advisory), and `MERGE_GATE_BYPASS` skips it with a log line. | .githooks/pre-push:17-41 |
-| What CI on main re-checks | The push to `main` runs `validate.yml` and `harness-docs-validate.yml`, both `runs-on: homelab-iac`, with the workflows of the merged commit. The `homelab-iac` label is registered only on **ci-runner-02, the pool**, the runner that also takes fork pull requests of the public repositories. CI is the backstop after the merge, never a gate. | validate.yml:3-12; configure-ci-runner.yml `ci_runner_connections.homelab-iac.hosts` |
+| What CI on main re-checks | The push to `main` runs `validate.yml` and `harness-docs-validate.yml`, both `runs-on: homelab-iac`, with the workflows of the merged commit. Live, the `homelab-iac` label is served by **ci-runner-01**, the only runner: it also holds the organization registrations reachable by fork pull requests (`doku-ci`, `doku-platform-ci`) and the private repositories. Git places the label on ci-runner-02, which is not deployed (TASK-078 blocked). CI is the backstop after the merge, never a gate. | validate.yml:3-12; the lead's live read of 2026-12-07 21:45Z (Forgejo's runner list; 192.168.0.34 does not answer); configure-ci-runner.yml for the intended placement |
 
 Today **no candidate code ever reaches Forgejo before the merge**: workers never push, and the lead gates bundles
 locally. Every remote option below changes that, and that change is the main subject of the trust analysis.
 
 ### 2. Capacity
 
+**Correction of 2026-12-07 (the lead's live read at 21:45Z):** the first version of this section treated ci-runner-02
+as running. It does not exist: 192.168.0.34 does not answer, and Forgejo lists exactly one runner per organization,
+all on ci-runner-01 (`ci-runner-01-doku-automation` with `doku-ci`, `ci-runner-01-doku-platform` with
+`doku-platform-ci`) plus homelab-iac's. Git's configuration (TASK-078, merged, blocked on the operator's decisions)
+describes the intended placement, not the live one.
+
 | Runner | Host | Size, slots, per job | Isolation | Network reach of a job | What its jobs see |
 |---|---|---|---|---|---|
-| ci-runner-01 (VM 303, .33) | pve-compute | 4 vCPU, 6 GiB; 3 slots (+1 `publish` when on); 2 CPU, 2 GiB, 4096 pids, 1 h | Rootful Podman, non-privileged containers in `ci-jobs.slice`; one image store per VM | LAN unrestricted (the egress filter covers pool hosts only) | Secrets of the private Homelab repositories, and the Podman socket on `homelab-publish` |
-| ci-runner-02 (VM 304, .34) | the preflight's choice ([verify live]: which node) | 4 vCPU, 5 GiB; 2 slots; 2 CPU, 2 GiB, 1 h | As above. It **also runs fork pull requests** of homelab-iac, doku-automation and doku-platform | LAN unrestricted until the operator decides `ci_runner_egress_filter` (ADR-025, open) | Every secret of homelab-iac, including `REGISTRY_PUBLISH_*` [docs, source], and those of the two organizations ([verify live]). The task token writes its own repository (§3) |
+| ci-runner-01 (VM 303, .33), **the only CI runner live** | pve-compute | 4 vCPU, 6 GiB. Slots: 2 on 2026-12-04 (baseline); 3 by TASK-078's formula if that configuration is applied ([verify live]). Per job, by that configuration: 2 CPU, 2 GiB, 4096 pids, 1 h | Rootful Podman, non-privileged containers; one image store for every registration. Whether the running configuration is TASK-078's (`ci-jobs.slice`, digest-pinned labels, socket only for `publish`) or the earlier one, in which any validation job could mount the Podman socket (baseline): [verify live] | LAN unrestricted (the egress filter would cover only pool hosts) | Every registration: homelab-iac (public, fork pull requests), doku-automation and doku-platform (fork pull requests), the private Homelab repositories, and the publication label when it is on. So every secret of homelab-iac, including `REGISTRY_PUBLISH_*` [docs, source], the organizations' secrets ([verify live]) and a task token that writes its own repository (§3) |
+| ci-runner-02 (VM 304, .34) | **not deployed** (TASK-078 blocked: egress filter, node) | planned 4 vCPU, 5 GiB, 2 slots | — | — | — |
 | deploy-runner-01 (VM 302) | pve-compute | 6 vCPU, 4 GiB; 1 slot, host mode | Host execution | Proxmox API | Deployment credentials (ADR-014): **excluded** |
 | Workstation (today's gate) | mgmt-control-01 | 12 CPUs, 9 GB; the gate's drop-in caps it at 5 CPUs | systemd sandbox above | Internet; this host and the site denied | Nothing: `ProtectHome`, no token |
 
-**Nodes.** pve-compute has 32 threads and 30 GiB, with 5 GiB free on 2026-12-04, before ci-runner-02. pve-lab is
+**Nodes.** pve-compute has 32 threads and 30 GiB, with 5 GiB free on 2026-12-04 ([verify live] today). pve-lab is
 refused (ADR-025, standing rule).
 
-**Queue.** All public-repository CI shares the pool's 2 slots: every push to homelab-iac starts three workflows, and
-fork pull requests come on top. Queue time per workflow is in the CI dashboard (TASK-112).
+**Queue.** All CI of every repository shares ci-runner-01's slots: every push to homelab-iac starts three workflows,
+the organizations' and the private repositories' runs and any fork pull request come on top. Queue time per workflow is in the CI dashboard (TASK-112).
 
-**Fit of one steps unit on a pool job:**
+**Fit of one steps unit on a runner job:**
 
-| Resource | The unit | A pool job |
+| Resource | The unit | A job (TASK-078's limits) |
 |---|---|---|
 | CPU | 5.07 cores on average | 2 CPUs |
 | Memory | 1.80 GiB peak at 4 jobs (TASK-112, 5157a574) | 2 GiB |
 | Time | 20 min on the workstation | 1 h limit |
 
 At 2 CPUs a unit needs at least 46–51 min (5500–6100 CPU-seconds), inferred from the audit's CPU figures, plus queue
-time. The whole pool has 4 vCPU, fewer than the unit's average use. **The pool as sized cannot run the gate without
-new capacity, and adding it is an approval in any option.**
+time. The whole of today's CI capacity is that one 4-vCPU VM, fewer CPUs than the unit's average use, and it serves
+every repository. **No existing runner can run the gate without new capacity, and adding it is an approval in any
+option.**
 
 **Runtime image** (ci-base 1.0.0, pinned by digest `955bc9c5…` in configure-ci-runner.yml):
 
@@ -104,11 +111,12 @@ new capacity, and adding it is an approval in any option.**
 
 | Fact | How to read it |
 |---|---|
-| ci-runner-02's node and its free memory | `make ci-runner-pool-preflight` |
-| Current Validate duration and queue time on the pool | CI dashboard, `make ci-collector-baseline` |
-| Organization and Homelab secrets visible to pool jobs | Forgejo settings |
+| ci-runner-01's running configuration: slots, job limits, whether validation jobs may mount the socket | `/etc/forgejo-runner/config.yml` on the VM |
+| pve-compute's free memory today | `make ci-runner-pool-preflight` |
+| Current Validate duration and queue time on ci-runner-01 | CI dashboard, `make ci-collector-baseline` |
+| Organization and Homelab secrets visible to ci-runner-01's jobs | Forgejo settings |
 | Whether `main` is a protected branch, and who may push it | Forgejo settings |
-| Whether `act-toolcache` or other shared volumes exist on ci-runner-02 | `sudo podman volume ls` |
+| Whether `act-toolcache` or other shared volumes exist on ci-runner-01 | `sudo podman volume ls` |
 
 ### 3. Forgejo behaviour that decides the options
 
@@ -149,17 +157,17 @@ The two-repository layout used by (a)–(c):
 
 A candidate is public before its merge, and also if it is rejected.
 
-| | (a) Whole steps unit on a pool runner | (b) Split: checks, self-test, decision local; heavy plan remote | (c) Remote advisory only | (d) Dedicated validation guest, same unit model, no Forgejo |
+| | (a) Whole steps unit on a Forgejo runner | (b) Split: checks, self-test, decision local; heavy plan remote | (c) Remote advisory only | (d) Dedicated validation guest, same unit model, no Forgejo |
 |---|---|---|---|---|
 | Candidate transport | The lead pushes `sha` to **candidates** as `refs/heads/c/<sha>` (Actions off, G11) or as `refs/gate/<sha>` in **gate** (G10). Only the lead pushes. | as (a) | as (a) | The lead runs `git push` over SSH into the guest's bare `candidates.git`, as today into `/srv/merge-gate/candidates.git`. No Forgejo involved. |
 | Trigger and workflow revision | The lead dispatches `gate.yml` on **gate**'s `main` (G3), with inputs `sha`, `tree`, `base` and `run-name: gate ${{ inputs.sha }}` (G5). The workflow is the blob at `run.commit_sha`. | as (a), one run with N jobs (a matrix over plan slices) | as (a) | `sudo -n systemd-run` over SSH: the same argv as today |
 | Gate code and plan that run | Before any candidate code, the job's first steps take main's `merge-gate.sh`, parser and harness at `base` (fetched anonymously from homelab-iac and checked against `base`'s tree). They install hash-pinned PyYAML, then derive the plan. | Same code, but the lead derives the plan and the slices locally and passes a plan digest | as (a) | The lead copies its own code into a read-only directory on the guest and checks its sha256 manifest there; the plan is derived locally, as today |
 | Tool versions | Pinned sha256 downloads, as in validate.yml; the image by the label's digest | as (a) | as (a) | `--check-tools` against the guest's root-owned tools directory (agent_worker role), as today |
-| What candidate steps can do to the evidence | Print any line, including fake `PASS` or skip lines; fail their own step; write artifacts. As root in the container they can rewrite later steps' files, which is equivalent to today, where steps share the account and the checkout. They cannot change the run's `commit_sha`, `workflow_id`, `event`, `trigger_user` or `title` (server-set, G3/G5). They can use the task token: write on **gate** only (G7), and Actions are off on **candidates**. A container escape on a VM shared with fork pull requests could let a third party report a false success. | as (a) per job | Nothing decides on it | Same as today: lines are forgeable and guarded; the exit status is the manager's. An escape needs local root on a guest that holds no credential. |
+| What candidate steps can do to the evidence | Print any line, including fake `PASS` or skip lines; fail their own step; write artifacts. As root in the container they can rewrite later steps' files, which is equivalent to today, where steps share the account and the checkout. They cannot change the run's `commit_sha`, `workflow_id`, `event`, `trigger_user` or `title` (server-set, G3/G5). They can use the task token: write on **gate** only (G7), and Actions are off on **candidates**. A container escape on a VM shared with fork pull requests (ci-runner-01 today, the pool later) could let a third party report a false success. | as (a) per job | Nothing decides on it | Same as today: lines are forgeable and guarded; the exit status is the manager's. An escape needs local root on a guest that holds no credential. |
 | End-to-end evidence chain | The lead keeps the run id from G4. Through the API with its own credential, it reads the run: `workflow_id` = `gate.yml`, `event` = `workflow_dispatch`, `commit_sha` = the gate `main` sha the lead pushed, `trigger_user` = the lead, `title` = `gate <sha>`, `status` success; then every job's `status`. It reads the log and applies `only_result` and `collect_skipped` to it, never as a decision. Locally it recomputes the code blob hashes at `base` and the gate workflow blob, and compares them with what it pushed to **gate**. | as (a), with every slice's job required | none | As today: the unit's exit status over SSH, the manager's summary, the code-copy manifest and the stray scans as root, all on the guest |
 | Binding key (audit §6 terms) | base, source sha, tree; sha256 of the code copy (merge-gate.sh, parser, harness tree, ignore list); sha256 of the plan; **gate commit sha** and gate.yml blob; image digest (label configuration, [verify live] that the job log's set-up lines show it); tool pins (in main's parser); runner name from the job (G6) | as (a) plus the slice digest | — | As the audit's key, plus `host=` and the guest's SSH host key |
 | A malicious candidate, compared with today | Today: it can make its own tests pass and lie in output lines, and nothing more. Here, additionally: (1) it is public before review; (2) a write token on **gate**: it can push a branch or edit **gate**'s `main` unless protected ([verify live]), and that would change the next run's definition; (3) LAN reach unless the egress filter is on; (4) it shares the VM with fork pull requests. It **cannot** authorize itself as long as the lead accepts only its own run id with gate `main` = what it pushed. | as (a) | The same exposure for no decision | Same as today, with a smaller payoff: the guest holds no credential, so an escape no longer reaches the lead's keys on the workstation |
-| New things needing approval | Two repositories; a registration with a new label (e.g. `gate`) scoped to **gate**; a lead API token able to dispatch on **gate** (write); the egress filter on its runner; capacity (ci-runner-03 or a larger runner); `main` protected on **gate** | as (a) | as (a) | A guest (OpenTofu, through the pool root or its own); an SSH key held only by the lead, for a guest account with the gate's sudo rules; the guest's egress rule (internet yes, LAN no) |
+| New things needing approval | Two repositories; a registration with a new label (e.g. `gate`) scoped to **gate**; a lead API token able to dispatch on **gate** (write); the egress filter on its runner; capacity (ci-runner-02 deployed with more than its planned 4 vCPU, or a runner of its own); `main` protected on **gate** | as (a) | as (a) | A guest (OpenTofu, through the pool root or its own); an SSH key held only by the lead, for a guest account with the gate's sudo rules; the guest's egress rule (internet yes, LAN no) |
 
 **What stays local in every option:**
 
@@ -184,32 +192,37 @@ A candidate is public before its merge, and also if it is rejected.
 
 ### 5. Operations
 
-| | (a)/(b) on the pool | (d) guest |
+| | (a)/(b) on a Forgejo runner | (d) guest |
 |---|---|---|
 | Runner or guest down, run interrupted | The lead cancels its run by id and falls back to the local unit under the budget, by its own choice, never the candidate's. The candidates ref is pruned like `gate/<sha>` (14 days). | The same fallback; leftovers on the guest are handled by `gate_idle`, as today (audit §10) |
-| Queue against 20 min per unit | Behind the pool's slots (three workflows per push, plus fork pull requests). Then 46–51 min or more at 2 CPUs per job. | None: a dedicated host behind the integration flock. About 20 min with 6 vCPU, inferred from the 5-core average. |
-| Load per run | The whole of a 4-vCPU runner for about an hour, starving the other CI | 5 cores for 20 min on a node with 32 threads; memory 1.8 GiB peak, so a 6 GiB guest |
-| Cache and image reuse | The image is reused (digest). No cache server for gate jobs: the pool's cache is writable by fork pull requests. The rebuild costs 128–167 s per job, and again per slice in (b). | The tools directory is root-owned and verified per run. A lead-owned read-only cache is possible later (audit A). |
+| Queue against 20 min per unit | Behind ci-runner-01's slots, shared with every repository's CI (three workflows per homelab-iac push). Then 46–51 min or more at 2 CPUs per job. | None: a dedicated host behind the integration flock. About 20 min with 6 vCPU, inferred from the 5-core average. |
+| Load per run | The whole of the only 4-vCPU runner for about an hour, starving every other repository's CI | 5 cores for 20 min on a node with 32 threads; memory 1.8 GiB peak, so a 6 GiB guest |
+| Cache and image reuse | The image is reused (digest). No cache server for gate jobs: the runner's cache is writable by fork pull requests. The rebuild costs 128–167 s per job, and again per slice in (b). | The tools directory is root-owned and verified per run. A lead-owned read-only cache is possible later (audit A). |
 | Gate report and collector (TASK-112) | `units.tsv` gains `host`, run id, queue seconds and runner. The **gate** repository is added to the collector's `repositories.yaml`. | `units.tsv` gains `host=`. The rest is unchanged, because the report is the lead's. |
 | The lead's commands | `lead-integrate.sh <ref>` plus a remote mode chosen by the lead (a flag or a lead-owned configuration file, not an environment variable from the candidate's side). The dispatch credential comes from Phase. | `lead-integrate.sh <ref>` with `--gate-host <name>`, the default kept in a lead-owned file. `local` is always available. |
 
 ## Inferences
 
-1. **The existing pool cannot carry trusted gate evidence without the same approvals a dedicated guest needs, plus
-   more.** To be usable, (a) and (b) need:
+1. **No existing Forgejo runner can carry trusted gate evidence without the same approvals a dedicated guest needs,
+   plus more.** The pool does not exist; ci-runner-01 is the only runner. To be usable, (a) and (b) need:
    - two repositories;
    - a registration and a dispatch token;
    - the egress decision;
-   - new capacity, because the pool is smaller than one unit;
+   - new capacity, because the only runner is smaller than one unit and serves all CI;
    - six live verifications (G4, G5, G7, G10–G12).
 
    Even then, the evidence would rest on container isolation on a VM that also runs fork pull requests. The only
-   parts of the pool to reuse are the OpenTofu root, the cloud image and the sizing preflight.
+   parts of the runner infrastructure to reuse are the pool's OpenTofu root (written, never applied), the cloud image
+   and the sizing preflight.
 2. **(b) relieves the least** for its complexity. The self-test, the largest inferred CPU sink, stays local; every
    slice repeats the 175 s serial prefix; and slicing needs new plan logic in main's parser.
 3. **(c) changes no decision and adds load and exposure.** Not worth building.
 4. **(d) keeps today's evidence model unchanged** (lead-observed exit status, the same guards, the same stamp). It
    moves candidate code off the machine that holds the lead's credentials, and it adds no credential to any job.
+5. **The correction does not change the recommendation; it strengthens it.** Nothing in (d) relied on a second
+   runner. What changes is the comparison: (a) and (b) would not land on a separate pool but on the one VM that
+   carries all CI, the private repositories and the publication process, unless ci-runner-02 or another runner is
+   deployed first.
 
 ## Recommendation
 
@@ -251,7 +264,7 @@ Local execution under the budget stays the fallback.
 - Candidate jobs in homelab-iac while `REGISTRY_PUBLISH_*` exist and G7 is unnarrowed.
 - Evidence taken from job logs or artifacts.
 - The maps patch from a remote unit.
-- A cache shared with pool jobs.
+- A cache shared with Forgejo runner jobs.
 - Step-level remote resume (audit §6).
 - A queue or scheduler of our own.
 - The remote advisory mode (c).
@@ -260,9 +273,10 @@ Local execution under the budget stays the fallback.
 
 - **Forgejo, for the lead to read live:** G1 (branch push), G4 (dispatch permission), G5 (`inputs` in `run-name`),
   G7 (`permissions:`), G10–G12. They matter only if option (a) is reconsidered.
-- **Live facts listed in §2:** ci-runner-02's node and free memory, Validate's current duration and queue time,
-  organization secrets, whether `main` is protected, shared volumes.
+- **Live facts listed in §2:** ci-runner-01's running configuration, pve-compute's free memory, Validate's current
+  duration and queue time, organization secrets, whether `main` is protected, shared volumes.
 - **Is the systemd 259 output parseable?** Whether systemd-run prints "CPU time consumed" and IP and IO accounting
   in a form to parse (audit C).
-- **CI after the merge:** CI on main keeps running on the pool with the merged commit's workflows. Whether it may
+- **CI after the merge:** CI on main keeps running on ci-runner-01 (the pool once deployed) with the merged commit's
+  workflows. Whether it may
   reuse the gate's evidence is TASK-080's question, not this one's.
