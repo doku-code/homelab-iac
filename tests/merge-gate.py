@@ -401,14 +401,15 @@ def check_real_workflows():
     assert not any(M.concurrency(e) for e in steps if e["action"] != "run")
     for key, reason in M.CONCURRENT_REVIEWED.items():
         entry = by_name.get(key[:2])
-        assert entry and entry["digest"] == key[2], f"stale CONCURRENT_REVIEWED entry {key[:2]}"
+        assert entry and M.concurrency_digest(entry) == key[2], f"stale CONCURRENT_REVIEWED entry {key[:2]}"
         assert len(reason) > 20 and M.concurrency(entry).startswith("reviewed: "), key
     for name in ("Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline",
                  "Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
                  "Test the guests' internal-name routing and the resolver probe offline"):
         assert M.concurrency(by_name[("validate.yml", name)]) == "offline checks only", name
     # The rule itself: only check lines; anything else, a working directory or an edited reviewed step is a barrier.
-    probe = {"workflow": "validate.yml", "name": "probe", "action": "run", "digest": "0" * 64, "workdir": None}
+    probe = {"workflow": "validate.yml", "job": "validate", "name": "probe", "action": "run", "digest": "0" * 64,
+             "workdir": None, "env": {}}
     for script, ok in (("make x-check", True), ("set -euo pipefail\n.venv/bin/python tests/a.py\nmake b-check\n", True),
                        ("DB_PASSWORD=synthetic-ci-only docker-compose -f services/w/compose.yml config --quiet", True),
                        ("make setup-controller", False), ("make x-check; rm -rf /tmp/x", False),
@@ -417,7 +418,28 @@ def check_real_workflows():
         assert bool(M.concurrency(dict(probe, script=script))) == ok, script
     assert M.concurrency(dict(probe, script="make x-check", workdir="sub")) is None
     terraform = by_name[("validate.yml", "Validate Terraform formatting and configuration")]
-    assert M.concurrency(dict(terraform, digest="1" * 64)) is None, "an edited reviewed step is a barrier again"
+    assert M.concurrency(dict(terraform, script=terraform["script"] + "\ntrue")) is None, "an edited reviewed step is a barrier again"
+    # The key covers what the step runs with: an environment variable gained at the workflow, job or step level (all
+    # merged into the entry's env) or a working directory makes the reviewed step a barrier; the directory is checked
+    # first.
+    assert M.concurrency(dict(terraform, env={**terraform["env"], "TF_CLI_ARGS": "-x"})) is None, "env gained"
+    assert M.concurrency(dict(terraform, workdir="terraform")) is None, "working directory gained"
+    reviewed_key = ("validate.yml", terraform["name"], M.concurrency_digest(dict(terraform, workdir="terraform")))
+    M.CONCURRENT_REVIEWED[reviewed_key] = "reviewed with its working directory"
+    try:
+        assert M.concurrency(dict(terraform, workdir="terraform")) is None, "a working directory is a barrier, reviewed or not"
+    finally:
+        del M.CONCURRENT_REVIEWED[reviewed_key]
+    # From the workflow file: a job-level env added to validate.yml makes every reviewed step of that job a barrier.
+    text = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert text.count("\n    runs-on: homelab-iac\n") == 1, "one job in validate.yml"
+    text = text.replace("\n    runs-on: homelab-iac\n", "\n    runs-on: homelab-iac\n    env:\n      GATE_REVIEW_PROBE: '1'\n")
+    with tempfile.TemporaryDirectory() as probe_root:
+        shutil.copytree(ROOT / ".forgejo", Path(probe_root) / ".forgejo")
+        (Path(probe_root) / ".forgejo/workflows/validate.yml").write_text(text)
+        probed = {(e["workflow"], e["name"]): e for e in M.plan(Path(probe_root))}
+        for key in M.CONCURRENT_REVIEWED:
+            assert M.concurrency(probed[key[:2]]) is None, f"{key[1]}: a job-level env gained keeps it concurrent"
     assert "TF_PLUGIN_CACHE_DIR=\"$terraform_data_root/plugin-cache\"" in terraform["script"]
 
     # Tool pins: the trusted table, the CI workflow and the role install the same files.

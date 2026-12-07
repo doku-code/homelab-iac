@@ -456,8 +456,10 @@ The set and the text of the steps stay what the workflows say; only their timing
 `concurrent.tsv` beside `plan.tsv` (read once, before any step, read-only like the plan): a run step is concurrent when
 every line of it is an offline check (`make <name>-check`, `.venv/bin/python tests/<name>.py`, `docker-compose -f …
 config --quiet`, `git show --format= --check HEAD`, optionally behind `NAME=value` assignments and `set -euo
-pipefail`), or when its exact text is in `CONCURRENT_REVIEWED` (keyed on workflow, name and sha256 like `SKIPS`; an
-edited step is a barrier until reviewed again). Every other step is a **barrier**: it starts when every step before it
+pipefail`), or when it is in `CONCURRENT_REVIEWED` (keyed on workflow, name and the sha256 of the step as the gate
+renders it: script, environment merged from the workflow, job and step, working directory; an edited step, or one that
+gains an environment variable at any level, is a barrier until reviewed again). A step with a working directory is
+always a barrier. Every other step is a **barrier**: it starts when every step before it
 has ended and nothing after it starts before it ends. So the steps that build state later steps read stay in order
 (the secret scan, `Rebuild controller environment`, the generated-docs step, `make collections`, the docs workflow's
 harness venv, the final `git diff --check`), and a step of an unknown kind is serial. What concurrent steps share is
