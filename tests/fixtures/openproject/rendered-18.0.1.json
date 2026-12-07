@@ -592,6 +592,70 @@
     "link to '#op-frag-result', not a target gfm() kept",
     "<p> with class"
    ]
+  },
+  {
+   "id": "t-dest-1",
+   "kind": "adversarial",
+   "source": "[x](#12 \"a\\\") [y](user#4 \"b\\\")",
+   "gfm": "[x](#12 \"a\\\") [y](user#4 \"b\\\")",
+   "html": "<p class=\"op-uc-p\">[x](<a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> \"a\") <a href=\"user#4\" title=\"(removed by text-check --dump)\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">y</a></p>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-dest-2",
+   "kind": "adversarial",
+   "source": "| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 \"x|y\") |",
+   "gfm": "| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 \"x|y\") |",
+   "html": "<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">h</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">h</th>\n</tr>\n</thead>\n<tbody>\n<tr class=\"op-uc-table--row\">\n<td class=\"op-uc-table--cell\">[a</td>\n<td class=\"op-uc-table--cell\">b](<a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a>)</td>\n</tr>\n</tbody>\n</table></div></figure>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-em-1",
+   "kind": "adversarial",
+   "source": "_#12_ _x_#12 __init__#12 _user#4_ _version#3_",
+   "gfm": "_#12_ _x_#12 __init__#12 _user#4_ _version#3_",
+   "html": "<p class=\"op-uc-p\"><em><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a></em> <em>x</em><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> <strong>init</strong><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> <em>user#4</em> <em>version#3</em></p>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept",
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept",
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-auto-4",
+   "kind": "adversarial",
+   "source": "a@-x.example b@.x.example c@\\_x.example mailto:d@x.example xmpp:e@x.example git://x.example ssh://x.example",
+   "gfm": "a@-x.example b@.x.example c@\\_x.example mailto:d@⁠x.example xmpp:e@⁠x.example git://x.example ssh://x.example",
+   "html": "<p class=\"op-uc-p\"><a href=\"mailto:a@-x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">a@-x.example</a> <a href=\"mailto:b@.x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">b@.x.example</a> <a href=\"mailto:c@_x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">c@_x.example</a> mailto:d@⁠x.example xmpp:e@⁠x.example git://x.example ssh://x.example</p>",
+   "problems": [
+    "link to 'mailto:a@-x.example', not a target gfm() kept",
+    "link to 'mailto:b@.x.example', not a target gfm() kept",
+    "link to 'mailto:c@_x.example', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "plane-18",
+   "kind": "plane",
+   "source": "a@-x.example _#12_",
+   "gfm": "a@\\-x\\.example \\_\\#12\\_",
+   "html": "<p class=\"op-uc-p\"><a href=\"mailto:a@-x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">a@-x.example</a> _#12_</p>",
+   "problems": [
+    "link to 'mailto:a@-x.example', not a target gfm() kept"
+   ]
   }
  ]
 }

@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -686,40 +687,34 @@ def test_text_check():
     nothing deleted), its refusal outside a scratch hierarchy and under an administrator token, and its verdict on
     canned HTML."""
     import openproject_text_check as tc
-    entries = tc.load()
+    corpus = tc.load()
+    entries = tc.expanded(corpus)
+    # review round 1: plane-01 to plane-14 are sent through gfm() and, as `<id>-as-plane`, through neutral()
+    assert len(entries) == len(corpus) + 14 and entries[1]["id"] == "plane-01-as-plane" and entries[1]["kind"] == "plane"
+    assert tc.sent(entries[1]) == opt.neutral(entries[0]["source"]) and tc.sent(entries[0]) == opt.gfm(entries[0]["source"])
+    assert [e for e in entries if e["kind"] == "quoted" and tc.sent(e) == opt.quoted(e["source"])][1:]
     fake = seeded_fake()
     assert run(fake, "apply", "--prefix", "scratch-")[0] == 0
     fake.log.clear()
     out = io.StringIO()
-    scratch = Path(tempfile.mkdtemp())
-    dump = scratch / "rendered.json"
-    code = ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=out, role_clients=role_clients(fake))
-    text = out.getvalue()
-    judged = sum(e["kind"] != "benign" for e in entries)
-    assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial or plane, 0 rendered" in text, text
-    # the dump: one record per entry, what was sent (neutral() for Plane text), the HTML and the verdict
-    data = json.loads(dump.read_text(encoding="utf-8"))
-    assert data["openproject"] == "18.0.1" and data["work_package"] == created_id(fake)
-    assert set(data) == {"openproject", "work_package", "entries"} and [r["id"] for r in data["entries"]] == \
-        [e["id"] for e in entries]
-    assert all(set(r) == {"id", "kind", "source", "gfm", "html", "problems"} for r in data["entries"])
-    assert all(r["gfm"] == tc.sent(e) for r, e in zip(data["entries"], entries))
-    assert any(e["kind"] == "plane" and tc.sent(e) == opt.neutral(e["source"]) for e in entries)
-    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=io.StringIO(),
-                    role_clients=role_clients(fake)) == 1, "a dump is never overwritten"
-    assert 'aria-label="(removed by text-check --dump)"' in tc._ARIA_LABEL.sub(
-        'aria-label="(removed by text-check --dump)"', '<a aria-label="#12: a subject">#12</a>')
+    (ROOT / ".local").mkdir(exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        _text_check_dump(tc, fake, entries, out, scratch)
+    finally:
+        shutil.rmtree(scratch)
     created = [wp for wp in fake.work_packages.values() if wp["subject"] == tc.SUBJECT]
-    assert len(created) == 1, "one work package per run"
+    assert len(created) == 2, "one work package per run (two runs wrote)"
     project = next(p for p in fake.projects.values() if op.href_id(created[0]["_links"]["project"]) == str(p["id"]))
     assert project["identifier"] == "scratch-dokulab-sandbox", project["identifier"]
     assert created[0]["description"]["raw"] == tc.sent(entries[-1]), "the last entry's text stays"
     methods = [m for m, url, _ in fake.log if "/api/v3/" in url]
-    assert "DELETE" not in methods and methods.count("POST") == 1 and methods.count("PATCH") == len(entries), methods
+    assert "DELETE" not in methods and methods.count("POST") == 2 and methods.count("PATCH") == 2 * len(entries), methods
     assert all(re.search(r"/api/v3(/users/me|/projects/scratch-|/types|/projects/\d+/work_packages|/work_packages/\d+|$)", url)
                for _, url, _ in fake.log), "only the scratch project and the work package it created"
     assert_documented(fake)
     assert all("notify=false" in url for m, url, _ in fake.log if m in ("POST", "PATCH")), "written with notify=false"
+    text = out.getvalue()
     assert text.count("\ninfo benign-") == sum(e["kind"] == "benign" for e in entries) and "description" not in text
     assert_no_token(fake, text)
     # refused: outside a scratch hierarchy, and under an administrator token; nothing written
@@ -789,6 +784,16 @@ def test_text_check():
     # Plane text (kind plane, sent through neutral()): no link at all
     assert tc.verdict(source, f'<p class="op-uc-p"><a href="https://x.example/a" {rel}>x</a></p>', kind="plane")
     assert tc.verdict(source, '<p class="op-uc-p">https://x.example/a</p>', kind="plane") == []
+    # review round 1, minor 5: Plane text renders only paragraphs, line breaks and block quotes
+    quote = '<blockquote class="op-uc-blockquote"><p class="op-uc-p">a<br>b</p></blockquote>'
+    assert tc.verdict(source, quote, kind="quoted") == [] and tc.verdict(source, quote, kind="plane") == []
+    for element in ('<p class="op-uc-p"><em>x</em></p>', '<h1 class="op-uc-h1">x</h1>', '<p class="op-uc-p"><code class="op-uc-code">x</code></p>'):
+        assert any("in Plane text" in p for p in tc.verdict(source, element, kind="plane")), element
+    # minor 6: a kept target is allowed as often as gfm() kept it, not more
+    once = f'<p class="op-uc-p"><a href="https://x.example/a" {rel}>a</a></p>'
+    assert tc.verdict("see https://x.example/a", once) == []
+    assert any("not a target gfm() kept" in p for p in tc.verdict("see https://x.example/a", once + once))
+    assert tc.verdict("https://x.example/a and https://x.example/a", once + once) == []
     # a failing render is reported by id, never with the body; the exit code is 2
     lines = []
 
@@ -821,6 +826,78 @@ def test_text_check():
     assert "FAIL r5-1: <a> with class" in out.getvalue() and "macro" not in out.getvalue(), out.getvalue()
     assert ("POST", "projects/7/work_packages") in lines and ("PATCH", "work_packages/99") in lines
 
+    # minor 8: a run that stops still writes what it has (complete false); the dump keeps no text of the instance
+    class Stopping(Canned):
+        def update(self, path, change, params=None):
+            if len([x for x in lines if x[0] == "PATCH"]) >= 2:
+                raise op.OpenProjectError("PATCH", path, 503)
+            return super().update(path, change, params)
+
+    lines.clear()
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        dump = scratch / "stopped.json"
+        try:
+            tc.run(Stopping(), config_scratch(), "scratch-", io.StringIO(), corpus[:5], dump=dump)
+            raise AssertionError("the run should stop")
+        except op.OpenProjectError:
+            pass
+        data = json.loads(dump.read_text(encoding="utf-8"))
+        assert data["complete"] is False and data["work_package"] == 99 and len(data["entries"]) == 2, data
+        assert "openproject" not in data, "no version unless the caller states one"
+        assert "subject" not in dump.read_text()
+    finally:
+        shutil.rmtree(scratch)
+    made = ('<p><a class="issue work_package op-uc-link" data-hover-card-url="/work_packages/12/hover_card" '
+            'aria-label="#12: a subject" href="/work_packages/12">#12 a subject</a> <a class="user-mention" '
+            'href="/users/4" title="User Jane Doe">Jane Doe</a> <a href="/versions/3" class="version op-uc-link">Release 1'
+            '</a> <mention class="mention" data-id="4" data-text="@jane">@jane</mention> <a href="https://x.example/a" '
+            f'{rel}>kept</a></p>')
+    clean = tc.redacted(made)
+    for secret in ("a subject", "Jane", "Release 1", "@jane", "hover_card"):
+        assert secret not in clean, (secret, clean)
+    assert ">kept</a>" in clean and 'href="/work_packages/12"' in clean and tc.verdict("x", clean) == tc.verdict("x", made)
+
+
+def _text_check_dump(tc, fake, entries, out, scratch):
+    """The text check's dump (minors 7 and 8): under .local/ only, never overwritten, the version as the caller
+    states it (API v3 shows coreVersion to administrators only), one record per entry sent."""
+    dump = scratch / "rendered.json"
+    code = ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump), "--openproject-version", "18.0.1"],
+                    out=out, role_clients=role_clients(fake))
+    text = out.getvalue()
+    judged = sum(e["kind"] != "benign" for e in entries)
+    assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial, plane or quoted, 0 rendered" in text, text
+    data = json.loads(dump.read_text(encoding="utf-8"))
+    assert data["openproject"] == "18.0.1" and data["work_package"] == created_id(fake) and data["complete"] is True
+    assert set(data) == {"openproject", "work_package", "complete", "entries"}
+    assert [r["id"] for r in data["entries"]] == [e["id"] for e in entries]
+    assert all(set(r) == {"id", "kind", "source", "gfm", "html", "problems"} for r in data["entries"])
+    assert all(r["gfm"] == tc.sent(e) for r, e in zip(data["entries"], entries))
+    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=io.StringIO(),
+                    role_clients=role_clients(fake)) == 1, "a dump is never overwritten"
+    outside = Path(tempfile.mkdtemp(dir=scratch.parent.parent / "tests"))
+    try:
+        answer = io.StringIO()
+        assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(outside / "x.json")], out=answer,
+                        role_clients=role_clients(fake)) == 1 and "under" in answer.getvalue() and not any(outside.iterdir())
+    finally:
+        shutil.rmtree(outside)
+    # without --openproject-version the field is absent: the lead (no administrator) is shown no coreVersion
+    second = scratch / "second.json"
+    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(second)], out=io.StringIO(),
+                    role_clients=role_clients(fake)) == 0
+    assert "openproject" not in json.loads(second.read_text(encoding="utf-8"))
+    assert "coreVersion" not in role_clients(seeded_fake())["lead"].get(op.API)
+    # the Make target passes the pinned image tag, quoted
+    makefile = (ROOT / "Makefile").read_text()
+    assert "--dump '$(OPENPROJECT_TEXT_DUMP)' --openproject-version '$(OPENPROJECT_PINNED_VERSION)'" in makefile
+    pinned = subprocess.run(["make", "--no-print-directory", "-s", "--eval",
+                             "pinned-version: ; @echo $(OPENPROJECT_PINNED_VERSION)", "pinned-version"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    tag = re.search(r'^image:\n(?:  .*\n)*?  tag: "([0-9.]+)-', (ROOT / "services/openproject/values.yaml").read_text(), re.M)
+    assert tag and pinned.stdout.strip() == tag.group(1) == "18.0.1", pinned
+
 
 def config_scratch():
     return oc.with_prefix(config(), "scratch-")
@@ -836,6 +913,12 @@ RENDERED_DISAGREEMENTS = {
     "r5-2": ("link to '/u'",),                         # a link with a backtick in its title
     "a-3": ("link to 'https://x.example/&!#35;12'",),  # OpenProject's own autolink of a bare URL left as text
     "a-1": ("link to 'https://img.example/p.png'",),   # the same, inside an image gfm() left as text
+    # the lead's probe of 18:26Z (review round 1), the gfm() of commit 36581f0b, its HTML redacted()
+    "t-dest-1": ("link to '/work_packages/12'", "link to 'user#4'"),  # a title ending in \" : no link, #12 text
+    "t-dest-2": ("link to '/work_packages/12'",),                    # a table row split at | before links
+    "t-em-1": ("link to '/work_packages/12'",),                      # #12 after an emphasis _
+    "t-auto-4": ("link to 'mailto:a@-x.example'", "link to 'mailto:b@.x.example'", "link to 'mailto:c@_x.example'"),
+    "plane-18": ("link to 'mailto:a@-x.example'",),                  # neutral() text: @ before -
 }
 
 
@@ -845,12 +928,12 @@ def test_rendered_fixture():
     reason. A regression test of the check: this HTML must keep failing whatever gfm() becomes."""
     import openproject_text_check as tc
     data = json.loads(RENDERED.read_text(encoding="utf-8"))
-    assert data["openproject"] == "18.0.1" and len(data["entries"]) == 48
+    assert data["openproject"] == "18.0.1" and len(data["entries"]) == 53
     corpus = {entry["id"]: entry for entry in tc.load()}
     failing = {}
     for entry in data["entries"]:
         assert corpus[entry["id"]]["source"] == entry["source"], f"{entry['id']}: the corpus entry is the one rendered"
-        problems = tc.verdict(entry["source"], entry["html"])
+        problems = tc.verdict(entry["source"], entry["html"], kind=entry["kind"])
         if problems:
             failing[entry["id"]] = problems
     assert set(failing) == set(RENDERED_DISAGREEMENTS), sorted(failing)

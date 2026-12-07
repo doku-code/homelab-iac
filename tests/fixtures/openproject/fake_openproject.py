@@ -236,7 +236,9 @@ class Fake:
         flt = self.filters(query)
         head = parts[0]
         if parts == [""] and method == "GET":   # the root
-            return self.ok({"_type": "Root", "instanceName": "OpenProject", "coreVersion": "18.0.1"})
+            # coreVersion only for an administrator (the API's root representer; 18.0.1 showed the lead none)
+            root = {"_type": "Root", "instanceName": "OpenProject"}
+            return self.ok({**root, "coreVersion": "18.0.1"} if self.users[self.me]["admin"] else root)
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
         refused = self.denied(method, parts, payload)

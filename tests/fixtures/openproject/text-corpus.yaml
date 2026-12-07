@@ -3,40 +3,50 @@
 # entry (adversarial: no unescaped form outside what rule A protects; benign: exactly `expected`, so the cosmetic
 # cost is visible here); live, `make openproject-text-check` writes gfm(source) of each entry to a work package in
 # the scratch project and judges what OpenProject rendered (docs/guides/openproject-migration.md).
-# Fields: id, kind (adversarial|plane|benign), source, expected (benign, a-*, t-*), note. Entries plane-*: Plane text, also the
+# Fields: id, kind (adversarial|plane|quoted|benign), source, expected (benign, a-*, t-*), note, also (a second kind
+# the live check sends the same source as, under the id `<id>-as-<kind>`: plane-01 to plane-14 through gfm() and
+# neutral()). Kind quoted: sent as quoted(source) (an imported Plane comment), judged as Plane text. Entries plane-*: Plane text, also the
 # corpus of neutral() (HOSTILE); kind plane is sent as neutral(source) and may render no link at all. Entries t-*:
 # neighbours of what OpenProject 18.0.1 rendered as more than plain Markdown on 2026-12-07 (TASK-095).
 entries:
 - id: plane-01
   kind: adversarial
+  also: plane
   source: <mention class="mention" data-id="1" data-type="user" data-text="@admin">@admin</mention>
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-02
   kind: adversarial
+  also: plane
   source: <macro class="toc"></macro> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;b&gt; &amp;
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-03
   kind: adversarial
+  also: plane
   source: '{{toc}} {{work_package_button(Task)}} [[Wiki page]] [[Sandbox:Wiki|text]]'
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-04
   kind: adversarial
+  also: plane
   source: '#12 ##12 ###12 (#3) see#4 x #12.'
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-05
   kind: adversarial
+  also: plane
   source: version#3 version:"Release 1.0.0" project#12 project:"My project"
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-06
   kind: adversarial
+  also: plane
   source: attachment:file.zip meeting#12 meeting:"M" document#12 document:"D" message#1218 r43 commit:f30e13e4
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-07
   kind: adversarial
+  also: plane
   source: user#4 user:"johndoe" @johndoe mail@example.org source:"some/file" wp#1 view#2
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-08
   kind: adversarial
+  also: plane
   source: |-
     # heading
     - item
@@ -50,26 +60,32 @@ entries:
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-09
   kind: adversarial
+  also: plane
   source: '*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) ![img](x.png) <https://example.org>'
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-10
   kind: adversarial
+  also: plane
   source: \#12 \<b> back\slash
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-11
   kind: adversarial
+  also: plane
   source: '!#12 already bang'
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-12
   kind: adversarial
+  also: plane
   source: "line\r\nwindows\rold mac"
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-13
   kind: adversarial
+  also: plane
   source: '`plane-comment:HOMEL-1:0123456789ab`'
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: plane-14
   kind: adversarial
+  also: plane
   source: ünïcødé — “quotes” 🙂 ⁠
   note: 'round 2: Plane text (neutral() and gfm())'
 - id: r2-gfm-1
@@ -234,8 +250,8 @@ entries:
 - id: t-auto-3
   kind: adversarial
   source: "![i](https://img.example/p.png#12) ![j](www.x.example/p.png) [k](https://x.example/a.#3)"
-  expected: "!\\[i\\](https\u2060://img.example/p.png#12) !\\[j\\](www\u2060.x.example/p.png) [k](https://x.example/a.#3)"
-  note: "a-1 class: an image or a link gfm() does not keep holds a URL that must not autolink"
+  expected: "!\\[i\\](https\u2060://img.example/p.png#12) !\\[j\\](www\u2060.x.example/p.png) \\[k\\](https\u2060://x.example/a.!#3)"
+  note: "a-1 class: an image or a link gfm() does not keep holds a URL that must not autolink; [k] is text since review round 1 (a kept destination is inert: no form after punctuation)"
 - id: t-link-1
   kind: adversarial
   source: "[a](<x>) [b](</u v> \"#3\") [c]( /u ) [d](/u 'q') #12"
@@ -268,6 +284,48 @@ entries:
   kind: plane
   source: "[x](/u`) [y](/v \"a`\") <https://x.example/a> ` `"
   note: "Plane text with the r5-1 and r5-2 forms and an explicit autolink, sent as neutral()"
+- id: t-dest-1
+  kind: adversarial
+  source: "[x](#12 \"a\\\") [y](user#4 \"b\\\")"
+  expected: "\\[x\\](!#12 \"a\\\") \\[y\\](!user#4 \"b\\\")"
+  note: "review round 1, finding 1 (18.0.1 linked #12): a title ending in an escaped quote is no link, its destination text"
+- id: t-dest-2
+  kind: adversarial
+  source: "| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 \"x|y\") |"
+  expected: "| h | h |\n|---|---|\n| \\[a|b\\](!#12) | \\[c\\](!#3 \"x|y\") |"
+  note: "review round 1, finding 1 (18.0.1 linked #12): a table row splits at | before links are read"
+- id: t-em-1
+  kind: adversarial
+  source: "_#12_ _x_#12 __init__#12 _user#4_ _version#3_"
+  expected: "_!#12_ _x_!#12 __init__!#12 _!user#4_ _!version#3_"
+  note: "review round 1, finding 2 (18.0.1 linked #12 three times): a form after an emphasis _"
+- id: t-code-1
+  kind: adversarial
+  source: "`see #12 user#4 {{toc}} @admin`\n\n```\nsee #12 ##3 user#4 version#3 {{toc}} [[Wiki]] @admin\n```"
+  expected: "`see #12 user#4 {{toc}} @admin`\n\n```\nsee #12 ##3 user#4 version#3 {{toc}} [[Wiki]] @admin\n```"
+  note: "review round 1, finding 4: forms after whitespace in a protected code span and fence (18.0.1: plain code)"
+- id: t-auto-4
+  kind: adversarial
+  source: "a@-x.example b@.x.example c@\\_x.example mailto:d@x.example xmpp:e@x.example git://x.example ssh://x.example"
+  expected: "a@\u2060-x.example b@\u2060.x.example c@\u2060\\_x.example mailto:d@\u2060x.example xmpp:e@\u2060x.example git://x.example ssh://x.example"
+  note: "review round 1, finding 3 (18.0.1 made three mailto: links): a WORD JOINER after every @"
+- id: t-url-3
+  kind: adversarial
+  source: "https://x.example/a#12"
+  expected: "<https://x.example/a#12>"
+  note: "review round 1, finding 4: a kept URL with #12 after a letter (18.0.1: one link to the URL, no work package link)"
+- id: plane-18
+  kind: plane
+  source: "a@-x.example _#12_"
+  note: "review round 1, finding 3 (18.0.1 made a mailto: link of neutral() text): Plane text with an @ before -"
+- id: quoted-1
+  kind: quoted
+  source: "first line #12 @admin\n\n> nested <b>x</b> [[Wiki]]\n- item user#4\n```\ncode {{toc}}\n```"
+  note: "quoted(): an imported Plane comment, line by line, with quote, list and fence markers"
+- id: quoted-2
+  kind: quoted
+  source: "a@-x.example https://x-#12 [y](#3) _#12_ <mention>@admin</mention>\r\nnext\rline"
+  note: "quoted(): the review round 1 forms and CR line ends in an imported Plane comment"
 - id: benign-fence
   kind: benign
   source: |-

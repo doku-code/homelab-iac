@@ -17,16 +17,28 @@ macro as neutral() finds them in text (OpenProject's link matcher reads an autol
 became a link to `https://x-` and a work package link `#12`; an explicit `<url>` is judged the same); a link
 `[text](dest "title")` keeps
 its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` not starting
-with `//` or with `/` and a backslash, has no backtick and the document defines no reference (`]:`); text and title
-are escaped, and any other construct is escaped as text. A kept URL or destination holds no character reference: an
+with `//` or with `/` and a backslash, has no backtick and the document defines no reference (`]:`), and only if the
+destination is inert like a kept URL (no link form, `@`, `{{` or `[[`: a relative `#12` or `user#4` is never kept),
+its title does not end in an escaped quote (`"a\\"`) and its line holds no unescaped `|` (a table row splits there
+first): whenever CommonMark may read no link, the destination is text, so it must be harmless as text (TASK-095
+review round 1: `[x](#12 "a\\")` and `| [a|b](#12) |` linked #12 on 18.0.1). Text and title are escaped, and any
+other construct is escaped as text. A kept URL or destination holds no character reference: an
 `&` only as a query separator followed by `name=` ([A-Za-z0-9_.-]+). An image is never kept: its `[` is escaped and
 it stays text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
 
-What stays text must not become a link by another way (TASK-095, OpenProject 18.0.1 on 2026-12-07): every `](` and
+A form after `_` gets its `!` too (an unescaped `_` may vanish as emphasis: `_#12_` linked #12 on 18.0.1; the visible
+`!` is the accepted cost). What stays text must not become a link by another way (TASK-095, OpenProject 18.0.1 on 2026-12-07): every `](` and
 `]:` that does not open a kept link is escaped (a backslash before the `]`), so no inline link, reference definition or reference link forms
 from a construct the link pattern does not recognise (a pointy destination, a backtick in a destination or title); and
 every `http:`, `https:`, `ftp:` scheme and `www.` left as text gets a WORD JOINER before its `:` or `.` (OpenProject
-autolinks bare URLs in text, as GitHub does), in gfm() and in neutral().
+autolinks bare URLs in text, as GitHub does), and every `@` one after it (cmark-gfm's e-mail autolink takes `-`, `.` and
+`_` after the `@`: `a@-x.example` became a mailto: link on 18.0.1), in gfm() and in neutral().
+
+The WORD JOINER's costs, accepted: a URL, address or `{{…}}` copied from the rendered page carries the invisible
+U+2060; a search for `a@x.example` or `https://` misses the text; a manual edit in OpenProject's editor may strip it
+(the text is then live: the next migrate run's verify reports the change, its SHA-256 covers the joiner). Not
+observed: whether OpenProject's storage and its editor keep U+2060 byte for byte; the lead reads it back with the
+API (`description.raw` of the text check's work package holds `\\u2060`) or the dump's `gfm` against its `html`.
 
 The forms escaped (docs/reference/external/openproject-18-0-1-api-v3-and-administration.md, from the 18.0.1 user
 guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `version#3`, `version:"…"`,
@@ -34,8 +46,10 @@ guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `v
 `commit:…`, `source:"…"`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros: the
 documented `!` prefix ("`!#12` will prevent linking"). `{{…}}`, double-bracket wiki links and `@name`: a WORD
 JOINER (U+2060, invisible) between the characters (no escape is documented). HTML: `<` as `&lt;`, `&` as `&amp;` but in `&amp;`, `&lt;`, `&gt;`, `&quot;` (and in `neutral`
-every Markdown punctuation character escaped too). Not verified against a live instance: that the link matcher
-honours `!` after these escapes, skips code spans, and that a bare URL is autolinked unchanged.
+every Markdown punctuation character escaped too). Observed on 18.0.1 (2026-12-07, the lead's text check runs and
+probe 3): `!` after `\\#` is honoured; the WORD JOINER stops autolinks (also after `@`); `\\](` makes no link; code
+spans and unindented fences link nothing; a bare `https://x.example/a#12` is one link to that URL. Not verified: that
+storage and the editor keep U+2060, and that four leading spaces still make a code block.
 """
 from __future__ import annotations
 
@@ -44,20 +58,23 @@ import re
 WORD_JOINER = "⁠"
 _PREFIXES = ("version|project|attachment|meeting|document|user|message|commit|source|export|wiki|group|view|"
              "work_package|wp|workPackageValue|workPackageLabel|projectValue|projectLabel")
-# A link form at the start of a word: not after a letter, a digit or `!` in the text as it renders.
+# A link form at the start of a word: not after an ASCII letter or digit, or `!`, in the text as it renders. `_` does
+# not count as a letter: in gfm() an unescaped `_` may vanish as an emphasis delimiter and leave the form at the start
+# of a text node (18.0.1, 2026-12-07: `_#12_` and `_x_#12` linked #12), so a form after it gets its `!` too; neutral()
+# escapes every `_` (`\_#12` stayed text live) and follows the same rule, so both functions agree.
 # In raw text (neutral) the rendered text is the raw text. In Markdown source (gfm) a backslash escape renders as the
 # character alone (`\#12` is `#12`, `user\#4` is `user#4`): the forms are matched with their escapes, and the
 # character before an escaping backslash is the one that counts.
-_RAW_FORM = re.compile(r"(?<![\w!])((?:#{1,3}\d)|(?:(?:" + _PREFIXES + r")(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
+_RAW_FORM = re.compile(r"(?<![A-Za-z0-9!])((?:#{1,3}\d)|(?:(?:" + _PREFIXES + r")(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
 _MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+\b", re.IGNORECASE)
-_JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
+_JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?!\u2060))")
 # a scheme or `www.` OpenProject would autolink in text (an escaped `\:` or `\.` renders as the character alone)
 _AUTOLINKED = re.compile(r"(?:https?|ftp)(?=\\?:)|www(?=\\?\.)", re.IGNORECASE)
 _PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _ASCII_PUNCTUATION = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 # rule A: a strict URL, a relative destination, a link construct (no backtick in it), an explicit autolink
-_STRICT_URL = re.compile(r"https?://[^\s*_~,<>`'\"\\]+")
+_STRICT_URL = re.compile(r"https?://[^\s*_~,<>`'\"\\|]+")
 _URL_TRAILING = "".join(sorted(_ASCII_PUNCTUATION - set("/")))
 _RELATIVE = re.compile(r"[A-Za-z0-9._~/#?=&%-]+")
 _QUERY_PAIR = re.compile(r"&[A-Za-z0-9_.-]+=")
@@ -85,6 +102,7 @@ def plain(text) -> Text:
 
 
 def _joined(value: str) -> str:
+    """A WORD JOINER inside `{{`, `}}`, `[[`, `]]` and after every `@` (none already after it: idempotent)."""
     return _JOINED.sub(lambda m: m.group(1)[0] + WORD_JOINER + m.group(1)[1:], value)
 
 
@@ -94,8 +112,10 @@ def _not_autolinked(value: str) -> str:
 
 
 def _inert_url(url: str) -> bool:
-    """A URL whose text, rendered as a link's text, holds nothing OpenProject's matchers would turn into a link,
-    mention or macro (the test neutral() applies to text: a form not after a letter, digit, `_` or `!`)."""
+    """A URL or link destination whose text, should it render as text or as a link's text, holds nothing OpenProject's
+    matchers would turn into a link, mention or macro (the test neutral() applies to text: a form not after an ASCII
+    letter, digit or `!`; no `{{`, `[[` or `@`). A kept destination is text whenever CommonMark does not read the
+    construct as the link gfm() saw (18.0.1, 2026-12-07: `[x](#12 "a\")` rendered `(#12` as a work package link)."""
     return not _RAW_FORM.search(url) and not _JOINED.search(url)
 
 
@@ -125,7 +145,7 @@ def _md_forms(segment: str) -> str:
         before = segment[match.start() - 1] if match.start() else ""
         if before == "\\" and match.start() >= 2:   # an escaped character renders alone: look before the escape
             before = segment[match.start() - 2]
-        if before and (before.isalnum() or before in "_!"):
+        if before and ((before.isascii() and before.isalnum()) or before == "!"):
             continue
         out += [segment[last:match.start()], "!"]
         last = match.start()
@@ -259,15 +279,28 @@ def _no_reference(value: str) -> bool:
 
 
 def _kept_destination(dest: str) -> bool:
+    """A destination gfm() keeps: a strict URL or a relative path of _RELATIVE, and inert (_inert_url) either way, so
+    that it is harmless even as text: a relative `#12` or `user#4` is never kept."""
+    if not _inert_url(dest):
+        return False
     if dest.startswith(("http://", "https://")):
         return _strict_url(dest) == dest
     return bool(dest) and bool(_RELATIVE.fullmatch(dest)) and ":" not in dest.split("/")[0] \
         and not dest.startswith(("//", "/\\")) and _no_reference(dest)
 
 
-def _text(segment: str, references: bool, regions: list | None = None, offset: int = 0) -> str:
+def _same_link(link: re.Match) -> bool:
+    """Whether CommonMark surely reads _LINK's match as that link: a title whose closing quote follows an odd number
+    of backslashes does not close there (`"a\"` is an escaped quote: no link at all), so the link is not kept."""
+    title = link.group("title")
+    return not title or _backslashes_before(title, len(title) - 1) % 2 == 0
+
+
+def _text(segment: str, references: bool, regions: list | None = None, offset: int = 0, piped=lambda pos: False) -> str:
     """Rule A outside code: a link keeps a destination that passes, an explicit strict autolink is kept, a bare
-    strict URL becomes one; all the rest is escaped. `regions` collects what is kept (offsets into the source)."""
+    strict URL becomes one; all the rest is escaped. `regions` collects what is kept (offsets into the source). On a
+    line with an unescaped `|` (a GFM table row splits its cells there before reading links: `| [a|b](#12) |` left
+    `b](#12)` as text on 18.0.1) no link is kept (`piped`, by offset into the source)."""
     out, i, last, n = [], 0, 0, len(segment)
     while i < n:
         char = segment[i]
@@ -281,7 +314,7 @@ def _text(segment: str, references: bool, regions: list | None = None, offset: i
         if char == "[" and not references and _backslashes_before(segment, i) % 2 == 0:
             link = _LINK.match(segment, i)
             if link and _backslashes_before(segment, link.start("dest") - 2) % 2 == 0 \
-                    and _kept_destination(link.group("dest")):
+                    and _kept_destination(link.group("dest")) and _same_link(link) and not piped(offset + i):
                 out += [_inline(segment[last:i]), "[", _inline(link.group("text")), "](", link.group("dest"),
                         _inline(link.group("title") or ""), ")"]
                 if regions is not None:
@@ -312,9 +345,20 @@ def _text(segment: str, references: bool, regions: list | None = None, offset: i
     return "".join(out + [_inline(segment[last:])])
 
 
+def _piped_lines(text: str):
+    """By offset: whether the line holds an unescaped `|` (in code spans too: GFM splits a table row first)."""
+    ranges, pos = [], 0
+    for line in text.split("\n"):
+        if _unescaped_pipe(line):
+            ranges.append((pos, pos + len(line)))
+        pos += len(line) + 1
+    return lambda at: any(a <= at < b for a, b in ranges)
+
+
 def _render(text: str, regions: list | None = None) -> str:
     code = code_regions(text)
     references = "]:" in text
+    piped = _piped_lines(text)
     edges = sorted({0, len(text), *(x for region in code for x in region)})
     out = []
     for a, b in zip(edges, edges[1:]):
@@ -324,7 +368,7 @@ def _render(text: str, regions: list | None = None) -> str:
             if regions is not None:
                 regions.append((a, b))
         else:
-            out.append(_text(piece, references, regions, a))
+            out.append(_text(piece, references, regions, a, piped))
     return "".join(out)
 
 

@@ -650,7 +650,8 @@ def test_verify_depth():
 CORPUS_FILE = ROOT / "tests" / "fixtures" / "openproject" / "text-corpus.yaml"
 CORPUS = yaml.safe_load(CORPUS_FILE.read_text())["entries"]   # round 5 decision B: the one shared corpus
 HOSTILE = [entry["source"] for entry in CORPUS if entry["id"].startswith("plane-")]
-LINK_FORMS = re.compile(r"(?<![\w!#])(#{1,3}\d|(?:version|project|attachment|meeting|document|user|message|commit|source|wp|"
+# a form at the start of a word: `_` is no letter (an unescaped `_` may vanish as emphasis: `_#12_` linked on 18.0.1)
+LINK_FORMS = re.compile(r"(?<![A-Za-z0-9!#])(#{1,3}\d|(?:version|project|attachment|meeting|document|user|message|commit|source|wp|"
                         r"view)(?:#|:)|r\d+\b)", re.I)
 
 
@@ -671,9 +672,9 @@ def test_escaping():
         assert not re.search(r"&(?!amp;|lt;|gt;)", out), (text, out)
         view = rendered(out)
         assert not LINK_FORMS.search(view), (text, view)
-        assert not re.search(r"\{\{|\}\}|\[\[|\]\]|@\w", view), (text, view)
+        assert not re.search(r"\{\{|\}\}|\[\[|\]\]|@(?!\u2060)", view), (text, view)
         normal = text.replace("\r\n", "\n").replace("\r", "\n").replace(mig.WORD_JOINER, "")
-        bangs = re.compile(r"!(?=" + LINK_FORMS.pattern[len("(?<![\\w!#])"):] + ")", re.I)
+        bangs = re.compile(r"!(?=" + LINK_FORMS.pattern[len("(?<![A-Za-z0-9!#])"):] + ")", re.I)
         assert bangs.sub("", view.replace(mig.WORD_JOINER, "")) == bangs.sub("", normal), (text, view)
         assert view.replace(mig.WORD_JOINER, "").count("!") - normal.count("!") <= len(LINK_FORMS.findall(normal))
     # a quoted block: every line quoted, so no line of the text can be the note's last line
@@ -899,7 +900,7 @@ def test_gfm_bypasses():
     opt = mig.opt
     # (a) the title of something that is not a link is escaped; a real link's text is escaped, its destination kept
     assert opt.gfm('a](b "#12 <macro class=toc></macro>")') == 'a\\](b "!#12 &lt;macro class=toc>&lt;/macro>")'
-    assert opt.gfm('[see #3](https://x.example/#4 "t")') == '[see !#3](https://x.example/#4 "t")'
+    assert opt.gfm('[see #3](https://x.example/a#4 "t")') == '[see !#3](https://x.example/a#4 "t")'
     # (b) an escaped backtick is a character; an escaped backslash before a backtick still opens a span
     assert opt.gfm("\\`#12 <x> `") == "\\`!#12 &lt;x> `"
     assert opt.gfm("\\\\`#6 <x>`") == "\\\\`#6 <x>`"
@@ -975,10 +976,21 @@ COMMONMARK_CODE_SPANS = [
 PAYLOAD = "#12 <macro class=toc></macro>"
 
 
-def exposed(markdown: str) -> str:
-    """The text of `markdown` outside what rule A leaves as written (protected_regions(), replaced by NUL)."""
-    kept = mig.opt.protected_regions(markdown)
-    return "".join("\0" if any(a <= i < b for a, b in kept) else ch for i, ch in enumerate(markdown))
+def exposed(markdown: str, links: bool = False) -> str:
+    """The text of `markdown` outside what rule A leaves as written (protected_regions(), replaced by NUL). With
+    `links`, only code is blanked: a kept destination, URL or autolink stays visible between NULs, since it must be
+    inert too (TASK-095 review round 1: a kept `#12` destination became text when CommonMark read no link)."""
+    code = mig.opt.code_regions(markdown)
+    kept = [r for r in mig.opt.protected_regions(markdown) if not (links and not any(a <= r[0] and r[1] <= b for a, b in code))]
+    out = []
+    for i, ch in enumerate(markdown):
+        if any(a <= i < b for a, b in kept):
+            out.append("\0")
+        elif links and any(a == i for a, _ in mig.opt.protected_regions(markdown)):
+            out.append("\0" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def test_gfm_rule():
@@ -996,7 +1008,12 @@ def test_gfm_rule():
     # a destination only of a complete link: no `)` (found by the generated cases), or an escaped `]`: text
     assert opt.gfm("[](#12 <macro class=toc></macro>") == "[\\](!#12 &lt;macro class=toc>&lt;/macro>"
     assert opt.gfm("[a\\](#12)") == "\\[a\\](!#12)"
-    assert opt.gfm("[a](#12)") == "[a](#12)" and opt.gfm('[a](#12 "t")') == '[a](#12 "t")', "a complete link keeps it"
+    assert opt.gfm("[a](#t)") == "[a](#t)" and opt.gfm('[a](#t "t")') == '[a](#t "t")', "a complete link keeps it"
+    # TASK-095 review round 1: a destination holding a link form is never kept (it is text whenever CommonMark reads
+    # no link: `[x](#12 "a\\")` linked #12 on 18.0.1), nor a link whose title ends in an escaped quote
+    assert opt.gfm("[a](#12)") == "\\[a\\](!#12)" and opt.gfm('[a](#12 "t")') == '\\[a\\](!#12 "t")'
+    assert opt.gfm('[a](/u "t\\")') == '\\[a\\](/u "t\\")' and opt.gfm('[a](/u "t\\\\")') == '[a](/u "t\\\\")'
+    assert opt.gfm("| [a](/u) |") == "| \\[a\\](/u) |", "no link kept on a line with an unescaped |"
     # (b) a code span crosses a line break: it closes at "b`", the middle is text
     assert opt.gfm("see `a\nb` #12 <macro class=toc></macro> `c`") == \
         "see `a\nb` !#12 &lt;macro class=toc>&lt;/macro> `c`"
@@ -1081,15 +1098,19 @@ def test_text_corpus():
     autolinked; a plane entry (Plane text, sent through neutral()) holds no link construct and no autolink at all."""
     opt = mig.opt
     ids = [entry["id"] for entry in CORPUS]
-    assert len(ids) == len(set(ids)) and {entry["kind"] for entry in CORPUS} == {"adversarial", "plane", "benign"}
-    assert len(HOSTILE) == 17 and len(GFM_CORPUS) == 4 and len(ROUND5) == 11
+    assert len(ids) == len(set(ids)) and {entry["kind"] for entry in CORPUS} == {"adversarial", "plane", "quoted", "benign"}
+    assert len(HOSTILE) == 18 and len(GFM_CORPUS) == 4 and len(ROUND5) == 11
     assert all(entry["id"].startswith("plane-") for entry in CORPUS if entry["kind"] == "plane")
+    # review round 1: plane-01 to plane-14 also go live through neutral(); quoted() has live entries of its own
+    assert [e["id"] for e in CORPUS if e.get("also") == "plane"] == [f"plane-{n:02d}" for n in range(1, 15)]
+    assert sum(e["kind"] == "quoted" for e in CORPUS) >= 2
     autolink = re.compile(r"(?i)(?:https?|ftp):|www\.")
     for entry in CORPUS:
-        if entry["kind"] == "plane":
-            out = mig.neutral(entry["source"])
+        if entry["kind"] in ("plane", "quoted"):
+            out = mig.neutral(entry["source"]) if entry["kind"] == "plane" else opt.quoted(entry["source"])
             shown = rendered(out.replace("\u2060", "\0"))
             assert not re.search(r"(?<!\\)[\[\]<]", out.replace("\\\\", "")) and not autolink.search(shown), (entry["id"], out)
+            assert not LINK_FORMS.search(shown) and not re.search(r"@[^\0]|\{\{|\[\[", shown), (entry["id"], out)
             assert opt.gfm(out) == out, (entry["id"], out)
             continue
         out = opt.gfm(entry["source"])
@@ -1102,8 +1123,10 @@ def test_text_corpus():
         assert not re.search(r"(?<!\\)\](?=:|\((?!\0))", view.replace("\\\\", "")), (entry["id"], out)
         shown = rendered(view.replace("\u2060", "\0"))
         assert not autolink.search(shown), (entry["id"], out)
+        # the forms: kept destinations and URLs visible (they must be inert even as text)
+        shown = rendered(exposed(out, links=True).replace("\u2060", "\0"))
         assert not LINK_FORMS.search(shown.replace("workPackageValue", "wpv")), (entry["id"], out)
-        assert not re.search(r"(?<!!)(?:workPackageValue|projectLabel):|\{\{|\[\[|@\w", shown), (entry["id"], out)
+        assert not re.search(r"(?<!!)(?:workPackageValue|projectLabel):|\{\{|\[\[|@[^\0]", shown), (entry["id"], out)
 
 
 def test_text_into_openproject():
@@ -1130,11 +1153,13 @@ def test_text_into_openproject():
         assert not re.search(r"workPackageValue:|projectLabel:", view.replace("!workPackageValue", "").replace("!projectLabel", ""))
         assert "<" not in out and not re.search(r"\{\{|\[\[|@\w", view), (text, out)
         assert opt.gfm(out) == out, "idempotent"
-    # rule A: a one-line code span, an unindented fence and a strict link destination are left as written; a bare
-    # strict URL becomes an explicit autolink unless its text holds a link form (it is text then, and no autolink)
+    # rule A: a one-line code span and an unindented fence are left as written; a link keeps a strict destination
+    # and a bare strict URL becomes an explicit autolink, each only if its text holds no link form (text otherwise,
+    # and no autolink: TASK-095 review round 1, a kept destination is text whenever CommonMark reads no link)
     code = "x `#12 <b>` y\n```\n#12 <mention>user#4</mention>\n```\n[a](https://x.example/#12) https://x.example/#3"
-    assert opt.gfm(code) == ("x `#12 <b>` y\n```\n#12 <mention>user#4</mention>\n```\n[a](https://x.example/#12) "
+    assert opt.gfm(code) == ("x `#12 <b>` y\n```\n#12 <mention>user#4</mention>\n```\n\\[a\\](https\u2060://x.example/!#12) "
                              "https\u2060://x.example/!#3")
+    assert opt.gfm("[a](https://x.example/a#12)") == "[a](https://x.example/a#12)", "after a letter: no form, kept"
     assert opt.gfm("see https://x.example/a") == "see <https://x.example/a>"
     for text in HOSTILE:   # gfm() never changes what neutral() made (notes are gfm() of neutral parts)
         assert opt.gfm(opt.neutral(text)) == opt.neutral(text), text
