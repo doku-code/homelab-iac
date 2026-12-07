@@ -383,6 +383,10 @@ class Fake:
                 name = _id(item["_links"]["filter"])
                 if name not in self.filter_names and not re.fullmatch(r"customField\d+", name or ""):
                     errors["filters"] = {"errorIdentifier": E + "PropertyConstraintViolation"}
+            # 18.0.1, seen live (2026-12-07): a grouped query that also shows the hierarchy, the default of a new
+            # query, is refused on that property.
+            if (payload.get("_links") or {}).get("groupBy", {}).get("href") and payload.get("showHierarchies", True):
+                errors["showHierarchies"] = {"errorIdentifier": E + "PropertyConstraintViolation"}
             return self.ok({"_type": "Form", "_embedded": {"payload": payload, "validationErrors": errors}})
         if len(parts) == 1 and method == "GET":
             project = flt.get("project") or flt.get("project_id")
@@ -399,7 +403,9 @@ class Fake:
                                  "filters": payload.get("filters", []),
                                  "_links": {"self": _href("queries", qid), "user": _href("users", self.me),
                                             "project": links.get("project") or {"href": None},
-                                            "sortBy": links.get("sortBy", []), "columns": links.get("columns", [])}}
+                                            "sortBy": links.get("sortBy", []), "columns": links.get("columns", []),
+                                            "groupBy": links.get("groupBy") or {"href": None}},
+                                 "showHierarchies": payload.get("showHierarchies", True)}
             return self.ok(self.queries[qid], 201)
         raise KeyError(parts)
 
