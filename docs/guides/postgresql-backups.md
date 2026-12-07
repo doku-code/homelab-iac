@@ -132,7 +132,7 @@ failover changes nothing):
 
 | Alert | Fires when |
 |---|---|
-| `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago |
+| `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago, for an hour (37 h after the last one) |
 | `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
 | `PostgreSQLBackupChecksumErrors` (critical) | a backup in the repository found invalid page checksums: pgBackRest completes such a backup with exit 0, the run reports it as FAILED (damaged data on the primary) |
 | `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
@@ -158,16 +158,18 @@ it is the primary. When the API does not answer (the timer's catch-up at boot, `
 
 | Case | The run | Line, exit | Exported | Alert |
 |---|---|---|---|---|
-| API answers: this member is the primary | checks archiving, writes the marker, backs up | `backup succeeded`, 0; or `backup FAILED: <reason>`, 1 | the metrics after the run (the newest backup) | `PostgreSQLBackupFailed` on a failure; `PostgreSQLBackupTooOld` after 36 h without a backup |
+| API answers: this member is the primary | checks archiving, writes the marker, backs up | `backup succeeded`, 0; or `backup FAILED: <reason>`, 1 | the metrics after the run (the newest backup) | `PostgreSQLBackupFailed` on a failure; `PostgreSQLBackupTooOld` after 37 h without a backup (36 h, held 1 h) |
 | API answers: a replica (503) | nothing | `not the primary`, 0 | its metrics as usual | none |
-| API silent for 180 s, the member is in fact the primary (Patroni hung or stopped, PostgreSQL still running) | nothing | `backup NOT DECIDED: …`, 75 (excluded from the backup alert, like `NOT STARTED`) | its metrics as usual; its Patroni series (`patroni_*`, scraped from the same API) are gone | `PostgresNoPrimary` (critical, 2 min) and `PostgresMemberMissing` (10 min) for Patroni; `PostgreSQLBackupTooOld` after 36 h if no backup follows |
+| API silent for 180 s, the member is in fact the primary (Patroni hung or stopped, PostgreSQL still running) | nothing | `backup NOT DECIDED: …`, 75 (excluded from the backup alert, like `NOT STARTED`) | its metrics as usual; its Patroni series (`patroni_*`, scraped from the same API) are gone | `PostgresMemberMissing` (10 min) for Patroni. Usually Patroni fails over (its leader key expires) and the new primary backs up; only when no failover happens (a paused cluster, no eligible replica) `PostgresNoPrimary` (critical, 2 min) and `PostgreSQLBackupTooOld` after 37 h |
 | API silent for 180 s, the member is a replica | nothing; the primary's own run backs up | `backup NOT DECIDED: …`, 75 | its metrics as usual; its Patroni series gone | `PostgresMemberMissing` (10 min) for Patroni; no backup alert |
-| API answers, the cluster has no leader | nothing on any member (every `/primary` answers 503) | `not the primary`, 0 | metrics as usual | `PostgresNoPrimary` (critical, 2 min); `PostgreSQLBackupTooOld` after 36 h |
+| API answers, the cluster has no leader | nothing on any member (every `/primary` answers 503) | `not the primary`, 0 | metrics as usual | `PostgresNoPrimary` (critical, 2 min); `PostgreSQLBackupTooOld` after 37 h |
 
 A member that knows it is the primary and cannot back up always alerts (`backup FAILED`); a member that cannot know
 leaves the alert to Patroni's own series and to the age of the newest backup. `make postgresql-backup-now` and
-`make postgresql-backup-expire` act on the primary named by the members themselves ("With a member down"), so their run decides as
-in the first row.
+`make postgresql-backup-expire` act on the primary named by the members themselves ("With a member down") and run only
+there; when that member's own run says `not the primary` (a switchover between the two questions), nothing was done
+and the target fails, as it does for `NOT DECIDED` or `FAILED`. A second `make postgresql-backup-now` while a backup of
+that type still runs is refused (the first one's result is in its journal), and the lines shown are this run's own.
 
 ### Dropped WAL
 
@@ -246,7 +248,7 @@ To recover, in order:
 2. Otherwise **expire by hand**, which deletes backups. Read `make postgresql-backup-info` first (which full backups
    exist, which one the keep count leaves), then `make postgresql-backup-expire POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes
    POSTGRESQL_BACKUP_EXPIRE_KEEP=1` keeps the newest full backup with its differentials and WAL and removes the older
-   one (on the primary only; the others print "not the primary"). pgBackRest then rewrites its `backup.info`, smaller
+   one (it runs on the primary only). pgBackRest then rewrites its `backup.info`, smaller
    than before, which the quota lets through (inferred from both sources, *not observed*).
 
 ## Restore drill
@@ -512,7 +514,8 @@ scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQ
 
 # 11. The first full backup (minutes; the primary's load stays at idle priority).
 make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
-#    the primary's journal: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; the others: "not the primary"
+#    the primary's lines, shown by the target: "pgbackrest-run: backup succeeded (type full, marker 1, <n> s)"; it runs
+#    on the primary only
 make postgresql-backup-info
 #    "status: ok", one full backup, its database and repository sizes, a WAL range: record them in TASK-070
 #    STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:
