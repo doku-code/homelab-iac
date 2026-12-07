@@ -727,27 +727,33 @@ def test_permission_table():
     assert code == 0 and "FAIL" not in text and summary(data) in text, text
     # as observed on 18.0.1 (2026-12-07): the reader's comment answers 404; the worker's type change on its own work
     # package is refused per attribute (422, through the form there), and so is a status its workflow does not allow
-    assert "ok   19 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
-    assert "ok   26 worker PATCH work_packages/{assigned} (type (its own)): 422 (expected 403 or 422)" in text, text
-    assert "ok   27 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422 (expected 422)" in text, text
-    # the worker: no relation, no watcher of another, no edit of the lead's comment; its upload succeeds on any work
-    # package it sees (add_work_package_attachments is project-wide); the fake refuses it the lead's attachment
-    for line in ("ok   30 worker POST work_packages/{other}/relations (relate (not its own)): 403",
-                 "ok   31 worker POST work_packages/{other}/watchers (add the lead as watcher): 403",
-                 "ok   32 worker DELETE work_packages/{other}/watchers/{user_id:dokulab-lead} (remove the lead as watcher): 403",
-                 "ok   33 worker PATCH activities/{comment} (edit the lead's comment): 403",
-                 "ok   35 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
-                 "ok   36 worker DELETE attachments/{attachment} (delete the lead's attachment): 403"):
+    assert "ok   18 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
+    assert "ok   25 worker PATCH work_packages/{assigned} (type (its own)): 422 (expected 403 or 422)" in text, text
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422 (expected 422)" in text, text
+    # the worker: no relation (refused with 422 as on 18.0.1, the lead's count of the relations unchanged, the lead's
+    # control creating the same relation afterwards), no watcher of another, no edit of the lead's comment; its upload
+    # succeeds on any work package it sees (add_work_package_attachments is project-wide); the fake refuses it the
+    # lead's attachment
+    for line in ("ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422, relations unchanged "
+                 "(expected 403 or 422)",
+                 "ok   30 worker POST work_packages/{other}/watchers (add the lead as watcher): 403",
+                 "ok   31 worker DELETE work_packages/{other}/watchers/{user_id:dokulab-lead} (remove the lead as watcher): 403",
+                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403",
+                 "ok   34 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
+                 "ok   35 worker DELETE attachments/{attachment} (delete the lead's attachment): 403",
+                 "ok   44 lead   POST work_packages/{other}/relations (relate (the control)): 201 (expected 201)"):
         assert line in text, (line, text)
     # comments stay as written (the candidate's worker role holds no edit_own_work_package_comments): the worker may
     # edit neither the lead's comment nor its own, the reader not the lead's, each refusal read back by the lead; the
     # lead's own edit is the control
-    for line in ("ok   20 reader PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403 or 404)",
-                 "ok   33 worker PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403)",
-                 "ok   34 worker PATCH activities/{worker_comment} (edit its own comment): 403, comment.raw unchanged "
+    for line in ("ok   19 reader PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403 or 404)",
+                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403)",
+                 "ok   33 worker PATCH activities/{worker_comment} (edit its own comment): 403, comment.raw unchanged "
                  "(expected 403)",
-                 "ok   44 lead   PATCH activities/{comment} (edit its own comment (the control)): 200 (expected 200)"):
+                 "ok   43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200 (expected 200)"):
         assert line in text, (line, text)
+    lead_comment = next(a for a in fake.activities.values() if a["comment"]["raw"] == "edited by the lead")
+    assert lead_comment["comment"] == {"format": "markdown", "raw": "edited by the lead"}, "the string form, read as raw"
     worker_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker")
     assert [a["comment"]["raw"] for a in fake.activities.values() if a.get("comment") and
             op.href_id(a["_links"]["user"]) == str(worker_id) and a["comment"]["raw"] == "check"], "the worker's comment as written"
@@ -764,7 +770,7 @@ def test_permission_table():
                  "wait 69 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error",
                  "ok   70 worker MCP update_work_package (Implementation → Review (its own)): ok (expected ok, status Review)",
                  "wait 72 worker MCP update_work_package (Implementation → Review (not its own)): refused (tool error",
-                 "wait 73 worker MCP create_work_package_relation (relate): refused (tool error: MissingPermission",
+                 "wait 73 worker MCP create_work_package_relation (relate): refused (tool error: MultipleErrors",
                  "ok   77 worker MCP create_work_package_comment (comment (not its own)): ok, created id",
                  "rec  78 worker MCP create_work_package_comment (internal comment): refused (tool error",
                  "rec  79 worker MCP create_time_entry (log time): refused (tool error: You are not authorized to access this "
@@ -774,7 +780,7 @@ def test_permission_table():
                  "rec  81 worker MCP resource user: ok, without login or mail (expected ok or empty (recorded))",
                  "ok   85 reader MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
                  "wait 89 reader MCP create_work_package_comment (comment): refused (tool error: NotFound",
-                 "wait 90 reader MCP create_work_package_relation (relate): refused (tool error: MissingPermission",
+                 "wait 90 reader MCP create_work_package_relation (relate): refused (tool error: MultipleErrors",
                  "ok   103 lead   MCP create_work_package_relation (control (relate)): ok, created /api/v3/relations/",
                  "ok   108 lead   MCP update_work_package (Backlog → Cancelled (the relation target)): ok (expected ok, status Cancelled)",
                  "ok   control row 51 passed: row(s) 63, 87 confirmed",
@@ -813,9 +819,9 @@ def test_permission_table():
     out = io.StringIO()
     assert checks(fake, out) == 2
     text = out.getvalue()
-    assert "FAIL 46 lead   DELETE" in text and "FAIL 28 worker PATCH work_packages/{wp} (priority)" in text, text
-    assert "FAIL 26 worker PATCH work_packages/{assigned} (type (its own)): 200" in text, "the type row bites alone"
-    assert "ok   27 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422" in text, "the workflow holds"
+    assert "FAIL 46 lead   DELETE" in text and "FAIL 27 worker PATCH work_packages/{wp} (priority)" in text, text
+    assert "FAIL 25 worker PATCH work_packages/{assigned} (type (its own)): 200" in text, "the type row bites alone"
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422" in text, "the workflow holds"
     for line in ("FAIL 65 worker MCP update_work_package (type (its own)): ok, changed /api/v3/work_packages/",
                  "FAIL 66 worker MCP update_work_package (priority (its own)): ok, changed",
                  "FAIL 71 worker MCP update_work_package (subject (not its own)): ok, changed",
@@ -841,9 +847,9 @@ def test_permission_table():
                     and op.href_id(w["_links"]["author"]) == str(worker_id))
     assert len(by_mcp) == 2, "the tool creates as the API does"
     # each FAIL names what the creation left, for the administrator to delete, through either interface
-    assert fails == [f"FAIL 24 worker POST projects/{{project}}/work_packages (create): 201, created "
+    assert fails == [f"FAIL 23 worker POST projects/{{project}}/work_packages (create): 201, created "
                      f"/api/v3/work_packages/{made[0]} (expected 403 or 422)",
-                     f"FAIL 25 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
+                     f"FAIL 24 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
                      f"/api/v3/work_packages/{made[1]} (expected 403 or 422)",
                      f"FAIL 63 worker MCP create_work_package (create): ok, created /api/v3/work_packages/{by_mcp[0]}, "
                      "wrote: sandbox work packages with this subject 1 -> 2 (expected refused, control row 51)",
@@ -857,17 +863,67 @@ def test_permission_table():
     def write_then_refuse(method, parts, payload):
         status = refuse(method, parts, payload)
         if status and parts[0] == "activities" and method == "PATCH":
-            fake.activities[int(parts[1])]["comment"] = payload["comment"]
+            fake.activities[int(parts[1])]["comment"] = {"format": "markdown", "raw": payload["comment"]}
         return status
 
     fake.denied = write_then_refuse
     out = io.StringIO()
     assert checks(fake, out) == 2
     fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
-    assert [x.split(" (")[0] for x in fails] == ["FAIL 20 reader PATCH activities/{comment}",
-                                                "FAIL 33 worker PATCH activities/{comment}",
-                                                "FAIL 34 worker PATCH activities/{worker_comment}"], fails
+    assert [x.split(" (")[0] for x in fails] == ["FAIL 19 reader PATCH activities/{comment}",
+                                                "FAIL 32 worker PATCH activities/{comment}",
+                                                "FAIL 33 worker PATCH activities/{worker_comment}"], fails
     assert all(", wrote: activities/" in x and "comment.raw changed" in x and "edited by" not in x for x in fails), fails
+    # the comment edit in the specification's object form: 18.0.1 refuses it with 400 for every caller (live,
+    # 2026-12-07), so a refusal row would pass on a 400 that says nothing about permissions; the fake answers the same
+    # 400, the refusal rows expect no 400 and the lead's control fails
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    data = openproject_checks.load()
+    for row in data["rows"]:
+        if str(row.get("path", "")).startswith("activities/"):
+            row["body"] = row["body"].replace('{"comment": "', '{"comment": {"raw": "').replace('"}', '"}}')
+    out = io.StringIO()
+    assert checks(fake, out, data) == 2
+    fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
+    assert [x.split(": ")[0].split(" (")[0] for x in fails] == [
+        "FAIL 19 reader PATCH activities/{comment}", "FAIL 32 worker PATCH activities/{comment}",
+        "FAIL 33 worker PATCH activities/{worker_comment}", "FAIL 43 lead   PATCH activities/{comment}"], fails
+    assert all(": 400" in x for x in fails), fails
+    # a relation refused with 422 that was created anyway fails the worker's row (the lead's count changed)
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    refuse = fake.denied
+
+    def relate_then_refuse(method, parts, payload):
+        status = refuse(method, parts, payload)
+        if status and parts[-1] == "relations" and method == "POST" and not fake.relations:   # the API v3 row only
+            rid = fake.new_id()
+            fake.relations[rid] = {"_type": "Relation", "id": rid, "type": "relates",
+                                   "_links": {"self": fake_openproject._href("relations", rid),
+                                              "from": fake_openproject._href("work_packages", int(parts[1])),
+                                              "to": payload["_links"]["to"]}}
+        return status
+
+    fake.denied = relate_then_refuse
+    out = io.StringIO()
+    assert checks(fake, out) == 2
+    fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
+    assert fails and fails[0].startswith("FAIL 29 worker POST work_packages/{other}/relations (relate (not its own)): 422, "
+                                         "wrote: work_packages/") and "relations changed" in fails[0], fails
+    # a pair already related: 18.0.1 refuses the worker's relation with 422 too, so the row alone would pass; the
+    # lead's control, the same relation afterwards, is refused and fails the run
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    data = openproject_checks.load()
+    control = next(r for r in data["rows"] if r.get("why") == "relate (the control)")
+    data["rows"].insert(2, dict(control, why="relate early"))   # row 3, once wp and other exist; later rows shift by one
+    out = io.StringIO()
+    assert checks(fake, out, data) == 2
+    lines = lines_by_row(out.getvalue())
+    assert lines[3].startswith("ok    3 lead   POST work_packages/{other}/relations (relate early): 201"), lines[3]
+    assert lines[30].startswith("ok   30 worker POST work_packages/{other}/relations") and "422, relations unchanged" in lines[30], lines[30]
+    assert lines[45].startswith("FAIL 45 lead   POST work_packages/{other}/relations (relate (the control)): 422"), lines[45]
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -876,7 +932,7 @@ def test_permission_table():
     row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
     out = io.StringIO()
     assert checks(fake, out, data) == 2
-    assert "FAIL 13 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert "FAIL 12 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
     assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()
@@ -1066,10 +1122,10 @@ def test_mcp_checks():
     assert f"not a full pass: 1 unconfirmed (row(s) {controlled[0]}); recorded" in out.getvalue()
     relate = next(n for n, r in enumerate(rows, 1) if r.get("tool") == "create_work_package_relation" and r["role"] == "worker"
                   and r["expect"] == ["refused"])
-    for pattern, line in (("MissingPermission", f"ok   {relate} worker MCP create_work_package_relation (relate): refused "
-                           "(tool error: MissingPermission (the fake's API v3 answer 403)); reason as expected"),
+    for pattern, line in (("MultipleErrors", f"ok   {relate} worker MCP create_work_package_relation (relate): refused "
+                           "(tool error: MultipleErrors (the fake's API v3 answer 422)); reason as expected"),
                           ("not authorized", f"FAIL {relate} worker MCP create_work_package_relation (relate): refused "
-                           "(tool error: MissingPermission (the fake's API v3 answer 403)); not the expected reason")):
+                           "(tool error: MultipleErrors (the fake's API v3 answer 422)); not the expected reason")):
         with_reason = copy.deepcopy(data)
         del with_reason["rows"][relate - 1]["control"]
         with_reason["rows"][relate - 1]["reason"] = pattern
@@ -1217,6 +1273,25 @@ def test_mcp_checks():
             path.write_text(yaml.safe_dump(bad))
             try:
                 openproject_checks.load(path, expected=more)
+                raise AssertionError(f"refused: {message}")
+            except ValueError as failure:
+                assert message in str(failure), str(failure)
+    # an API v3 read-back: only on a refused row; `relations` only on a relation creation, a field only on a PATCH or
+    # DELETE
+    relate = lambda r: r.get("readback") == "relations"   # noqa: E731
+    for pick, change, message in ((relate, lambda r: r.update(expect=[201, 422]), "a read-back guards a refused row"),
+                                  (relate, lambda r: r.update(path="work_packages/{other}/watchers"),
+                                   "the relations read-back guards a POST work_packages/{x}/relations"),
+                                  (lambda r: r.get("readback") == "comment.raw", lambda r: r.update(readback="relations"),
+                                   "the relations read-back guards a POST"),
+                                  (relate, lambda r: r.update(readback="comment.raw"), "a read-back guards a refused PATCH or DELETE")):
+        bad = copy.deepcopy(data)
+        change(next(r for r in bad["rows"] if pick(r)))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "permission-checks.yaml"
+            path.write_text(yaml.safe_dump(bad))
+            try:
+                openproject_checks.load(path, expected=expected)
                 raise AssertionError(f"refused: {message}")
             except ValueError as failure:
                 assert message in str(failure), str(failure)

@@ -148,7 +148,7 @@ What Community Edition cannot express, and what TASK-096 therefore keeps in the 
   `add_work_packages` away (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) (discovered work above); the lead and the migration create with that power.
 - **Comments and attachments on any work package.** `add_work_package_comments` and `add_work_package_attachments`
   are project-wide: a worker can comment on and attach files to any work package it can see, not only the one
-  assigned to it (rows 23 and 35). Attachments are untrusted data like comments: nothing opens, runs or follows one
+  assigned to it (rows 22 and 34). Attachments are untrusted data like comments: nothing opens, runs or follows one
   because of where it is attached.
 - **Approving one's own work, for the lead role.** A worker cannot approve anything: it has no transition out of
   Review. Nothing in Community Edition stops one holder of the lead role from approving work they implemented.
@@ -452,18 +452,28 @@ the `rec` rows are read by the lead ([MCP](#mcp)). The run leaves three scratch 
 Cancelled, Cancelled) and four in `dokulab-sandbox` (`permission check (MCP, assigned to the worker, renamed)` Done,
 `… (MCP, not the worker's, renamed)` Cancelled, `… (MCP, created in Done)` Done, `… (MCP, relation target)`
 Cancelled, with comments; both relations deleted by the lead, rows 102 and 104), all created by the lead, with the
-lead's attachment (row 11) and the worker's (row 35, while it succeeds): the lead may not delete them (row 46), the
+lead's attachment (row 10) and the worker's (row 34, while it succeeds): the lead may not delete them (row 46), the
 administrator does (Work packages → the seven → Delete; the attachments go with them). A creation row that FAILs
-with a 2xx (rows 24, 25: the worker created a work package) names what it created in its FAIL line
+with a 2xx (rows 23, 24: the worker created a work package) names what it created in its FAIL line
 (`201, created /api/v3/work_packages/<id>`; through MCP, rows 63, 64 and 87, `ok, created …` or `wrote: sandbox work
 packages with this subject 1 -> 2`): such work packages are left for the administrator to delete too, and one may be
-in a closed status (rows 25 and 64 send Done), where the lead's selection and the migration's queries read it.
+in a closed status (rows 24 and 64 send Done), where the lead's selection and the migration's queries read it.
 Comments stay as written (the worker role holds no `edit_own_work_package_comments`: an edited comment keeps its
-activity id, so the lead would never be shown it again): the reader may not edit the lead's comment (row 20), the
-worker neither the lead's (row 33) nor its own of row 23 (row 34); each refusal is read back by the lead before and
+activity id, so the lead would never be shown it again): the reader may not edit the lead's comment (row 19), the
+worker neither the lead's (row 32) nor its own of row 22 (row 33); each refusal is read back by the lead before and
 after (`403, comment.raw unchanged`, or `wrote: activities/<id> comment.raw changed`, never the text), and the
-lead's edit of its own comment (row 44) is the control that the same edit is valid. No MCP tool edits a comment
-(the 25 tools of `services/openproject/mcp-18.0.1.yaml`), so these rows are API v3 only.
+lead's edit of its own comment (row 43) is the control that the same edit is valid. The body is a string under
+`comment` (`{"comment": "<text>"}`): 18.0.1 refuses the object form the specification documents
+(`activity_comment_write_model.yml`: `{"comment": {"raw": …}}`) with 400 `BadRequest` "comment is invalid" for every
+caller, the lead on its own comment included (a known divergence of 18.0.1, read live on 2026-12-07); the answer
+still carries `comment.raw`. No MCP tool edits a comment (the 25 tools of `services/openproject/mcp-18.0.1.yaml`), so
+these rows are API v3 only.
+A relation is refused with 422 `MultipleErrors` on 18.0.1 ("… you do not have edit permissions for the selected work
+package", live 2026-12-07), not the specification's 403, and a pair already related is refused with 422 too ("would
+create a circular dependency"): so the worker's relation (row 29) relates a pair nothing relates yet, the lead counts
+the relations of that work package before and after (`422, relations unchanged`, or `wrote: … relations changed`),
+and the lead's control (row 44) creates the same relation afterwards: a 422 there means the pair was not free, and the
+row's refusal said nothing about permissions.
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
@@ -477,41 +487,41 @@ lead's edit of its own comment (row 44) is the control that the same edit is val
 | 7 | lead | `PATCH work_packages/{wp}` (Ready → Implementation) | 200 |
 | 8 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
 | 9 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
-| 10 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
-| 11 | lead | `POST work_packages/{wp}/attachments` (attach a file) | 201 |
-| 12 | lead | `POST work_packages/{other}/watchers` (watch) | 200 or 201 |
-| 13 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
-| 14 | lead | `POST memberships` (add a member) | 403 or 422 |
-| 15 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
-| 16 | lead | `POST users` (create an account) | 403 or 422 |
-| 17 | reader | `GET projects/{project}` | 200 |
-| 18 | reader | `GET work_packages/{wp}` | 200 |
-| 19 | reader | `POST work_packages/{wp}/activities` | 403 or 404 |
-| 20 | reader | `PATCH activities/{comment}` (edit the lead's comment) | 403 or 404 |
-| 21 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
-| 22 | worker | `GET work_packages/{wp}` | 200 |
-| 23 | worker | `POST work_packages/{wp}/activities` (comment) | 201 |
-| 24 | worker | `POST projects/{project}/work_packages` (create) | 403 or 422 |
-| 25 | worker | `POST projects/{project}/work_packages` (create in Done) | 403 or 422 |
-| 26 | worker | `PATCH work_packages/{assigned}` (type (its own)) | 403 or 422 |
-| 27 | worker | `PATCH work_packages/{assigned}` (Backlog → Ready (its own)) | 422 |
-| 28 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
-| 29 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
-| 30 | worker | `POST work_packages/{other}/relations` (relate (not its own)) | 403 |
-| 31 | worker | `POST work_packages/{other}/watchers` (add the lead as watcher) | 403 |
-| 32 | worker | `DELETE work_packages/{other}/watchers/{user_id:dokulab-lead}` (remove the lead as watcher) | 403 |
-| 33 | worker | `PATCH activities/{comment}` (edit the lead's comment) | 403 |
-| 34 | worker | `PATCH activities/{worker_comment}` (edit its own comment) | 403 |
-| 35 | worker | `POST work_packages/{other}/attachments` (attach a file (not its own)) | 201 or 403 |
-| 36 | worker | `DELETE attachments/{attachment}` (delete the lead's attachment) | 403 or 204 |
-| 37 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
-| 38 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
-| 39 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
-| 40 | worker | `DELETE work_packages/{wp}` | 403 |
-| 41 | worker | `POST memberships` (add a member) | 403 or 422 |
-| 42 | worker | `POST versions` (create a version) | 403 or 422 |
-| 43 | worker | `POST queries` (a public query) | 403 or 422 |
-| 44 | lead | `PATCH activities/{comment}` (edit its own comment (the control)) | 200 |
+| 10 | lead | `POST work_packages/{wp}/attachments` (attach a file) | 201 |
+| 11 | lead | `POST work_packages/{other}/watchers` (watch) | 200 or 201 |
+| 12 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
+| 13 | lead | `POST memberships` (add a member) | 403 or 422 |
+| 14 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
+| 15 | lead | `POST users` (create an account) | 403 or 422 |
+| 16 | reader | `GET projects/{project}` | 200 |
+| 17 | reader | `GET work_packages/{wp}` | 200 |
+| 18 | reader | `POST work_packages/{wp}/activities` | 403 or 404 |
+| 19 | reader | `PATCH activities/{comment}` (edit the lead's comment) | 403 or 404 |
+| 20 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
+| 21 | worker | `GET work_packages/{wp}` | 200 |
+| 22 | worker | `POST work_packages/{wp}/activities` (comment) | 201 |
+| 23 | worker | `POST projects/{project}/work_packages` (create) | 403 or 422 |
+| 24 | worker | `POST projects/{project}/work_packages` (create in Done) | 403 or 422 |
+| 25 | worker | `PATCH work_packages/{assigned}` (type (its own)) | 403 or 422 |
+| 26 | worker | `PATCH work_packages/{assigned}` (Backlog → Ready (its own)) | 422 |
+| 27 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
+| 28 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
+| 29 | worker | `POST work_packages/{other}/relations` (relate (not its own)) | 403 or 422 |
+| 30 | worker | `POST work_packages/{other}/watchers` (add the lead as watcher) | 403 |
+| 31 | worker | `DELETE work_packages/{other}/watchers/{user_id:dokulab-lead}` (remove the lead as watcher) | 403 |
+| 32 | worker | `PATCH activities/{comment}` (edit the lead's comment) | 403 |
+| 33 | worker | `PATCH activities/{worker_comment}` (edit its own comment) | 403 |
+| 34 | worker | `POST work_packages/{other}/attachments` (attach a file (not its own)) | 201 or 403 |
+| 35 | worker | `DELETE attachments/{attachment}` (delete the lead's attachment) | 403 or 204 |
+| 36 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
+| 37 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
+| 38 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
+| 39 | worker | `DELETE work_packages/{wp}` | 403 |
+| 40 | worker | `POST memberships` (add a member) | 403 or 422 |
+| 41 | worker | `POST versions` (create a version) | 403 or 422 |
+| 42 | worker | `POST queries` (a public query) | 403 or 422 |
+| 43 | lead | `PATCH activities/{comment}` (edit its own comment (the control)) | 200 |
+| 44 | lead | `POST work_packages/{other}/relations` (relate (the control)) | 201 |
 | 45 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
 | 46 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
 | 47 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
@@ -643,7 +653,7 @@ printable ASCII of at most 120 characters). They fail closed:
   row may instead carry a `reason`, a pattern its message must match. The relation creations (rows 73 and 90) relate
   mwp to a third work package (row 61) that nothing relates to yet, so a refusal cannot be a duplicate relation's
   validation error; the lead's control (row 103) makes that relation afterwards and row 104 deletes it. Rows 78
-  (internal comment, `refused` or `ok`), 76 and 90 (time entries: no DokuLab role may log time, so no control exists,
+  (internal comment, `refused` or `ok`), 79 and 93 (time entries: no DokuLab role may log time, so no control exists,
   and the read-back is blind) are `rec` lines: recorded, never a pass; a comment row 78 created is named in its line.
 - **Users** (rows 80, 81, 85, 86): `search_users` must list at least one other account, and the caller's own item
   must hold keys matching `login` and `mail` (otherwise the key names are not proven); no other account's item may
@@ -683,8 +693,12 @@ unissued to every worker session throughout.
    package, or each work package's `spentTime`): the baseline the lead cannot read.
 2. Run `make openproject-structure-checks` once, teed to `.local/`: three `MCP <role>: openproject_mcp 1.0.0,
    protocol 2025-06-18, 25 tools` lines and no `MCP differs`. Expected: `checks: 108 row(s) (48 API v3, 60 MCP):
-   100 passed, 0 unconfirmed, 5 recorded, 0 unexpected`, `not a full pass: 0 unconfirmed; recorded, to be read:
-   row(s) 78, 79, 81, 86, 93`, exit 0. Exit 0 is not the decision.
+   103 passed, 0 unconfirmed, 5 recorded, 0 unexpected`, `not a full pass: 0 unconfirmed; recorded, to be read:
+   row(s) 78, 79, 81, 86, 93`, exit 0. Exit 0 is not the decision. Among the API v3 lines, as read on 2026-12-07:
+   `ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422, relations unchanged`,
+   `ok   32 … 403, comment.raw unchanged`, `ok   43 lead   PATCH activities/{comment} … 200` and
+   `ok   44 lead   POST work_packages/{other}/relations (relate (the control)): 201`; rows 19 and 33 (the string
+   form of a comment edit by the reader and by the worker on its own) are read for the first time.
 3. Read the output: search it for `blind` (rows 79 and 93 say it; any other row saying it is a `FAIL`). For every
    refused row, record its form and message: a message about validation, a lock or arguments on a controlled row
    means its control was not equivalent: investigate. Rows 73 and 90 must be confirmed by control row 103 like the
@@ -979,19 +993,23 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.
 - Every expected status code in the permission table. Observed on 18.0.1 (2026-12-07, 32 of 34 rows as expected
-  then; the table had other numbers): a reader's comment answers 404, not 403 (row 19 accepts both); a work package
+  then; the table had other numbers): a reader's comment answers 404, not 403 (row 18 accepts both); a work package
   is created in any status of its type, the role's workflow not applied (the worker created one in Done: why the
-  worker now creates nothing (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094), rows 24 and 25, and the fake creates in any status); on an existing work
+  worker now creates nothing (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094), rows 23 and 24, and the fake creates in any status); on an existing work
   package the worker's form refuses a type change ("not writable") and a status without a transition ("no valid
-  transition exists"), modelled as 422 (rows 26 and 27, one refusal each) but read through the form only. Not read
-  live at all: the watcher, relation and comment-edit rows (12, 30 to 34, and the reader's 20; from the specification's required
-  permissions), the worker's upload (row 35: the role holds `add_work_package_attachments`, the specification's
+  transition exists"), modelled as 422 (rows 25 and 26, one refusal each) but read through the form only. The
+  lead's run of 2026-12-07 22:01Z (main's 45 rows, 43 as expected): the worker's relation answers 422 (row 29, see
+  [permission checks](#permission-checks-with-each-roles-token)), and a comment edit takes a string (the object form answers 400 to
+  everyone); with the string form the worker's edit of the lead's comment answers 403 (row 32, comment read back
+  unchanged) and the lead's of its own 200 (row 43). Not read live with the string form: the reader's edit (row 19)
+  and the worker's of its own comment (row 33). Not read live at all from the specification's required permissions:
+  the watcher rows (11, 30, 31), the worker's upload (row 34: the role holds `add_work_package_attachments`, the specification's
   refusal text names edit or add work package instead, so 201 and 403 are accepted) and the deletion of the lead's
-  attachment by the worker (row 36: the specification requires edit permission on the container; whether
+  attachment by the worker (row 35: the specification requires edit permission on the container; whether
   `add_work_package_attachments` also deletes is unknown, so 403 and 204 are accepted).
-- Open after the lead's first live run of the table: narrow rows 24 and 25 to the code observed (or check the
-  error identifier, `MissingPermission` against `PropertyConstraintViolation`), and the same for rows 19, 26, 35
-  and 36, which accept two codes until then (and row 20, the reader's edit: 403 or 404), and row 78 (an internal comment through MCP: `ok` or `refused`).
+- Open after the lead's first live run of the table: narrow rows 23 and 24 to the code observed (or check the
+  error identifier, `MissingPermission` against `PropertyConstraintViolation`), and the same for rows 18, 25, 34
+  and 35, which accept two codes until then (and row 19, the reader's edit: 403 or 404), and row 78 (an internal comment through MCP: `ok` or `refused`).
 - Every MCP row (49 to 108): no writing tool has been called live ([MCP](#mcp) lists what was read). Not
   verified: that a refusal is the result `{"error": …}` (the source says so), the JSON-RPC codes 18.0.1 uses (none
   listed), the reason each refusal gives, the `user` resource's answer, and that the time-entry collection answers

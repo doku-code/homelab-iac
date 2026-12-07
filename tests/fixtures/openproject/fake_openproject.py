@@ -288,6 +288,14 @@ class Fake:
     def error(self, status, ident, message="error"):
         return status, {}, json.dumps({"_type": "Error", "errorIdentifier": E + ident, "message": message}).encode()
 
+    def relation_refused(self, message):
+        """18.0.1's refusal of a relation (live, 2026-12-07): 422 MultipleErrors, for a missing permission and for a
+        pair already related alike, so a 422 alone does not say which (the specification documents 403 and 409)."""
+        errors = [{"_type": "Error", "errorIdentifier": E + "PropertyConstraintViolation", "message": message}]
+        return 422, {}, json.dumps({"_type": "Error", "errorIdentifier": E + "MultipleErrors",
+                                    "message": "Multiple field constraints have been violated.",
+                                    "_embedded": {"errors": errors}}).encode()
+
     def ok(self, data, status=200):
         return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
 
@@ -316,7 +324,15 @@ class Fake:
             return self.ok({**root, "coreVersion": "18.0.1"} if self.users[self.me]["admin"] else root)
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
+        if head == "activities" and len(parts) == 2 and method == "PATCH" and not isinstance((payload or {}).get("comment"), str):
+            # 18.0.1 (live, 2026-12-07): a comment edit takes a string under `comment`; the object form the
+            # specification documents ({"comment": {"raw": ...}}) is refused with 400 for every caller, the
+            # comment's author editing its own included, before any permission check
+            return self.error(400, "BadRequest", "Bad request: comment is invalid")
         refused = self.denied(method, parts, payload)
+        if refused == "relation":
+            return self.relation_refused("The selected work package cannot be added because you do not have edit "
+                                         "permissions for the selected work package.")
         if refused:
             return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"))
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
@@ -900,8 +916,10 @@ class Fake:
                 return need("add_work_package_watchers", project)
             if n == 4 and method == "DELETE" and parts[2] == "watchers":
                 return need("delete_work_package_watchers", project)  # the specification: delete work package watchers
+            if n == 3 and method == "POST" and parts[2] == "relations":
+                return None if self.may("manage_work_package_relations", project) else "relation"
             if n == 3 and method == "POST":
-                return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
+                return need({"activities": "add_work_package_comments",
                              "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
         return None
 
@@ -1031,6 +1049,9 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
             wid = int(parts[1])
             if method == "POST":
+                pair = {str(wid), _id(payload["_links"]["to"])}
+                if any({_id(r["_links"]["from"]), _id(r["_links"]["to"])} == pair for r in self.relations.values()):
+                    return self.relation_refused("This relation would create a circular dependency.")
                 rid = self.new_id()
                 kind, frm, to = payload["type"], _href("work_packages", wid), payload["_links"]["to"]
                 if self.canonical_relations and kind in ("blocked", "follows", "duplicated", "partof", "requires"):
@@ -1081,7 +1102,7 @@ class Fake:
             return 204, {}, b""
         if head == "activities" and len(parts) == 2 and method == "PATCH":
             activity = self.activities[int(parts[1])]
-            activity["comment"] = payload["comment"]
+            activity["comment"] = {"format": "markdown", "raw": payload["comment"]}   # sent as a string, read as raw
             return self.ok(activity)
         if head == "activities" and len(parts) == 2 and method == "GET":   # the permission rows' read-back
             activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
