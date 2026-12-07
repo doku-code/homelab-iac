@@ -389,6 +389,18 @@ check(code == 1 and "PROBLEM memberships #" in out and "nothing deleted" in out 
       f"a membership that is not the administrator's in this project is a PROBLEM, nothing is deleted ({code}; {lines(out, 'member ')[:2]})")
 check(not [w for w in r.fake.writes if w[0] == "DELETE" and "/memberships/" in w[1]], "no membership DELETE was sent")
 
+# the form editor's item id goes into a path: digits only
+r = Run()
+r.fake.fail("PUT", r"^/forms/\d+/attributes/\d+/move$")
+r("apply")
+task_form = r.fake.type_named("Task")["form"]
+key = next(k for k in r.fake.forms[task_form]["inactive"] if k.startswith("custom_field"))
+r.fake.attr_ids[(task_form, key)] = "1/../../admin"
+writes = len(r.fake.writes)
+code, out, err = r("apply")
+check(code == 1 and "not a number" in out and not [w for w in r.fake.writes[writes:] if "/../" in w[1]],
+      f"a form editor item id that is not a number is a PROBLEM and never put into a path ({code}; {lines(out, 'not a number')[:1]})")
+
 # a store that cannot be read is a PROBLEM: no password reset, no mint
 for path, who in (("/openproject", "token      admin"), ("/openproject-checks", "account    dokulab-worker")):
     r = Run()

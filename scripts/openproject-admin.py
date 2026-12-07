@@ -595,6 +595,10 @@ class Admin:
                 if entry is None:
                     self.r.problem("form", name, f"the editor shows no movable row custom_field{cf}")
                     continue
+                if not entry["item"].isdigit():   # it goes into the move request's path
+                    self.r.problem("form", name, f"the editor's row custom_field{cf} has the item id "
+                                   f"{entry['item'][:40]!r}, not a number")
+                    continue
                 if entry["list"] == "attribute" and entry["group"] == "details":
                     self.r.ok("form", name, "in Details")
                     continue
