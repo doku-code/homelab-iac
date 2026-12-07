@@ -150,6 +150,24 @@ status=<n>/…` (a run killed or ended before it printed), except status 75: an 
 the lock (`backup NOT STARTED`) is not a failed backup. Detail: `journalctl -u
 'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
 
+**Which member backs up.** The same timer runs on every member; each run asks its own Patroni (`/primary`) whether
+it is the primary. When the API does not answer (the timer's catch-up at boot, `Persistent=true`, starts once
+`patroni.service` has started, not once its API listens; Patroni stopped for maintenance), the run asks again every
+10 s for `PATRONI_WAIT_SECONDS` (180 s), then ends undecided: never a guess, never a failed backup.
+
+| Case | The run | Line, exit | Exported | Alert |
+|---|---|---|---|---|
+| API answers: this member is the primary | checks archiving, writes the marker, backs up | `backup succeeded`, 0; or `backup FAILED: <reason>`, 1 | the metrics after the run (the newest backup) | `PostgreSQLBackupFailed` on a failure; `PostgreSQLBackupTooOld` after 36 h without a backup |
+| API answers: a replica (503) | nothing | `not the primary`, 0 | its metrics as usual | none |
+| API silent for 180 s, the member is in fact the primary (Patroni hung or stopped, PostgreSQL still running) | nothing | `backup NOT DECIDED: …`, 75 (excluded from the backup alert, like `NOT STARTED`) | its metrics as usual; its Patroni series (`patroni_*`, scraped from the same API) are gone | `PostgresNoPrimary` (critical, 2 min) and `PostgresMemberMissing` (10 min) for Patroni; `PostgreSQLBackupTooOld` after 36 h if no backup follows |
+| API silent for 180 s, the member is a replica | nothing; the primary's own run backs up | `backup NOT DECIDED: …`, 75 | its metrics as usual; its Patroni series gone | `PostgresMemberMissing` (10 min) for Patroni; no backup alert |
+| API answers, the cluster has no leader | nothing on any member (every `/primary` answers 503) | `not the primary`, 0 | metrics as usual | `PostgresNoPrimary` (critical, 2 min); `PostgreSQLBackupTooOld` after 36 h |
+
+A member that knows it is the primary and cannot back up always alerts (`backup FAILED`); a member that cannot know
+leaves the alert to Patroni's own series and to the age of the newest backup. `make postgresql-backup-now` and
+`make postgresql-backup-expire` act on the primary named by the members themselves (below), so their run decides as
+in the first row.
+
 ### Dropped WAL
 
 The archive queue is bounded on purpose (`archive-push-queue-max` 4 GiB): the shared cluster's disk and its commits come

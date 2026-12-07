@@ -41,12 +41,20 @@ class LockBusy(Exception):
 LOCK_BUSY_EXIT = 75  # EX_TEMPFAIL (sysexits.h): try again later; the backup alert ignores it
 
 
+class Undecided(Exception):
+    """This member could not tell whether it is the primary: its Patroni's API did not answer for PATRONI_WAIT_SECONDS.
+    Not a failed backup: the primary's own run decides for itself. Same exit code as LockBusy (try again later)."""
+
+
 def settings(env=os.environ):
     return {"patroni_api": env.get("PATRONI_API", "http://127.0.0.1:8008"), "stanza": env.get("STANZA", "doku-pg"),
             "full_weekday": int(env.get("FULL_WEEKDAY", "7")),
             "metrics_directory": env.get("METRICS_DIRECTORY", "/var/lib/pgbackrest-metrics"),
             "lock_file": env.get("LOCK_FILE", "/var/spool/pgbackrest/pgbackrest-run.lock"),
             "lock_wait": int(env.get("LOCK_WAIT_SECONDS", "1800")),
+            # How long a run waits for its own Patroni's API: the timer's catch-up at boot (Persistent=true) starts
+            # after patroni.service has started, not after its API listens.
+            "patroni_wait": int(env.get("PATRONI_WAIT_SECONDS", "180")),
             "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
             "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
 
@@ -79,14 +87,29 @@ def psql_read(sql, database="postgres", runner=run):
 
 
 def is_primary(api, opener=urllib.request.urlopen):
-    """Patroni answers 200 on /primary on the leader only; anything else (503, no answer) is not the leader."""
+    """Patroni answers 200 on /primary on the leader only, 503 (any HTTP error) elsewhere: True or False. None when the
+    API does not answer at all (not started yet, Patroni stopped): this member cannot tell."""
     try:
         with opener(f"{api}/primary", timeout=10) as response:
             return response.status == 200
     except urllib.error.HTTPError:
         return False
-    except (urllib.error.URLError, OSError) as error:
-        raise Failure(f"Patroni's API at {api} did not answer: {error}") from None
+    except (urllib.error.URLError, OSError):
+        return None
+
+
+def decide_primary(config, opener, sleep, clock):
+    """Whether this member is the primary, asking its Patroni every 10 s for up to PATRONI_WAIT_SECONDS while the API
+    does not answer; then Undecided."""
+    deadline = clock() + config["patroni_wait"]
+    while True:
+        answer = is_primary(config["patroni_api"], opener)
+        if answer is not None:
+            return answer
+        if clock() >= deadline:
+            raise Undecided(f"Patroni's API at {config['patroni_api']} did not answer for {config['patroni_wait']} s: this "
+                            "member cannot tell whether it is the primary; the primary's own run backs up")
+        sleep(min(10, max(deadline - clock(), 0.01)))
 
 
 def backup_type(requested, today, full_weekday):
@@ -111,7 +134,7 @@ def write_marker(runner=run):
 
 def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None, sleep=time.sleep,
            clock=time.monotonic):
-    if not is_primary(config["patroni_api"], opener):
+    if not decide_primary(config, opener, sleep, clock):
         print("pgbackrest-run: not the primary; the primary takes the backup")
         return 0
     # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
@@ -172,13 +195,13 @@ def locked_backup(requested, config, runner, today, now):
     return 0
 
 
-def expire(keep, config, runner=run, opener=urllib.request.urlopen):
+def expire(keep, config, runner=run, opener=urllib.request.urlopen, sleep=time.sleep, clock=time.monotonic):
     """A manual expire on the primary, keeping `keep` full backups (and what depends on them), for a bucket whose quota
     is full: pgBackRest's own expire runs only after a successful backup, which a full quota prevents. Deletes backups:
     only through make postgresql-backup-expire with its approval."""
     if keep not in ("1", "2"):
         raise Failure(f"keep {keep!r}: 1 or 2 full backups")
-    if not is_primary(config["patroni_api"], opener):
+    if not decide_primary(config, opener, sleep, clock):
         print("pgbackrest-run: not the primary; the primary expires")
         return 0
     result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--repo1-retention-full={keep}", "expire"], check=False)
@@ -613,6 +636,9 @@ def main(argv):
         except LockBusy as error:
             print(f"pgbackrest-run: backup NOT STARTED: {error}", flush=True)
             code = LOCK_BUSY_EXIT
+        except Undecided as error:
+            print(f"pgbackrest-run: backup NOT DECIDED: {error}", flush=True)
+            code = LOCK_BUSY_EXIT
         except Failure as error:
             print(f"pgbackrest-run: backup FAILED: {error}", flush=True)
             code = 1
@@ -626,6 +652,9 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "expire":
         try:
             return expire(argv[1], config, runner=run)
+        except Undecided as error:
+            print(f"pgbackrest-run: expire NOT DECIDED: {error}", flush=True)
+            return LOCK_BUSY_EXIT
         except Failure as error:
             print(f"pgbackrest-run: expire FAILED: {error}", flush=True)
             return 1

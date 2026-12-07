@@ -456,14 +456,46 @@ def test_script():
         except run_module.Failure as error:
             assert "1 or 2" in str(error)
 
-    # Patroni's API silent: a failure, never a guess.
+    # Patroni's API silent (2026-12-07 review: the timer's catch-up at boot runs before the API listens; a standby
+    # with Patroni stopped): asked every 10 s for PATRONI_WAIT_SECONDS, then undecided, never a guess and never a
+    # failed backup. An answer within the wait decides as usual.
     def silent(url, timeout):
         raise run_module.urllib.error.URLError("refused")
+    assert run_module.settings({})["patroni_wait"] == 180 and run_module.settings({"PATRONI_WAIT_SECONDS": "5"})["patroni_wait"] == 5
+    for kind in ("auto", "full"):
+        clock, naps, fake = iter(range(0, 10000, 10)), [], FakeCommands()
+        try:
+            run_module.backup(kind, config, runner=fake, opener=silent, sleep=naps.append, clock=lambda: next(clock))
+            raise AssertionError("no answer decides nothing")
+        except run_module.Undecided as error:
+            assert "did not answer for 180 s" in str(error) and not isinstance(error, run_module.Failure)
+        assert not fake.calls and 8 <= len(naps) <= 18 and max(naps) <= 10, len(naps)
+
+    def late(answer, after):
+        calls = []
+
+        def opener(url, timeout):
+            calls.append(url)
+            if len(calls) <= after:
+                raise run_module.urllib.error.URLError("refused")
+            return answer(url, timeout)
+        return opener
+    clock = iter(range(0, 10000, 10))
+    with redirect_stdout(io.StringIO()) as out:
+        assert run_module.backup("auto", config, runner=FakeCommands(), opener=late(standby, 3), sleep=lambda _: None,
+                                 clock=lambda: next(clock)) == 0
+    assert "not the primary" in out.getvalue()
+    clock, fake = iter(range(0, 10000, 10)), FakeCommands()
+    with redirect_stdout(io.StringIO()):
+        assert run_module.backup("auto", config, runner=fake,
+                                 opener=late(primary, 3), today=monday, sleep=lambda _: None, clock=lambda: next(clock)) == 0
+    assert any(c[-1] == "backup" for c in fake.calls), "the primary, once its API answers, backs up"
+    clock = iter(range(0, 10000, 10))
     try:
-        run_module.backup("auto", config, runner=FakeCommands(), opener=silent)
-        raise AssertionError("no answer must fail")
-    except run_module.Failure as error:
-        assert "did not answer" in str(error)
+        run_module.expire("1", config, runner=FakeCommands(), opener=silent, sleep=lambda _: None, clock=lambda: next(clock))
+        raise AssertionError("an expire that cannot tell does nothing")
+    except run_module.Undecided:
+        pass
 
     # main(): a failed backup prints the line the log alert matches, and still writes the metrics.
     with tempfile.TemporaryDirectory() as directory:
@@ -486,6 +518,17 @@ def test_script():
             assert not list(Path(directory).glob(".pgbackrest-*")), "written atomically, no temporary file left"
             with redirect_stdout(io.StringIO()):
                 assert run_module.main(["nonsense"]) == 2
+            # Undecided: its own line and exit 75, which the backup alert does not match (log_alert_pattern).
+            def undecided(*_args, **_kwargs):
+                raise run_module.Undecided("Patroni's API at http://192.168.0.61:8008 did not answer for 180 s")
+            run_module.backup = undecided
+            with redirect_stdout(io.StringIO()) as out:
+                assert run_module.main(["backup", "auto"]) == 75
+            line = out.getvalue().splitlines()[0]
+            assert line.startswith("pgbackrest-run: backup NOT DECIDED: ") and "FAILED" not in out.getvalue(), line
+            pattern, exclusion = log_alert_pattern()
+            assert not re.search(pattern, line)
+            assert re.search(exclusion, "pgbackrest-backup@auto.service: Main process exited, code=exited, status=75/TEMPFAIL")
         finally:
             run_module.settings, run_module.backup, run_module.run = saved
 
