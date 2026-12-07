@@ -828,6 +828,30 @@ ci-base-digest:
 	@scripts/ci-base-digest.sh "$(CI_BASE_VERSION)"
 
 # ─────────────────────────────────────────────
+# SDK releases (TASK-113): the upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
+# without any credential and leaves the files as the run's artifact; this target checks them against `git archive` of
+# the tag (scripts/sdk_release_check.py: the SDK's code is only read) and uploads them with hash-locked twine.
+# Without the approval it is a plan (everything but the upload, anonymous reads only, no credential needed):
+#   make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2
+#   scripts/secrets.py run /forgejo-packages -- make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2 SDK_RELEASE_UPLOAD_APPROVED=yes
+# Store path /forgejo-packages: PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN (a token with write:package only).
+SDK_RELEASE_CREDENTIAL := PACKAGE_UPLOAD_USER PACKAGE_UPLOAD_TOKEN
+SDK_UPLOAD_VENV := .local/sdk-upload-venv
+
+.PHONY: sdk-release-upload
+sdk-release-upload:
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-plane-sdk" >&2; exit 1;; esac
+	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
+	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
+	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \
+	  for v in $(SDK_RELEASE_CREDENTIAL); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /forgejo-packages)" >&2; exit 1; }; done; \
+	  test -x "$(SDK_UPLOAD_VENV)/bin/python" || python3 -m venv "$(SDK_UPLOAD_VENV)"; \
+	  "$(SDK_UPLOAD_VENV)/bin/python" -m pip install --quiet --isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt; \
+	fi
+	@python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
+	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
+
+# ─────────────────────────────────────────────
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
 # runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
 # registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
