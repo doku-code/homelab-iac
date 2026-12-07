@@ -672,10 +672,25 @@ def test_permission_table():
     code = ops.main(["checks"], out=out, role_clients=role_clients(fake))
     text = out.getvalue()
     assert code == 0 and "FAIL" not in text and f"checks: {len(rows)} row(s), 0 unexpected" in text, text
-    # as observed on 18.0.1 (2026-12-07): the reader's comment answers 404; the worker's type and status change on
-    # its own work package is refused per attribute (422, through the form there)
-    assert "ok   17 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
-    assert "ok   23 worker PATCH work_packages/{assigned} (type and status (its own)): 422 (expected 422)" in text, text
+    # as observed on 18.0.1 (2026-12-07): the reader's comment answers 404; the worker's type change on its own work
+    # package is refused per attribute (422, through the form there), and so is a status its workflow does not allow
+    assert "ok   19 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
+    assert "ok   25 worker PATCH work_packages/{assigned} (type (its own)): 422 (expected 403 or 422)" in text, text
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422 (expected 422)" in text, text
+    # the worker: no relation, no watcher of another, no edit of the lead's comment; its upload succeeds on any work
+    # package it sees (add_work_package_attachments is project-wide); the fake refuses it the lead's attachment
+    for line in ("ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 403",
+                 "ok   30 worker POST work_packages/{other}/watchers (add the lead as watcher): 403",
+                 "ok   31 worker DELETE work_packages/{other}/watchers/{user_id:dokulab-lead} (remove the lead as watcher): 403",
+                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403",
+                 "ok   33 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
+                 "ok   34 worker DELETE attachments/{attachment} (delete the lead's attachment): 403"):
+        assert line in text, (line, text)
+    assert sorted(a["fileName"] for a in fake.attachments.values()) == ["permission-check-lead.txt",
+                                                                       "permission-check-worker.txt"]
+    lead_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
+    assert any(lead_id in watchers for watchers in fake.watchers.values()), "the lead still watches"
+    assert all(a["comment"]["raw"] != "edited by the worker" for a in fake.activities.values())
     assert_no_token(fake, text)
     # the expectations bite: a lead role that could delete, or a worker with edit rights, fails rows
     fake = seeded_fake()
@@ -686,7 +701,10 @@ def test_permission_table():
     fake.role_permissions[worker_role].add("edit_work_packages")
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
-    assert "FAIL 34 lead   DELETE" in out.getvalue() and "FAIL 24 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    text = out.getvalue()
+    assert "FAIL 43 lead   DELETE" in text and "FAIL 27 worker PATCH work_packages/{wp} (priority)" in text, text
+    assert "FAIL 25 worker PATCH work_packages/{assigned} (type (its own)): 200" in text, "the type row bites alone"
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422" in text, "the workflow holds"
     # the worker role as it was entered live, with add_work_packages: it creates, and in Done too (18.0.1 applies no
     # workflow at creation, 2026-12-07); both creation rows fail, every other row holds
     fake = seeded_fake()
@@ -696,11 +714,16 @@ def test_permission_table():
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
     fails = [line for line in out.getvalue().splitlines() if line.startswith("FAIL")]
-    assert fails == ["FAIL 21 worker POST projects/{project}/work_packages (create): 201 (expected 403 or 422)",
-                     "FAIL 22 worker POST projects/{project}/work_packages (create in Done): 201 (expected 403 or 422)"], fails
     done = next(s["id"] for s in fake.statuses.values() if s["name"] == "Done")
-    assert sum(1 for w in fake.work_packages.values() if op.href_id(w["_links"]["status"]) == str(done)
-               and w["subject"] == "worker check") == 1, "created in Done"
+    made = sorted(w["id"] for w in fake.work_packages.values() if w["subject"] == "worker check")
+    in_done = [w["id"] for w in fake.work_packages.values() if op.href_id(w["_links"]["status"]) == str(done)
+               and w["subject"] == "worker check"]
+    assert len(made) == 2 and len(in_done) == 1, "created, one in Done"
+    # each FAIL names what the creation left, for the administrator to delete
+    assert fails == [f"FAIL 23 worker POST projects/{{project}}/work_packages (create): 201, created "
+                     f"/api/v3/work_packages/{made[0]} (expected 403 or 422)",
+                     f"FAIL 24 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
+                     f"/api/v3/work_packages/{made[1]} (expected 403 or 422)"], fails
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -709,7 +732,7 @@ def test_permission_table():
     row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
     out = io.StringIO()
     assert openproject_checks.run(role_clients(fake), out, data) == 2
-    assert "FAIL 11 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert "FAIL 13 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
     assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()

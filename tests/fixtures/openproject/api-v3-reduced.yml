@@ -170,3 +170,21 @@ paths:
     get:
       operationId: get_attachment
       summary: View attachment
+  /api/v3/activities/{id}:
+    get:
+      operationId: get_activity
+      summary: Get an activity
+    patch:
+      operationId: update_activity
+      summary: Update activity
+  /api/v3/work_packages/{id}/watchers:
+    get:
+      operationId: list_watchers
+      summary: List watchers
+    post:
+      operationId: add_watcher
+      summary: Add watcher
+  /api/v3/work_packages/{id}/watchers/{user_id}:
+    delete:
+      operationId: remove_watcher
+      summary: Remove watcher

@@ -78,6 +78,7 @@ class Fake:
         self.relations: dict[int, dict] = {}
         self.activities: dict[int, dict] = {}
         self.attachments: dict[int, dict] = {}
+        self.watchers: dict[int, set] = {}  # work package id -> user ids
         self.conflicts: dict[int, int] = {}
         self.corrupt_uploads = False
         # what a person enters under Administration → Work packages → Workflows: (role id, type id) →
@@ -553,6 +554,22 @@ class Fake:
             ok = self.may("manage_public_queries", project) if project else \
                 any(self.may("manage_public_queries", p) for p in self.projects)
             return None if ok else 403
+        if head == "activities" and n == 2 and method == "PATCH":
+            # the specification says "edit journals"; the role permissions are edit_work_package_comments (anyone's)
+            # and edit_own_work_package_comments (the author's own)
+            activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
+            if activity is None:
+                return None
+            project = _id(self.work_packages[activity["_wp"]]["_links"]["project"])
+            own = _id(activity["_links"]["user"]) == str(self.me) and self.may("edit_own_work_package_comments", project)
+            return None if own else need("edit_work_package_comments", project)
+        if head == "attachments" and n == 2 and method == "DELETE":
+            # the specification: edit permission for the container (not read live on 18.0.1: whether
+            # add_work_package_attachments also deletes is unknown; the permission row accepts both answers)
+            attachment = self.attachments.get(int(parts[1])) if parts[1].isdigit() else None
+            if attachment is None:
+                return None
+            return need("edit_work_packages", _id(self.work_packages[attachment["_wp"]]["_links"]["project"]))
         if head == "work_packages" and n == 1 and method == "POST":
             return need("add_work_packages", _id((payload.get("_links") or {}).get("project")) or payload.get("_project"))
         if head == "work_packages" and n >= 2 and parts[1].isdigit():
@@ -583,6 +600,14 @@ class Fake:
             if n == 3 and method == "POST" and parts[2] == "activities":
                 # 18.0.1 (live permission checks, 2026-12-07): the reader's comment answers 404, not 403
                 return None if self.may("add_work_package_comments", project) else 404
+            if n == 3 and method == "POST" and parts[2] == "watchers":
+                # the specification (18.0.1, work_package_watchers.yml): view work package for oneself, add work
+                # package watchers for another user
+                if _id(payload.get("user")) == str(self.me):
+                    return None
+                return need("add_work_package_watchers", project)
+            if n == 4 and method == "DELETE" and parts[2] == "watchers":
+                return need("delete_work_package_watchers", project)  # the specification: delete work package watchers
             if n == 3 and method == "POST":
                 return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
                              "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
@@ -722,6 +747,22 @@ class Fake:
                                          "_links": {"self": _href("attachments", aid),
                                                     "downloadLocation": {"href": f"{API}/attachments/{aid}/content"}}}
                 return self.ok({k: v for k, v in self.attachments[aid].items() if k != "_content"}, 201)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "watchers" and method == "POST":
+            user = self.users[int(_id(payload["user"]))]
+            watchers = self.watchers.setdefault(int(parts[1]), set())
+            known = user["id"] in watchers
+            watchers.add(user["id"])
+            return self.ok(self.user_repr(user), 200 if known else 201)
+        if head == "work_packages" and len(parts) == 4 and parts[2] == "watchers" and method == "DELETE":
+            self.watchers.setdefault(int(parts[1]), set()).discard(int(parts[3]))
+            return 204, {}, b""
+        if head == "activities" and len(parts) == 2 and method == "PATCH":
+            activity = self.activities[int(parts[1])]
+            activity["comment"] = payload["comment"]
+            return self.ok(activity)
+        if head == "attachments" and len(parts) == 2 and method == "DELETE":
+            del self.attachments[int(parts[1])]
+            return 204, {}, b""
         if head == "attachments" and len(parts) == 3 and parts[2] == "content" and method == "GET":
             return 200, {"Content-Type": "application/octet-stream"}, self.attachments[int(parts[1])]["_content"]
         raise KeyError(parts)

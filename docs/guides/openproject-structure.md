@@ -305,32 +305,41 @@ delete them (row 34), the administrator does (Work packages → the three → De
 | 8 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
 | 9 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
 | 10 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
-| 11 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
-| 12 | lead | `POST memberships` (add a member) | 403 or 422 |
-| 13 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
-| 14 | lead | `POST users` (create an account) | 403 or 422 |
-| 15 | reader | `GET projects/{project}` | 200 |
-| 16 | reader | `GET work_packages/{wp}` | 200 |
-| 17 | reader | `POST work_packages/{wp}/activities` | 403 or 404 |
-| 18 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
-| 19 | worker | `GET work_packages/{wp}` | 200 |
-| 20 | worker | `POST work_packages/{wp}/activities` | 201 |
-| 21 | worker | `POST projects/{project}/work_packages` (create) | 403 or 422 |
-| 22 | worker | `POST projects/{project}/work_packages` (create in Done) | 403 or 422 |
-| 23 | worker | `PATCH work_packages/{assigned}` (type and status (its own)) | 422 |
-| 24 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
-| 25 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
-| 26 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
-| 27 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
-| 28 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
-| 29 | worker | `DELETE work_packages/{wp}` | 403 |
-| 30 | worker | `POST memberships` (add a member) | 403 or 422 |
-| 31 | worker | `POST versions` (create a version) | 403 or 422 |
-| 32 | worker | `POST queries` (a public query) | 403 or 422 |
-| 33 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
-| 34 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
-| 35 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
-| 36 | lead | `PATCH work_packages/{assigned}` (Backlog → Cancelled) | 200 |
+| 11 | lead | `POST work_packages/{wp}/attachments` (attach a file) | 201 |
+| 12 | lead | `POST work_packages/{other}/watchers` (watch) | 200 or 201 |
+| 13 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
+| 14 | lead | `POST memberships` (add a member) | 403 or 422 |
+| 15 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
+| 16 | lead | `POST users` (create an account) | 403 or 422 |
+| 17 | reader | `GET projects/{project}` | 200 |
+| 18 | reader | `GET work_packages/{wp}` | 200 |
+| 19 | reader | `POST work_packages/{wp}/activities` | 403 or 404 |
+| 20 | reader | `POST projects/{project}/work_packages` | 403 or 422 |
+| 21 | worker | `GET work_packages/{wp}` | 200 |
+| 22 | worker | `POST work_packages/{wp}/activities` | 201 |
+| 23 | worker | `POST projects/{project}/work_packages` (create) | 403 or 422 |
+| 24 | worker | `POST projects/{project}/work_packages` (create in Done) | 403 or 422 |
+| 25 | worker | `PATCH work_packages/{assigned}` (type (its own)) | 403 or 422 |
+| 26 | worker | `PATCH work_packages/{assigned}` (Backlog → Ready (its own)) | 422 |
+| 27 | worker | `PATCH work_packages/{wp}` (priority) | 403 or 422 |
+| 28 | worker | `PATCH work_packages/{wp}` (subject) | 403 or 422 |
+| 29 | worker | `POST work_packages/{other}/relations` (relate (not its own)) | 403 |
+| 30 | worker | `POST work_packages/{other}/watchers` (add the lead as watcher) | 403 |
+| 31 | worker | `DELETE work_packages/{other}/watchers/{user_id:dokulab-lead}` (remove the lead as watcher) | 403 |
+| 32 | worker | `PATCH activities/{comment}` (edit the lead's comment) | 403 |
+| 33 | worker | `POST work_packages/{other}/attachments` (attach a file (not its own)) | 201 or 403 |
+| 34 | worker | `DELETE attachments/{attachment}` (delete the lead's attachment) | 403 or 204 |
+| 35 | worker | `PATCH work_packages/{wp}` (Implementation → Review (its own)) | 200 |
+| 36 | worker | `PATCH work_packages/{wp}` (Review → Done) | 422 |
+| 37 | worker | `PATCH work_packages/{other}` (Implementation → Review (not its own)) | 422 |
+| 38 | worker | `DELETE work_packages/{wp}` | 403 |
+| 39 | worker | `POST memberships` (add a member) | 403 or 422 |
+| 40 | worker | `POST versions` (create a version) | 403 or 422 |
+| 41 | worker | `POST queries` (a public query) | 403 or 422 |
+| 42 | lead | `PATCH work_packages/{wp}` (Review → Done) | 200 |
+| 43 | lead | `DELETE work_packages/{wp}` (the role leaves out delete_work_packages) | 403 |
+| 44 | lead | `PATCH work_packages/{other}` (Implementation → Cancelled) | 200 |
+| 45 | lead | `PATCH work_packages/{assigned}` (Backlog → Cancelled) | 200 |
 <!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run
