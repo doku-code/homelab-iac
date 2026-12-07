@@ -15,9 +15,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [c4edd510f28d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c4edd510f28dcf708dd7ba9acb0befec056e1a41/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [b38abc8f408d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b38abc8f408d9f426f34b7706bddfec6f0d9ec95/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
-> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management) · [M003 — Dedicated Forgejo deployment runner](/milestones/m003-deployment-runner)
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
 Short, current state for a new session. Vision and decisions: [project overview](/docs/project-overview).
 Update this page when the current task changes; Git keeps the history.
@@ -60,11 +60,10 @@ use IPs**. The new nodes have no DNS records.
 - SSH from the workstation: its own key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`) logs in
   as `ubuntu` on itself and as `root` on the four new nodes (cluster-wide `authorized_keys`). Not on `.14`.
 - Repository: `~/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
-  `github` = push mirror (used by `mgmt-configure` as an independent source). The Forgejo wiki is generated
-  from `docs/`, `milestones/`, `tasks/` and `history/` by `harness-wiki-publish.yml` on each push to `main`
-  (`scripts/forgejo-wiki.py`, TASK-035): Home is `docs/home.md`, the sidebar lists the maps of `docs/hubs`
-  (infrastructure, services, names, deployment, dependencies, identity, CI, decisions, operations, history).
-  The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
+  `github` = push mirror (used by `mgmt-configure` as an independent source). The documentation is published
+  by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js (`scripts/wiki-export.py`,
+  [guide](/docs/guides/wiki), ADR-029); the Forgejo built-in wiki is no longer published (TASK-111), homelab-iac's
+  Wiki tab links to the portal and the SDK repositories have none for now (`make forgejo-external-wiki-plan`). The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
   changing what a map shows (an application, a Make target, a DNS answer, a task's status) or `make wiki-check`
   fails. Never edit wiki pages by hand.
 - Tools for `ubuntu` (interactive shells, via mise): Node, Python, Go, uv, Terraform, kubectl, Helm,
@@ -104,36 +103,36 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 - **M001 completed** 2026-11-17: Thincast two-stage login confirmed by the operator (TASK-009).
 - **M002 completed**: cluster formed by the operator, audited read-only.
 - **M003 completed** 2026-11-17 ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner),
-  [TASK-014](/tasks/task-014-bootstrap-deployment-runner-vm)): `deploy-runner-01`, VM 302, 192.168.0.32 on
+  [TASK-014](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-014-bootstrap-deployment-runner-vm.md)): `deploy-runner-01`, VM 302, 192.168.0.32 on
   `pve-core` (6 vCPU / 8 GiB), Forgejo runner 10, label `homelab-deploy`; state on this workstation only, secrets
   in Infisical `dev:/deploy-runner`. Deploy flow: Forgejo → Actions → Deploy (root, `plan`) →
   `make deploy-runner-review DEPLOY_ROOT=<root>` → `make deploy-runner-approve …` → Deploy (`apply`, SHA256)
   ([runbook](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/deploy-runner/README.md)). `main` is protected in Forgejo (push/merge only `doku-code`, no force-push, 2026-11-17).
-- **M004 completed** 2026-11-17 ([TASK-015](/tasks/task-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab)):
+- **M004 completed** 2026-11-17 ([TASK-015](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md)):
   k3s `k3s-server-01`, VM 310, 192.168.0.40 on `pve-lab`, embedded etcd, Traefik + ServiceLB; `kubectl` works
   here (`~/.kube/config`, context `doku-lab`); token in Infisical `dev:/k3s`; state on this workstation only.
   Rebuild a node: `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>` → apply → `k3s-cluster-hostkeys` →
   configure (commands in TASK-015). Add servers as tfvars entries in `terraform/stacks/k3s`.
-  **Three servers since 2026-11-18** ([TASK-021](/tasks/task-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members)):
+  **Three servers since 2026-11-18** ([TASK-021](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md)):
   `k3s-server-02` (VM 311, .41, pve-core) and `k3s-server-03` (VM 312, .42, pve-lab), three etcd members,
   Traefik on every node. Since 2026-11-24 each server is on its own host (`k3s-server-01` on pve-compute): the cluster survives the loss
   of any one. **Since 2026-11-25 the kubeconfig and every published name use the shared address `192.168.0.45`**,
   held by one server at a time (kube-vip v1.3.2, ARP, manifest from `ansible/roles/k3s`; the Traefik Service has
   it as an external IP so the client address survives). Takeover measured without a failed request. Still on
   `.40`: the `*.192.168.0.40.sslip.io` names the VMs push metrics and logs to (their certificate names that address).
-  **Since 2026-12-01 the pod network is Cilium 1.20.5** ([TASK-041](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi),
+  **Since 2026-12-01 the pod network is Cilium 1.20.5** ([TASK-041](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md),
   [ADR-019](/docs/decisions/adr-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing)): native routing, no
   Flannel, no kube-proxy, Hubble for flows; the chart is a manifest written by `ansible/roles/k3s` and installed by
   k3s itself, never by Argo CD. Inspect with `kubectl -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status`
   (`service list` for Services). Never change the pod network node by node: the stop–write–reboot procedure and
   the way back are in TASK-041 (the `pre_cilium` VM snapshots were deleted on 2026-12-01). Hubble's interface: <https://hubble.doku-lab.net> (LAN, Authentik).
 - **M005 completed** 2026-11-17: Headlamp at `https://headlamp.doku-lab.net/` (LAN only); sign in through Authentik, or with `HEADLAMP_ADMIN_TOKEN` (store path `/headlamp`) when Authentik is down. Redeploy: `scripts/secrets.py run /authentik -- make headlamp-deploy HEADLAMP_DEPLOY_APPROVED=yes`.
-- **M006 completed** 2026-11-17 ([TASK-017](/tasks/task-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla)):
+- **M006 completed** 2026-11-17 ([TASK-017](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-017-shared-nfs-storage-vm-on-pve-core-and-nvme-shared-storagecla.md)):
   `storage-01` (VM 350, 192.168.0.50; on `pve-compute` since 2026-11-24, both disks on its storage `lab-vms`, the 2 TB
   NVMe; moved live, operator's order) exports NFS to the k3s nodes; **user data uses
   `storageClassName: nvme-shared`** (Retain), app data may use the default `local-path`. One host, one disk,
   no backup yet. After a k3s rebuild: `make storage-csi-deploy` and `make headlamp-deploy`.
-- **M007 completed** 2026-11-17 ([TASK-018](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir),
+- **M007 completed** 2026-11-17 ([TASK-018](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md),
   [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)): shared PostgreSQL 18 (17 until 2026-11-27, [upgrade guide](/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move)) on
   `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-lab), `pg-03` (VM 363, .63, pve-compute since 2026-11-24;
   it was leader when its host rebooted that day and could not rejoin until the role allowed Patroni its own replication
@@ -142,10 +141,10 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   from the k3s nodes only. New application database: add the name to `ansible/vars/postgresql-apps.yml`,
   store `PG_APP_<NAME>_PASSWORD` in the secret store path `/postgresql`, run `make postgresql-configure`.
   State of the cluster: `make postgresql-status`. No database backups yet (M012).
-- **M008 in progress** ([TASK-019](/tasks/task-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i)):
+- **M008 in progress** ([TASK-019](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)):
   Phase Console v2.79.0 runs at `https://phase.doku-lab.net/` (LAN only), **since 2026-12-02 on its own VM**
   `mgmt-secrets-01` (VM 308, `192.168.0.38`, `pve-compute` until the network port of `pve-management` is repaired;
-  [TASK-043](/tasks/task-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh)): Docker Compose
+  [TASK-043](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)): Docker Compose
   project in `/opt/phase` from `ansible/roles/phase_console`, served by the edge pair, database on the shared
   PostgreSQL, so the store is up while k3s is down. Redeploy:
   `scripts/secrets.py run /phase /postgresql -- make phase-configure PHASE_CONFIGURE_APPROVED=yes` (with the store
@@ -155,12 +154,12 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `scripts/secrets.py run /path… -- command`, `set /path`, `recovery-export`. Open: the operator opens the
   recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) is shut down
   since 2026-11-18, not deleted.
-- **Observability deployed** 2026-11-17 ([TASK-020](/tasks/task-020-lean-observability-prometheus-loki-grafana-and-alloy)):
+- **Observability deployed** 2026-11-17 ([TASK-020](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md)):
   Grafana at `https://grafana.doku-lab.net/` (LAN only; `admin` with `GRAFANA_ADMIN_PASSWORD` from
-  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](/tasks/task-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru); 90 days), vmalert and Loki on `infra-observability-01` since 2026-12-02 (see the edge paragraph); Alloy in the
+  store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md); 90 days), vmalert and Loki on `infra-observability-01` since 2026-12-02 (see the edge paragraph); Alloy in the
   cluster and on every VM, allow-listed metrics only. Redeploy: `make observability-configure` (the VM) and
   `make observability-deploy` (the cluster's collectors); new VM: `make observability-agents`. Grafana has one dashboard per platform since 2026-11-27 (`Proxmox hosts`, `pfSense and Internet`, `PostgreSQL`, `Kubernetes (k3s)`, `Virtual machines`, `Service health`, beside `Homelab overview`, `Switch` and `TrueNAS`); the five generated ones are written by `scripts/grafana-dashboards.py` (a panel is one line there). Since 2026-12-02 what needs no Kubernetes is collected on `infra-observability-01` itself (`services/observability/infrastructure.alloy`, appended to its agent, written locally): the switch, pfSense, the edge pair, probes of the Internet, pfSense, each DNS server and the edge every 15 s, and of 15 services' own addresses every minute. `cluster.alloy` keeps the Kubernetes jobs, TrueNAS's exporters and the probes of what admits only the cluster (four Services, Radarr, Sonarr, Prowlarr). Proven by stopping the three k3s servers for twelve minutes (M015): every service outside k3s answered, and the alerts reached Discord. The agent with hardware sensors runs on the five Proxmox hosts (`make observability-hosts`). Alerts are posted to the operator's Discord channel by Alertmanager (webhook from the store, `DISCORD_ALERT_WEBHOOK`).
-- **Edge migration in progress** 2026-11-18 ([TASK-022](/tasks/task-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a)):
+- **Edge migration in progress** 2026-11-18 ([TASK-022](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md)):
   Traefik serves a Let's Encrypt wildcard for `*.doku-lab.net` (cert-manager, Cloudflare DNS-01:
   `make ingress-certs-deploy`). **LAN DNS is `dns-01`** (VM 370, `192.168.0.70`, pve-core) **with the standby `dns-02`** (VM 371, `192.168.0.71`, pve-lab,
   since 2026-11-27 after `pve-core` froze and took the LAN's only DNS with it): AdGuard Home from
@@ -169,8 +168,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes`. The legacy AdGuard (CT200),
   Caddy (CT204) and monitoring VM (208) no longer exist. Operator rule: one replica per k3s service for now.
 - **Edge proxy pair** since 2026-12-01 ([ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k),
-  [TASK-042](/tasks/task-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02),
-  [M015](/milestones/m015-recovery-critical-services-outside-k3s)): **every name has one front door**. A name
+  [TASK-042](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md),
+  [M015](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)): **every name has one front door**. A name
   whose application runs in k3s answers `192.168.0.45` (Traefik in the cluster); a name whose backend is outside
   k3s answers `192.168.0.21`, the shared address of `infra-edge-01` (CT 372, `pve-infra`, `.72`) and
   `infra-edge-02` (CT 373, `pve-core`, `.73`): Traefik 3.7 as a binary, its own wildcard certificate on each,
@@ -180,28 +179,28 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
   Home Assistant, Phase, Vaultwarden and Authentik joined on 2026-12-02 (20 names). **Authentik** runs on its
   own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-lab`; Docker Compose in `/opt/authentik`, database on
-  the shared PostgreSQL; [TASK-045](/tasks/task-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo)).
+  the shared PostgreSQL; [TASK-045](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)).
   `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
   the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the
   VM) and the sign-in paths of the cluster's names remain (`services/authentik/access.yaml`). **Observability** runs on its own VM
   `infra-observability-01` (VM 355, `192.168.0.55`, `pve-management`; VictoriaMetrics, vmalert, Alertmanager, Loki
   and Grafana under Compose in `/opt/observability`;
-  [TASK-046](/tasks/task-046-observability-on-its-own-vm-infra-observability-01-with-vict)). Rules:
+  [TASK-046](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-046-observability-on-its-own-vm-infra-observability-01-with-vict.md)). Rules:
   `services/observability/alerts.yml`; dashboards: `services/observability/dashboards`; apply either with
   `scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes`.
   Agents push to `metrics.doku-lab.net` / `logs.doku-lab.net` on the edge (write paths, managed hosts only). In k3s
   only the collectors remain, with Services `victoria-metrics` and `loki` that lead to the VM. **Vaultwarden** runs in its own
   container `mgmt-vault-01` (CT 309, `192.168.0.31`, `pve-compute`; Podman, vault in the shared PostgreSQL;
-  [TASK-044](/tasks/task-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed)): redeploy with
+  [TASK-044](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md)): redeploy with
   `scripts/secrets.py run /postgresql -- make vaultwarden-configure VAULTWARDEN_CONFIGURE_APPROVED=yes`. The old routes in `services/ingress` are removed.
   **The public tunnel's connector (cloudflared) runs on both edge containers** since 2026-12-02, with the token
   of the store path `/ingress`: public Git and cloud no longer pass through k3s.
-- **NetBox deployed** 2026-11-18 ([TASK-023](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i),
+- **NetBox deployed** 2026-11-18 ([TASK-023](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md),
   [ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)):
   `https://netbox.doku-lab.net` (LAN only; user `admin`, password at `/netbox` in the secret store), NetBox
   4.7.5 on k3s with the shared PostgreSQL. Keep it current after a root changes: `netbox-discover` →
   `netbox-plan` → `netbox-apply` (commands below); next steps in ADR-016.
-- **NetBox filled in** 2026-11-20/21 ([TASK-030](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues),
+- **NetBox filled in** 2026-11-20/21 ([TASK-030](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md),
   [ADR-018](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i)): real device
   types and ports, the switch (QNAP QSW-M3216R-8S8T at 192.168.0.3 since 2026-11-22) and the access point
   (192.168.0.2), hardware of the four doku-lab hosts read by `make netbox-discover-hardware`, their cables to
@@ -217,7 +216,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   ports of the NAS, pfSense, the access point and the old host (`cables` in the file; automation has no
   login on the switch and only hears what the switch announces to the Proxmox hosts). 5 records still flagged
   `needs-review`: the old host, three stopped containers (print server, Garage, tfstate), the DHCP range.
-- **Argo CD deployed** 2026-11-18 ([TASK-024](/tasks/task-024-argo-cd-on-k3s-and-netbox-as-its-first-application)):
+- **Argo CD deployed** 2026-11-18 ([TASK-024](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md)):
   `https://argocd.doku-lab.net` (LAN only; user `admin`, password at `/argocd` in the secret store). It keeps
   the applications of `services/argocd/apps/` in sync with `main` on Forgejo (about three minutes after
   a push; it never deletes on its own): `netbox`, `headlamp`, `monitoring`, `phase`, `ingress` (cert-manager,
@@ -225,7 +224,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `kubectl apply`**: manual changes are reverted. The `<name>-deploy` Make targets now only write the Secrets
   that are not in Git and register the Application; they are needed on a rebuilt cluster or when a secret
   changes. Argo CD itself: `make argocd-deploy`. Traefik stays managed by k3s.
-- **Windmill deployed** 2026-11-18 ([TASK-025](/tasks/task-025-windmill-on-k3s-reading-its-data-from-netbox)):
+- **Windmill deployed** 2026-11-18 ([TASK-025](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-025-windmill-on-k3s-reading-its-data-from-netbox.md)):
   `https://windmill.doku-lab.net` (LAN only; user `admin@windmill.dev`, password at `/windmill` in the secret
   store), workspace `homelab`. Scripts live in `windmill/` and are published with
   `scripts/secrets.py run /windmill -- make windmill-push`. **Automation reads infrastructure data from
@@ -233,7 +232,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   written by `netbox-apply`, and read by the scripts `f/netbox/*`. Open: a private Forgejo repository and a
   token for the scheduled NetBox export (`make netbox-export` works locally); a flow that reserves an address
   and triggers the deployment runner.
-- **Authentik deployed** 2026-11-18 ([TASK-026](/tasks/task-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb),
+- **Authentik deployed** 2026-11-18 ([TASK-026](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-026-authentik-on-k3s-and-single-sign-on-for-argo-cd-grafana-netb.md),
   [ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)):
   `https://auth.doku-lab.net` (LAN only; user `akadmin`, password `AUTHENTIK_BOOTSTRAP_PASSWORD` at
   `/authentik` in the secret store). Argo CD, Grafana, NetBox and Windmill sign in through it; members of
@@ -247,7 +246,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   Open: Forgejo (left alone on the operator's word, 2026-11-20; sources
   are declared only in its administration pages or its command line), Phase (the operator links the account),
   the operator's personal account with a second factor.
-- **Homepage moved to k3s** 2026-11-19 ([TASK-027](/tasks/task-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab),
+- **Homepage moved to k3s** 2026-11-19 ([TASK-027](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-027-homepage-on-k3s-behind-authentik-rearranged-for-the-doku-lab.md),
   completed): `https://home.doku-lab.net` is `services/homepage` (Homepage and a widget data API), behind
   Authentik forward authentication (first use: `AUTHENTIK_FORWARD_AUTH`, embedded outpost, one outpost route
   for every name). Redeploy: `scripts/secrets.py run / /homepage -- make homepage-deploy
@@ -255,7 +254,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   the digest to put in `deployment.yaml`. Completed 2026-11-20: read-only Proxmox token `homepage@pve`,
   credentials of the old dashboard copied from CT201 to the store, CT201 stopped. qBittorrent shows offline
   because its application is stopped on TrueNAS.
-- **Wiki on k3s** 2026-11-20 ([TASK-029](/tasks/task-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation),
+- **Wiki on k3s** 2026-11-20 ([TASK-029](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md),
   completed): `https://wiki.doku-lab.net` is Wiki.js 3.5 (`services/wiki`, official chart, shared PostgreSQL,
   no volume). Its pages are this repository's documentation: `scripts/wiki-export.py` writes the page tree to
   the branch `wiki` (CI does it on every change of `main`), the wiki pulls that branch every five minutes.
@@ -266,11 +265,11 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes` (site, proxy
   trust, Git storage, Authentik sign-in, through the wiki's API). Local administrator: `admin@doku-lab.net`,
   password at `/wiki` in the store.
-- **Workstation graphics** 2026-11-20 ([TASK-028](/tasks/task-028-workstation-vm-renders-on-the-host-s-graphics-adapter),
+- **Workstation graphics** 2026-11-20 ([TASK-028](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md),
   completed): VM 100 gets the host's Intel adapter (`profile.gpu_mapping`, `make mgmt-gpu-mapping`), 12 cores
   and Proxmox protection. Running since 2026-11-20 after a failed first start (see Known issues): GNOME
   Shell went from about one core to 5 %, the host load from 4–5 to under 1.
-- **Media services (test)** 2026-11-27 ([TASK-036](/tasks/task-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla),
+- **Media services (test)** 2026-11-27 ([TASK-036](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md),
   [guide](/docs/guides/media-stack)): one unprivileged container per service on `pve-infra` (operator's choice of
   2026-11-26, instead of the first Compose VM): `jellyfin` 381 `.81`, `seerr` 382 `.82`, `radarr` 383 `.83`, `sonarr` 384
   `.84`, `prowlarr` 385 `.85` (root `terraform/stacks/media`, role `media_service`, native installs pinned by
@@ -279,7 +278,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   containers (`make media-mounts`); Jellyfin uses the node's graphics device. Names: `jellyfin`, `seerr` (their
   own sign-in) and `media.doku-lab.net` (the tools, behind Authentik). The first version, the VM `media-01` (380, `.80`), was deleted on 2026-11-27 on the
   operator's word. **Open:** no indexer in Prowlarr (operator's accounts). State: `make media-status`.
-- **TrueNAS** 2026-11-27 ([TASK-037](/tasks/task-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou),
+- **TrueNAS** 2026-11-27 ([TASK-037](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md),
   [guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files)): metrics, a Grafana dashboard and alerts; the apps
   `qbit-vpn` and `plex` as files with `make truenas-plan` / `truenas-apply`. API key in the store path `/truenas`.
 - **Operator roadmap (2026-11-17):** all items are deployed.
@@ -300,7 +299,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 
 ## Appearance (Charcoal Titanium, prepared 2026-11-27)
 
-[TASK-039](/tasks/task-039-charcoal-titanium-one-design-system-for-the-services-interfa),
+[TASK-039](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md),
 [guide](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service): shared design tokens
 (`services/_shared/theme/tokens.json`, `make theme`, `make theme-check`), a static preview, and adapters for Homepage,
 Authentik, Argo CD, Forgejo (file only) and AdGuard Home. **Committed, not pushed and not deployed**: the push itself

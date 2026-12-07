@@ -17,11 +17,11 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** DOC-project-overview · **Type:** overview · **Status:** current · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [623f86071be0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/623f86071be05697c08e1a1407ffc2e6b65ce1d2/docs/project-overview.md) · `docs/project-overview.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/project-overview.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management) · [M002 — New Proxmox cluster (four nodes)](/milestones/m002-proxmox-compute-capacity) · [M003 — Dedicated Forgejo deployment runner](/milestones/m003-deployment-runner)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M002 — New Proxmox cluster (four nodes)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M002-proxmox-compute-capacity.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
 This is the authoritative project vision (briefings of 2026-11-12 and 2026-11-14). Architecture details live
 in [ARCH-platform](/docs/architecture/platform); decisions in [docs/decisions/](/docs/decisions); work in
-[milestones](/milestones) and [tasks](/tasks). Other documents link here instead of repeating it.
+[milestones](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/) and [tasks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/). Other documents link here instead of repeating it.
 
 ## Purpose
 
@@ -104,7 +104,7 @@ deployment runner** → M004 k3s bootstrap → M005 Headlamp → M006 external N
 PostgreSQL platform → M008 Phase → M009 Argo CD and Windmill → M010 rolling application migration → M011
 Ceph and expansion → M012 backups and finalization. M000 (inventory), M013 (NetBox inventory and
 IPAM) and M014 (single sign-on with Authentik), both added 2026-11-18, run alongside.
-Progress: [dashboard](/docs/dashboard).
+Progress: [dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/dashboard.md).
 
 ### Current status (2026-11-16)
 
@@ -151,7 +151,7 @@ complexity.
 
 ## Where to look
 
-- Current work and next task: [handoff](/docs/handoff), `harness status`; roadmap: [dashboard](/docs/dashboard).
+- Current work and next task: [handoff](/docs/handoff), `harness status`; roadmap: [dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/dashboard.md).
 - Before infrastructure work: [ARCH-platform](/docs/architecture/platform) and the relevant ADR.
 - Bootstrap pattern reused for new hosts: [INV-pve-management-bootstrap](/docs/investigations/pve-management-bootstrap).
 - What exists today (unverified): [INV-legacy-inventory](/docs/investigations/legacy-inventory).

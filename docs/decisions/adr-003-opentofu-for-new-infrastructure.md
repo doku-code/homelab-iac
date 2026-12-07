@@ -16,7 +16,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** ADR-003 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-12 · **Source:** Homelab/homelab-iac · commit [e738e0f2e78b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e738e0f2e78bea1d8c35b04f1dffd420873a3d2f/docs/decisions/ADR-003-opentofu-for-new-infrastructure.md) · `docs/decisions/ADR-003-opentofu-for-new-infrastructure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-003-opentofu-for-new-infrastructure.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](/tasks/task-006-target-layout-and-service-contract) · [TASK-010 — OpenTofu state management and backups](/tasks/task-010-state-management-and-backups) · [M001 — Management workstation](/milestones/m001-bootstrap-pve-management)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md) · [TASK-010 — OpenTofu state: one local authority, handed over to the workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-010-state-management-and-backups.md) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
 
 ## Context
 

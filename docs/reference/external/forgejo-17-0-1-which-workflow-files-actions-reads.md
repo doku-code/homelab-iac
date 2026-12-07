@@ -18,11 +18,11 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 > **ID:** REF-forgejo-17-0-1-which-workflow-files-actions-reads · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [f9e3272b8828](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f9e3272b88285263f4be31b351594c818d4d4d20/docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md) · `docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md)
 >
-> **Related:** [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate)
+> **Related:** [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)
 
 ## Purpose
 
-The merge gate ([TASK-064](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate))
+The merge gate ([TASK-064](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md))
 must see every workflow Forgejo could run for a commit. `scripts/merge-gate-steps.py` (`WORKFLOW_PREFIXES`,
 `check_workflow_entries`) and `scripts/lead-integrate.sh` (a check of the commit's `git ls-tree -r`) rely on the
 behaviour below. Forgejo version from the

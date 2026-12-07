@@ -19,11 +19,11 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 > **ID:** REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [cac40ea26dbf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cac40ea26dbf7d46af5b638be101379021abfdc7/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md) · `docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md)
 >
-> **Related:** [Proxmox hosts](/docs/guides/proxmox-hosts) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
+> **Related:** [Proxmox hosts](/docs/guides/proxmox-hosts) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
 ## Purpose
 
-What [TASK-067](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) relies on when
+What [TASK-067](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) relies on when
 the root `terraform/stacks/pve-media` registers the shared storage `media` and downloads images into it.
 
 ## Endpoint or function

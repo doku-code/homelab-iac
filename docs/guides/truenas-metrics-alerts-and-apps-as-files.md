@@ -14,12 +14,12 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 > **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2a40df0d0870](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a40df0d0870074cd28ad82e0efc24d19a2b8327/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
-> **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas)
+> **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
 The NAS (TrueNAS 25.10, `192.168.0.13`) is not built from this repository, but since 2026-11-27 it is watched and
-its apps are described here ([TASK-037](/tasks/task-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou)).
+its apps are described here ([TASK-037](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md)).
 The apps stay on the NAS; their datasets are on `fast-pool` since 2026-12-06 (*Pools* below). Since 2026-12-04 the datasets, zvols, quotas and NFS shares that the program needs are
-described here too ([TASK-065](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas));
+described here too ([TASK-065](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md));
 pools, permissions and every dataset or share not in that file are still not managed from here.
 
 ## Access
@@ -50,7 +50,7 @@ Two sources, both read by Alloy under `job="truenas"`:
   - per dataset with a quota at 80 % and 90 % of the quota. The exporter publishes `truenas_dataset_used_bytes` and
     `truenas_dataset_quota_bytes` for every dataset that has a quota, whatever its depth.
   - The filesystem inside a zvol is invisible to ZFS: the PBS datastore's own fill is watched by PBS
-    ([TASK-066](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten)), not here.
+    ([TASK-066](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md)), not here.
 - `pve-pool` is left out of the pool alerts: its disk died in November 2026.
 - After a restart of the Graphite exporter, TrueNAS takes a few minutes to reconnect.
 - Deploy: `make observability-deploy` (writes the Secret, needs the store path `/truenas` too).

@@ -8,13 +8,13 @@ tags:
 - map
 - home
 editor: markdown
-date: '2026-11-25T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-11-25T00:00:00.000Z'
 ---
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [a0fbd7422437](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0fbd74224377bdd48d44b9de830f6e33cf56634/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [72a0a418dc45](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/72a0a418dc456caf9c69e64057e5dc0c09fef3c8/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -24,8 +24,8 @@ configures them, k3s runs the applications and Argo CD keeps them equal to Git; 
 
 **Proxmox → k3s → storage outside k3s → PostgreSQL + Patroni → Phase → Argo CD + Windmill → applications.**
 
-This repository is the source of the documentation: the wikis are generated from `docs/`, `milestones/` and
-`tasks/`. Where things stand today and what comes next: [handoff](/docs/handoff). Why the platform looks like this:
+This repository is the source of the documentation: the Wiki.js portal is generated from `docs/`; task records and
+milestones are read here, in Git. Where things stand today and what comes next: [handoff](/docs/handoff). Why the platform looks like this:
 [project overview](/docs/project-overview) and [platform architecture](/docs/architecture/platform).
 
 ## Maps
@@ -118,6 +118,6 @@ Details, sizes and addresses: [infrastructure map](/docs/hubs/infrastructure-map
 | Need | Where |
 |---|---|
 | Current work, commands, known issues | [handoff](/docs/handoff) |
-| Rules for people and agents | [AGENTS.md](/agents) |
-| Roadmap and progress | [development history](/docs/hubs/development-history), [dashboard](/docs/dashboard) |
-| Every document by type | [knowledge map](/docs/knowledge-map) |
+| Rules for people and agents | [AGENTS.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md) |
+| Roadmap and progress | [development history](/docs/hubs/development-history), [dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/dashboard.md) |
+| Every document by type | [knowledge map](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/knowledge-map.md) |

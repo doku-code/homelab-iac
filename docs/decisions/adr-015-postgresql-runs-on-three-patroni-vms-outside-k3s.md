@@ -17,7 +17,7 @@ dateCreated: '2026-11-17T00:00:00.000Z'
 
 > **ID:** ADR-015 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-17 · **Source:** Homelab/homelab-iac · commit [f82489a5c118](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f82489a5c118832583ec0ce958586a2b8b60d514/docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md) · `docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](/tasks/task-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [TASK-018 — PostgreSQL platform: three Patroni VMs outside k3s with a virtual IP](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md) · [M007 — PostgreSQL platform](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M007-postgresql-platform.md)
 
 ## Context
 
@@ -31,7 +31,7 @@ server today and is rebuilt from IaC; a database inside it would disappear with 
 
 - Three Debian 13 VMs, one per Proxmox host (`pve-core`, `pve-lab`, `pve-infra`), each with its own data
   disk: `terraform/stacks/postgresql`, role `patroni_postgresql`.
-- *(Update 2026-11-27: PostgreSQL itself is 18 from the PostgreSQL project's repository since [TASK-038](/tasks/task-038-shared-postgresql-from-17-to-18-project-repository-rehearsed); the rest stays Debian's.)*
+- *(Update 2026-11-27: PostgreSQL itself is 18 from the PostgreSQL project's repository since [TASK-038](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-038-shared-postgresql-from-17-to-18-project-repository-rehearsed.md); the rest stays Debian's.)*
 - **PostgreSQL 17, Patroni 4, etcd 3.5 and vip-manager from Debian's own packages** (security updates
   through the distribution, no extra repository). etcd runs on the same three VMs.
 - **Quorum-synchronous replication**: a commit waits for one of the two standbys, so a failover loses no

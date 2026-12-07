@@ -1,13 +1,13 @@
 ---
-title: Issues
-description: 'Issues: index of docs/issues/ in the homelab-iac repository'
+title: Known issues
+description: 'Known issues: index of docs/issues/ in the homelab-iac repository'
 published: true
 tags:
 - index
 editor: markdown
 ---
 
-# Issues
+# Known issues
 
 > Generated from the repository: [docs/issues/](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/issues/)
 

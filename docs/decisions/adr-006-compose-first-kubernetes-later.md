@@ -19,7 +19,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** ADR-006 · **Type:** decision · **Status:** superseded · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-006-compose-first-kubernetes-later.md) · `docs/decisions/ADR-006-compose-first-kubernetes-later.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-006-compose-first-kubernetes-later.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M005 — Headlamp](/milestones/m005-headlamp) · [M008 — Phase](/milestones/m008-phase) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M005 — Headlamp](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M005-headlamp.md) · [M008 — Phase](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M008-phase.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp)
 
 > Superseded on 2026-11-14 by [ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp): k3s is the application platform from the start.
 

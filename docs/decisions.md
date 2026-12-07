@@ -11,6 +11,8 @@ editor: markdown
 
 > Generated from the repository: [docs/decisions/](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/)
 
+Decision records are snapshots: a later decision supersedes an earlier one, it does not edit it.
+
 ## Documents
 
 | Document | Status | Summary |
@@ -43,3 +45,4 @@ editor: markdown
 | [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) | proposed | Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing. |
 | [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) | accepted | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
 | [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) | proposed | No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113). |
+| [ADR-029 — Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) | proposed | Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal |

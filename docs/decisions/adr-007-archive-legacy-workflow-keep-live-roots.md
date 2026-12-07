@@ -17,7 +17,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** ADR-007 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-12 · **Source:** Homelab/homelab-iac · commit [26966227a1bd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/26966227a1bd65a1aa868d1ae66f3abcc91520ab/docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md) · `docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](/tasks/task-001-repository-reset-and-alignment) · [M000 — Infrastructure inventory and migration planning](/milestones/m000-inventory-and-migration-planning)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [TASK-001 — Reset repository to the agent harness and record the rebuild direction](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-001-repository-reset-and-alignment.md) · [M000 — Infrastructure inventory and migration planning](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M000-inventory-and-migration-planning.md)
 
 ## Context
 

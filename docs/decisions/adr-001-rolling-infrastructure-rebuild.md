@@ -16,7 +16,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** ADR-001 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-12 · **Source:** Homelab/homelab-iac · commit [26966227a1bd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/26966227a1bd65a1aa868d1ae66f3abcc91520ab/docs/decisions/ADR-001-rolling-infrastructure-rebuild.md) · `docs/decisions/ADR-001-rolling-infrastructure-rebuild.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-001-rolling-infrastructure-rebuild.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M000 — Infrastructure inventory and migration planning](/milestones/m000-inventory-and-migration-planning) · [M005 — Headlamp](/milestones/m005-headlamp) · [M007 — PostgreSQL platform](/milestones/m007-postgresql-platform)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M000 — Infrastructure inventory and migration planning](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M000-inventory-and-migration-planning.md) · [M005 — Headlamp](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M005-headlamp.md) · [M007 — PostgreSQL platform](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M007-postgresql-platform.md)
 
 ## Context
 

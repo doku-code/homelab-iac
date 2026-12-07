@@ -19,7 +19,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 > **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e0ba18e81764](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e0ba18e81764c5ae78aa24f50481e15837f8cfa5/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
 >
-> **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
+> **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
 ## Purpose
 

@@ -9,13 +9,13 @@ tags:
 - ci
 - forgejo
 editor: markdown
-date: '2026-11-25T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-11-25T00:00:00.000Z'
 ---
 
 # CI/CD map
 
-> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [508e256391bf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/508e256391bfbe48fd5bd15f1f69fb0225e6b6e3/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [b38abc8f408d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b38abc8f408d9f426f34b7706bddfec6f0d9ec95/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -72,7 +72,7 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `argocd-check` | Renders the pinned Argo CD chart and checks route, project limits and every Application (workstation only; needs helm and the chart download) |
 | `windmill-k3s-check` | Renders the pinned Windmill chart and checks route, database roles and the scripts of windmill/ (workstation only; needs helm and the chart download) |
 | `homepage-k3s-check` | Renders the dashboard's manifests and checks route, sign-in, cards and the widget data API on canned data (workstation only; needs kubectl) |
-| `wiki-check` | Renders the pinned Wiki.js chart and checks route, database, the documentation export and the configuration tool against an in-memory wiki (workstation only; needs helm and the chart download) |
+| `wiki-check` | Renders the pinned Wiki.js chart and checks route, database, the documentation export, the configuration tool against an in-memory wiki, the retired Forgejo-wiki publication and the Wiki tab tool against a fake Forgejo (workstation only; needs helm and the chart download) |
 | `authentik-check` | Renders the pinned Authentik chart and checks route, blueprints and the single sign-on wiring of every application (workstation only; needs helm and the chart download) |
 | `netbox-check` | Renders the pinned NetBox chart and runs the inventory reconciliation against an in-memory NetBox (workstation only; needs helm and the chart download) |
 | `headlamp-check` | Renders the pinned Headlamp chart and checks access rules (workstation only; needs helm and the chart download) |
@@ -81,12 +81,10 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `offline-tests` | Offline test scripts run by CI (mocked providers, synthetic fixtures; flux/homepage need kubectl) |
 <!-- map:checks:end -->
 
-## Documentation and wikis
+## Documentation publication
 
-A push to `main` that touches the documentation publishes it twice, from the same commit:
-
-- the Forgejo wiki of the repository ([`scripts/forgejo-wiki.py`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/scripts/forgejo-wiki.py)): the maps in the
-  sidebar, one page per document;
-- the page tree that Wiki.js pulls ([`scripts/wiki-export.py`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/scripts/wiki-export.py), <https://wiki.doku-lab.net>).
-
-Both are generated: edit the repository, never a wiki.
+A push to `main` that touches the documentation publishes it once: the page tree that Wiki.js pulls
+([`scripts/wiki-export.py`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/scripts/wiki-export.py), <https://wiki.doku-lab.net>, [guide](/docs/guides/wiki)).
+The Forgejo built-in wiki is no longer published (ADR-029); homelab-iac's Wiki tab links to the portal, the SDK
+repositories have none for now ([`services/forgejo/external-wiki.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/forgejo/external-wiki.yaml)). The portal is generated:
+edit the repository, never the wiki.

@@ -19,7 +19,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 > **ID:** REF-truenas-25-10-7-virtual-machine-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [9356836dc7c3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9356836dc7c3eaa14aa04d60e990905399dbccb6/docs/reference/external/truenas-25-10-7-virtual-machine-api.md) · `docs/reference/external/truenas-25-10-7-virtual-machine-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/truenas-25-10-7-virtual-machine-api.md)
 >
-> **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
+> **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
 ## Purpose
 

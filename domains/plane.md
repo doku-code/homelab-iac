@@ -1,19 +1,22 @@
 ---
-title: Plane and orchestration
-description: 'Domain: Work tracking and how the agents of the program are coordinated.'
+title: Work tracking and orchestration
+description: 'Domain: OpenProject, the retiring Plane, and how the agents of the program are coordinated.'
 published: true
 tags:
 - domain
 editor: markdown
 ---
 
-# Plane and orchestration
+# Work tracking and orchestration
 
-> Work tracking and how the agents of the program are coordinated. Documents whose front matter names one of: `agents`, `background-sessions`, `backlog`, `brief-template`, `claude-code`, `delegation`, `intake`, `orchestration`, `plane`, `program`, `program-sync`, `project-management`, `reconciliation`, `roadmap`, `session-recovery`, `subagents`, `worker-broker`, `worker-rules`, `worktrees`. [All domains](/domains)
+> OpenProject, the retiring Plane, and how the agents of the program are coordinated. Documents whose front matter names one of: `agents`, `background-sessions`, `backlog`, `brief-template`, `claude-code`, `delegation`, `intake`, `openproject`, `orchestration`, `plane`, `program`, `program-sync`, `project-management`, `reconciliation`, `roadmap`, `session-recovery`, `subagents`, `worker-broker`, `worker-rules`, `worktrees`. [All domains](/domains)
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
 | [Development history](/docs/hubs/development-history) | map | current | Milestones, the tasks under each and what is open now. |
+| [OpenProject 18.0.1 administration pages and forms](/docs/reference/external/openproject-18-admin-forms) | api-reference | current | The 18.0.1 routes, form fields, data attributes and API v3 calls scripts/openproject-admin.py relies on, file by file, and what the source did not settle. |
+| [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) | api-reference | current | OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console. |
+| [OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar) | api-reference | current | OpenProject 18.0.1 and chart 15.0.0 under Argo CD: pins, lookup values, external PostgreSQL and extensions, S3 on Garage, editions, MCP, API v3, sizing; sourced, UNVERIFIED marked |
 | [DokuLab engineering program](/docs/architecture/dokulab-program) | architecture | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
 | [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) | decision | accepted | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
 | [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) | decision | proposed | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |

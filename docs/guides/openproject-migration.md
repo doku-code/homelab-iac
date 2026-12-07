@@ -9,13 +9,13 @@ tags:
 - program
 - migration
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Migrating the task records into OpenProject
 
-> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [1972c7cabe1f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1972c7cabe1f8a2370b40a113d8bd57772bc1a91/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
+> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [c518119c675c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c518119c675c8763cda39ff6a817401c92c8e61f/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [Plane Community Edition on k3s](/docs/guides/plane) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -45,8 +45,9 @@ comment are named in its text; the work package's own author is the migration's 
 
 ### What is not rendered
 
-The wiki export's publication rules apply (`scripts/wiki-export.py`, reused, not copied): a record that is not
-tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
+The wiki export's publication rules apply (`scripts/wiki-export.py` `eligible`, reused, not copied; the portal itself
+does not publish task records since TASK-111, so a description links the record on Forgejo, never a wiki page): a
+record that is not tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
 title, fields and a link to the source, and the description "Content withheld"; the plan lists it as UNSUPPORTED.
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
@@ -262,7 +263,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
 5. The same again. Expected: `applied: 0 work package(s) created; <N> in OpenProject` and no other line.
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
-   one with a closed milestone. Check the source link opens the file at the commit and the wiki link the page.
+   one with a closed milestone. Check the source link opens the file at the commit and a linked document's wiki link its page.
 8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
    Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
    relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
@@ -271,8 +272,16 @@ fields, labels and users are the instance's, shared with the real run; versions 
 ## The real run
 
 1. Preconditions: notifications are off for the migration account (My account → Notifications) and the
-   announcement of the freeze (below) is out. Commit any pending task records, then run `make plane-export` once:
-   that file is the final export, used by plan, apply and verify alike.
+   announcement of the freeze (below) is out. Commit any pending task records.
+   **Once, after TASK-111 reached `main`:** the descriptions plane-sync wrote before it carry Wiki.js links to the
+   task records, which are no longer pages; plane-sync now renders them without, so its plan shows one description
+   update per synced task and this migration's plan flags each as a description conflict. In this order:
+   (a) check that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled; (b) `make plane-sync-plan`:
+   one description update per synced task and nothing else (how to recognise that, expected drift included:
+   [wiki guide](/docs/guides/wiki#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 3); (c) `make plane-sync-apply
+   PLANE_SYNC_APPROVED=yes` once; (d) `make plane-export` once: that file is the final export, used by plan, apply
+   and verify alike; (e) `make plane-sync-plan` shows `0 operation(s), 0 drift`.
+   Once that update is done, step 1 is only (d): `make plane-export` once, the final export.
 2. The order is: the export (step 1), then `make plane-sync-plan`, then `make openproject-migrate-plan`. plane-sync
    must show no difference (its last stderr line reads `plane-sync: dry-run (git): 0 operation(s), 0 drift, 0
    conflict(s), 0 failed, …, 0 stale label(s), …`). Decide every line in

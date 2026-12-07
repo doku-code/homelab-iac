@@ -19,7 +19,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 > **ID:** REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [10de1e903f33](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10de1e903f33e58f2e87674d28c6b091ff42e54d/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) · `docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md)
 >
-> **Related:** [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) · [M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](/milestones/m024-ci-cd-performance-runner-pool-runtime-images-caching-workflo)
+> **Related:** [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md) · [M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md)
 
 ## Purpose
 

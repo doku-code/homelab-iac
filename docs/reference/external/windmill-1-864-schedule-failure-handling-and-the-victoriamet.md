@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 > **ID:** REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [46a466201415](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/46a4662014150d26f1e2f3ee706f3072ca3de0cd/docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) · `docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md)
 >
-> **Related:** [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta)
+> **Related:** [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md)
 
 ## Purpose
 

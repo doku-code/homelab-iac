@@ -50,7 +50,7 @@ flowchart TB
 
 ## Responsibilities
 
-One owner per concern; two tools never write the same object ([AGENTS.md](/agents), "Layer ownership").
+One owner per concern; two tools never write the same object ([AGENTS.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md), "Layer ownership").
 
 | Responsibility | Component | Decision |
 |---|---|---|

@@ -18,7 +18,7 @@ dateCreated: '2026-12-01T00:00:00.000Z'
 
 > **ID:** ADR-019 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-01 · **Source:** Homelab/homelab-iac · commit [aa4b8850413e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aa4b8850413e0be1d502087a16fbe1e3c1edd595/docs/decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) · `docs/decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Performance audit, baseline and Cilium adoption plan (2026-12-01)](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12) · [TASK-041 — Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi) · [M004 — k3s bootstrap](/milestones/m004-k3s-bootstrap)
+> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Performance audit, baseline and Cilium adoption plan (2026-12-01)](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12) · [TASK-041 — Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md) · [M004 — k3s bootstrap](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M004-k3s-bootstrap.md)
 
 ## Context
 

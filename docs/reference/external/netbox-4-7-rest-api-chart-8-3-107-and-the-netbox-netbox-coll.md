@@ -17,7 +17,7 @@ dateCreated: '2026-11-18T00:00:00.000Z'
 
 > **ID:** REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll · **Type:** api-reference · **Status:** current · **Updated:** 2026-11-21 · **Source:** Homelab/homelab-iac · commit [690ffe230679](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/690ffe230679d7168a0397d614528d02f7914d0e/docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll.md) · `docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll.md)
 >
-> **Related:** [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](/tasks/task-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i) · [M013 — NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam)
+> **Related:** [TASK-023 — NetBox on k3s, initial inventory, reconciliation and Ansible inventory](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-023-netbox-on-k3s-initial-inventory-reconciliation-and-ansible-i.md) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md)
 
 Sources: <https://github.com/netbox-community/netbox-chart> (chart, read from the pulled archive),
 <https://github.com/netbox-community/netbox/releases> (4.7 notes), the running instance.

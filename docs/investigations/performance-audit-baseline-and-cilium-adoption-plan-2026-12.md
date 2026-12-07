@@ -75,7 +75,7 @@ release; `deploy-runner-01` and the guests built from the shared module.
 
 The operator gave the word for part D in the afternoon. It was rehearsed on two throwaway VMs on `pve-lab`
 (built from a copy of the k3s root, converted from Flannel with the real playbook, destroyed afterwards), then
-applied to the three servers ([TASK-041](/tasks/task-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi),
+applied to the three servers ([TASK-041](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md),
 [ADR-019](/docs/decisions/adr-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing)). The rehearsal
 changed two things in the plan of part D, which is kept below as written:
 

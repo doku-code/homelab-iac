@@ -18,11 +18,11 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 > **ID:** REF-systemd-resolved-257-server-switching-and-routing-domains · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [7d4272abd68f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d4272abd68f31f3feeb474892c874cab0b5b908/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md) · `docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md)
 >
-> **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](/tasks/task-091-guests-keep-resolving-internal-names-no-public-resolver-besi) · [M015 — Recovery-critical services outside k3s](/milestones/m015-recovery-critical-services-outside-k3s)
+> **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) · [M015 — Recovery-critical services outside k3s](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)
 
 ## Purpose
 
-What decides which DNS server a guest's lookup goes to, read for [TASK-091](/tasks/task-091-guests-keep-resolving-internal-names-no-public-resolver-besi)
+What decides which DNS server a guest's lookup goes to, read for [TASK-091](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 and [ADR-026](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only). Version: Debian 13 ships
 `systemd-resolved 257.13-1~deb13u1` (packages.debian.org, trixie, 2026-12-05) [verified: Debian package page]. The
 statements below come from tag `v257.13` of github.com/systemd/systemd; Debian's patches were not read [unverified:

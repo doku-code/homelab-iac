@@ -22,7 +22,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 > **ID:** REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [b5477ec9d0b1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b5477ec9d0b13fe4194078202ed06de8db6d0343/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md) · `docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md)
 >
-> **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
+> **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
 ## Purpose
 
