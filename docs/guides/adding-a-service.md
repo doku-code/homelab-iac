@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [guide, service, homepage]
 related: [TASK-062, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
@@ -49,7 +49,12 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       `services/data-services-exceptions.yaml` (reason and task), and its row in the
       [data-service inventory](../architecture/data-services.md). `tests/data-services.py` fails otherwise; a new
       chart adds its data-service toggles to `CHART_TOGGLES` (or an empty list).
-- [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
+- [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`). A new OpenTofu root goes under
+      `iac_roots` in `services/netbox/inventory.yaml` with `unapplied: true` while it has never been applied: the
+      sync skips a marked root (one line on stderr) instead of stopping at its missing state, and refuses the mark
+      once a `terraform.tfstate` exists. Remove the mark in the change that follows the first apply. An unmarked
+      root without a state stops every sync, on purpose: a state missing on the wrong machine must not read as "no
+      machines".
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
 - [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless".
 - [ ] **Documentation**: a guide in `docs/guides/` and the architecture or catalog entry

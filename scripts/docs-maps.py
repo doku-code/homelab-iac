@@ -274,7 +274,7 @@ def view_roots(page):
         prefix = next((p for p in (f"{name}-cluster", name, name.replace("pve-management-control", "mgmt")) if f"{p}-plan" in targets), None)
         steps = [f"`make {prefix}-{step}`" for step in ("check", "plan", "apply", "configure") if prefix and f"{prefix}-{step}" in targets]
         playbook = re.search(r"ansible/playbooks/([a-z0-9-]+\.yml)", bodies.get(f"{prefix}-configure", ""))
-        rows.append((link(f"`{path}`", path, page), ", ".join(own), ", ".join(steps),
+        rows.append((link(f"`{path}`", path, page), ", ".join(own) or ("not applied yet" if root.get("unapplied") else ""), ", ".join(steps),
                      link(f"`{playbook.group(1)}`", playbook.group(0), page) if playbook else ""))
     return table(["OpenTofu root", "Guests", "Make targets, in order", "Configured by"], rows)
 
