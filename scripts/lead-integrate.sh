@@ -415,7 +415,8 @@ fi
 regular_blob "$parser_rev" scripts/merge-gate-steps.py > "$private/merge-gate-steps.py" \
   || die "no merge-gate-steps.py in $parser_rev"
 steps() { "$gate_python" -I -B "$private/merge-gate-steps.py" "$@"; }
-# The report and the metric push run as the lead: main's copies only, as the parser (absent while main has none).
+# The report and the metric push run as the lead, from the same commit as the parser: main's copies, or in bootstrap
+# mode (main has no gate yet) the candidate's, which the lead reviewed and accepted with --accept-gate-change.
 mkdir -p -- "$private/report"
 for f in scripts/merge-gate-report.py scripts/job-success-metric.py; do
   regular_blob "$parser_rev" "$f" > "$private/report/$(basename "$f")" || rm -f -- "$private/report/$(basename "$f")"
@@ -960,7 +961,6 @@ stamp=$stamps/$sha.ok
   [[ $gate_tools != none ]] || printf 'tools=unverified (MERGE_GATE_TOOLS=none)\n'
 } > "$stamp.tmp"
 mv -- "$stamp.tmp" "$stamp"
-outcome=pass
 echo "lead-integrate: stamp $stamp"
 
 git "${nohooks[@]}" merge -q --ff-only "$sha"
@@ -973,6 +973,8 @@ if [[ $push == 1 ]]; then
 else
   echo "lead-integrate: --no-push: main is at $sha locally; 'git push $remote main' when ready (the stamp covers it)"
 fi
+# Only now: a fast-forward or a push that fails ends the run with its exit status, and the report says fail.
+outcome=pass
 
 }
 main "$@"; exit $?

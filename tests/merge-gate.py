@@ -1113,6 +1113,9 @@ def check_gate_concurrency(tmp: Path):
     for bad in ("0", "x", "100", "-1"):
         result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS=bad), check=False)
         assert result.returncode == 2 and "MERGE_GATE_JOBS must be a number from 1 to 99" in result.stderr, bad
+    for bad in ("x", "-1", "1.5", "1000"):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_STOP_GRACE=bad), check=False)
+        assert result.returncode == 2 and "MERGE_GATE_STOP_GRACE must be a number of seconds" in result.stderr, bad
 
     # A failure in a concurrent group: reported with its step's name; the slow neighbour is stopped (its whole process
     # group: its shell never reaches its end), the rest are named as not started; exit 1, the work directory kept.
@@ -1479,6 +1482,20 @@ def check_integration_report(tmp: Path):
         rc, out = integrate(lead, env, name)
         assert rc == 1 and "refused: the candidate touches the gate" in out and path in out, out
         drop_worktrees(lead, env)
+
+    # The push of main is refused: the run fails with git's status, and the report says fail (not pass).
+    hook = origin / "hooks/pre-receive"
+    hook.write_text("#!/bin/sh\necho refused by the test >&2\nexit 1\n")
+    hook.chmod(0o755)
+    worker_branch(lead, env, "task/push-refused", {"feature-5.txt": "five\n"})
+    mode.write_text("pass")
+    rc, out = integrate(lead, env, "task/push-refused")
+    pushed = git(lead, env, "rev-parse", "main")
+    assert rc != 0 and "refused by the test" in out, out
+    refused = json.loads((stamps / f"{pushed}.report.json").read_text())
+    assert refused["result"] == "fail" and refused["exit_status"] == rc, refused
+    hook.unlink()
+    drop_worktrees(lead, env)
 
     # main's push hangs: the report is stopped after LEAD_INTEGRATE_REPORT_TIMEOUT, the result and the exit stand.
     hang = tmp / "hang"

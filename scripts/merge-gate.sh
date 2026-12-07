@@ -73,6 +73,7 @@ else
   [[ $cores =~ ^[1-9][0-9]*$ ]] || cores=1
   jobs=$(( cores < 4 ? cores : 4 ))
 fi
+[[ ${MERGE_GATE_STOP_GRACE:-10} =~ ^[0-9]{1,3}$ ]] || die "MERGE_GATE_STOP_GRACE must be a number of seconds from 0 to 999"
 # The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
 # (Only for the gate's own commands: the steps get the environment CI gives them.)
 safe=(-c "safe.directory=$src" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
