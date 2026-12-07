@@ -70,6 +70,7 @@ def render_agent(host, **host_vars):
         (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "ansible_connection": "local", "role_path": str(ROLE)}, "children": {
             "postgresql": {"hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
             "storage": {"hosts": {"storage-01": {"ansible_host": "192.168.0.50", **host_vars}}},
+            "k3s_cluster": {"hosts": {"k3s-server-03": {"ansible_host": "192.168.0.42"}}},
             "observability": {"hosts": {"infra-observability-01": {"ansible_host": "192.168.0.55"}}}}}}))
         (base / "render.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": [
             {"ansible.builtin.template": {"src": str(ROLE / "templates/config.alloy.j2"), "dest": str(base / "out")}}]}]))
@@ -227,8 +228,158 @@ def resolver_probe():
     assert [name for name, service in others.items() if "dns" in service] == ["alertmanager"], "nothing else gets a public resolver"
 
 
+def balanced(expr):
+    depth = 0
+    for char in re.sub(r'"[^"]*"', '""', expr):
+        depth += {"(": 1, ")": -1, "[": 1, "]": -1, "{": 1, "}": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+# The outage of 2026-12-07 (docs/guides/alerts.md): rule -> severity, for, and the fragments that make its shape.
+OUTAGE_RULES = {
+    "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300']),
+    "ProxmoxHostSilent": ("critical", "2m", ['count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])']),
+    "MemoryAvailableLow": ("warning", "10m", ["avg_over_time(node_memory_MemAvailable_bytes[10m]) / node_memory_MemTotal_bytes < 0.15"]),
+    "MemoryAvailableCritical": ("critical", "5m", ["avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10"]),
+    "MemoryStalling": ("warning", "5m", ["rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.10"]),
+    "MemoryThrashing": ("critical", "5m", ["rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.30"]),
+    "HostOomKill": ("warning", "0m", ["increase(node_vmstat_oom_kill[10m]) > 0"]),
+    "KubernetesApiDown": ("critical", "2m", ['probe_success{job="integrations/blackbox/k3s-api-vip"} == 0']),
+    "KubernetesApiServerNotAnswering": ("warning", "3m", ['probe_success{job=~"integrations/blackbox/k3s-api-server-0."} == 0']),
+    "K3sServiceRestarted": ("warning", "0m", ['increase(node_systemd_service_restart_total{name="k3s.service"}[15m]) > 0']),
+    "K3sServiceNotActive": ("warning", "3m", ['node_systemd_unit_state{name="k3s.service", state="active"} == 0']),
+    "KubernetesNodeNotReady": ("warning", "3m", ['kube_node_status_condition{condition="Ready", status!="true"} == 1']),
+    "KubernetesControlPlaneDegraded": ("warning", "5m", ['count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) < 3']),
+    "EtcdNoLeader": ("critical", "1m", ['etcd_server_has_leader{job="etcd"} == 0']),
+    "EtcdLeaderChangesFrequent": ("warning", "5m", ['increase(max(etcd_server_leader_changes_seen_total{job="etcd"})[15m:1m]) >= 4']),
+    "EtcdMembersMissing": ("warning", "5m", ['count(up{job="etcd"} == 1) < 3']),
+    "EtcdQuorumAtRisk": ("critical", "3m", ['count(up{job="etcd"} == 1) < 2']),
+    "EtcdWalFsyncSlow": ("warning", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket", ") > 0.5"]),
+    "EtcdWalFsyncVerySlow": ("critical", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket", ") > 1"]),
+    "EtcdBackendCommitSlow": ("warning", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket", ") > 0.25"]),
+    "PodRestarting": ("warning", "5m", ["increase(kube_pod_container_status_restarts_total[30m]) > 3"]),
+    "PodContainerRestarted": ("warning", "0m", ["(increase(kube_pod_container_status_restarts_total[15m]) >= 1) * on (namespace, pod, container) group_left (reason)",
+                                                "kube_pod_container_status_last_terminated_reason == 1", "or on (namespace, pod, container) (increase("]),
+    "PodTerminatingStuck": ("warning", "5m", ["time() - kube_pod_deletion_timestamp > 600"]),
+    "WorkloadReplicasUnavailable": ("warning", "15m", ["kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0",
+                                                       "or kube_statefulset_replicas - kube_statefulset_status_replicas_ready > 0"]),
+    "KubernetesMemoryNotN1": ("warning", "30m", ['kube_pod_container_resource_requests{resource="memory"}', 'kube_pod_status_phase{phase=~"Pending|Running"} == 1',
+                                                 'unless on (namespace, pod, container) kube_pod_container_resource_requests{resource="memory"}) or vector(0)',
+                                                 '> sum(kube_node_status_allocatable{resource="memory"}) - max(kube_node_status_allocatable{resource="memory"})']),
+    "KubernetesMetricsSourceMissing": ("warning", "5m", ['sum by (job) (up{job=~"kube-state-metrics|etcd|cilium"}) == 0']),
+    "PostgreSQLTimelineChanged": ("warning", "0m", ["max(patroni_postgres_timeline) > max(patroni_postgres_timeline offset 30m)"]),
+    "AutomationJobUnobserved": ("warning", "1h", ['absent_over_time(homelab_job_last_success_timestamp_seconds{job="netbox-autosync"}[7d])',
+                                                  'absent_over_time(homelab_job_last_success_timestamp_seconds{job="wiki-publication"}[7d])']),
+}
+
+
+def outage_rules():
+    """The outage of 2026-12-07: pve-core down 2.5 hours, etcd without a leader, k3s exited on two servers, k3s-server-03
+    thrashing with OOM kills, kube-state-metrics away, and no alert for any of it. Offline: rule shapes, the collection
+    each rule needs, the in-cluster sources watched, the inhibitions, the guide; no helm, no network, no listener."""
+    rules = [r for group in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in group["rules"]]
+    by_name = {r["alert"]: r for r in rules}
+    assert len(by_name) == len(rules), "alert names are unique"
+    assert "MemoryPressure" not in by_name, "replaced by the two-level available-memory rules"
+    for name, (severity, wait, fragments) in OUTAGE_RULES.items():
+        rule = by_name[name]
+        assert rule["labels"]["severity"] == severity and rule["for"] == wait, (name, rule["labels"], rule["for"])
+        for fragment in fragments:
+            assert fragment in rule["expr"], f"{name}: {fragment!r} not in {rule['expr']!r}"
+    for rule in rules:
+        assert balanced(rule["expr"]), f"{rule['alert']}: unbalanced brackets"
+        assert "timestamp(" not in rule["expr"] and rule["annotations"]["summary"], rule["alert"]
+        # An absence rule on a host keeps firing for as long as the host is silent: a window of days, not an hour.
+        windows = re.findall(r"lag\(node_load1\{[^}]*\}\[(\w+)\]|count_over_time\(node_load1\{[^}]*\}\[(\w+)\] offset", rule["expr"])
+        assert all((a or b).endswith("d") for a, b in windows), rule["alert"]
+
+    # Collection: what each rule asks for is collected (allow-lists and collectors read here, without the charts).
+    ksm = set(yaml.safe_load((OBS / "kube-state-metrics.yaml").read_text())["metricAllowlist"])
+    cluster, infra = (OBS / "cluster.alloy").read_text(), (OBS / "infrastructure.alloy").read_text()
+    etcd_keep = keep_regexes(cluster.split('prometheus.relabel "etcd"')[1].split("\n}\n")[0])[0]
+    cluster_keeps = keep_regexes(cluster)
+    for rule in rules:
+        for metric in re.findall(r"\b(?:kube|etcd|kubelet|container)_[a-z0-9_]+", rule["expr"]):
+            if metric.startswith("kube_"):
+                assert metric in ksm, f"{rule['alert']}: {metric} is not in the kube-state-metrics allow-list"
+            elif metric.startswith("etcd_"):
+                base = re.sub(r"_bucket$", "", metric)
+                assert re.fullmatch(etcd_keep, metric) or re.fullmatch(etcd_keep, base + "_bucket"), f"{rule['alert']}: {metric} is dropped"
+            else:
+                assert any(re.fullmatch(regex, metric) for regex in cluster_keeps), f"{rule['alert']}: {metric} is dropped"
+    # The API probes: from the observability VM, the address and each server, a module that takes a 401 as an answer.
+    net = infra.split('prometheus.exporter.blackbox "net" {')[1].split("\n}\n")[0]
+    module = yaml.safe_load(re.search(r'config = "([^"\n]+)"', net).group(1))["modules"]["k3s_api"]
+    assert module["prober"] == "http" and module["http"]["valid_status_codes"] == [200, 401] and "403" not in str(module)
+    targets = dict(re.findall(r'name    = "(k3s-api-[^"]+)"\n\s*address = "([^"]+)"\n\s*module  = "k3s_api"', net))
+    k3s = yaml.safe_load((ROOT / "ansible/roles/k3s/defaults/main.yml").read_text())
+    assert targets == {"k3s-api-vip": f"https://{k3s['k3s_vip']}:6443/readyz", **{f"k3s-api-server-0{n}": f"https://192.168.0.{39 + n}:6443/readyz" for n in (1, 2, 3)}}
+    probes_keep = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
+    assert re.fullmatch(probes_keep, "probe_success")
+    for name in ("KubernetesApiDown", "KubernetesApiServerNotAnswering"):
+        jobs = re.search(r'job=~?"integrations/blackbox/([^"]+)"', by_name[name]["expr"]).group(1)
+        assert [t for t in targets if re.fullmatch(jobs, t)], name
+    assert 'job=~"integrations/blackbox/k3s-api-server-0."' in by_name["KubernetesApiServerNotAnswering"]["expr"]
+    # The agents: the OOM kill counter everywhere (one vmstat field), k3s.service's state and restarts on the k3s servers only.
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert "vmstat" in defaults["alloy_agent_collectors"] and len(defaults["alloy_agent_collectors"]) <= 10
+    plain, server = render_agent("storage-01"), render_agent("k3s-server-03")
+    for text in (plain, server):
+        assert '"vmstat"' in text and 'fields = "^oom_kill$"' in text
+    assert "systemd {" not in plain and '"systemd"' not in plain
+    assert '"systemd"' in server and 'unit_include    = "k3s\\\\.service"' in server and "enable_restarts = true" in server, server
+
+    # Every in-cluster source a rule depends on has its absence alert, and the guide says which rules go blind without it.
+    sources = {"kube_": "kube-state-metrics", "etcd_": "etcd", "cilium_": "cilium", "kubelet_": "kubelet", "container_": "cadvisor"}
+    missing = by_name["KubernetesMetricsSourceMissing"]["expr"]
+    for rule in rules:
+        for prefix, job in sources.items():
+            if re.search(rf"\b{prefix}[a-z]", rule["expr"]) or (job == "etcd" and 'job="etcd"' in rule["expr"]):
+                assert job in missing, f"{rule['alert']} reads {job}, whose absence no rule sees"
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    kubernetes = [r["alert"] for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"]
+                  if g["name"] in ("kubernetes", "kubernetes-control-plane") for r in g["rules"]]
+    for name in kubernetes:
+        assert f"| `{name}` |" in guide, f"the guide's table says nothing of {name} without kube-state-metrics"
+    for name in OUTAGE_RULES:
+        assert f"`{name}`" in guide, f"the guide does not explain {name}"
+
+    # Inhibitions: every name exists; a service that is gone is never held; the delivery test's series is never held.
+    alerting = yaml.safe_load(render_vm("alertmanager.yml.j2"))
+    inhibit = alerting["inhibit_rules"]
+    never_held = {"KubernetesApiDown", "EtcdNoLeader", "EtcdQuorumAtRisk", "EdgeDown", "LanDnsDown", "PostgresNoPrimary",
+                  "ServiceNotAnswering", "HostOomKill", "MemoryAvailableCritical", "MemoryThrashing", "K3sServiceRestarted", "ProxmoxHostSilent"}
+    for item in inhibit:
+        assert set(item) <= {"source_matchers", "target_matchers", "equal"}
+        names = []
+        for side in ("source_matchers", "target_matchers"):
+            (matcher,) = item[side]
+            match = re.fullmatch(r'alertname(=~?)"([^"]+)"', matcher)
+            assert match, matcher
+            side_names = match.group(2).split("|") if match.group(1) == "=~" else [match.group(2)]
+            assert all(re.fullmatch(r"[A-Za-z0-9]+", n) and n in by_name for n in side_names), (side, side_names)
+            names.append(side_names)
+        source, target = names
+        assert not set(source) & set(target) and not set(target) & never_held, (source, target)
+    proxmox = next(i for i in inhibit if i["source_matchers"] == ['alertname="ProxmoxHostSilent"'])
+    assert "equal" not in proxmox and {"HostSilent", "PodNotReady", "CiliumAgentDown", "PostgresMemberMissing"} <= set(
+        re.search(r'"([^"]+)"', proxmox["target_matchers"][0]).group(1).split("|"))
+    assert alerting["route"]["group_by"] == ["alertname", "severity"]
+
+    # The jobs AutomationJobUnobserved expects are the ones that push.
+    unobserved = re.findall(r'job="([^"]+)"', by_name["AutomationJobUnobserved"]["expr"])
+    assert unobserved == ["netbox-autosync", "wiki-publication"]
+    assert "job-success-metric.py netbox-autosync" in (ROOT / "services/netbox/autosync/netbox-autosync.service").read_text()
+    assert 'job="wiki-publication"' in (ROOT / "windmill/f/wiki/freshness.py").read_text()
+    # The delivery test pushes node_vmstat_oom_kill{instance="alert-delivery-test"}: HostOomKill must not filter it out.
+    assert "{" not in by_name["HostOomKill"]["expr"] and 'instance="alert-delivery-test"' in guide
+
+
 def main():
     resolver_probe()
+    outage_rules()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:
@@ -268,7 +419,7 @@ def charts_and_collectors():
     assert not any("timestamp(" in r["expr"] for r in rules), "a silent host is found with lag(): timestamp() never exceeds the staleness interval"
     # A disposable VM (TASK-058, label lifecycle="disposable") goes away on purpose: the per-host absence alerts skip it.
     by_name = {r["alert"]: r for r in rules}
-    assert 'node_load1{lifecycle!="disposable"}[1h]' in by_name["HostSilent"]["expr"]
+    assert 'node_load1{lifecycle!="disposable"}[7d]' in by_name["HostSilent"]["expr"]
     for rule in rules:
         if re.search(r"\b(lag|absent|absent_over_time|count_over_time)\(node_", rule["expr"]) and "pve-" not in rule["expr"]:
             assert 'lifecycle!="disposable"' in rule["expr"], f"{rule['alert']} fires when a disposable VM is destroyed"
