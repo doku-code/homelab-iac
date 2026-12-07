@@ -1153,6 +1153,16 @@ def gone(pid):
     return state == "Z"
 
 
+def gone_soon(pid, seconds=5):
+    """gone(), allowing for the moment between KILL and the process's end (the gate exits right after sending it)."""
+    deadline = time.monotonic() + seconds
+    while not gone(pid):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def wait_for(path, seconds=30):
     deadline = time.monotonic() + seconds
     while not (path.exists() and path.read_text().strip()):
@@ -1178,7 +1188,27 @@ def check_gate_stop(tmp: Path):
     out = result.stdout + result.stderr
     assert result.returncode == 1 and time.monotonic() - start < 30, out
     assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: stubborn \(stopped after ", out, re.M), out
-    assert gone(int((marks / "stubborn.pid").read_text())), "the child that ignores TERM is killed when the gate returns"
+    assert gone_soon(int((marks / "stubborn.pid").read_text())), "the child that ignores TERM is killed when the gate returns"
+
+    # KILL goes only to stopped groups still alive (a gone group's id may be reused): kill_stopped as the gate defines
+    # it, with every kill logged, on one live group and one that has ended.
+    text = gate.read_text()
+    functions = text[text.index("groups_alive() {"):text.index("\non_signal() {")]
+    live = subprocess.Popen(["setsid", "sleep", "60"])
+    ended = subprocess.Popen(["setsid", "true"])
+    ended.wait()
+    try:
+        probe = run(["bash", "-c", 'set -euo pipefail\nkill() { echo "kill $*" >> "$LOG"; builtin kill "$@"; }\n'
+                     'us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }\n' + functions +
+                     f'\nstop_grace=0 stop_at=0 stop_groups=({ended.pid} {live.pid})\nkill_stopped\n'],
+                    tmp, dict(env, LOG=str(tmp / "kills.log")))
+        assert probe.returncode == 0, probe.stderr
+        kills = (tmp / "kills.log").read_text().splitlines()
+        assert f"kill -KILL -- -{live.pid}" in kills and f"kill -KILL -- -{ended.pid}" not in kills, kills
+        assert live.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            live.kill()
 
     # Two steps that fail on their own while the gate cannot reap (stopped): both are reported as FAIL with their output,
     # in the plan's order; neither is called cancelled (it was sent TERM after it had already exited with 2).
@@ -1226,7 +1256,10 @@ def check_gate_stop(tmp: Path):
     gate_process.send_signal(signal.SIGTERM)
     out, _ = gate_process.communicate(timeout=30)
     assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
-    assert gone(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+    assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+    naps = run(["pgrep", "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
+    assert not [p for p in naps if Path(f"/proc/{p}/environ").exists() and f"MERGE_GATE_TMPDIR={tmp}\0".encode() in
+                Path(f"/proc/{p}/environ").read_bytes()], "the watchdog's sleep ends with the watchdog"
 
     # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
@@ -1247,7 +1280,7 @@ def check_gate_stop(tmp: Path):
         gate_process.send_signal(signal_number)
         out, _ = gate_process.communicate(timeout=30)
         assert gate_process.returncode == code and f"merge-gate: interrupted ({word}): the running steps were stopped" in out, out
-        assert gone(stubborn) and gone(pids["long"]), f"{word}: every running step is stopped"
+        assert gone_soon(stubborn) and gone_soon(pids["long"]), f"{word}: every running step is stopped"
     for kept in tmp.glob("merge-gate.*"):
         shutil.rmtree(kept)
 

@@ -336,7 +336,10 @@ stop_running() {  # after a failure: TERM to every running step's process group,
   done
   (( ${#groups[@]} == 0 )) && return 0
   # A leader that ignores TERM would block the reap loop: the watchdog KILLs the groups when the grace period ends.
-  (sleep "$stop_grace"; kill -KILL -- "${groups[@]}" 2>/dev/null) </dev/null >/dev/null 2>&1 &
+  # Only groups still alive: a group id whose processes are all gone may name another group by then.
+  # Stopped itself (TERM), it ends its sleep too: no sleep of the gate outlives it.
+  (trap 'kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$stop_grace" & nap=$!; wait "$nap"
+   for g in "${groups[@]}"; do kill -0 -- "$g" && kill -KILL -- "$g"; done) </dev/null >/dev/null 2>&1 &
   watchdog=$!
 }
 groups_alive() { local g; for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && return 0; done; return 1; }
@@ -344,7 +347,8 @@ kill_stopped() {  # the rest of the grace period for the stopped groups, then KI
   local g deadline=$(( stop_at + stop_grace * 1000000 ))
   (( ${#stop_groups[@]} > 0 )) || return 0
   while groups_alive && (( $(us_now) < deadline )); do sleep 0.1; done
-  for g in "${stop_groups[@]}"; do kill -KILL -- "-$g" 2>/dev/null || true; done
+  for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && { kill -KILL -- "-$g" 2>/dev/null || true; }; done
+  return 0
 }
 on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
   trap '' INT TERM
