@@ -43,7 +43,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-019 | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](../decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | accepted | 2026-12-01 |  |
 | ADR-020 | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | accepted | 2026-12-01 |  |
 | ADR-021 | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | accepted | 2026-12-04 |  |
-| ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | proposed | 2026-12-04 |  |
+| ADR-022 | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | superseded | 2026-12-04 | replaced by ADR-030 |
 | ADR-023 | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](../decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | accepted | 2026-12-04 |  |
 | ADR-024 | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) | accepted | 2026-12-04 |  |
 | ADR-025 | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | proposed | 2026-12-05 |  |
@@ -51,6 +51,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-027 | [OpenProject Community Edition replaces Plane as the operational project-management system](../decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | accepted | 2026-12-05 |  |
 | ADR-028 | [Package and image publication credentials live in Phase and are used from the workstation](../decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | proposed | 2026-12-07 |  |
 | ADR-029 | [Git and Forgejo hold the documentation; Wiki.js is its one portal](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | proposed | 2026-12-07 |  |
+| ADR-030 | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | accepted | 2026-12-07 | replaces ADR-022 |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

@@ -3,17 +3,17 @@ id: ADR-022
 title: Plane owns the work state of program tasks; Git keeps their definition (proposal)
 summary: "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker."
 type: decision
-status: proposed
+status: superseded
 importance: 3
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [plane, program, ownership]
 component: plane
 related: [ADR-005, ADR-021, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules]
 related_tasks: [TASK-055, TASK-056, TASK-087]
 related_milestones: []
 supersedes: []
-superseded_by: []
+superseded_by: [ADR-030]
 ---
 
 <!--
@@ -26,6 +26,8 @@ Keep it short: a reader should understand the tradeoff in under two minutes.
 # Plane owns the work state of program tasks; Git keeps their definition (proposal)
 
 **Status: proposed.** The switch is the operator's decision; nothing changes until this record is accepted.
+
+**Superseded by [ADR-030](ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)** (2026-12-07): never accepted; OpenProject replaces Plane (ADR-027) and ADR-030 records the ownership from the cutover.
 
 ## Context
 

@@ -2518,6 +2518,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2744,14 +2748,14 @@
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
       "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "decision",
-      "status": "proposed",
+      "status": "superseded",
       "path": "docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md",
       "tags": [
         "plane",
@@ -2786,6 +2790,9 @@
           "TASK-055",
           "TASK-056",
           "TASK-087"
+        ],
+        "superseded_by": [
+          "ADR-030"
         ]
       },
       "backrefs": [
@@ -2796,6 +2803,14 @@
         {
           "from": "ADR-029",
           "field": "related"
+        },
+        {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
+          "from": "ADR-030",
+          "field": "supersedes"
         },
         {
           "from": "ARCH-dokulab-program",
@@ -3365,6 +3380,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
@@ -3520,8 +3539,71 @@
       },
       "backrefs": [
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-030",
+      "title": "OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence",
+      "summary": "From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "orchestration",
+        "ownership"
+      ],
+      "component": "engineering-platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-027",
+          "ADR-022",
+          "ADR-021",
+          "ADR-029"
+        ],
+        "related_tasks": [
+          "TASK-096",
+          "TASK-097",
+          "TASK-098"
+        ],
+        "related_milestones": [
+          "M025"
+        ],
+        "supersedes": [
+          "ADR-022"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "superseded_by"
         }
       ]
     },
@@ -10986,6 +11068,10 @@
       "backrefs": [
         {
           "from": "ADR-027",
+          "field": "related_milestones"
+        },
+        {
+          "from": "ADR-030",
           "field": "related_milestones"
         },
         {
@@ -19367,6 +19453,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ADR-030",
+          "field": "related_tasks"
+        },
+        {
           "from": "M025",
           "field": "related_tasks"
         },
@@ -19436,6 +19526,10 @@
       "backrefs": [
         {
           "from": "ADR-027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-030",
           "field": "related_tasks"
         },
         {
@@ -19513,6 +19607,10 @@
       "backrefs": [
         {
           "from": "ADR-027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-030",
           "field": "related_tasks"
         },
         {
@@ -21120,7 +21218,8 @@
       "ADR-026",
       "ADR-027",
       "ADR-028",
-      "ADR-029"
+      "ADR-029",
+      "ADR-030"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -22039,6 +22138,7 @@
     ],
     "openproject": [
       "ADR-027",
+      "ADR-030",
       "GUIDE-openproject",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
@@ -22076,6 +22176,7 @@
     "orchestration": [
       "ADR-021",
       "ADR-027",
+      "ADR-030",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
@@ -22090,7 +22191,8 @@
       "DOC-project-overview"
     ],
     "ownership": [
-      "ADR-022"
+      "ADR-022",
+      "ADR-030"
     ],
     "packages": [
       "ADR-021",
@@ -22143,6 +22245,7 @@
     "plane": [
       "ADR-022",
       "ADR-027",
+      "ADR-030",
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
