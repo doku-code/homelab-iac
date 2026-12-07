@@ -194,6 +194,215 @@ def test_workstation_journal(head):
         assert name in json.loads(re.search(r'__journal_syslog_identifier"\]\s*\n\s*regex\s*=\s*(".*")', text).group(1)).split("|")
 
 
+# --- The workstation's loki.process stages, parsed from the rendered file and run on journal entries (review 120,
+# finding 8). The semantics are Loki's pipeline as documented: the extracted map starts with the entry's labels;
+# stage.drop matches `value` exactly or searches `expression` in its source (the line without one), a missing source
+# drops nothing; stage.json copies the named top-level fields; stage.output replaces the line when its source exists;
+# stage.template renders Go's text/template (the subset used: if/with/else/end, and, or, fields); stage.match takes a
+# label matcher and an optional line filter, then drops (action "drop") or runs its own stages. Not Alloy itself.
+
+def parse_stages(lines, i=0):
+    """The stages from lines[i] to the closing brace of their block: [(kind, attributes, nested stages)]."""
+    stages = []
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if line == "}":
+            return stages, i
+        start = re.fullmatch(r"stage\.(\w+) \{", line)
+        if not start:
+            continue
+        kind, attrs, nested = start.group(1), {}, []
+        while True:
+            line = lines[i].strip()
+            if line == "}":
+                i += 1
+                break
+            if line.startswith("stage."):
+                # a match's own stages come last in it and end with its closing brace
+                nested, i = parse_stages(lines, i)
+                break
+            if line.endswith("= {"):
+                name, mapping = line.split()[0], {}
+                i += 1
+                while lines[i].strip() != "}":
+                    key, value = re.fullmatch(r'(\w+)\s*=\s*(".*"),', lines[i].strip()).groups()
+                    mapping[key] = json.loads(value)
+                    i += 1
+                attrs[name] = mapping
+            elif "=" in line:
+                name, value = re.fullmatch(r"(\w+)\s*=\s*(.+)", line).groups()
+                attrs[name] = json.loads(value)
+            i += 1
+        stages.append((kind, attrs, nested))
+    return stages, i
+
+
+def parse_process(text):
+    stages, _ = parse_stages(block(text, 'loki.process "journal" {').splitlines()[1:])
+    return stages
+
+
+def run_with(tokens, data):
+    """Evaluates the tokens: if/with/else/end blocks are resolved before their body is rendered."""
+    def value(expr, dot):
+        expr = expr.strip()
+        if expr.startswith("(") and expr.endswith(")"):
+            return value(expr[1:-1], dot)
+        words = re.findall(r"\([^()]*\)|\S+", expr)
+        if words[0] in ("and", "or"):
+            values = [value(w, dot) for w in words[1:]]
+            pick = (lambda v: not v) if words[0] == "and" else (lambda v: bool(v))
+            return next((v for v in values if pick(v)), values[-1])
+        return dot if expr == "." else data.get(expr[1:])
+
+    def parse(pos):
+        """[(text) | ('value', expr) | ('if'/'with', expr, body, otherwise)] up to end/else."""
+        items = []
+        while pos < len(tokens):
+            token = tokens[pos]
+            pos += 1
+            if not token.startswith("{{"):
+                items.append(token)
+                continue
+            action = token[2:-2].strip()
+            if action in ("end", "else"):
+                return items, pos, action
+            kind = re.match(r"(if|with) (.*)", action)
+            if kind:
+                body, pos, end = parse(pos)
+                otherwise = []
+                if end == "else":
+                    otherwise, pos, _ = parse(pos)
+                items.append((kind.group(1), kind.group(2), body, otherwise))
+            else:
+                items.append(("value", action))
+        return items, pos, None
+
+    def render(items, dot):
+        out = []
+        for item in items:
+            if isinstance(item, str):
+                out.append(item)
+            elif item[0] == "value":
+                v = value(item[1], dot)
+                out.append("<no value>" if v is None else str(v))
+            else:
+                condition = value(item[1], dot)
+                if condition:
+                    out.append(render(item[2], condition if item[0] == "with" else dot))
+                else:
+                    out.append(render(item[3], dot))
+        return "".join(out)
+    return render(parse(0)[0], None)
+
+
+def selector_matches(selector, labels, line):
+    match = re.fullmatch(r'\{(\w+)="([^"]*)"\}(?:\s*(!~|\|~)\s*"((?:\\.|[^"\\])*)")?', selector)
+    assert match, f"selector not understood: {selector}"
+    name, wanted, operator, pattern = match.groups()
+    if labels.get(name, "") != wanted:
+        return False
+    if operator is None:
+        return True
+    found = re.search(json.loads(f'"{pattern}"'), line) is not None
+    return found if operator == "|~" else not found
+
+
+def run_process(stages, labels, line):
+    """The line as it leaves the workstation's process for the redaction, or None when a stage drops it."""
+    extracted = dict(labels)
+
+    def run(stages, line):
+        for kind, attrs, nested in stages:
+            if kind == "drop":
+                source = attrs.get("source")
+                if source is not None and source not in extracted:
+                    continue
+                subject = str(extracted[source]) if source is not None else line
+                if "value" in attrs and subject == attrs["value"]:
+                    return None
+                if "expression" in attrs and re.search(attrs["expression"], subject):
+                    return None
+            elif kind == "json":
+                try:
+                    document = json.loads(line)
+                except ValueError:
+                    continue
+                for name, field in attrs["expressions"].items():
+                    if field in document:
+                        extracted[name] = document[field]
+            elif kind == "output":
+                if attrs["source"] in extracted:
+                    line = str(extracted[attrs["source"]])
+            elif kind == "template":
+                extracted[attrs["source"]] = run_with(re.split(r"(\{\{.*?\}\})", attrs["template"]), extracted)
+            elif kind == "match":
+                if selector_matches(attrs["selector"], extracted, line):
+                    if attrs.get("action") == "drop":
+                        return None
+                    line = run(nested, line)
+                    if line is None:
+                        return None
+            else:
+                raise AssertionError(f"stage.{kind} is not simulated")
+        return line
+    return run(stages, line)
+
+
+def shipped(text, fields):
+    """The relabelling then the process, on one journal entry: the line handed to the redaction, or None."""
+    if not collected(relabel_rules(text), fields):
+        return None
+    labels = {"job": "journal", "instance": WORKSTATION}
+    if fields.get("_SYSTEMD_UNIT"):
+        labels["unit"] = fields["_SYSTEMD_UNIT"]
+    labels["level"] = fields.get("PRIORITY_KEYWORD", "info")
+    entry = {k: v for k, v in fields.items() if k != "PRIORITY_KEYWORD"}
+    return run_process(parse_process(text), labels, json.dumps(entry, separators=(",", ":")))
+
+
+SUDO = "Started run-p4242-i4243.scope - /usr/bin/sudo -n -u claude-worker bash -lc 'claude --bg'"
+# (what, journal fields, the line shipped or None)
+PROCESSED = [
+    ("a kernel line, verbatim", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0", "SYSLOG_IDENTIFIER": "kernel",
+                                 "MESSAGE": "Out of memory: Killed process 4242 (cc1plus)"}, "Out of memory: Killed process 4242 (cc1plus)"),
+    ("the kernel's audit record", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0", "SYSLOG_IDENTIFIER": "kernel",
+                                   "MESSAGE": "audit: type=1400 apparmor=\"DENIED\" name=\"/home/u/x\""}, None),
+    ("ssh, its message", {"_TRANSPORT": "syslog", "_SYSTEMD_UNIT": "ssh.service", "_UID": "0", "SYSLOG_IDENTIFIER": "sshd",
+                          "MESSAGE": "Accepted publickey for ubuntu"}, "Accepted publickey for ubuntu"),
+    ("a debug line of an allowed unit", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "ssh.service", "_UID": "0",
+                                         "PRIORITY_KEYWORD": "debug", "MESSAGE": "debug1: x"}, None),
+    ("an entry without MESSAGE stays JSON: dropped", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "ssh.service", "_UID": "0",
+                                                      "_CMDLINE": "sshd -D"}, None),
+    ("systemd starts a worker's scope: rebuilt", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0",
+                                                  "MESSAGE": SUDO, "UNIT": "run-p4242-i4243.scope", "JOB_TYPE": "start",
+                                                  "JOB_RESULT": "done", "_CMDLINE": "/sbin/init splash"},
+     "unit=run-p4242-i4243.scope job=start result=done"),
+    ("a unit's end with its CPU: rebuilt", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0",
+                                           "MESSAGE": "merge-gate-0a-main-steps-1.service: Consumed 25min CPU time.",
+                                           "UNIT": "merge-gate-0a-main-steps-1.service", "CPU_USAGE_NSEC": "1500000000000"},
+     "unit=merge-gate-0a-main-steps-1.service cpu_nsec=1500000000000"),
+    ("systemd's text without fields: dropped", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0", "MESSAGE": SUDO}, None),
+    ("systemd on a login session: dropped", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0", "MESSAGE": SUDO,
+                                             "UNIT": "session-3.scope", "JOB_TYPE": "start"}, None),
+    ("systemd with a unit but no job, result or CPU: dropped", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0",
+                                                                "MESSAGE": SUDO, "UNIT": "run-p1-i2.scope"}, None),
+    ("systemd's line through kmsg: dropped", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "systemd",
+                                              "_PID": "1", "MESSAGE": SUDO}, None),
+]
+
+
+def test_workstation_process(head):
+    text = head[WORKSTATION]
+    wrong = [(what, shipped(text, fields), want) for what, fields, want in PROCESSED if shipped(text, fields) != want]
+    assert not wrong, f"shipped the wrong line: {wrong}"
+    # nothing shipped names a command line, sudo or the JSON form
+    for _, fields, _ in PROCESSED:
+        line = shipped(text, fields)
+        assert line is None or not re.search(r"sudo|claude-worker|_CMDLINE|^\{", line), line
+
+
 def test_no_process_collection(head):
     for host, text in head.items():
         assert "prometheus.exporter.process" not in text, host
@@ -228,11 +437,12 @@ def main():
     base = render_all(base_tree())
     test_other_hosts_unchanged(head, base)
     test_workstation_journal(head)
+    test_workstation_process(head)
     test_no_process_collection(head)
     test_workstation_write_path(head)
     test_playbook_and_make()
     print(f"PASS: the other {len(head) - 1} hosts' agent configuration is byte-identical to {BASE[:12]}'s; the workstation's journal "
-          f"allow-list ({len(ENTRIES)} entries), systemd's rebuilt lines and their guards, no process collection, its write path")
+          f"allow-list ({len(ENTRIES)} entries), its process stages run on {len(PROCESSED)} entries, no process collection, its write path")
 
 
 if __name__ == "__main__":
