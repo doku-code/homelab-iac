@@ -384,9 +384,16 @@ def test_apply_idempotent_and_verify():
         assert "createdAt" not in wp, "history is off by default"
     # relations: one per depends_on pair
     assert len(w.fake.relations) == sum(len(r["depends_on"]) for r in RECORDS)
-    # versions: every record with a milestone; the closed milestones' versions closed afterwards
+    # target versions: every record with a milestone holds its version as its one target version (18.0.1 has no
+    # single `version`); the closed milestones' versions closed afterwards
     with_milestone = [r for r in RECORDS if r["milestone"]]
-    assert all(op.href_id(w.wp(r["id"])["_links"].get("version")) for r in with_milestone)
+    version_id = {v["name"].split()[0]: str(v["id"]) for v in w.fake.versions.values()}
+    assert all([op.href_id(x) for x in w.wp(r["id"])["_links"]["targetVersions"]] == [version_id[r["milestone"]]]
+               for r in with_milestone)
+    assert all(w.wp(r["id"])["_links"]["targetVersions"] == [] for r in RECORDS if not r["milestone"])
+    assert all("version" not in wp["_links"] for wp in w.fake.work_packages.values())
+    assert w.fake.ignored == [], f"the tool wrote a field OpenProject 18.0.1 does not know: {w.fake.ignored[:3]}"
+    assert sum(1 for line in out.splitlines() if line.startswith("version    ")) == len(with_milestone)
     closed = {m["id"] for m in oc.milestone_records(ROOT) if m["status"] in ("completed", "cancelled")}
     assert {v["name"].split()[0] for v in w.fake.versions.values() if v["status"] == "closed"} == closed
     # labels
@@ -753,12 +760,14 @@ def test_rerun_after_closing():
     code, out = w.run("apply")
     assert code == 0, out
     assert f"reopened   version {version['name']}" in out and f"closed     version {version['name']}" in out
-    assert version["status"] == "closed" and op.href_id(w.wp(record["id"])["_links"]["version"]) == str(version["id"])
+    assert version["status"] == "closed"
+    assert [op.href_id(x) for x in w.wp(record["id"])["_links"]["targetVersions"]] == [str(version["id"])]
     code, out = w.run("verify")
     assert code == 0, out
     # without the reopening the fake refuses, as OpenProject does
-    payload = {"lockVersion": w.wp(record["id"])["lockVersion"], "_links": {"version": {"href": f"/api/v3/versions/{version['id']}"}}}
-    w.wp(record["id"])["_links"].pop("version")
+    payload = {"lockVersion": w.wp(record["id"])["lockVersion"],
+               "_links": {"targetVersions": [{"href": f"/api/v3/versions/{version['id']}"}]}}
+    w.wp(record["id"])["_links"]["targetVersions"] = []
     try:
         client(w.fake).request("PATCH", f"work_packages/{w.wp(record['id'])['id']}", payload)
         raise AssertionError("a closed version was assigned")
@@ -770,10 +779,81 @@ def test_rerun_after_closing():
     w.fake.fail("PATCH", r"/work_packages/\d+$", 422, 1)
     code, out = w.run("apply")
     last = out.strip().splitlines()[-1]
-    assert code == 1 and last.startswith(f"error: {RECORDS[0]['id']} version and labels: PATCH /api/v3/work_packages/"), last
+    assert code == 1 and last.startswith(f"error: {RECORDS[0]['id']} target version and labels: PATCH /api/v3/work_packages/"), last
     for command in ("plan", "apply", "verify"):
         code, out = w.run(command, "--prefix", "real-")
         assert code == 1 and "prefix 'real-' is refused" in out, out
+
+
+def test_target_versions_rerun():
+    """The first live scratch run (2026-12-07, OpenProject 18.0.1) wrote `_links.version`, which 18.0.1 ignores: 117
+    work packages exist with no target version, the versions of finished milestones closed. A rerun from exactly that
+    state sets the missing target versions (reopening and closing again a closed version around them), keeps and
+    reports one a person set, and writes nothing more the time after."""
+    w = World()
+    w.plan()
+    assert w.run("apply")[0] == 0
+    for wp in w.fake.work_packages.values():   # the state the scratch run left
+        wp["_links"]["targetVersions"] = []
+    closed = {m["id"] for m in oc.milestone_records(ROOT) if m["status"] in ("completed", "cancelled")}
+    assert {v["name"].split()[0] for v in w.fake.versions.values() if v["status"] == "closed"} == closed
+    with_milestone = [r for r in RECORDS if r["milestone"]]
+    person = next(r for r in with_milestone if r["milestone"] not in closed)
+    other = next(v for v in w.fake.versions.values() if v["status"] == "open" and v["name"].split()[0] != person["milestone"])
+    w.wp(person["id"])["_links"]["targetVersions"] = [{"href": f"/api/v3/versions/{other['id']}"}]
+    code, out = w.run("apply")
+    assert code == 0 and "error:" not in out, out[-2000:]
+    used_closed = sorted({r["milestone"] for r in with_milestone if r["milestone"] in closed})
+    names = {v["name"].split()[0]: v["name"] for v in w.fake.versions.values()}
+    assert [line for line in out.splitlines() if line.startswith("reopened")] == \
+        [f"reopened   version {names[m]} (closed by an earlier run; closed again at the end)"
+         for m in sorted(used_closed, key=lambda m: next(i for i, r in enumerate(RECORDS) if r["milestone"] == m))]
+    assert sorted(line for line in out.splitlines() if line.startswith("closed     version")) == \
+        sorted(f"closed     version {names[m]}" for m in used_closed)
+    set_lines = [line for line in out.splitlines() if line.startswith("version    ")]
+    assert set_lines == [f"version    {r['id']} {r['milestone']}" for r in with_milestone if r is not person], set_lines[:3]
+    assert f"kept       {person['id']}: target versions {other['id']} set by a person, not {person['milestone']}" in out
+    assert "applied: 0 work package(s) created" in out
+    assert {v["name"].split()[0] for v in w.fake.versions.values() if v["status"] == "closed"} == closed
+    assert w.fake.ignored == []
+    code, out = w.run("verify")
+    assert code == 2, out
+    diffs = [line for line in out.splitlines() if line.startswith("DIFF")]
+    assert diffs == [f"DIFF       {person['id']}: target versions {other['name'].split()[0]} (expected {person['milestone']} only)"], diffs
+    writes = len(w.writes())
+    assert w.run("apply")[0] == 0 and len(w.writes()) == writes, w.writes()[writes:]
+
+
+def test_ignored_field_stops():
+    """A field the server drops without an error (18.0.1 and `_links.version`) is an error line naming the record and
+    the field, and the run stops after that record: never "applied" with exit 0 again. Run with the tool's old field
+    name, and with a server that drops a link the create sends."""
+    w = World()
+    w.plan()
+    saved = mig.op.TARGET_VERSIONS
+    mig.op.TARGET_VERSIONS = "version"   # the tool as the scratch run had it
+    try:
+        code, out = w.run("apply")
+    finally:
+        mig.op.TARGET_VERSIONS = saved
+    first = next(r for r in RECORDS if r["milestone"])
+    assert code == 1 and "applied:" not in out, out[-1500:]
+    assert f"error: {first['id']} version: sent, not in OpenProject's answer (the server ignored the field)" in out, out[-1500:]
+    assert out.strip().splitlines()[-1].startswith(f"stopped: at {first['id']} target version and labels, 1 field(s)"), out[-500:]
+    assert [name for _, _, name in w.fake.ignored] == ["version"]
+    mapping = json.loads((w.local / "real/mapping.json").read_text())
+    assert "stopped" in mapping["runs"][-1] and not mapping["runs"][-1].get("finished")
+    # a server that drops the priority of a new work package: the first create stops the run
+    v = World()
+    v.plan()
+    dropped = fake_openproject.WP_LINKS.pop("priority")
+    try:
+        code, out = v.run("apply")
+    finally:
+        fake_openproject.WP_LINKS["priority"] = dropped
+    assert code == 1 and len(v.fake.work_packages) == 1, out[-800:]
+    assert f"error: {RECORDS[0]['id']} priority: sent, not in OpenProject's answer" in out, out[-800:]
+    assert out.strip().splitlines()[-1].startswith(f"stopped: at {RECORDS[0]['id']} work package"), out[-300:]
 
 
 def test_fake_is_strict():
@@ -800,6 +880,19 @@ def test_fake_is_strict():
         except op.OpenProjectError as error:
             return error.status == 422
         return False
+    # 18.0.1's shape (read live 2026-12-07): the schema has targetVersions and observedInVersions, lists, and no
+    # version; a work package holds both as lists; the form drops a `version` link without a validation error
+    schema = api.get(f"work_packages/schemas/{op.href_id(template['_links']['project'])}-{op.href_id(template['_links']['type'])}")
+    assert "version" not in schema and schema["targetVersions"]["type"] == "[]Version" \
+        and schema["targetVersions"]["location"] == "_links" and schema["targetVersions"]["options"] == {"multiple": True}
+    assert template["_links"]["observedInVersions"] == [] and "version" not in template["_links"]
+    opened = next(v for v in w.fake.versions.values() if v["status"] == "open")
+    target = [{"href": f"/api/v3/versions/{opened['id']}"}]
+    for links, held in (({"version": target[0]}, []), ({"targetVersions": target}, target)):
+        payload, errors = api.form(f"work_packages/{template['id']}", {"lockVersion": template["lockVersion"], "_links": links})
+        assert errors == {} and payload["_links"]["targetVersions"] == (held or template["_links"]["targetVersions"]), payload
+        assert "version" not in payload["_links"]
+    assert w.fake.ignored[-1] == ("POST", f"work_packages/{template['id']}/form", "version")
     assert refused({"_links": base["_links"]}), "subject is required"
     assert refused({"subject": "x", "_links": {"project": base["_links"]["project"]}}), "type is required"
     assert refused({**base, task_field: "TASK-1"}), "the identifier's pattern"
@@ -1485,7 +1578,8 @@ def test_wiring():
 def main():
     tests = (test_renderer_on_real_records, test_publication_filter, test_plan_is_a_dry_run, test_apply_idempotent_and_verify,
              test_resume_from_checkpoint, test_duplicates_conflicts_and_refusals, test_decisions, test_verify_depth, test_escaping,
-             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_fake_is_strict, test_plane_facts,
+             test_quiet_writes_and_forged_keys, test_rerun_after_closing, test_target_versions_rerun, test_ignored_field_stops,
+             test_fake_is_strict, test_plane_facts,
              test_text_into_openproject, test_gfm_fence_opener, test_gfm_bypasses, test_gfm_rule, test_gfm_rule_a, test_text_corpus, test_quoted_line_ends, test_attachment_names, test_relation_graph, test_personal_data,
              test_plane_sync_precondition, test_description_recomputed, test_withheld_title,
              test_bound_manifest, test_uncertain_posts,

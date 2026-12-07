@@ -1058,6 +1058,25 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
     mapping.data["runs"].append(run)
     say = lambda line: print(line, file=out)  # noqa: E731
 
+    # Every write is compared with its answer: OpenProject 18.0.1 drops a link name it does not know without an error
+    # (`version`, 2026-12-07). A dropped field is an error line naming the record and the field; the run stops after
+    # that record (the next point it can resume from) and never reports "applied".
+    ignored = []
+
+    def check_answer(record, answer, sent):
+        for name in op.dropped_links(sent, answer):
+            ignored.append((record["id"], name))
+            say(f"error: {record['id']} {name}: sent, not in OpenProject's answer (the server ignored the field)")
+
+    def checkpoint(where_now: str) -> int | None:
+        if not ignored:
+            return None
+        run["stopped"] = f"at {where_now}: {len(ignored)} field(s) ignored by OpenProject"
+        mapping.save()
+        say(f"stopped: at {where_now}, {len(ignored)} field(s) OpenProject ignored (error lines above); nothing more "
+            "is written: the tool and this server disagree on a field's name")
+        return 1
+
     def remember(record, wp, **extra):
         entry = mapping.entry(record["id"])
         entry.update({"plane": (by_task.get(record["id"]) or {}).get("ref"),
@@ -1088,6 +1107,9 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
         run["created"] = created
         remember(record, wp)
         say(f"created    {record['id']} #{wp['id']} {record['title'][:80]}")
+        check_answer(record, wp, payload)
+        if checkpoint(where["now"]) is not None:
+            return 1
     # 2. relations
     for record in records:
         where["now"] = f"{record['id']} relations"
@@ -1112,31 +1134,37 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
                               f"{dep}, plane: '-', git: blocked_by, choose: skip_relation, reason: …, date: …, by: …}} "
                               "and plan again") from None
             say(f"relation   {record['id']} blocked by {dep}")
-    # 3. versions and 4. labels (people's other labels and a version a person set are kept). A closed version takes
-    # no work package: one closed by an earlier run is reopened here and closed again in step 7.
+    # 3. the target version and 4. labels (people's other labels are kept). OpenProject 18.0.1 has no single version:
+    # a work package holds a list of target versions (op.TARGET_VERSIONS). The migration keeps one milestone per
+    # record: a work package without a target version gets the milestone's; one that holds other target versions
+    # (set by a person) is kept as it is and reported, and verify shows the difference. A closed version takes no
+    # new target: one closed by an earlier run is reopened here and closed again in step 7.
     reopened = set()
     for record in records:
-        where["now"] = f"{record['id']} version and labels"
+        where["now"] = f"{record['id']} target version and labels"
         wp_id = dest.work_packages[record["id"]]["id"]
         version = dest.versions.get(record["milestone"]) if record["milestone"] else None
         if record["milestone"] and not version:
             raise Refused(f"version {record['milestone']} is not in the parent project (make openproject-structure-apply)")
         if version and version.get("status") == "closed" and \
-                op.href_id(((client.get(f"work_packages/{wp_id}") or {}).get("_links") or {}).get("version")) is None:
+                not ((client.get(f"work_packages/{wp_id}") or {}).get("_links") or {}).get(op.TARGET_VERSIONS):
             version.update(client.request("PATCH", f"versions/{version['id']}", {"status": "open"}) or {"status": "open"})
             version["status"] = "open"
             reopened.add(record["milestone"])
             say(f"reopened   version {version['name']} (closed by an earlier run; closed again at the end)")
+        sent: dict = {}
 
-        def change(current, version=version, record=record):
+        def change(current, version=version, record=record, sent=sent):
             links = current.get("_links") or {}
             payload = {"_links": {}}
+            sent.clear()
             if version:
-                held = op.href_id(links.get("version"))
-                if held is None:
-                    payload["_links"]["version"] = href("versions", version["id"])
-                elif held != str(version["id"]):
-                    say(f"kept       {record['id']}: version set by a person ({held}), not {record['milestone']}")
+                held = [op.href_id(x) for x in links.get(op.TARGET_VERSIONS) or []]
+                if not held:
+                    payload["_links"][op.TARGET_VERSIONS] = [href("versions", version["id"])]
+                elif held != [str(version["id"])]:
+                    say(f"kept       {record['id']}: target versions {', '.join(held)} set by a person, not "
+                        f"{record['milestone']} (verify shows the difference)")
             held_labels = [op.href_id(x) for x in links.get("labels") or []]
             wanted = [str(dest.labels[n]) for n in record["labels"] if n in dest.labels]
             missing_labels = [n for n in record["labels"] if n not in dest.labels]
@@ -1144,9 +1172,17 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
                 raise Refused(f"labels {', '.join(missing_labels)} do not exist (make openproject-structure-apply)")
             if not set(wanted) <= set(held_labels):
                 payload["_links"]["labels"] = [href("labels", i) for i in sorted(set(held_labels) | set(wanted), key=int)]
+            if payload["_links"]:
+                sent.update(payload)
             return payload if payload["_links"] else None
-        client.update(f"work_packages/{wp_id}", change, QUIET)
+        answer = client.update(f"work_packages/{wp_id}", change, QUIET)
+        if sent:
+            check_answer(record, answer, sent)
+            if op.TARGET_VERSIONS in sent["_links"] and (record["id"], op.TARGET_VERSIONS) not in ignored:
+                say(f"version    {record['id']} {record['milestone']}")
         mapping.entry(record["id"])["fields"] = run["at"]
+        if checkpoint(where["now"]) is not None:
+            return 1
     mapping.save()
     # 5. comments
     for record in records:
@@ -1258,14 +1294,17 @@ def verify(client, config, manifest: dict, out) -> int:  # noqa: C901
                 diffs.append(f"{task_id}: {label} {actual} (expected {wanted})")
         if text_sha256(wp.get("subject")) != want["title_sha256"]:
             diffs.append(f"{task_id}: title differs from the manifest's")
-        version = op.href_id(links.get("version"))
+        # the manifest's "version" is the record's milestone; OpenProject holds it as the one target version
+        held = sorted(op.href_id(x) or "?" for x in links.get(op.TARGET_VERSIONS) or [])
+        named = {str(v["id"]): k for k, v in dest.versions.items()}
+        shown = ", ".join(named.get(h, h) for h in held) or "none"
         if want["version"]:
             if want["version"] not in dest.versions:
                 diffs.append(f"{task_id}: version {want['version']} does not exist in OpenProject")
-            elif version != str(dest.versions[want["version"]]["id"]):
-                diffs.append(f"{task_id}: version {version} (expected {want['version']})")
-        elif version:
-            diffs.append(f"{task_id}: version {version} (expected none)")
+            elif held != [str(dest.versions[want["version"]]["id"])]:
+                diffs.append(f"{task_id}: target versions {shown} (expected {want['version']} only)")
+        elif held:
+            diffs.append(f"{task_id}: target versions {shown} (expected none)")
         labels = {dest.label_name.get(op.href_id(x)) for x in links.get("labels") or []}
         if not set(want["labels"]) <= labels:
             diffs.append(f"{task_id}: labels lack {sorted(set(want['labels']) - labels)}")

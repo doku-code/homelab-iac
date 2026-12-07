@@ -34,6 +34,23 @@ def _id(link) -> str | None:
     return str(href).rstrip("/").rsplit("/", 1)[-1] if href else None
 
 
+# A work package's links on 18.0.1 (read live 2026-12-07 as the lead: the schema of a Task, a work package's
+# `_links`, the form; /srv/agent-work/.op-version-field-probe.log): there is no single `version`. The versions are
+# `targetVersions` and `observedInVersions`, lists. name → (schema type, writable, a list).
+WP_LINKS = {
+    "assignee": ("User", True, False), "author": ("User", False, False), "category": ("Category", True, False),
+    "parent": ("WorkPackage", True, False), "priority": ("Priority", True, False), "project": ("Project", True, False),
+    "responsible": ("User", True, False), "status": ("Status", True, False), "type": ("Type", True, False),
+    "labels": ("[]Label", True, True), "targetVersions": ("[]Version", True, True),
+    "observedInVersions": ("[]Version", True, True),
+}
+# Links of a work package the server writes itself (never in a payload the tools build).
+WP_OWN_LINKS = {"self"}
+# Schema properties of a Task on 18.0.1 that are not links (same probe), besides the custom fields.
+WP_PROPERTIES = ("description", "dueDate", "duration", "estimatedTime", "percentageDone", "position", "remainingTime",
+                 "scheduleManually", "startDate", "storyPoints", "subject")
+
+
 class Fake:
     def __init__(self, token: str = "fake-token", admin_login: str = "admin"):
         self.token = token
@@ -73,6 +90,14 @@ class Fake:
         self.canonical_relations = True
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
                              "version", "id", "subject"}
+        # The query column ids the fake keeps; another column is dropped from a created query without an error, the
+        # way 18.0.1 treats an unknown work package link (whether it does so for a column is not read live). `version`
+        # here is the tools' assumption (openproject-structure.py VERSION_COLUMN), not a fact of 18.0.1.
+        self.column_names = {"id", "subject", "type", "status", "priority", "assignee", "project", "version", "updatedAt"}
+        # What OpenProject 18.0.1 does with a work package link it does not know (`_links.version`): it answers 200 or
+        # 201 without it and without an error. The fake does the same and keeps a record here, (method, path, name),
+        # so that a test can require it empty: a tool that writes a name the server ignores fails offline.
+        self.ignored: list[tuple[str, str, str]] = []
 
     # -- helpers ------------------------------------------------------------------------------------------------
     def new_id(self) -> int:
@@ -362,7 +387,13 @@ class Fake:
     def schema(self, pid, tid):
         if tid not in self.project_types.get(pid, set()):
             return self.error(404, "NotFound")
-        data = {"_type": "Schema", "subject": {"type": "String", "name": "Subject"}}
+        data = {"_type": "Schema"}
+        for name in WP_PROPERTIES:
+            data[name] = {"type": "String", "name": name[0].upper() + name[1:], "writable": True}
+        for name, (kind, writable, multiple) in WP_LINKS.items():
+            data[name] = {"type": kind, "name": name, "writable": writable, "location": "_links",
+                          **({"options": {"multiple": True}} if multiple else {})}
+        data["targetVersions"]["name"] = "Target versions"
         for cid, field in self.custom_fields.items():
             if tid in field["types"]:
                 data[f"customField{cid}"] = {"type": "String", "name": field["name"], "writable": True,
@@ -407,7 +438,7 @@ class Fake:
                                  "filters": payload.get("filters", []),
                                  "_links": {"self": _href("queries", qid), "user": _href("users", self.me),
                                             "project": links.get("project") or {"href": None},
-                                            "sortBy": links.get("sortBy", []), "columns": links.get("columns", []),
+                                            "sortBy": links.get("sortBy", []), "columns": self.known_columns(links.get("columns", [])),
                                             "groupBy": links.get("groupBy") or {"href": None}},
                                  "showHierarchies": payload.get("showHierarchies", True)}
             return self.ok(self.queries[qid], 201)
@@ -416,6 +447,28 @@ class Fake:
     # -- work packages (TASK-095) -------------------------------------------------------------------------------
     def wp_repr(self, wp):
         return wp
+
+    def known_columns(self, columns: list) -> list:
+        kept = []
+        for link in columns:
+            name = _id(link)
+            if name in self.column_names or re.fullmatch(r"customField\d+", name or ""):
+                kept.append(link)
+            else:
+                self.ignored.append(("POST", "queries", f"column {name}"))
+        return kept
+
+    def known_links(self, method: str, path: str, links: dict) -> dict:
+        """The links of a work package payload the server keeps: a writable name of the schema. Another name is
+        dropped without an error, as 18.0.1 does (`version`), and recorded in self.ignored."""
+        kept = {}
+        for name, link in (links or {}).items():
+            spec = WP_LINKS.get(name)
+            if spec and spec[1]:
+                kept[name] = link
+            elif name not in WP_OWN_LINKS:
+                self.ignored.append((method, path, name))
+        return kept
 
     def refusal(self, payload: dict, current: dict | None = None) -> str | None:
         """What OpenProject 18.0.1 refuses on a work package write (422 with this identifier), or None."""
@@ -504,10 +557,12 @@ class Fake:
             if n == 2 and method == "PATCH":
                 links = payload.get("_links") or {}
                 other = [k for k in payload if k not in ("lockVersion", "_links")] + \
-                    [k for k in links if k not in ("status", "version")]
+                    [k for k in links if k not in ("status", "targetVersions")]
                 if other and not self.may("edit_work_packages", project):
                     return 403
-                if "version" in links and not (self.may("assign_versions", project) or self.may("edit_work_packages", project)):
+                # assign_versions for the target versions: the permission's name; that it governs `targetVersions`
+                # on 18.0.1 is not read live
+                if "targetVersions" in links and not (self.may("assign_versions", project) or self.may("edit_work_packages", project)):
                     return 403
                 if "status" in links and not (self.may("change_work_package_status", project)
                                               or self.may("edit_work_packages", project)):
@@ -518,15 +573,21 @@ class Fake:
         return None
 
     def closed_version(self, links: dict, current: dict | None = None) -> bool:
-        """OpenProject refuses to assign a work package to a closed version (a locked one too): only a change of
-        the version link is checked, a work package already in a version that was closed later keeps it."""
-        if "version" not in (links or {}):
+        """A closed (or locked) version takes no new target: 18.0.1 offers only the open versions as allowed values
+        of `targetVersions` (20 in a scratch child project, against 28 for `observedInVersions`, closed ones included).
+        Only a version the write adds is checked: one the work package already held before it was closed stays.
+        That the write is refused (422) rather than the version dropped is not read live."""
+        if "targetVersions" not in (links or {}):
             return False
-        vid = _id(links["version"])
-        if vid is None or (current and _id((current.get("_links") or {}).get("version")) == vid):
-            return False
-        version = self.versions.get(int(vid))
-        return bool(version and version.get("status") in ("closed", "locked"))
+        held = {_id(x) for x in ((current or {}).get("_links") or {}).get("targetVersions") or []}
+        for link in links["targetVersions"] or []:
+            vid = _id(link)
+            if vid is None or vid in held:
+                continue
+            version = self.versions.get(int(vid))
+            if version and version.get("status") in ("closed", "locked"):
+                return True
+        return False
 
     def route_work(self, method, parts, query, payload, raw, headers, flt):  # noqa: C901
         head = parts[0]
@@ -550,7 +611,8 @@ class Fake:
                 if refused:
                     return self.error(422, refused)
                 wid = self.new_id()
-                links = dict(payload.get("_links") or {})
+                links = {"targetVersions": [], "observedInVersions": [],   # 18.0.1: empty lists, never absent
+                         **self.known_links(method, "/".join(parts), payload.get("_links"))}
                 if "status" not in links:   # a work package starts in the default status
                     default = next((sid for sid, st in self.statuses.items() if st["isDefault"]), None)
                     if default is not None:
@@ -581,11 +643,21 @@ class Fake:
                     return self.error(422, refused)
                 for key, value in payload.items():
                     if key == "_links":
-                        wp["_links"].update(value)
+                        wp["_links"].update(self.known_links(method, "/".join(parts), value))
                     elif key != "lockVersion":
                         wp[key] = value
                 wp["lockVersion"] += 1
                 return self.ok(wp)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "form" and method == "POST":
+            # POST work_packages/{id}/form (18.0.1, seen live): the payload as the server would take it, its unknown
+            # links dropped without a validation error (`version`: the answer holds `targetVersions: []`).
+            wp = self.work_packages[int(parts[1])]
+            links = self.known_links(method, "/".join(parts), payload.get("_links"))
+            refused = self.refusal({**payload, "_links": links}, wp)
+            answer = {k: v for k, v in payload.items() if k not in ("_links", "lockVersion")}
+            answer["_links"] = {**{k: v for k, v in wp["_links"].items() if k in WP_LINKS}, **links}
+            errors = {"base": {"errorIdentifier": E + refused}} if refused else {}
+            return self.ok({"_type": "Form", "_embedded": {"payload": answer, "validationErrors": errors}})
         if head == "relations" and len(parts) == 1 and method == "GET":
             # GET /api/v3/relations (documented filters: from, to, involved, type); 18.0.1 documents no GET on
             # /work_packages/{id}/relations, so the fake has none.
