@@ -470,6 +470,7 @@ def make_cases():
     makefile = (ROOT / "Makefile").read_text()
     target = makefile[makefile.index("\nsdk-release-upload:"):].split("\n\n", 1)[0]
     assert "--isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt" in target
+    assert 'python3 -m venv --clear "$(SDK_UPLOAD_VENV)"' in target, "a fresh venv per upload: nothing of an earlier lock stays"
     assert re.search(r"^SDK_RELEASE_CREDENTIAL := PACKAGE_UPLOAD_USER PACKAGE_UPLOAD_TOKEN$", makefile, re.M)
     assert "PACKAGE_UPLOAD" not in target.replace("$(SDK_RELEASE_CREDENTIAL)", ""), "the credential is never an argument"
     environment = {k: v for k, v in os.environ.items() if not k.startswith(("PACKAGE_UPLOAD", "SDK"))}

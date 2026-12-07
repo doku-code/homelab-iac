@@ -848,7 +848,7 @@ sdk-release-upload:
 	  lock="$$(sed -n 's/.*--python-version \([0-9]*\.[0-9]*\).*/\1/p' requirements-sdk-upload.txt | head -n 1)"; \
 	  have="$$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"; \
 	  test -n "$$lock" && test "$$lock" = "$$have" || { echo "requirements-sdk-upload.txt is locked for Python $$lock, python3 is $$have: regenerate it (docs/guides/ci-runners.md, SDK releases: first setup)" >&2; exit 1; }; \
-	  test -x "$(SDK_UPLOAD_VENV)/bin/python" || python3 -m venv "$(SDK_UPLOAD_VENV)"; \
+	  python3 -m venv --clear "$(SDK_UPLOAD_VENV)"; \
 	  "$(SDK_UPLOAD_VENV)/bin/python" -m pip install --quiet --isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt; \
 	fi
 	@python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
