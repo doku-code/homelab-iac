@@ -931,6 +931,53 @@ jobs. Steps now start with SIGPIPE at its default (before, they inherited system
 `producer | head` under `pipefail` can exit 141 where it used to pass: compare such a failure with CI before blaming the
 gate.
 
+**Accepting a change to the units' properties** (TASK-124). `gate_argv` is built by the `lead-integrate.sh` that
+runs, which is always the lead's checkout of main: the integration of a change to the units' properties (a sandbox
+setting, a memory limit, a system call filter) runs its units under **main's old properties**, and the first run under
+the new ones is the next integration, of another candidate. If the new properties break a step, that run and every
+later one fail, the revert's included, until someone steps in (closed: main never moves on a failed run). The lead
+never lets a candidate's `lead-integrate.sh` move the real main (the candidate would authorize itself); before such
+an integration it runs the candidate's script once in a **throwaway clone** instead, where it can only move the clone's
+`main`. The script needs nothing more: it accepts any main checkout on `main` with a clean tree, takes its remote from
+`LEAD_INTEGRATE_REMOTE` (`origin`, here the lead's checkout as a local path) and keeps its stamps, log, report,
+`gate-refs.tsv` and worktree in the clone's `.local/`. It uses the **real** gate root `/srv/merge-gate` (leave
+`MERGE_GATE_ROOT` unset): `candidates.git`, the runs directory, the units' record and its lock, so
+`another integration is using /srv/merge-gate` keeps one heavy validation at a time in both directions. As the lead,
+when no integration runs, with the candidate's branch in the lead's checkout (here `task/task-124-keyrings`):
+
+```bash
+d=$(mktemp -d ~/.cache/gate-accept.XXXXXX)
+git clone -q ~/homelab-iac "$d/repo"                      # origin = the lead's checkout; the clone is on main
+git -C "$d/repo" fetch -q origin task/task-124-keyrings:task/task-124-keyrings
+git -C "$d/repo" show task/task-124-keyrings:scripts/lead-integrate.sh > "$d/lead-integrate.sh"
+git -C ~/homelab-iac rev-parse main origin/main > "$d/before"
+(cd "$d/repo" && LEAD_INTEGRATE_REPORT_PUSH=0 bash "$d/lead-integrate.sh" task/task-124-keyrings \
+   --no-push --accept-gate-change)
+git -C ~/homelab-iac rev-parse main origin/main | diff - "$d/before" && echo "real main unchanged"
+```
+
+`--no-push` keeps the clone's `main` local (its pre-push hook never runs); `LEAD_INTEGRATE_REPORT_PUSH=0` keeps the
+rehearsal's figures out of the CI metrics. Both are named in the stamp (`env_override=`), which lives in the clone and
+names the clone's merge commit, never one the real `main` gets, so the real pre-push hook cannot take it. Read the
+candidate's script before running it: it runs as the lead with the lead's `sudo`, and the clone protects the real
+`main` from the script as written, not from a hostile one. The run must show, in its output and in
+`$d/repo/.local/merge-gate/<sha>.{ok,report.md}`:
+
+- every `sudo -n systemd-run` line (trusted checks and steps) carries the new properties (for TASK-124:
+  `SystemCallFilter=~add_key keyctl request_key`, `SystemCallErrorNumber=EPERM`, `MemoryMax=5G`, `OOMPolicy=stop`,
+  the steps unit's `MemoryHigh=4G`), and the stamp has `syscall_deny=`;
+- `PASS` for main's gate. The steps unit runs main's `merge-gate.sh`, every step. The candidate's own unit is skipped
+  (`executor identical`) when only the script changed;
+- the same step results as the last real report in `~/homelab-iac/.local/merge-gate/`, a memory peak below
+  `MemoryHigh` and `memory_high` 0 (the clone has no earlier reports to compare with: compare by hand);
+- `real main unchanged`.
+
+Then integrate the candidate as usual, from the real checkout with main's script; its stamp names a different merge
+commit. Afterwards `rm -rf "$d"`. A failed rehearsal leaves its integration worktree in the clone and its
+`refs/heads/gate/<sha>` in `/srv/merge-gate/candidates.git`, recorded only in the clone's `gate-refs.tsv`: remove it
+(`git --git-dir=/srv/merge-gate/candidates.git update-ref -d refs/heads/gate/<sha>`) before deleting the clone. A
+passing run removes it itself. No offline test can prove the rehearsal; the lead records its outcome in the task.
+
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
 `/etc/at.allow` exists, at ignores `at.deny` and allows only the users listed there, and `claude-gate` is never
