@@ -79,9 +79,36 @@ followed by `update-grub`. With it, the node boots unattended (four boots observ
 placed by hand: no Ansible role configures the Proxmox hosts' boot loader (the hosts' inventory configures the
 monitoring agent only). Put it back after a reinstall of `pve-core`, and on any node of the same model.
 
+## Hang recovery on pve-core
+
+Set by hand on `pve-core` on 2026-12-07, after the freeze below (TASK-106); put it back after a reinstall:
+
+```sh
+# /etc/sysctl.d/90-hang-recovery.conf
+kernel.panic = 10             # a kernel panic reboots after 10 s (0, the default, stands still with the power on)
+kernel.hardlockup_panic = 1   # a hard lockup the NMI watchdog sees becomes a panic
+```
+
+What recovers what, as tested on that day with the node's guests stopped:
+
+| Fault | Recovery | Test |
+|-------|----------|------|
+| Kernel panic, or a hard lockup the NMI watchdog detects | reboot after 10 s; `systemd-pstore` keeps the crash's kernel log under `/var/lib/systemd/pstore/` | `echo c > /proc/sysrq-trigger`: answering again after 43 s, record archived |
+| Userspace stalls while the kernel runs | Proxmox's `watchdog-mux` with the default `softdog` resets the node after 10 s | `kill -STOP` of `watchdog-mux`: reset after 11 s, answering after 45 s |
+| The kernel's own timers stop (firmware or hardware stall) | **nothing**: `softdog` is a kernel timer | this is what the freeze of 2026-12-06 looked like: `softdog` was active and did not fire |
+
+The chipset's hardware watchdog cannot close that gap on this model (ThinkStation P350 Tiny, BIOS M3JKT3AA): with
+`WATCHDOG_MODULE=iTCO_wdt` in `/etc/default/pve-ha-manager` the driver arms, but the firmware's SMI handler reloads
+the timer (no reset after 8 minutes without feeding), and with `turn_SMI_watchdog_clear_off=6` the driver does not
+load at all ("SMI I/O resource is missing"). The file is back at its default. A reset from outside (Intel AMT, which
+is not provisioned, or a switched power outlet) is the only remedy for that last row.
+
+`pve-guests.service` refuses a manual start: after masking it for a test, start the guests with
+`pvesh create /nodes/pve-core/startall`.
+
 ## Open observations on pve-core (2026-12-06)
 
-Not conclusions; the follow-up is the lead's. pve-core froze on 2026-12-06 at 20:12Z: power on, unreachable, its
-journal ends mid-stream with no error logged, temperatures normal. It was power-cycled three hours later and booted
-unattended (above). The cause is unknown. Separately, pve-core logs about 27,000 corosync "Retransmit List" lines per
-day since 2026-12-01, against about ten on the other nodes; not explained yet.
+Not conclusions; the follow-up is TASK-106. pve-core froze on 2026-12-06 at 20:12Z: power on, unreachable, its
+journal ends mid-stream with no error logged, no crash record in pstore, temperatures normal. It was power-cycled
+three hours later and booted unattended (above). The cause is unknown. Separately, pve-core logs about 27,000
+corosync "Retransmit List" lines per day since 2026-12-01, against about ten on the other nodes; not explained yet.

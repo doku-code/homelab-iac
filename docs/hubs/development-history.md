@@ -93,7 +93,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-103 | [Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](../../tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) | planned | M026 | 2026-12-05 |
 | TASK-104 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) | planned | M026 | 2026-12-05 |
 | TASK-105 | [Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](../../tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) | in-progress | M023 | 2026-12-07 |
-| TASK-106 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) | planned | M023 | 2026-12-07 |
+| TASK-106 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) | in-progress | M023 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones

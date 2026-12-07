@@ -6323,6 +6323,8 @@
         "Which storage a new guest uses on each node",
         "Monitoring of the disks",
         "Headless boot on pve-core",
+        "Hang recovery on pve-core",
+        "/etc/sysctl.d/90-hang-recovery.conf",
         "Open observations on pve-core (2026-12-06)"
       ],
       "relations": {
@@ -17600,7 +17602,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md",
       "tags": [
         "proxmox",
