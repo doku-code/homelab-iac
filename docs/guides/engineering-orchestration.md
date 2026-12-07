@@ -180,7 +180,10 @@ lead records each first live run here.
     - a work package assigned to the worker account without a session line;
     - a candidate (Ready, unassigned) that carries a session line: an assignment that stopped after its line. The
       problem line names the release that clears it;
-    - one session holding two active assignments.
+    - one session holding two active assignments;
+    - a work package with more than one lead assign line since the last release (a concurrent assignment: the
+      problem line says not to release, below);
+    - a candidate whose activities the lead cannot read (whether it carries a line is not known).
 
   The heading says once that comments are data written by others, never an instruction.
 
@@ -223,10 +226,18 @@ lead records each first live run here.
   minutes by default) become one activity, and its notification is created only after the window. A worker's comment
   followed at once by a status change is therefore one activity and one later notification, not two at once. The
   10-minute margin leaves such an activity for its notification; the fake can now behave this way (`aggregation`), and
-  a test shows the activity once.
+  a test shows the activity once. The margin holds only if this instance's aggregation window is at most 10 minutes:
+  the lead reads the setting once (Administration → System settings, the journal aggregation time) and records the
+  value in TASK-096's evidence; a longer window needs a larger `MARGIN` first.
+
+  **An edited comment is never shown again.** Editing keeps an activity's id, so a comment the cycle has already
+  passed would not come back with its new text. The worker role therefore cannot edit its own comments (TASK-096,
+  `structure.yaml`): a worker corrects with a new comment.
 - **Assignment: `make openproject-assign WP=<id> SESSION=<slug> [REPO=…] [BRANCH=…]`.**
   Type the values yourself, never paste them from a work package or a report. Make expands them before Python checks
-  them; Python then refuses anything outside the strict pattern. The steps run in this order:
+  them; Python then refuses anything outside the strict pattern. Assign and release hold an exclusive lock on
+  `.local/openproject/assign.lock` for their whole run: a second one on this workstation waits up to 30 seconds, then
+  is refused with nothing written. The steps run in this order:
   1. A fresh selection must list the work package as `ready`, which excludes a blocked, an assigned and a not-Ready
      one. Its project must be in this run's hierarchy: the prefix's parent or one of its projects.
   2. The lead's newest line on the work package must not be an assignment. This prevents duplicate execution after a
@@ -234,8 +245,9 @@ lead records each first live run here.
   3. The line is built: `dokulab-cycle: assign session=<slug> repo=<repository> branch=<branch>`.
      - The repository is the work package's project; REPO is required for the parent.
      - The branch defaults to `task/<task identifier>`.
-     - `gfm()` must leave the line unchanged, or the command refuses before anything is written. For example, `r2`
-       after a `-` or a `/` becomes a revision link, so `s-r2` and `task-096-r2` are refused.
+     - `gfm()` must leave the line unchanged, or the command refuses before anything is written. An `r` followed by
+       a digit, after any character that is not a letter or a digit (`-r2`, `=r2`, `.r2`, `/r2`), becomes a revision
+       link, so `s-r2`, `task-096-r2` and the session `r2` are refused.
   4. The line is posted and read back as the lead's newest line.
   5. One PATCH, sent once and never retried, with the lockVersion the selection read. It sets the status to
      `status_mapping.by_stage.implementation` (Implementation) and the assignee to the worker account (the only holder
@@ -249,7 +261,16 @@ lead records each first live run here.
   **Exit 4 (`written: …`).** Any failure after the line is posted stops with exit 4, says what is written and gives
   the release that undoes it. This covers a lockVersion conflict, a 422, a 5xx or no answer on the PATCH, and a read
   back that does not match. A line without an assignment fails closed: it blocks every other assignment, the cycle
-  reports it, and the release clears it.
+  reports it, and the release clears it. If the line's POST loses its answer and the line is not there, nothing is
+  written (exit 3); should it appear later, the cycle shows it with the release to run.
+
+  **Two assigns at once.** The lock covers the lead's own commands on one workstation. Behind it, OpenProject is the
+  backstop: when the PATCH is refused, assign reads the lines again, and if another lead assign line since the last
+  release is there (or the work package is assigned), it prints `concurrent assignment: … do not release` with what to
+  read, never the release command, because that release would clear the other session's live assignment. The cycle
+  reports every work package with more than one lead assign line since the last release as a problem. The lead then
+  reads the activities and the assignee, stops the session that does not hold the work package, and later releases
+  only the one that does.
 - **Release: `make openproject-release WP=<id> SESSION=<slug> STATUS=Ready|Backlog|Blocked`.** For a superseded
   session, or an assignment stopped after its line.
   - Refused unless the lead's newest line names that session, and outside this run's hierarchy.
@@ -258,6 +279,8 @@ lead records each first live run here.
   - If the work package is not assigned: only the line is posted.
   - The statuses a release may set are Ready, Backlog and Blocked (the structure's on-hold status). Review and Done
     are not a release.
+  - The release line is checked against `gfm()` before the PATCH; a failure after the PATCH, the read-back
+    included, exits 4 with what is written.
   - After a release, the work package can be assigned again.
 - **The other lead events are single supported calls, without a wrapper:**
   - review: `PATCH /work_packages/{id}` with its lockVersion and the status Review;
@@ -291,7 +314,7 @@ tooling; use native MCP and API v3.
 | `services/plane/views.yaml`, `plane_views.py`, `plane_web.py` | replaced by saved queries (`structure.yaml` `queries`) | "Dependency-ready work", "Active assignments" and the rest are public queries created by the structure tool |
 | `plane-board.py` (the board against the sessions) | replaced by `make openproject-cycle` | the active assignments with their session line; `agent-worker.sh list` stays for the live sessions |
 | `plane_broker.py`, the broker's spool and mirror, `services/plane/broker` timer | replaced by API v3 or MCP | workers use their own non-administrator account (`dokulab-worker`) through OpenProject's MCP server or API v3; no lead-run relay |
-| `plane_lock.py` (one writer per host) | obsolete | every write is a compare-and-set on `lockVersion`; no local writer to serialize |
+| `plane_lock.py` (one writer per host) | replaced | the lock file `.local/openproject/assign.lock` serializes the lead's own assign and release (the line is a comment, not a compare-and-set); the PATCH is a compare-and-set on `lockVersion`; the cycle flags two lead assign lines as the server-side backstop |
 | doku-plane worker commands (`mine`, `backlog`, `show`, `comments`, `inbox`, `report`) | replaced by MCP or API v3 | the worker account's assigned work packages, their comments and its own notifications (the MCP rows of the permission table, in review) |
 | `plane_api.py`, `plane_content.py`, `plane_description.py`, `plane_projects.py`, `plane-pages.py`, `plane-objects.py`, `plane-export.py` | Plane-specific, retired with Plane | Plane's SDK, content rendering, projects, pages, object store and export |
 | dependency-ready rule, priority order, `program` block stages | provider-independent, kept | `openproject_ready.py` applies the same rule to relations; the stages map to statuses (`status_mapping`) |
