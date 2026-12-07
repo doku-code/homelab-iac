@@ -229,9 +229,9 @@ minutes.
 
    ```sh
    for scope in repos/Homelab/cem repos/Homelab/forgejo-custom-theme repos/Homelab/oss-archive; do
-     curl -sf -H "Authorization: token $FORGEJO_TOKEN" "https://git.doku-lab.net/api/v1/$scope" | jq -r '"\(.full_name) private=\(.private)"' || echo "MISSING $scope"
+     curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/$scope" | jq -r '"\(.full_name) private=\(.private)"' || echo "MISSING $scope"
    done
-   curl -sf -H "Authorization: token $FORGEJO_TOKEN" https://git.doku-lab.net/api/v1/orgs/Homelab | jq -r '"Homelab visibility=\(.visibility)"'
+   curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") https://git.doku-lab.net/api/v1/orgs/Homelab | jq -r '"Homelab visibility=\(.visibility)"'
    ```
 
    Pass: three `private=true` lines and `visibility=private` (or `public` with private repositories), recorded in
@@ -355,13 +355,13 @@ minutes.
     # 1. no homelab-publish job may be waiting: Forgejo gives a new runner the oldest pending job. This endpoint
     #    lists the repository's waiting AND running jobs whose runs-on matches the label (Forgejo 17.0.1)
     api=https://git.doku-lab.net/api/v1/repos/Homelab/homelab-iac/actions
-    curl -sf -H "Authorization: token $FORGEJO_TOKEN" "$api/runners/jobs?labels=homelab-publish" > .local/publish-jobs.json \
+    curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "$api/runners/jobs?labels=homelab-publish" > .local/publish-jobs.json \
       && jq -e 'type == "array"' .local/publish-jobs.json >/dev/null \
       && jq -r '.[] | "\(.run_id) \(.id) \(.name) \(.status)"' .local/publish-jobs.json \
       || echo "STOP: no valid answer from Forgejo"
     #    a "running" line is a publication in progress: never cancel it; stop here and wait until it is gone.
     #    cancel only the runs whose status is "waiting", then list again:
-    #    curl -sf -X POST -H "Authorization: token $FORGEJO_TOKEN" "$api/runs/<run_id>/cancel"   # 204
+    #    curl -sf -X POST -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "$api/runs/<run_id>/cancel"   # 204
     #    go on only when the list printed nothing and no STOP
     # 2. start the process (idle ci-runner-01 only, see below)
     scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- \
@@ -424,7 +424,7 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 
    ```sh
    for scope in orgs/doku-automation repos/doku-automation/doku-secrets-sdk repos/doku-automation/doku-netbox-sdk repos/doku-automation/doku-plane-sdk; do
-     curl -sf -H "Authorization: token $FORGEJO_TOKEN" "https://git.doku-lab.net/api/v1/$scope/actions/secrets" |
+     curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/$scope/actions/secrets" |
        jq -r --arg s "$scope" '.[].name | "\($s) \(.)"' || echo "STOP: no answer for $scope"; done | grep PACKAGE_PUBLISH
    ```
 
@@ -450,7 +450,7 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 
    ```sh
    for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk; do
-     curl -sf -H "Authorization: token $FORGEJO_TOKEN" "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tag_protections" |
+     curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tag_protections" |
        jq -c --arg r "$r" '[$r, (.[] | {name_pattern, whitelist_usernames, whitelist_teams})]'; done
    ```
 
