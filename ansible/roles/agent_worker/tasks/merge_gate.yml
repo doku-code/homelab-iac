@@ -219,7 +219,8 @@
                -p, PrivateNetwork=yes, -p, RestrictAddressFamilies=AF_UNIX,
                -p, "ReadWritePaths={{ agent_gate_root }}/runs/proof",
                -p, "BindPaths={{ agent_gate_root }}/runs/proof:{{ agent_gate_home }}",
-               -p, KillMode=control-group, -p, RuntimeMaxSec=60, -p, MemoryMax=256M, -p, TasksMax=16,
+               -p, KillMode=control-group, -p, RuntimeMaxSec=60, -p, MemoryMax=256M, -p, MemoryHigh=192M,
+               -p, TasksMax=16,
                -p, UMask=0077, -p, "WorkingDirectory={{ agent_gate_root }}/runs/proof",
                -p, "Environment=PATH=/usr/bin:/bin", -p, "Environment=HOME={{ agent_gate_root }}/runs/proof",
                /usr/bin/id, -un]
