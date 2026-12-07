@@ -112,6 +112,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
 | DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) |
 | DokuLab Reader | view | anything else |
+| DokuLab Operator | the operator's personal account (TASK-097, [below](#the-operators-account)): the lead's list, every transition | everything the lead cannot; it is not an administrator |
 | DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (creation takes any status on 18.0.1; every transition is kept for later corrections), edit them (target versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
 
 **Discovered work.** On 18.0.1 a work package is created in any status of its type: the role's workflow holds
@@ -151,6 +152,77 @@ What Community Edition cannot express, and what TASK-096 therefore keeps in the 
   account today), `assignee: true` means "assigned to the worker account", not "to this worker". Telling worker
   sessions apart stays with the relay (attribution and policy, as in [ADR-022](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md)
   revision 2), unless each worker gets its own account and token.
+
+## The operator's account
+
+The operator works in OpenProject with a personal account, `operator` (`operator_account` in `structure.yaml`),
+created by `openproject-structure apply` like the service accounts. TASK-097, the operator's directive of
+2026-12-07.
+
+- **What is in Git.** Only the login and the role. The e-mail address and the names are personal data. They come
+  from the environment: `OPENPROJECT_OPERATOR_EMAIL`, and optionally `OPENPROJECT_OPERATOR_FIRST_NAME` and
+  `OPENPROJECT_OPERATOR_LAST_NAME` (default "DokuLab Operator", changeable in *My account*). They are kept in the
+  secret store at `/openproject-operator`. The plan prints that the address is set, never the address or the names.
+  A malformed value blocks the plan without being shown. The plan's JSON holds no payload, and an API error carries
+  only OpenProject's error identifier.
+- **Without the address**, the plan prints `operator   operator: not planned: OPENPROJECT_OPERATOR_EMAIL is not set`
+  and everything else is planned as before. Once the account exists, later plans check its memberships without
+  the address.
+- **What is created.** An invited account, never an administrator, created with no password: `POST /api/v3/users`
+  with `admin: false`, `status: invited` and no password field. Its memberships hold the role **DokuLab Operator**
+  in the parent and every repository project. A membership notification is never sent. The plan blocks if the
+  account is ever made an administrator by hand.
+- **Why a role of its own.** DokuLab Operator holds the lead's permission list (create, edit, prioritize, assign,
+  comment, relations, versions, close) and every transition, and nothing global. It is not the lead's role
+  because the lead's cycle recognizes a role account as the only holder of its role: a second holder of DokuLab
+  Lead would make both unknown. The operator is found as the holder of DokuLab Operator. The administrator path
+  stays `admin`; the operator's account is not an administrator.
+- **What an assignment means.** An assignment or a comment by the operator in OpenProject is not authorization for
+  a privileged or destructive operation. Authorization is given as [ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md)
+  says.
+- **Not in `users:`.** `openproject-admin apply` sets a password and mints a token for each account in `users:`.
+  Nothing in this repository sets, generates, reads or prints the operator's password.
+
+**The lead's commands, in order.**
+
+1. Store the operator's address (and names, if wanted) at `/openproject-operator` in the secret store. The operator
+   gives it; it is never written to Git, a task or a comment.
+2. `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes`. This creates the role DokuLab Operator with its
+   25 permissions (checklist E5) and its transitions (F6). Then `make openproject-admin-plan` must end with
+   `plan: nothing to do`.
+3. `scripts/secrets.py run /openproject-operator -- make openproject-structure-plan`. Expected:
+   - `operator   operator: OPENPROJECT_OPERATOR_EMAIL is set (the address and names are not shown)`;
+   - `user       operator: create`;
+   - one `member     <project>/operator: create (after user operator)` per project;
+   - no BLOCKING line.
+4. `scripts/secrets.py run /openproject-operator -- make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes`.
+   This prints `created    user operator` and one `created    member <project>/operator` per project. Run it again:
+   it prints `applied: 0 created; nothing to do`.
+5. `make openproject-structure-plan`, without the address, ends `plan: nothing to do` and prints the line
+   `the existing account's memberships are checked`.
+
+**The one remaining operator action.** This instance sends no mail (no SMTP is configured,
+[deployment guide](openproject.md)), so no invitation can reach the operator. The password is set by the operator,
+as `admin`:
+
+1. Sign in to OpenProject as `admin`. Its password is `OPENPROJECT_ADMIN_PASSWORD` at `/openproject`, which the
+   operator reads from the store.
+2. Go to *Administration → Users*, open `operator`, and on its authentication settings enter a **one-time
+   password** twice, then save. Use a throwaway one, not the password you will keep. On 18.0.1 an invited
+   account's first password activates it, forces a change at the next sign-in, and is put into a mail. This
+   instance cannot send that mail, but the job may keep the mail. Sign out.
+3. Sign in as `operator` with the one-time password. OpenProject asks for the current password and a new one,
+   twice. Enter your own password; only you know it.
+4. Check *My account*: no administrator. *Projects*: DokuLab Engineering — Program Management and its subprojects.
+   Then create your own API token under *My account → Access tokens* if you want one (optional).
+
+No supported mechanism of 18.0.1 needs less without mail. The invitation link exists only in the mail. Self-
+registration is off, and the API takes no password from anyone but an administrator, which would put it in an agent's
+hands. The exact labels of the user form on 18.0.1 are not verified here.
+
+**The lead's cycle.** The cycle (`scripts/openproject_cycle.py`, TASK-096) is to take the operator's user id from the
+memberships it already reads: the holder of DokuLab Operator. Until that change is made, and afterwards as a fallback,
+it uses `operator_user_ids` in `structure.yaml`, typed by hand.
 
 ## Queries
 
