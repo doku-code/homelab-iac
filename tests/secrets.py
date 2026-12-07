@@ -330,6 +330,19 @@ def private_names():
                     delattr(doku_secrets, name)
             else:
                 setattr(doku_secrets, name, value)
+    # The path check is resolved at import, under the same guard as the other names: a package without it stops the
+    # script at once with the "not the pinned version" exit, not at the first path.
+    saved = doku_secrets.check_path
+    del doku_secrets.check_path
+    try:
+        load("homelab_secrets_without_check_path")
+    except SystemExit as stopped:
+        assert stopped.code == 2
+    else:
+        raise AssertionError("a doku-secrets without check_path is refused at import")
+    finally:
+        doku_secrets.check_path = saved
+    assert old.check_path is doku_secrets.check_path and old.InvalidPathError is doku_secrets.InvalidPathError
     assert old.valid_path("/apps/grafana") and not old.valid_path("/My_App") and not old.valid_path("../etc")
     assert old.check_paths(["/k3s", "/apps/x"]) == ["/k3s", "/apps/x"]
     try:

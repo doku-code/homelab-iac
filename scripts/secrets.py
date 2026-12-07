@@ -45,6 +45,7 @@ except ModuleNotFoundError:
 try:
     # Paths are checked with the exported check_path. dotenv_line and write_bundle (Infisical paths only) are exported
     # from doku-secrets 0.1.1; 0.1.0 has them only in its stores module. Drop the fallback when the pin moves.
+    from doku_secrets import InvalidPathError, check_path
     try:
         from doku_secrets import dotenv_line, write_bundle
     except ImportError:
@@ -107,15 +108,15 @@ def require_identity():
 
 def valid_path(path):
     try:
-        doku_secrets.check_path(path)
-    except doku_secrets.InvalidPathError:
+        check_path(path)
+    except InvalidPathError:
         return False
     return True
 
 
 def check_paths(paths):
     """The paths, each checked by doku-secrets (InvalidPathError, exit 2, names the path)."""
-    return [doku_secrets.check_path(path) for path in paths]
+    return [check_path(path) for path in paths]
 
 
 def infisical_paths():
