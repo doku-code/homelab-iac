@@ -53,10 +53,7 @@ NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
                    "triggers": ("workflow_dispatch",)},
     "harness-wiki-publish.yml": {"reason": "publishes the documentation to the Wiki.js page tree (branch wiki): publication, not a check",
-                                 # The first is the list before TASK-111: it stays while a base that still has
-                                 # it may be read (the parser of a candidate also plans the base's workflows).
-                                 "on_sha256": ("63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5",
-                                               "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195")},
+                                 "on_sha256": "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195"},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
 }
@@ -337,6 +334,14 @@ class PlanError(Exception):
     pass
 
 
+class PinError(PlanError):
+    """A NOT_GATED workflow whose `on:` matches none of its pins."""
+
+    def __init__(self, workflow: str, digest: str):
+        super().__init__(f"{workflow}: its triggers changed (on: sha256 {digest}); review NOT_GATED")
+        self.workflow = workflow
+
+
 class StrictLoader(yaml.SafeLoader):
     """SafeLoader that refuses what Forgejo's YAML 1.2 reader and PyYAML's YAML 1.1 would read differently, or what
     only serves to blow up: aliases (and so alias bombs), duplicate keys (last wins in PyYAML, silently), and keys
@@ -513,7 +518,7 @@ def check_workflow_set(root: Path) -> None:
         elif "on_sha256" in rule:
             pins = rule["on_sha256"]
             if _on_digest(data) not in ((pins,) if isinstance(pins, str) else tuple(pins)):
-                raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
+                raise PinError(path.name, _on_digest(data))
         elif not set(_triggers(data)) <= set(rule["triggers"]):
             raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
 
@@ -959,7 +964,15 @@ def main() -> int:
     try:
         steps = plan(args.root)
         if args.base_root:
-            removed, changed, moved, added = compare(plan(args.base_root), steps)
+            try:
+                base_steps = plan(args.base_root)
+            except PinError as error:
+                # The base's list has no pin here: this parser dropped the old pin in the change of the list.
+                raise PlanError(f"the base's {error}: this parser no longer pins the base's trigger list. Keep both "
+                                f"pins of {error.workflow} in the change of the list (the base still has the old one) "
+                                "and drop the old pin in a later change (the two-step rule of the engineering "
+                                "orchestration guide)") from error
+            removed, changed, moved, added = compare(base_steps, steps)
             for name in changed:
                 print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
             for name in moved:

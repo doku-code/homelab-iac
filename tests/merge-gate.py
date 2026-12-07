@@ -646,6 +646,30 @@ def check_parser(tmp: Path):
             assert isinstance(pins, tuple) and 1 <= len(pins) <= 2 and len(set(pins)) == len(pins), (name, pins)
             assert all(re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins), (name, pins)
             assert M._on_digest(M.load(ROOT, name)) in pins, f"{name}: its `on:` is none of its pins"
+    # The two-step rule of a pinned trigger list: a candidate whose parser no longer pins the base's list (it changed
+    # the list and dropped the old pin in the same change) is refused, the message saying to keep both pins; the
+    # base's list pinned (both pins kept, or the list unchanged) passes.
+    pinned = next(name for name, rule in M.NOT_GATED.items() if "on_sha256" in rule)
+    base = tmp / "two-step-base"
+    shutil.copytree(real_wf, base / M.WORKFLOW_DIR)
+    data = yaml.safe_load((base / M.WORKFLOW_DIR / pinned).read_text())
+    data.pop(True, None)
+    data["on"] = {"workflow_dispatch": None, "push": {"branches": ["wiki-before"]}}  # the list before the change
+    (base / M.WORKFLOW_DIR / pinned).write_text(yaml.safe_dump(data, sort_keys=False))
+    cand = tmp / "two-step-cand"
+    shutil.copytree(real_wf, cand / M.WORKFLOW_DIR)
+    refused = subprocess.run([sys.executable, "-I", "-B", str(STEPS), "--list", "--root", str(cand), "--base-root", str(base)],
+                             capture_output=True, text=True)
+    assert refused.returncode == 2, refused.stdout + refused.stderr
+    assert f"the base's {pinned}: its triggers changed" in refused.stderr and f"Keep both pins of {pinned}" in refused.stderr \
+        and "drop the old pin in a later change" in refused.stderr, refused.stderr
+    accepted = subprocess.run([sys.executable, "-I", "-B", str(STEPS), "--list", "--root", str(cand), "--base-root", str(cand)],
+                              capture_output=True, text=True)
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    # The candidate's own list unpinned keeps the plain message (the review of NOT_GATED, not the two-step rule).
+    own = subprocess.run([sys.executable, "-I", "-B", str(STEPS), "--list", "--root", str(base), "--base-root", str(cand)],
+                         capture_output=True, text=True)
+    assert own.returncode == 2 and "the base's" not in own.stderr and f"{pinned}: its triggers changed" in own.stderr, own.stderr
 
     # YAML that Forgejo (YAML 1.2) and PyYAML (1.1) would read differently, or that only serves to blow up: refused.
     for label, text, needle in (
