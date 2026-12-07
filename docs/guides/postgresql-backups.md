@@ -402,7 +402,7 @@ first live run confirms it or corrects this guide and the reference:
 ```sh
 # 1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.
 make postgresql-backup-size
-#    prints three lines like "pg-01 | CHANGED | rc=0 >>" then "<database_bytes>|<wal_bytes>|<seconds>"
+#    "Show what this member read" once per member that answers: "<database_bytes>|<wal_bytes>|<seconds>"
 
 # 2. The bucket, its two keys and its quota.
 scripts/secrets.py run /garage -- make garage-buckets-plan
@@ -420,8 +420,11 @@ make postgresql-backup-secrets POSTGRESQL_BACKUP_SECRETS_APPROVED=yes
 #    and the paper copy of the passphrase if wanted).
 scripts/secrets.py recovery-export
 
-# 5. First the package, simulated on one member (read only; apt-get -s takes no lock):
-.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
+# The first rollout goes one member at a time where a mistake would reach every member at once: one member first
+# (any member that is up; which one does not matter, the order does), then the others.
+first=pg-01   # or pg-02, pg-03: one that make postgresql-status lists
+# 5. First the package, simulated on that member (read only; apt-get -s takes no lock):
+.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
 #    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst <name> [" (an
 #    upgrade: the bracket holds the installed version) or "Remv <name>" for postgresql-*, libpq*, patroni, etcd-server,
 #    etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too ("Refuse an
@@ -438,12 +441,13 @@ make postgresql-backup-info
 # 6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block
 #    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
 scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-01"
-.venv/bin/ansible pg-01 -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
+.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
 #    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
-#    pgbackrest_metrics_timestamp_seconds{instance="pg-01"} exists. Only then the other two:
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit pg-02,pg-03"
-#    if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
+#    pgbackrest_metrics_timestamp_seconds{instance="<that member>"} exists. Only then the other two (the ! in single
+#    quotes: an interactive shell would expand it):
+scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
+#    if Alloy is not active on that member: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 #    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members
 

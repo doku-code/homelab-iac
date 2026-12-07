@@ -995,8 +995,9 @@ def test_alerts(metrics_text):
     # The first rollout: one member, Alloy active and the series seen, then the other two.
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     step = guide[guide.index("# 6. Metrics and alerts"):guide.index("# 7. The switch")]
-    assert step.index('--limit pg-01"') < step.index("systemctl is-active alloy") < step.index(
-        'pgbackrest_metrics_timestamp_seconds{instance="pg-01"}') < step.index('--limit pg-02,pg-03"')
+    assert step.index('--limit $first"') < step.index("systemctl is-active alloy") < step.index(
+        'pgbackrest_metrics_timestamp_seconds{instance="<that member>"}') < step.index("--limit 'postgresql:!'$first")
+    assert guide.index("\nfirst=pg-01   # or pg-02, pg-03") < guide.index("# 6. Metrics and alerts"), "the member that goes first, named once"
     assert "textfile" not in other
 
 
@@ -1918,6 +1919,12 @@ def test_keys_and_gates():
     halfway = guide.split("- **A switchover that stopped half way**", 1)[1].split("\n- **", 1)[0]
     assert 'Never straight from "pgbackrest" to "off"' in after and "Never straight" not in halfway, halfway
     assert "within 1 MiB of lag, 0 after a minute" in guide
+    # No step names pg-01 where it means the primary or any member (2026-12-07: pg-01 was the member that was down);
+    # the first rollout picks one member to go first, by a variable.
+    lines = (ROOT / "docs/guides/postgresql-backups.md").read_text().splitlines()
+    named = [line for line in lines if re.search(r"\bpg-0[1-3]\b", line)]
+    allowed = ("pg-01..03", "first=pg-01   # or pg-02, pg-03", '--limit pg-02,pg-03"` (the members that are up)')
+    assert all(any(text in line for text in allowed) for line in named), [line for line in named if not any(t in line for t in allowed)]
     # The lead's live list stays in the guide until the first run reads each item.
     unverified = (ROOT / "docs/guides/postgresql-backups.md").read_text().split("**Unverified until read live.**", 1)[1].split("```sh", 1)[0]
     for item in ("`/cluster` fields", "`stanza-create`", "queue-max drop", "point-in-time restore selects", "redacted",
