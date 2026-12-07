@@ -6000,6 +6000,9 @@
         "services/openproject/structure.yaml",
         "services/openproject/permissions-18.0.1.yaml",
         "scripts/openproject_checklist.py",
+        "scripts/openproject-admin.py",
+        "scripts/openproject_web.py",
+        "tests/openproject-admin.py",
         "scripts/openproject_api.py",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
@@ -6034,6 +6037,7 @@
         "Live checklist (the lead)",
         "Permission checks with each role's token",
         "Transition checks",
+        "Administration",
         "Administration checklist",
         "Not verified against a live instance"
       ],
@@ -6041,6 +6045,7 @@
         "related": [
           "GUIDE-openproject-migration",
           "REF-openproject-api-v3",
+          "REF-openproject-18-admin-forms",
           "ADR-021",
           "ADR-022",
           "ARCH-dokulab-program",
@@ -6051,6 +6056,9 @@
           "services/openproject/structure.yaml",
           "services/openproject/permissions-18.0.1.yaml",
           "scripts/openproject_checklist.py",
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/openproject-admin.py",
           "scripts/openproject_api.py",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
@@ -6061,6 +6069,10 @@
       "backrefs": [
         {
           "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
           "field": "related"
         },
         {
@@ -10368,6 +10380,63 @@
       ]
     },
     {
+      "id": "REF-openproject-18-admin-forms",
+      "title": "OpenProject 18.0.1 administration pages and forms the administration tool submits",
+      "summary": "The 18.0.1 routes, form fields, data attributes and API v3 calls scripts/openproject-admin.py relies on, file by file, and what the source did not settle.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-admin-forms.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "administration"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails, Primer forms, Turbo), API v3",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1",
+      "version": "OpenProject 18.0.1 (tag v18.0.1)",
+      "headings": [
+        "OpenProject 18.0.1 administration pages and forms",
+        "Session, sign-in, version",
+        "Statuses (checklist B)",
+        "Types (checklist C)",
+        "Custom fields and form configurations (checklist D)",
+        "Roles (checklist E)",
+        "Workflows (checklist F)",
+        "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
+        "Accounts and API tokens (the live checklist's account step)",
+        "Boards",
+        "What the source did not settle"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3"
+        ],
+        "related_implementations": [
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/fixtures/openproject/fake_openproject_web.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-openproject-api-v3",
       "title": "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
       "summary": "OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.",
@@ -10428,6 +10497,10 @@
         },
         {
           "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
           "field": "related"
         }
       ]
@@ -18260,6 +18333,7 @@
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -18512,6 +18586,9 @@
     ],
     "adguard": [
       "TASK-022"
+    ],
+    "administration": [
+      "REF-openproject-18-admin-forms"
     ],
     "age": [
       "ADR-004",
@@ -18782,6 +18859,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -19104,6 +19182,7 @@
       "GUIDE-openproject-structure",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "TASK-092",
       "TASK-093",
@@ -19341,6 +19420,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",

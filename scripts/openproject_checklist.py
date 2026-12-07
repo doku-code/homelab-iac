@@ -1,8 +1,9 @@
 """The administration checklist of the DokuLab structure in OpenProject 18.0.1 (TASK-094, review item 1).
 
 Statuses, types, work package custom fields, roles with their permissions and workflows have no write API in
-OpenProject 18.0.1. They are entered by a person in the administration interface (the supported mechanism), from
-this checklist, generated from services/openproject/structure.yaml; nothing writes them through the database or
+OpenProject 18.0.1. scripts/openproject-admin.py enters them through the administration interface as a browser does
+(`make openproject-admin-apply`); this checklist, generated from services/openproject/structure.yaml, is the
+human-readable statement of what that tool does and the fallback by hand. Nothing writes them through the database or
 the application's internals. `openproject-structure.py plan` then verifies what API v3 can read (statuses with
 category, default and totals flag; types; the custom fields in every project and type schema) and blocks apply until
 it matches; role permissions and workflow transitions are verified with the permission and transition table of the
@@ -37,8 +38,9 @@ def checklist(config: dict) -> str:  # noqa: C901
     roles = config["roles"]
     catalogue = oc.permission_catalogue()
     lines.append("OpenProject 18.0.1 administration checklist for the DokuLab structure (generated from "
-                 "services/openproject/structure.yaml by `make openproject-structure-checklist`; enter exactly these "
-                 "values and change nothing else)")
+                 "services/openproject/structure.yaml by `make openproject-structure-checklist`; `make "
+                 "openproject-admin-apply` does these steps, this text says what it does and is the fallback by hand: "
+                 "enter exactly these values and change nothing else)")
 
     section("A", "Before you start")
     item("Log in as the instance administrator. Keep everything OpenProject seeded as it is: its statuses, types, "
@@ -70,13 +72,16 @@ def checklist(config: dict) -> str:  # noqa: C901
         if spec.get("max_length"):
             parts.append(f"Maximum length {spec['max_length']}")
         parts.append(f"Regular expression {spec['regexp']}" if spec.get("regexp") else "Regular expression: empty")
-        parts += ["Required: unchecked", "For all projects: checked if the form offers it (verify live: otherwise "
-                  "enable the field per project, step H2)",
-                  f"Searchable: {'checked' if spec.get('searchable') else 'unchecked'}"]
+        parts += ["Required: unchecked", f"Searchable: {'checked' if spec.get('searchable') else 'unchecked'}",
+                  "every other field as offered"]
         item("; ".join(parts) + "; Save.")
-    for name in type_names:
-        item(f"Types → {name} → Form configuration: add " + " and ".join(f"\"{f['name']}\"" for f in fields.values())
-             + " to the Details group; Save.")
+    item("18.0.1 has no \"For all projects\" for a work package field: a field is offered in a project through the "
+         "form configuration of each type enabled there (the next steps and H1).")
+    item("Form configurations: each type uses a named form configuration (Types → <type> → Form configuration names it "
+         "and links \"Edit\"; several types may share one: the types of step C reuse the first one in use). For each "
+         "form configuration used by " + ", ".join(f"\"{t}\"" for t in type_names) + ": move "
+         + " and ".join(f"\"{f['name']}\"" for f in fields.values())
+         + " from the inactive attributes into the Details group (it saves on drop).")
 
     section("E", "Roles (Administration → Users and permissions → Roles and permissions → + Role)")
     for key, role in roles.items():
@@ -87,41 +92,41 @@ def checklist(config: dict) -> str:  # noqa: C901
             lines.append(f"     - {catalogue[perm]['label']} ({perm})")
         lines.append("   Create.")
 
-    section("F", "Workflows (Administration → Work packages → Workflows → Edit)")
+    section("F", "Workflows (Administration → Work packages → Workflows → <workflow> → Edit)")
     names = [s["name"] for s in statuses]
-    first = type_names[0]
+    item("Each type uses a named workflow (Types → <type> → Workflow names it and links \"Edit\"; several types may "
+         "share one: the types of step C reuse the first one in use). Do F2 to F" + str(len(roles) + 1)
+         + " in every workflow used by " + ", ".join(f"\"{t}\"" for t in type_names) + ".")
     for key, role in roles.items():
         rule = config["workflows"].get(key)
         if rule == "all":
-            item(f"Role \"{role['name']}\", type \"{first}\", uncheck \"Only display statuses that are used by this "
-                 f"type\": check every transition between the {len(names)} DokuLab statuses (tab Default); Save.")
+            item(f"Role \"{role['name']}\", statuses: add every DokuLab status: check every transition between the "
+                 f"{len(names)} DokuLab statuses (tab Default) and none on the other tabs; Save.")
         elif rule:
-            item(f"Role \"{role['name']}\", type \"{first}\": check only these transitions; Save:")
+            item(f"Role \"{role['name']}\": check only these transitions; Save:")
             for t in rule:
                 tab = "User is assignee" if t.get("assignee") else ("User is author" if t.get("author") else "Default")
                 lines.append(f"     - {t['from']} → {t['to']} (tab {tab})")
         else:
-            item(f"Role \"{role['name']}\": no transition on any type (leave every box unchecked).")
-    others = [t for t in type_names if t != first]
-    item(f"Copy workflow: from type \"{first}\" and each role above to the types " + ", ".join(f"\"{t}\"" for t in others)
-         + " (same role); Copy.")
+            item(f"Role \"{role['name']}\": no transition in any workflow (leave every box unchecked).")
 
     section("G", "Check")
-    item("make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read "
-         "a custom field's regular expression: open each field once and compare it with step D.")
+    item("make openproject-admin-plan: nothing to do, no DIFFERENT line (it reads every value above, the regular "
+         "expressions and transitions included); make openproject-structure-plan: no BLOCKING line for a status, "
+         "type or custom field.")
     item("Role permissions and workflow transitions: after the accounts have tokens, run make "
          "openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the "
          "administrator holds no role) and record the result in the task.")
     section("H", "In each DokuLab project, after make openproject-structure-apply created it (verify live)")
     idents = [oc.project_spec(k, config)["identifier"] for k in oc.project_keys(config)]
-    item("Types: in each of the " + str(len(idents)) + " projects (" + ", ".join(idents) + "), Project settings → "
-         "Work packages → Types: check " + ", ".join(f"\"{t}\"" for t in type_names) + " (the "
+    item("Types: in each of the " + str(len(idents)) + " projects (" + ", ".join(idents) + "), enable "
+         + ", ".join(f"\"{t}\"" for t in type_names) + " (Types → <type> → Projects → add the projects, or in a "
+         "project: Project settings → Work packages → Types → + Type; the "
          f"{len(types['add'])} types of step C are not enabled in a project by themselves; the seeded ones usually "
          "are); Save. The plan's `enable type` lines name each project and type still missing.")
-    item("Custom fields, one of two (verify live which the 18.0.1 form offers): (a) step D's \"For all projects\" was "
-         "checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → "
-         "Work packages → Custom fields: check " + " and ".join(f"\"{f['name']}\"" for f in fields.values())
-         + "; Save. Either way the plan then shows no `missing in the work package schema` line.")
+    item("Custom fields: nothing per project. In 18.0.1 a project offers a work package field when a type enabled "
+         "there has it in its form configuration (D, H1; Project settings → Work packages → Custom fields only shows "
+         "it). The plan then shows no `missing in the work package schema` line.")
     item("Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the "
          "administrator who ran apply is listed (verify live: whether creating a project through the API makes an "
          "administrator its member), remove that membership: the plan blocks every administrator member.")

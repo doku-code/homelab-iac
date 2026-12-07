@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, openproject, k3s, argocd, postgresql, garage]
 topics: [openproject, project-management, k3s, argocd, postgresql, garage, s3, secrets, backup, mcp]
 source_paths: [services/openproject/values.yaml, services/openproject/access.yaml, services/argocd/apps/openproject.yaml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, ansible/roles/patroni_postgresql/tasks/apps.yml, scripts/garage-buckets.py, scripts/ensure-secrets.py, tests/openproject.py]
@@ -155,7 +155,7 @@ none of it has been observed yet.
 | 3 | Database and extensions | on the leader as `postgres`: `psql -d openproject -Atc "select extname, extnamespace::regnamespace from pg_extension order by 1"` and `psql -Atc "select rolsuper from pg_roles where rolname='openproject'"` | `btree_gist|pg_catalog`, `pg_trgm|pg_catalog`, `plpgsql|pg_catalog`, `unaccent|pg_catalog`; `f` |
 | 4 | Bucket, quota, CORS | `make garage-buckets-plan` after the apply | `Garage matches services/garage/buckets.yaml` (exit 0); the plan before the apply listed `would set the quota` and `would set the CORS rules` |
 | 5 | First sync | `make openproject-status` | `application openproject: Synced Healthy`; web and worker `1/1`; seeder Job `Complete` (or already replaced); `health check: HTTP 200` |
-| 6 | Demo data replaced | sign in as `admin`; **first** create the first real project (*+ New project*), **then** delete the seeded demonstration projects (`demo-project`, `your-scrum-project`) in *Administration → Projects*, or `DELETE /api/v3/projects/{id}` with the administrator's token. The seeder runs at every sync and seeds the demonstration projects whenever no project exists: deleted in the other order, the next sync (any change, a self-heal, a retry) brings them back | only the projects created on purpose remain, also after the next sync; deletion is a background job (a minute) |
+| 6 | Demo data replaced | **first** create the first real project (`make openproject-structure-apply` creates them all, [structure guide](openproject-structure.md#live-checklist-the-lead)), **then** delete the seeded demonstration projects: `make openproject-admin-demo-plan`, then `make openproject-admin-demo-apply OPENPROJECT_DEMO_REMOVAL_APPROVED=yes`. They delete `demo-project` and `your-scrum-project` by exact identifier, only once every DokuLab project exists, and list any other project as kept (by hand, the fallback: *Administration → Projects*). The seeder runs at every sync and seeds the demonstration projects whenever no project exists: deleted in the other order, the next sync (any change, a self-heal, a retry) brings them back | only the projects created on purpose remain, also after the next sync; deletion is a background job (a minute) |
 | 7 | Sign-in | `admin` with the password from Phase; then the operator's own account | dashboard, no password change asked; the sign-in page has no "Create a new account" and no SSO button |
 | 8 | Attachment up and down | attach a small file to a work package, then download it | upload succeeds; the download URL starts with `https://s3.doku-lab.net/openproject-attachments/uploads/` and the file opens; `make garage-buckets-plan` still clean |
 | 9 | Refused access to another bucket | with the attachments key (`scripts/secrets.py run /openproject -- …` an S3 client listing `plane-uploads` or `garage-selftest`) | `AccessDenied` (403) |

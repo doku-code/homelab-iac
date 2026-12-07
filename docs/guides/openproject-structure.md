@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, openproject, program]
 topics: [openproject, project-management, structure, roles, workflows, queries, boards, administration]
-source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
-related: [GUIDE-openproject-migration, REF-openproject-api-v3, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
+source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject-admin.py, scripts/openproject_web.py, tests/openproject-admin.py, scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
+related: [GUIDE-openproject-migration, REF-openproject-api-v3, REF-openproject-18-admin-forms, ADR-021, ADR-022, ARCH-dokulab-program, GUIDE-plane, GUIDE-engineering-orchestration]
 ---
 
 # OpenProject structure as code
@@ -25,12 +25,13 @@ versions and saved queries. The migration of the work itself is a separate tool 
 | Part | File | Writes |
 |---|---|---|
 | Desired state | `services/openproject/structure.yaml` | nothing (read by the parts below) |
-| Administration checklist | `scripts/openproject_checklist.py` (`make openproject-structure-checklist`; the same text is in [the section below](#administration-checklist)) | nothing: a person enters statuses, types, the two custom fields, roles with their permissions and workflows in the administration interface |
+| Administration tool | `scripts/openproject-admin.py` with `scripts/openproject_web.py` (`make openproject-admin-plan`, `-apply`, `-demo-plan`, `-demo-apply`; [Administration](#administration)) | through the web interface as a browser does, as the instance administrator: statuses, types, the two custom fields and the form configurations, roles with their permissions, workflows, types and the administrator's membership per project, the accounts' passwords and API tokens (into the secret store), boards; the two demonstration projects |
+| Administration checklist | `scripts/openproject_checklist.py` (`make openproject-structure-checklist`; the same text is in [the section below](#administration-checklist)) | nothing: the human-readable statement of what the administration tool does, and the fallback by hand |
 | Permission catalogue | `services/openproject/permissions-18.0.1.yaml` | nothing: the project permissions of 18.0.1 with their interface labels, generated from the sources (`tests/fixtures/openproject/reduce-permissions.py`) |
 | Plan and apply | `scripts/openproject-structure.py` (`make openproject-structure-plan`, `-apply`) | through API v3: projects, users, memberships, labels, versions, public queries |
 | Client | `scripts/openproject_api.py` | the HTTP layer: token from the environment, pagination, retries, `lockVersion` |
 | Rules | `scripts/openproject_config.py` | validation, and a task record's project, status, priority, type and labels |
-| Tests | `tests/openproject-structure.py` (`make openproject-structure-check`, in Validate) | against a fake API object; no network, no listener |
+| Tests | `tests/openproject-structure.py` (`make openproject-structure-check`), `tests/openproject-admin.py` (`make openproject-admin-check`), both in Validate | against a fake API object and a fake of the 18.0.1 pages; no network, no listener |
 
 Nothing deletes or changes an existing object. An object is ours only when its key and its owner both match:
 - a project: identifier, name and parent;
@@ -148,54 +149,83 @@ goes through `POST /api/v3/queries/form` first; a validation error stops that qu
 
 ## Boards
 
-Boards are not automated. `POST /api/v3/grids` creates boards in the code, but the documentation does not cover it.
-The plan reports which projects have a board named "Status board". Once per project (the parent and each
-subproject):
+`make openproject-admin-apply` creates one board named `boards.name` ("Status board") in every project, the parent
+and each subproject, with the columns of `boards.columns` in that order. It takes the steps the 18.0.1 interface
+takes:
+- the board form (`POST /projects/<identifier>/boards`, type "status") creates the board with one column, the default
+  status;
+- each further column is a public query filtered on its status (`POST /api/v3/queries`);
+- one `PATCH /api/v3/grids/<id>` sets the columns, each copying the first column's settings.
 
-1. Open the project → **Boards** → **+ Board** → **Status board** (the action board by status; Community
-   Edition since 17.3).
-2. Name it `Status board`.
-3. Columns, in this order: Backlog, Ready, Implementation, Review, Waiting for CI, Blocked, Waiting for Approval,
-   Publication, Integration / Operational Verification, Done. Remove any other column the template adds.
-   Cancelled and Superseded have no column.
-4. `make openproject-structure-plan` then shows `board <project>/Status board: present`. If it still says missing,
-   the board's scope differs from `/projects/<identifier>/boards`: record what the plan reads and tell the
-   maintainer of this guide.
+Cancelled and Superseded have no column. A board of that name with other columns is a `DIFFERENT` line
+(`--correct boards`).
+
+`make openproject-structure-plan` independently reports `board <project>/Status board: present`. By hand (the
+fallback): open the project → **Boards** → **+ Board** → **Status board**, name it, then add the columns above in
+order and remove any other.
 
 ## Live checklist (the lead)
 
 Prerequisites:
 - OpenProject 18.0.1 is deployed and reachable at `OPENPROJECT_URL` (default `https://openproject.doku-lab.net`;
-  override it if the deployment uses another name).
-- The instance administrator (the account made at installation) has an API token in the secret store at
-  `/openproject` as `OPENPROJECT_ADMIN_TOKEN` (Account → Access tokens → API). Only `openproject-structure plan` and
-  `apply` use it (users, projects and memberships need an administrator); the tool refuses a token of a
-  non-administrator. The administrator is a member of no project and holds no DokuLab role: it enters the
-  administration checklist and creates the accounts, nothing else. The lead works as `dokulab-lead`, a
-  non-administrator account that holds DokuLab Lead (step 8); the plan blocks a role holder that is an
-  administrator, and any administrator or group among the members of a DokuLab project, configured or added by hand.
-- The demo projects seeded on a fresh database (research §10) are archived or deleted by hand, or at least none of
-  them uses one of our names.
+  override it if the deployment uses another name). The administration tool refuses any other version.
+- The instance administrator's password (the account made at installation) is in the secret store at
+  `/openproject` as `OPENPROJECT_ADMIN_PASSWORD`; its login is `admin` unless `OPENPROJECT_ADMIN_LOGIN` says
+  otherwise. The administration tool signs in with it and mints the administrator's API token,
+  `OPENPROJECT_ADMIN_TOKEN` at `/openproject`. `openproject-structure plan` and `apply` use that token: users,
+  projects and memberships need an administrator, and that tool refuses a non-administrator's token.
+- The administrator is a member of no project and holds no DokuLab role: it runs the administration and creates
+  the accounts, nothing else. The lead works as `dokulab-lead`, a non-administrator account that holds DokuLab Lead.
+  Both tools refuse a DokuLab account that is an administrator. The structure plan also blocks any administrator or
+  group among the members of a DokuLab project, whether configured or added by hand.
 
-1. **Offline check.** `make openproject-structure-check` → `PASS: openproject-structure (…)`.
-2. **Before the administration steps.** `make openproject-structure-plan` → exit 1, with `status Backlog: BLOCKING
-   missing (checklist section B)` and the same for the other statuses, the new types (section C) and the DokuLab
-   roles (section E). Priorities show `ok`.
-3. **Administration.** Work through [the checklist](#administration-checklist) as the administrator, in order.
-4. **Re-run the checklist output** (`make openproject-structure-checklist`) and compare it with what you entered
-   if `structure.yaml` changed since this guide was generated (a test keeps the two equal at every commit).
-5. **Plan.** `make openproject-structure-plan` → exit 0. Every status, type, role and priority shows `ok`; then
-   `project dokulab-program: create` and the subprojects `create (after project dokulab-program)`; the users of
-   `users:` create; one label per entry of `labels:`, one version per milestone file and the
-   queries: create or after; one manual board line per project; `plan: N to create, 0 blocking, M manual`.
-6. **Apply.** `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes` → one `created …` line per
-   object, then `applied: N created; now nothing to do`. Run it again → `applied: 0 created; nothing to do`.
-7. **Plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type, `plan: …
-   0 blocking, M manual` (the boards). `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
-   = `customField<N>`: the migration reads it.
-8. **Accounts.** For `dokulab-lead`, `dokulab-worker`, `dokulab-reader` and `dokulab-migration`: Administration →
-   Users → the user → set a password, activate; log in as the user, create an API token and store it in the secret
-   store, never in `/openproject`. None of the four is an administrator.
+Every command prints one line per object. `error:`, `refused:` and `stopped:` lines name the step, the method and
+path, the status and the page's message. Send them back unchanged: they hold no secret.
+
+1. **Offline checks.** `make openproject-structure-check` → `PASS: openproject-structure (…)`;
+   `make openproject-admin-check` → `openproject-admin: all checks passed`.
+2. **Administration plan.** `make openproject-admin-plan` → exit 2. It signs in, checks the version
+   (`instance <url>: OpenProject 18.0.1, signed in as admin`), and reads every form it will submit. Then it prints:
+   - `create` lines for the 12 statuses (Backlog `create (default)`), the 5 new types, the 4 roles and the 2 fields;
+   - `WAIT` lines for the form configurations and workflows (until the objects they need exist), the projects and
+     the accounts;
+   - `token admin: mint …`;
+   - `plan: N change(s), M waiting, 0 problem(s)`.
+
+   An `error:` line here means a form on the deployed instance differs from 18.0.1 (a missing or unknown field).
+   Nothing has been written.
+3. **Administration apply.** `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes` → one line per object,
+   each write followed by `… (read back)`. In order, it writes:
+   - statuses, types, roles and custom fields;
+   - the fields in each form configuration;
+   - the DokuLab roles' transitions in each workflow;
+   - the administrator's token, stored at `/openproject`.
+
+   It ends with `apply: … waiting` and exit 2: the projects and accounts do not exist yet.
+4. **Structure plan.** `make openproject-structure-plan` → exit 0. Every status, type, role and priority shows
+   `ok`; then:
+   - `project dokulab-program: create` and the subprojects `create (after project dokulab-program)`;
+   - the users of `users:` create;
+   - one label per entry of `labels:`, one version per milestone file, and the queries: create or after;
+   - one manual board line per project;
+   - `plan: N to create, 0 blocking, M manual`.
+5. **Structure apply.** `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes` → one `created …`
+   line per object, then `applied: N created; now nothing to do`. Run it again → `applied: 0 created; nothing to do`.
+   The four accounts are now `invited`.
+6. **Administration apply, second run.** `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes` → per
+   project:
+   - `type <project>/<type>: enable`;
+   - `member <project>/admin: remove the administrator's membership`, when creating a project made the
+     administrator a member;
+   - for each account (`dokulab-lead`, `dokulab-worker`, `dokulab-reader`, `dokulab-migration`):
+     - a random password, with no forced change;
+     - a sign-in as the account and an API token named `homelab-iac`, stored and read back;
+     - a sign-out (the password is not kept);
+   - `board <project>/Status board: create with 10 columns`.
+
+   Exit 0. `make openproject-admin-plan` then ends `plan: nothing to do`. The same command also replaces a token:
+   - it mints one only when the stored token no longer answers as that account;
+   - it revokes the account's older tokens named `homelab-iac`.
 
    | Account | Role | Store path | Variable | Used by |
    |---|---|---|---|---|
@@ -204,8 +234,21 @@ Prerequisites:
    | `dokulab-worker` | DokuLab Worker | `/openproject-checks` | `OPENPROJECT_WORKER_TOKEN` | the permission checks (workers get their own) |
    | `dokulab-reader` | DokuLab Reader | `/openproject-checks` | `OPENPROJECT_READER_TOKEN` | the permission checks |
    | `dokulab-migration` | DokuLab Migration | `/openproject-migration` | `OPENPROJECT_MIGRATION_TOKEN` | `openproject-migrate` (refuses an administrator) |
-9. **Boards.** Create them (section above); the plan shows them present.
-10. **Permission checks.** Below; each line has its expected status. Record the observed results in the task.
+7. **Structure plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type,
+   boards present, `plan: … 0 blocking`. `.local/openproject/structure-plan.json` has `facts.custom_fields.task_id`
+   = `customField<N>`: the migration reads it.
+8. **Demonstration projects** ([OpenProject guide](openproject.md), step 6).
+   - `make openproject-admin-demo-plan` → `project demo-project: delete (seeded demonstration project)`, and the same
+     for `your-scrum-project`. Any other project that is not DokuLab's is listed as kept.
+   - `make openproject-admin-demo-apply OPENPROJECT_DEMO_REMOVAL_APPROVED=yes` → `deleted (read back)`, or
+     `deletion scheduled`: OpenProject deletes in a background job, and the next demo-plan shows `absent`.
+9. **Permission checks.** Below; each line has its expected status. Record the observed results in the task.
+
+What remains for a person: nothing in a normal run. These lines ask for a decision:
+- a `refused:` line: another version, a DokuLab account that is an administrator, or a forced password change on
+  the administrator's own account;
+- a `PROBLEM` line;
+- a `DIFFERENT` line. The [Administration](#administration) section says what each class's correction does.
 
 ### Permission checks with each role's token
 
@@ -256,17 +299,82 @@ delete them (row 32), the administrator does (Work packages → the three → De
 | 34 | lead | `PATCH work_packages/{mine}` (Backlog → Cancelled) | 200 |
 <!-- permission-table:end -->
 
-Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, make
-the same change by hand in the administration interface and run the table again; or keep the operation in the relay
+Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run
+`make openproject-admin-plan` (the change shows as `DIFFERENT`) and `make openproject-admin-apply` with the class's
+`OPENPROJECT_ADMIN_CORRECT`, and run the table again; or keep the operation in the relay
 (TASK-096).
 
 ### Transition checks
 
 The worker's workflow has exactly the transitions of `workflows.worker`, only on work assigned to it; the lead's
 role reaches every DokuLab status; the reader's none. The permission table above checks Implementation → Review
-(allowed), Review → Done (refused) and a work package not assigned to the worker (refused). Also, for each type the
-checklist copied the workflow to (section F), repeat the worker's Implementation → Review on one scratch work
-package of that type: 200 each.
+(allowed), Review → Done (refused) and a work package not assigned to the worker (refused). Also, for each workflow the eight types use
+(the administration plan names them: `workflow #<id> (<types>)/…`), repeat the worker's Implementation → Review on
+one scratch work package of a type that uses it: 200 each.
+
+## Administration
+
+`scripts/openproject-admin.py` does the [administration checklist](#administration-checklist) on OpenProject
+18.0.1. It works through the web interface as a browser would. It never touches the database, a Rails console or
+the deployment, and uses no headless browser.
+
+- **Session.** It signs in as the instance administrator (`OPENPROJECT_ADMIN_PASSWORD`) and keeps the session
+  cookie in memory. It reads each page's form with its CSRF token and submits the fields the 18.0.1 templates submit.
+- **API v3.** Where API v3 offers the operation (reading, memberships, boards, the demonstration projects), it uses
+  the API with the same session.
+- **Reference.** Every page, field and route it relies on, and what the source left open:
+  [18.0.1 administration forms](../reference/external/openproject-18-admin-forms.md).
+
+Rules:
+- **Plan reads only.** Its one request that is not a read is the sign-in. It refuses any version but 18.0.1. It
+  reads every form it would submit and stops at a missing expected field or an unknown required one, naming the
+  field (the form check). Exit codes:
+  - 0: nothing to do;
+  - 2: changes, or objects waiting for `openproject-structure apply`;
+  - 1: a problem or a `DIFFERENT` object.
+- **Apply.** It runs the same read pass first, so a failed form check stops it before any write. It then writes what
+  is missing and reads back every write: through API v3 where the API shows the object, else from the page just
+  changed. It stops at the first object that is not as sent. It is idempotent: after any failure, run it again and it
+  continues where it stopped.
+- **Only creates, never deletes.** No status, type, role, custom field or workflow is deleted or renamed. The only
+  seeded object that changes is the default status: Backlog becomes the default, which unmarks New. Two exceptions,
+  both from the checklist:
+  - the administrator's own membership in a DokuLab project is removed (H3);
+  - the two demonstration projects are deleted, by their own command.
+- **`structure.yaml` is the only source.** The tool holds no list of statuses, permissions or transitions.
+- **Secrets.** None of these is printed, written to a file or included in an error: the administrator's password,
+  session cookies, CSRF tokens, the accounts' generated passwords and API tokens.
+  - A token goes into the store the way `scripts/garage-buckets.py` stores a key: `scripts/secrets.py set <path>`
+    with `VAR=value` on stdin, nothing printed.
+  - A child process, `scripts/secrets.py run <path> -- … probe-token`, checks a stored token and answers with its
+    exit code only.
+  - If the store refuses a new token, the tool revokes that token and stops: it fails closed.
+- **Debug.** `OPENPROJECT_DEBUG_DIR=.local/openproject/debug` keeps the HTML of a failed page, mode 600, with every
+  input value, the CSRF meta tag and every token-shaped string blanked. The sign-in and token pages are never kept.
+- **Scratch prefix.** `OPENPROJECT_PREFIX=scratch-` applies to the per-project part: types per project, the
+  administrator's membership, boards. Statuses, types, roles, fields, workflows and accounts belong to the instance
+  and are shared.
+
+`DIFFERENT` classes. Each is corrected only with its flag (`OPENPROJECT_ADMIN_CORRECT="<class> …"`):
+
+| Class | Shown when | `--correct` does | Safe |
+|---|---|---|---|
+| `statuses` | a DokuLab status has another category or "excluded from totals" setting, or is read-only | sets them as in the file | yes: work packages keep their status; open/closed and totals follow the category |
+| `roles` | a DokuLab role has other permissions | sets exactly the file's permissions | yes: only DokuLab accounts hold DokuLab roles |
+| `custom-fields` | a DokuLab field has another maximum length, regular expression, searchable or required flag | sets them as in the file; a different format is never corrected (it needs a new field) | not always: a value that breaks a new rule stays until its work package is next saved, and that save then fails |
+| `forms` | a DokuLab field sits in another group of a form configuration | moves it into Details | yes: presentation only |
+| `workflows` | a DokuLab role has other transitions in a workflow the types use | replaces that role's transitions on that tab | yes: other roles' transitions stay; work packages keep their status |
+| `boards` | a project's Status board has other columns | sets the file's columns, reusing the existing ones | yes: a column is a query; removed columns' queries stay; no work package changes |
+
+The tool refuses to run in these cases:
+- a version other than 18.0.1;
+- a DokuLab account that is an administrator: the tool stops before minting any account's token;
+- a forced password change on the administrator's own account;
+- `demo-plan` and `demo-apply` with a prefix;
+- a debug directory outside `.local/`.
+
+`demo-apply` deletes `demo-project` and `your-scrum-project` by exact identifier, and only once every project of
+`structure.yaml` exists. Any other project that is not DokuLab's is listed as kept.
 
 ## Administration checklist
 
@@ -275,7 +383,7 @@ when this text and the generated one differ.
 
 <!-- checklist:start -->
 ```text
-OpenProject 18.0.1 administration checklist for the DokuLab structure (generated from services/openproject/structure.yaml by `make openproject-structure-checklist`; enter exactly these values and change nothing else)
+OpenProject 18.0.1 administration checklist for the DokuLab structure (generated from services/openproject/structure.yaml by `make openproject-structure-checklist`; `make openproject-admin-apply` does these steps, this text says what it does and is the fallback by hand: enter exactly these values and change nothing else)
 
 A. Before you start
 A1. Log in as the instance administrator. Keep everything OpenProject seeded as it is: its statuses, types, priorities and roles (Non member, Anonymous, Member, Reader, Project admin, Work package editor, Work package commenter, Work package viewer, Project query viewer, Project query editor). Unmark, rename or delete nothing.
@@ -305,16 +413,10 @@ C5. + Type: Name "Operational Verification"; leave every other field as offered;
 C6. + Type: Name "Architecture Decision"; leave every other field as offered; Create.
 
 D. Work package custom fields (Administration → Custom fields → Work packages → + Custom field)
-D1. Format "Text"; Name "Task identifier"; Maximum length 16; Regular expression ^TASK-[0-9]{3,}$; Required: unchecked; For all projects: checked if the form offers it (verify live: otherwise enable the field per project, step H2); Searchable: checked; Save.
-D2. Format "Text"; Name "Source reference"; Maximum length 255; Regular expression: empty; Required: unchecked; For all projects: checked if the form offers it (verify live: otherwise enable the field per project, step H2); Searchable: checked; Save.
-D3. Types → Task → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D4. Types → Feature → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D5. Types → Bug → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D6. Types → Technical Debt → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D7. Types → Infrastructure Change → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D8. Types → Security Finding → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D9. Types → Operational Verification → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
-D10. Types → Architecture Decision → Form configuration: add "Task identifier" and "Source reference" to the Details group; Save.
+D1. Format "Text"; Name "Task identifier"; Maximum length 16; Regular expression ^TASK-[0-9]{3,}$; Required: unchecked; Searchable: checked; every other field as offered; Save.
+D2. Format "Text"; Name "Source reference"; Maximum length 255; Regular expression: empty; Required: unchecked; Searchable: checked; every other field as offered; Save.
+D3. 18.0.1 has no "For all projects" for a work package field: a field is offered in a project through the form configuration of each type enabled there (the next steps and H1).
+D4. Form configurations: each type uses a named form configuration (Types → <type> → Form configuration names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). For each form configuration used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision": move "Task identifier" and "Source reference" from the inactive attributes into the Details group (it saves on drop).
 
 E. Roles (Administration → Users and permissions → Roles and permissions → + Role)
 E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check exactly these 28 permissions and no other:
@@ -377,21 +479,21 @@ E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; 
      - Manage versions (manage_versions)
    Create.
 
-F. Workflows (Administration → Work packages → Workflows → Edit)
-F1. Role "DokuLab Lead", type "Task", uncheck "Only display statuses that are used by this type": check every transition between the 12 DokuLab statuses (tab Default); Save.
-F2. Role "DokuLab Worker", type "Task": check only these transitions; Save:
+F. Workflows (Administration → Work packages → Workflows → <workflow> → Edit)
+F1. Each type uses a named workflow (Types → <type> → Workflow names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). Do F2 to F5 in every workflow used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision".
+F2. Role "DokuLab Lead", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
+F3. Role "DokuLab Worker": check only these transitions; Save:
      - Implementation → Review (tab User is assignee)
-F3. Role "DokuLab Reader": no transition on any type (leave every box unchecked).
-F4. Role "DokuLab Migration", type "Task", uncheck "Only display statuses that are used by this type": check every transition between the 12 DokuLab statuses (tab Default); Save.
-F5. Copy workflow: from type "Task" and each role above to the types "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (same role); Copy.
+F4. Role "DokuLab Reader": no transition in any workflow (leave every box unchecked).
+F5. Role "DokuLab Migration", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
 
 G. Check
-G1. make openproject-structure-plan: no BLOCKING line for a status, type or custom field. The plan cannot read a custom field's regular expression: open each field once and compare it with step D.
+G1. make openproject-admin-plan: nothing to do, no DIFFERENT line (it reads every value above, the regular expressions and transitions included); make openproject-structure-plan: no BLOCKING line for a status, type or custom field.
 G2. Role permissions and workflow transitions: after the accounts have tokens, run make openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the administrator holds no role) and record the result in the task.
 
 H. In each DokuLab project, after make openproject-structure-apply created it (verify live)
-H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), Project settings → Work packages → Types: check "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
-H2. Custom fields, one of two (verify live which the 18.0.1 form offers): (a) step D's "For all projects" was checked: nothing to do here; (b) it was not offered: in each of the same projects, Project settings → Work packages → Custom fields: check "Task identifier" and "Source reference"; Save. Either way the plan then shows no `missing in the work package schema` line.
+H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), enable "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (Types → <type> → Projects → add the projects, or in a project: Project settings → Work packages → Types → + Type; the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
+H2. Custom fields: nothing per project. In 18.0.1 a project offers a work package field when a type enabled there has it in its form configuration (D, H1; Project settings → Work packages → Custom fields only shows it). The plan then shows no `missing in the work package schema` line.
 H3. Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the administrator who ran apply is listed (verify live: whether creating a project through the API makes an administrator its member), remove that membership: the plan blocks every administrator member.
 H4. make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.
 ```
@@ -399,13 +501,15 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 
 ## Not verified against a live instance
 
-- The administration menu paths and form labels of the checklist on the deployed instance (labels are those of
-  the 18.0.1 English locale; menu paths follow the administration guide).
+- The administration tool's first run: everything it assumes about the 18.0.1 pages that the source did not
+  settle, in the order the lead meets it, is listed in the
+  [reference](../reference/external/openproject-18-admin-forms.md#what-the-source-did-not-settle).
 - That the plan's `maxLength` check sees the custom field's length in the schema (the specification documents
   `maxLength` for text properties; the regular expression is not exposed and is compared by hand).
-- Whether a project created after the types exist has them enabled, and whether 18.0.1's custom field form offers
-  "For all projects": checklist steps H1 and H2 cover both answers; the plan reports a missing type as manual
-  (pointing to step H1) and a field missing from a project's schema as blocking (pointing to D and H2).
+- Whether a project created after the types exist has them enabled. The administration tool enables what is
+  missing (H1); the structure plan reports a missing type as manual (pointing to step H1) and a field missing from a
+  project's schema as blocking (pointing to D). The 18.0.1 source settles the other half: a work package field has
+  no "For all projects"; a type's form configuration offers it in every project that type is enabled in.
 - Whether an administrator who creates a project through the API becomes its member. The 18.0.1 setting is
   labelled "Role given to a non-admin user who creates a project" (`config/locales/en.yml`,
   `setting_new_project_user_role_id`), so probably not; the project creation service was not read. If it does,
@@ -414,8 +518,8 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - Whether a group's users are listed as memberships of their own. The plan blocks any group member outright, so
   this matters only if groups are wanted later.
 - Whether the internal-comment permissions are an Enterprise feature (left out of the lead role either way).
-- The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered, and
-  the administrator activates the account by hand (step 8).
+- The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered.
+  The administration tool activates the account by setting its password (live checklist step 6).
 - The saved query body: columns as `_links.columns`, the operator href `>t-`, label values as `/api/v3/labels/<id>`,
   `groupBy`. The form endpoint is the check.
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
