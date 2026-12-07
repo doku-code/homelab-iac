@@ -141,6 +141,7 @@ failover changes nothing):
 | `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
 | `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
+| `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
 
 A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's ruler): `PostgreSQLBackupFailed` on

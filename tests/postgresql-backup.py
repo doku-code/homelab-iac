@@ -537,19 +537,27 @@ def test_script():
     assert archiver == {"archived": 1765000000, "failed": 1764990000, "failed_count": 3, "last_wal": "000000010000000A000000F0",
                         "segment_size": 16777216, "data_directory": "/nonexistent-data"}, archiver
     text = run_module.render_metrics(INFO, {**archiver, "ready_bytes": 0, "queue_max": 4 * 1024 ** 3}, 1765090000,
-                                       {"detected": 1765080000, "dropped": 3})
+                                       {"detected": 1765080000, "dropped": 3}, 1)
+    assert "pgbackrest_wal_archiving_expected 1" in text
     assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="full"} 1765000600' in text
     assert 'pgbackrest_backup_error_count{stanza="doku-pg"} 1' in text
     assert 'pgbackrest_backup_count{stanza="doku-pg"} 2' in text and 'pgbackrest_stanza_status_code{stanza="doku-pg"} 0' in text
     assert "pgbackrest_archive_last_archived_timestamp_seconds 1765000000" in text and "pgbackrest_archive_failed_count 3" in text
-    # A standby reports the repository but no archiver; an unreadable repository is info_success 0.
-    standby_text = run_module.render_metrics(None, None, 1765090000)
+    # A standby reports the repository but no archiver; an unreadable repository is info_success 0. Every member says
+    # whether archiving is configured (ARCHIVING_EXPECTED, from postgresql_wal_archive).
+    standby_text = run_module.render_metrics(None, None, 1765090000, expected=1)
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
+    assert "pgbackrest_wal_archiving_expected 1" in standby_text
+    assert run_module.settings({})["archiving_expected"] == 0 and run_module.settings({"ARCHIVING_EXPECTED": "1"})["archiving_expected"] == 1
+    for switch, value in (("pgbackrest", "1"), ("retiring", "0"), ("off", "0")):
+        default_file = render(ROLE, "pgbackrest-run.default.j2", {"postgresql_wal_archive": switch})
+        assert f"\nARCHIVING_EXPECTED={value}\n" in default_file + "\n", (switch, default_file)
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
     test_dropped_wal(archiver)
     test_garage_outage()
+    test_demoted_member()
     # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
     # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
     for mode, command in (("off", "pgbackrest --stanza=doku-pg archive-push %p"), ("on", "/bin/true"), ("off", "(disabled)"),
@@ -561,6 +569,39 @@ def test_script():
     for line in text.splitlines():
         assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
     return text
+
+
+class BrokenPsql(FakeCommands):
+    """PostgreSQL does not answer psql (the metrics run cannot tell the member's role)."""
+
+    def __call__(self, argv, check=True):
+        if argv[0] == "psql":
+            self.calls.append(argv)
+            raise run_module.Failure("psql: connection refused")
+        return super().__call__(argv, check)
+
+
+def test_demoted_member():
+    """archiver.json belongs to the member's time as primary: a standby removes it, so that a promotion days later is
+    not compared against it (a false gap, PostgreSQLWALDropped, when info is unreadable and a push failed since). A
+    run that cannot read PostgreSQL at all keeps it."""
+    with tempfile.TemporaryDirectory() as directory:
+        config = {**run_module.settings({"LOG_DIRECTORY": directory}), "metrics_directory": directory}
+        state, prom = Path(directory) / "archiver.json", Path(directory) / "pgbackrest.prom"
+        with redirect_stdout(io.StringIO()):
+            run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765100000)
+            assert json.loads(state.read_text())["last_wal"] == "000000010000000A000000F0"
+            run_module.metrics(config, runner=BrokenPsql(info=INFO), now=1765100600)
+            assert state.exists(), "PostgreSQL not answering: still the primary's state"
+            run_module.metrics(config, runner=FakeCommands(recovery="t", info=INFO), now=1765101200)
+            assert not state.exists(), "a standby forgets it"
+            run_module.metrics(config, runner=FakeCommands(recovery="t", info=INFO), now=1765101800)
+            # Promoted again a week later: the repository unreadable, pushes failed meanwhile, the segment far ahead.
+            again = FakeCommands(info=None)
+            again.last_wal, again.failed_count = "000000020000000C00000010", 9
+            run_module.metrics(config, runner=again, now=1765700000)
+        assert "pgbackrest_archive_gap_timestamp_seconds" not in prom.read_text() and not (Path(directory) / "wal-gap.json").exists()
+        assert json.loads(state.read_text())["last_wal"] == "000000020000000C00000010", "the new primary's state from now on"
 
 
 def test_dropped_wal(archiver):
@@ -885,7 +926,14 @@ def test_alerts(metrics_text):
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
                           "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors",
-                          "PostgreSQLWALArchiveQueueFilling"}, sorted(rules)
+                          "PostgreSQLWALArchiveQueueFilling", "PostgreSQLWALArchiveUnreported"}, sorted(rules)
+    # Archiving configured and no member reporting the archiver (the primary's export broken, or promoted without
+    # archiving in effect): the series every member writes, against the one only the primary writes.
+    unreported = rules["PostgreSQLWALArchiveUnreported"]
+    assert unreported["expr"] == ("max(pgbackrest_wal_archiving_expected) == 1 unless on() "
+                                  "count(pgbackrest_archive_last_archived_timestamp_seconds)")
+    assert unreported["for"] == "30m" and unreported["labels"]["severity"] == "critical", "longer than a switchover's metrics run"
+    assert load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_metrics_interval"] == "10min"
     assert rules["PostgreSQLBackupChecksumErrors"]["labels"]["severity"] == "critical"
     # Unobserved only for a reporter that existed: seen in seven days and missing for an hour (no absent(): it would
     # fire from the moment the rules are deployed until the first metrics exist), or a file no longer rewritten.

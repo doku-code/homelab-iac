@@ -427,6 +427,15 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
+      # The archiver series come from the primary alone, and the rules above are silent without them. Every member says
+      # whether archiving is configured (postgresql_wal_archive "pgbackrest"); none reporting the archiver while it is
+      # means the primary's metrics are missing or its archiving is not in effect (promoted with archive_mode still
+      # pending a restart). A switchover moves the series within one metrics run (10 minutes): hence 30 minutes.
+      - alert: PostgreSQLWALArchiveUnreported
+        expr: 'max(pgbackrest_wal_archiving_expected) == 1 unless on() count(pgbackrest_archive_last_archived_timestamp_seconds)'
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "WAL archiving is configured for doku-pg but no member reports it for 30 minutes: the primary's pgbackrest-metrics, Alloy, or archive_mode not in effect (make postgresql-status; SHOW archive_mode on the primary)"}
       # Only a reporter that existed: seen in the last seven days and missing for an hour, or a file no longer rewritten
       # (Alloy keeps exporting the old one). Before the first metrics exist nothing fires: the guide's checklist and
       # PostgreSQLBackupNeverCompleted cover the first time, and deploying these rules for another task arms nothing.

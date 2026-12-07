@@ -56,7 +56,9 @@ def settings(env=os.environ):
             # after patroni.service has started, not after its API listens.
             "patroni_wait": int(env.get("PATRONI_WAIT_SECONDS", "180")),
             "log_directory": env.get("LOG_DIRECTORY", "/var/log/pgbackrest"),
-            "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB"))}
+            "queue_max": size_bytes(env.get("ARCHIVE_PUSH_QUEUE_MAX", "4GiB")),
+            # 1 while postgresql_wal_archive is "pgbackrest": some member must then report the archiver.
+            "archiving_expected": int(env.get("ARCHIVING_EXPECTED", "0"))}
 
 
 def size_bytes(text):
@@ -289,7 +291,7 @@ def drill_expect(config, target_text="", runner=run):
             "target": target_text}
 
 
-def render_metrics(info, archiver, now, gap=None):
+def render_metrics(info, archiver, now, gap=None, expected=None):
     """node_exporter text from `pgbackrest info --output=json` (a list of stanzas) and pg_stat_archiver."""
     lines = []
 
@@ -302,6 +304,10 @@ def render_metrics(info, archiver, now, gap=None):
 
     metric("pgbackrest_metrics_timestamp_seconds", "gauge", "When this file was written.", [({}, int(now))])
     metric("pgbackrest_info_success", "gauge", "1 if pgbackrest info read the repository.", [({}, 1 if info is not None else 0)])
+    if expected is not None:
+        metric("pgbackrest_wal_archiving_expected", "gauge",
+               "1 while WAL archiving is configured (postgresql_wal_archive pgbackrest): the primary must report its archiver.",
+               [({}, int(expected))])
     for stanza in info or []:
         labels = {"stanza": stanza.get("name", "")}
         metric("pgbackrest_stanza_status_code", "gauge", "pgBackRest's stanza status code (0 is ok).",
@@ -590,9 +596,9 @@ def locked_metrics(config, runner=run, now=None):
     # PostgreSQL's view first, the repository second: a segment PostgreSQL counts as archived is then in the
     # repository unless pgBackRest dropped it (segments_behind).
     try:
-        archiver = read_archiver(runner)
+        archiver, archiver_read = read_archiver(runner), True
     except Failure:
-        archiver = None
+        archiver, archiver_read = None, False
     info, result = read_info(config, runner)
     now = now if now is not None else time.time()
     directory = config["metrics_directory"]
@@ -614,10 +620,17 @@ def locked_metrics(config, runner=run, now=None):
     if archiver is not None:
         write_json(state_path, {"last_wal": archiver["last_wal"], "failed_count": archiver["failed_count"],
                                 "failed": archiver["failed"]})
+    elif archiver_read:
+        # A standby now (or archiving no longer in effect): the last values belong to its time as primary. Kept, they
+        # would be compared days later, when it is promoted again, against a new archiver (a false gap).
+        try:
+            os.remove(state_path)
+        except FileNotFoundError:
+            pass
     if dropped:
         print(f"pgbackrest-run: pgBackRest dropped {len(dropped)} WAL segment(s), {dropped[0]} to {dropped[-1]}: "
               "no point-in-time recovery across them until the next backup")
-    text = render_metrics(info, archiver, now, gap)
+    text = render_metrics(info, archiver, now, gap, config.get("archiving_expected"))
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".pgbackrest-", suffix=".tmp", delete=False) as handle:
         handle.write(text)
     os.chmod(handle.name, 0o644)
