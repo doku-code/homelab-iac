@@ -1542,8 +1542,13 @@ def check_gate_review_points(tmp: Path):
     # unknown there too, so the lowest pids are registered as well, where the numbers start again after a wrap.
     upcoming = ': & last=$!; wait "$last"\n' \
                'for ((n = 1; n <= 3000; n++)); do pid_index[$((last + n))]=7; pid_index[$((n + 1))]=7; done\n'
-    probe = run(["bash", "-c", prelude + "kill() { :; }\n" + collection + "\n" + stopping +
-                 f"\n{upcoming}stop_running\necho no refusal\n"], tmp, env, check=False)
+    # Up to three tries: on a loaded machine other processes can take more pids than the window between the probe's
+    # own child and the watchdog's fork; a missed window prints "no refusal" (never a false pass of the refusal).
+    for _attempt in range(3):
+        probe = run(["bash", "-c", prelude + "kill() { :; }\n" + collection + "\n" + stopping +
+                     f"\n{upcoming}stop_running\necho no refusal\n"], tmp, env, check=False)
+        if probe.returncode == 3:
+            break
     assert probe.returncode == 3 and "GAVE UP: the watchdog was started under the pid of step 7" in probe.stdout, \
         probe.stdout[-500:] + probe.stderr[-500:]
 
