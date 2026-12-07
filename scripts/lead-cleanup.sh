@@ -5,9 +5,10 @@
 #   scripts/lead-cleanup.sh workers [--apply] [--keep <slug>[,<slug>...]] the regenerable caches in the workers' area
 #
 # Run it in the lead's main checkout (`make lead-cleanup`, `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes`).
-# Without --apply it only prints what it would do. Both parts refuse the whole run while an integration or a gate
-# runs: the integration lock (.local/merge-gate/.integrate.lock, and the gate root's) is held, or a merge-gate-*
-# unit is active; when neither the locks nor the units can be read, they refuse too.
+# Without --apply it only prints what it would do. Both parts hold lead-integrate.sh's lock
+# (.local/merge-gate/.integrate.lock, flock) for the whole run: they refuse to start while an integration holds it
+# (or it cannot be opened), and an integration started meanwhile stops at its own flock. They also refuse while the
+# gate root's lock, if it exists, is held or cannot be opened, or a merge-gate-* unit is active.
 #
 # Part 1 (default): every worktree directly under .local/integrate/ and every local branch cand/*, integrate/*,
 # review/*, gate/*, worker/*. A worktree is removed (`git worktree remove`, never --force) only when it is clean (no
@@ -68,31 +69,21 @@ verb() { if ((apply)); then echo "$1"; else echo "would $2"; fi; }
 
 # --- The gate: nothing while an integration or a gate runs ------------------------------------------------------
 gate_check() {
-  local states readable=0 line unit_state units
-  states=$(python3 -I -c '
-import os, sys
-try:
-    with open("/proc/locks") as f:
-        keys = {w[5] for w in ([x for x in l.split() if x != "->"] for l in f) if len(w) > 5}
-except OSError:
-    keys = None
-for p in sys.argv[1:]:
-    try:
-        st = os.stat(p)
-    except FileNotFoundError:
-        print("absent"); continue
-    except OSError:
-        print("unknown"); continue
-    if keys is None:
-        print("unknown"); continue
-    print("held" if "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino) in keys else "free")
-' "$repo/.local/merge-gate/.integrate.lock" "${MERGE_GATE_ROOT:-/srv/merge-gate}/.integrate.lock") || states=$'unknown\nunknown'
-  [[ $states == *held* ]] && refuse "an integration is running (its lock is held): nothing is touched"
-  [[ $states =~ (absent|free) ]] && readable=1
-  [[ $states == *unknown* ]] && echo "lead-cleanup: NOTE an integration lock could not be read (the other one, and the units, decide)"
+  local lock=$repo/.local/merge-gate/.integrate.lock gate_lock=${MERGE_GATE_ROOT:-/srv/merge-gate}/.integrate.lock
+  local line unit_state units
+  # lead-integrate.sh's own lock, on the same descriptor, held until this script exits; a reliable test, unlike a
+  # read of /proc/locks (hidden by hidepid, device numbers that differ on some filesystems), and no race
+  if ! { mkdir -p -- "${lock%/*}" && exec 9>>"$lock"; } 2>/dev/null; then
+    refuse "the integration lock $lock cannot be opened: nothing is touched"
+  fi
+  flock -n 9 || refuse "an integration is running (it holds $lock): nothing is touched"
+  # the gate root's lock, read-only, when it exists (nothing takes it today; its absence proves nothing either way)
+  if [[ -e $gate_lock || -L $gate_lock ]]; then
+    { exec 8<"$gate_lock"; } 2>/dev/null || refuse "$gate_lock exists and cannot be opened: nothing is touched"
+    flock -n 8 || refuse "the gate root's integration lock is held: nothing is touched"
+  fi
   local systemctl=${LEAD_CLEANUP_SYSTEMCTL:-/usr/bin/systemctl}
   if units=$("$systemctl" list-units --all --plain --no-legend --no-pager --full -- 'merge-gate-*' 2>/dev/null); then
-    readable=1
     while read -r line; do
       [[ -n $line ]] || continue
       read -r _ _ unit_state _ <<<"$line"
@@ -102,9 +93,8 @@ for p in sys.argv[1:]:
       esac
     done <<<"$units"
   else
-    echo "lead-cleanup: NOTE the gate units could not be listed (the locks decide)"
+    echo "lead-cleanup: NOTE the gate units could not be listed (the integration lock, held, decides)"
   fi
-  ((readable)) || refuse "neither the integration lock nor the gate units could be read: nothing is touched"
 }
 
 # --- Part 1: the lead's integration worktrees and candidate branches ---------------------------------------------
@@ -260,7 +250,7 @@ workers_part() {
   home=${LEAD_CLEANUP_WORKER_HOME:-$(getent passwd "$worker" | cut -d: -f6)}
   [[ $home =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected home '$(show "$home")' for $worker"
   local aw=${LEAD_CLEANUP_AGENT_WORKER:-$repo/scripts/agent-worker.sh}
-  as_worker() { sudo -n -u "$worker" -- "$@"; }  # fixed program names; paths only after --
+  as_worker() { sudo -n -u "$worker" -- "$@" 8<&- 9>&-; }  # fixed program names; paths only after --; no lock fd
 
   # what each part finds, as the worker, NUL-separated into files of the lead's: type, device, [mtime,] path
   local root_dev jobs_dev
@@ -283,7 +273,7 @@ workers_part() {
   fi
 
   # the sessions, read after the listing: a clone or job with a session that is not finished is kept
-  json=$("$aw" list 2>/dev/null) || refuse "the session list ($aw list) could not be read: nothing is touched"
+  json=$("$aw" list 2>/dev/null 8<&- 9>&-) || refuse "the session list ($aw list) could not be read: nothing is touched"
   live=$(python3 -I -c '
 import json, re, sys
 root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")

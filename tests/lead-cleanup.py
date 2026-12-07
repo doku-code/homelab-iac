@@ -35,10 +35,16 @@ case $1 in find|du|rm) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 
 exec "$@"
 """
 SYSTEMCTL = """#!/bin/bash
+# FAKE_LOCK_PROBE: called while the cleanup runs, the integration lock must be held (else an active unit refuses)
+if [[ -n ${FAKE_LOCK_PROBE:-} ]] && flock -n "$FAKE_LOCK_PROBE" true; then
+  echo "merge-gate-probe.service loaded active running the lock was free"; exit 0
+fi
 [[ -f $FAKE_UNITS ]] || exit 1
 cat -- "$FAKE_UNITS"
 """
 AGENT_WORKER = """#!/bin/bash
+[[ -e /proc/self/fd/9 || -e /proc/self/fd/8 ]] && { echo "a lock descriptor reached the worker's side" >&2; exit 2; }
+if [[ -n ${FAKE_LOCK_PROBE:-} ]] && flock -n "$FAKE_LOCK_PROBE" true; then exit 2; fi
 [[ $1 == list && -f $FAKE_SESSIONS ]] || exit 2
 cat -- "$FAKE_SESSIONS"
 """
@@ -88,6 +94,7 @@ class World:
         self.git("commit", "-q", "--allow-empty", "-m", "base")
         (self.repo / ".local/integrate").mkdir(parents=True)
         (self.repo / ".local/merge-gate").mkdir(parents=True)
+        (self.repo / ".local/merge-gate/.integrate.lock").touch()  # lead-integrate.sh's (the cleanup opens it)
 
     def git(self, *args, cwd=None) -> str:
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, text=True,
@@ -247,16 +254,29 @@ def test_gate_running_refuses():
     done = w.run(check_rc=0)
     assert "NOTE a failed gate unit" in done.stdout
     # neither the locks nor the units readable: refused
-    # (a regular file where a lock's directory should be: stat fails with ENOTDIR, for root as well)
+    # the integration lock cannot be opened (a regular file where its directory should be: for root as well)
     w.units.unlink()
     shutil.rmtree(w.repo / ".local/merge-gate")
     (w.repo / ".local/merge-gate").write_text("")
-    w.env["MERGE_GATE_ROOT"] = str(w.units.parent / "sessions.json")
     done = w.run("--apply", check_rc=3)
-    assert "neither the integration lock nor the gate units could be read" in done.stderr, done.stderr
+    assert "cannot be opened" in done.stderr, done.stderr
     (w.repo / ".local/merge-gate").unlink()
     (w.repo / ".local/merge-gate").mkdir()
-    w.env["MERGE_GATE_ROOT"] = str(w.gate)
+    # the gate root's lock exists but cannot be opened (a dangling link): refused
+    (w.gate / ".integrate.lock").unlink()
+    (w.gate / ".integrate.lock").symlink_to(w.gate / "nothing")
+    done = w.run("--apply", check_rc=3)
+    assert "exists and cannot be opened" in done.stderr, done.stderr
+    (w.gate / ".integrate.lock").unlink()
+    assert merged.exists()
+    # the review's fail-open combination: the gate root's lock absent and no unit list. The checkout's lock is held for
+    # the whole run, which an integration starting meanwhile sees (FAKE_LOCK_PROBE: the stubs try it during the run)
+    w.env["FAKE_LOCK_PROBE"] = str(w.repo / ".local/merge-gate/.integrate.lock")
+    w.run(check_rc=0)  # systemctl probes it: held
+    w.run("workers", check_rc=0)  # so does agent-worker.sh list, which gets no lock descriptor
+    with HeldLock(w.repo / ".local/merge-gate/.integrate.lock"):
+        assert "an integration is running" in w.run("--apply", check_rc=3).stderr
+    del w.env["FAKE_LOCK_PROBE"]
     assert merged.exists()
     # units unreadable but the locks readable and free: it runs
     w.run("--apply", check_rc=0)
