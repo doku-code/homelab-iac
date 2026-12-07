@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Wiki.js (TASK-029, TASK-088): render the pinned official chart with our values, check the route and the wiring,
-run the documentation export on this repository (portal, domains, provenance, links) and on small repositories made
-here (privacy, removal and rename, freshness, SDK repositories), and the configuration tool against an in-memory wiki.
+"""Wiki.js (TASK-029, TASK-088, TASK-111): render the pinned official chart with our values, check the route and the
+wiring, run the documentation export on this repository (portal by audience, domains, provenance, links, what is not
+published) and on small repositories made here (privacy, removal and rename, freshness, SDK repositories), the
+configuration tool against an in-memory wiki, and that no workflow publishes the Forgejo built-in wiki again.
 
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
@@ -33,8 +34,8 @@ def load(name, path):
     return module
 
 
-# scripts/forgejo-wiki.py imports the harness. The publication workflow installs the vendored copy; Validate's
-# environment (CI and the merge gate) does not, so the test reads that same copy from the repository.
+# The retired Forgejo-wiki publication is checked against the vendored harness's own code. The documentation workflow
+# installs that copy; Validate's environment (CI and the merge gate) does not, so the test reads it from the repository.
 try:
     import harness  # noqa: F401
 except ImportError:
@@ -42,8 +43,9 @@ except ImportError:
 
 export = load("wiki_export", "scripts/wiki-export.py")
 maps = load("docs_maps", "scripts/docs-maps.py")
-forgejo = load("forgejo_wiki", "scripts/forgejo-wiki.py")
 admin = load("wiki_admin", "scripts/wiki-admin.py")
+sys.modules.setdefault("wmill", type(sys)("wmill"))  # Windmill's client: the scheduled check's state and nothing else
+fresh = load("wiki_freshness", "windmill/f/wiki/freshness.py")
 
 
 def recipe(target):
@@ -133,8 +135,12 @@ def exported_tree():
         assert files == export.build(second), "same commit, same tree"
         for name in files:
             assert (Path(first) / name).read_bytes() == (Path(second) / name).read_bytes(), f"{name}: not reproducible"
-        assert {"README.md", "repositories/homelab-iac.md", "docs/handoff.md", "tasks.md", "docs/decisions.md", "domains.md", export.MANIFEST} <= set(files)
+        assert {"README.md", "repositories/homelab-iac.md", "docs/handoff.md", "docs/decisions.md", "domains.md", export.MANIFEST} <= set(files)
         assert not [f for f in files if f.startswith("docs/archive")], "the archive is not published"
+        # Records and generated bulk stay in Git (audit A3-06, ADR-028): linked on Forgejo, never pages.
+        assert not [f for f in files if f.split("/")[0] in ("tasks", "tasks.md", "milestones", "milestones.md", "history", "history.md", "agents.md")], "records stay on Forgejo"
+        assert not {"docs/knowledge-map.md", "docs/dashboard.md"} & set(files), "generated bulk stays on Forgejo"
+        assert (ROOT / "docs/knowledge-map.md").is_file() and (ROOT / "docs/dashboard.md").is_file(), "the exclusion names files that exist"
         assert all(f in ("README.md", export.MANIFEST) or (f == f.lower() and "_" not in f) for f in files), "paths as the wiki files them"
         pages = {f[:-3] for f in files if f.endswith(".md")}
         manifest = json.loads((Path(first) / export.MANIFEST).read_text())
@@ -186,7 +192,14 @@ def exported_tree():
     assert export.page_path("modules/vm/README.md") == "modules/vm", "a README below the root is its folder's page"
     workflow = (ROOT / ".forgejo/workflows/harness-wiki-publish.yml").read_text()
     assert 'scripts/wiki-export.py --publish "$WIKI_EXPORT_REMOTE"' in workflow and "WIKI_EXPORT_TOKEN: ${{ forgejo.token }}" in workflow
-    assert yaml.safe_load(workflow)[True]["push"]["paths"] == export.TRIGGERS, "the freshness check looks at what starts the export"
+    assert yaml.safe_load(workflow)[True]["push"]["paths"] == export.TRIGGERS, "the export runs when what it reads changes"
+    assert fresh.TRIGGERS == export.TRIGGERS, "the freshness check looks at what starts the export"
+    # The Wiki.js links that Plane and OpenProject descriptions carry lead to pages the export writes.
+    content = load("plane_content", "scripts/plane_content.py")
+    assert content.WIKI_TREES == tuple(f"{t}/" for t in export.TREES) and content.WIKI_EXCLUDED == export.EXCLUDED_FILES
+    assert content.wiki_url("https://w", "docs/guides/wiki.md") == "https://w/docs/guides/wiki"
+    assert not [p for p in ("tasks/TASK-001-x.md", "milestones/M001-x.md", "docs/dashboard.md", "docs/archive/x.md") if content.wiki_url("https://w", p)]
+    assert all(t.endswith("/**") or (ROOT / t).is_file() for t in export.TRIGGERS), "every trigger names a file that exists"
     source = (ROOT / "scripts/wiki-export.py").read_text()
     assert "GIT_CONFIG_VALUE_0" in source and "--force" not in source, "the token travels in the environment; history is kept"
     pushes = [line for line in source.split("\n") if '"push"' in line]
@@ -216,7 +229,22 @@ def portal_and_domains(out, pages):
     written = {p.split("/", 1)[1] for p in pages if p.startswith("domains/")}
     assert written == set(members), "a domain page for each domain with documents, and only those"
     assert [s for s, *_ in export.DOMAINS if s in members] == re.findall(r"\]\(/domains/([a-z-]+)\)", overview)
-    assert re.findall(r"^- \[[^\]]+\]\(/domains/([a-z-]+)\)", home, re.M) == [s for s, *_ in export.DOMAINS if s in members]
+    # The home page by audience: each domain under exactly one audience, every entry a published document.
+    owners = [d for _, _, _, _, domains in export.AUDIENCES for d in domains]
+    assert sorted(owners) == sorted(s for s, *_ in export.DOMAINS), "every domain belongs to exactly one audience"
+    assert [a[0] for a in export.AUDIENCES] == ["using", "operating", "developing", "decisions", "reference"]
+    published = set(export.sources())
+    for _, title, _, entries, _ in export.AUDIENCES:
+        assert f"\n## {title}\n" in home, title
+        for source in entries:
+            assert source in published and f"](/{export.page_path(source)})" in home, f"{title}: {source}"
+    expected = [d for _, _, _, _, domains in export.AUDIENCES for d, *_ in export.DOMAINS if d in domains and d in members]
+    assert re.findall(r"\]\(/domains/([a-z-]+)\)", home) == expected, "the domains, in their audience's order"
+    assert home.index("## Developing the SDKs") < home.index("| Repository | Published revision | Status |") < home.index("## Decisions")
+    assert "| live, public |" in home, "the registry's status of each repository"
+    kept = home.split("## Kept in Git, not published here", 1)[1]
+    for path, _ in export.RECORDS_ON_FORGEJO + [(f, None) for f in export.EXCLUDED_FILES]:
+        assert f"]({export.SOURCE_URL}{path}" in kept, f"{path}: reachable on Forgejo from the home page"
     for slug, expected in members.items():
         page = (out / f"domains/{slug}.md").read_text()
         listed = set(re.findall(r"^\| \[[^\]]+\]\(/([^)]+)\)", page, re.M))
@@ -235,8 +263,10 @@ def portal_and_domains(out, pages):
     # The knowledge graph of the front matter is kept as links.
     adr = (out / "docs/decisions" / (export.page_path(next(s for s in export.sources() if "/ADR-017-" in s)).rsplit("/", 1)[1] + ".md")).read_text()
     assert re.search(r"> \*\*Related:\*\* .*\]\(/docs/decisions/adr-004-", adr), "related documents are linked"
-    tasks = (out / "tasks.md").read_text()
-    assert tasks.startswith("---") and "# Tasks (historical record)" in tasks and "owned by Plane" in tasks
+    assert "owned by Plane" not in "".join((out / f"{p}.md").read_text() for p in pages), "no stale ownership statement"
+    # A related task is linked on Forgejo (records are not pages).
+    wiki_guide = (out / "docs/guides/wiki.md").read_text()
+    assert re.search(r"> \*\*Related:\*\* .*\[TASK-088 — [^\]]+\]\(" + re.escape(export.SOURCE_URL) + r"tasks/TASK-088-", wiki_guide)
 
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org",
@@ -265,9 +295,14 @@ def fixture(directory):
     commit(root, {
         ".gitignore": ".local/\n",
         "README.md": "# Fixture\n\nSee [a](docs/a.md).\n",
-        "docs/a.md": doc.format(id="DOC-a", title="A", tags="network", related="DOC-b", body="To [b](b.md) and [the Makefile](../Makefile)."),
+        "docs/a.md": doc.format(id="DOC-a", title="A", tags="network", related="DOC-b, TASK-001", body="To [b](b.md) and [the Makefile](../Makefile), [the task](../tasks/TASK-001-t.md)."),
         "docs/b.md": doc.format(id="DOC-b", title="B", tags="garage", related="", body="Back to [a](a.md)."),
         "docs/private.md": "---\ntitle: P\nvisibility: private\n---\n\n# P\n",
+        "docs/knowledge-map.md": "# Knowledge map\n\nGenerated.\n",
+        "AGENTS.md": "# Agents\n",
+        "tasks/TASK-001-t.md": "---\nid: TASK-001\ntitle: T\ntype: task\nstatus: planned\n---\n\n# T\n",
+        "milestones/M001-m.md": "---\nid: M001\ntitle: M\ntype: milestone\nstatus: active\n---\n\n# M\n",
+        "history/2026/x.md": "# a history record\n",
         "Makefile": "all:\n",
     }, 1_700_000_000)
     (root / ".local").mkdir()
@@ -287,7 +322,10 @@ def sensitive_and_private():
                 "domains/garage.md", export.MANIFEST} == set(files), files
         assert not any("private" in f or "untracked" in f or "local" in f for f in files)
         a = (out / "docs/a.md").read_text()
-        assert "[b](/docs/b)" in a and "> **Related:** [B](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
+        assert "[b](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
+        task = f"{export.SOURCE_URL}tasks/TASK-001-t.md"
+        assert f"> **Related:** [B](/docs/b) · [TASK-001 — T]({task})" in a, "a related record is linked on Forgejo"
+        assert f"[the task]({task})" in a, "a link to a record leads to Forgejo"
         # A tracked link (mode 120000) to a file outside, one to a file inside, a dangling one, a link to a folder
         # holding a document, an oversized and a binary document: none is read, none stops the export.
         outside = Path(directory) / "environ"
@@ -512,15 +550,19 @@ def freshness():
         push()
         with mock.patch.dict(os.environ, {**os.environ, **GIT_ENV}), mock.patch("builtins.print"):
             export.publish(f"file://{remote}", with_repositories=False, root=root)
-        state = export.freshness(str(remote), now=1_800_000_000)
+        # The check's git sees PATH, PYTHONPATH and a scratch HOME only, never the job's token.
+        real, seen = subprocess.run, []
+        with mock.patch.object(fresh.subprocess, "run", lambda argv, *a, **k: seen.append(k.get("env")) or real(argv, *a, **k)):
+            state = fresh.freshness(str(remote), now=1_800_000_000, environ={"PATH": os.environ["PATH"], "WM_TOKEN": "synthetic", "HOME": "/root"})
+        assert seen and all(env and "WM_TOKEN" not in env and env["HOME"] != "/root" for env in seen), "git never sees the job's token"
         assert state["current"] and state["behind_since"] is None and state["pages"] == 9 and state["checked_at"] == 1_800_000_000
-        commit(root, {"terraform/x.tf": "# not documentation\n"}, 1_700_000_300)
+        commit(root, {"terraform/x.tf": "# not documentation\n", "tasks/TASK-001-t.md": "# T, changed\n"}, 1_700_000_300)
         push()
-        assert export.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing"
+        assert fresh.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing (records included)"
         commit(root, {"docs/b.md": "# B again\n"}, 1_700_000_400)
         commit(root, {"docs/a.md": "# A again\n"}, 1_700_000_500)
         push()
-        state = export.freshness(str(remote))
+        state = fresh.freshness(str(remote))
         assert not state["current"] and state["behind_since"] == 1_700_000_400 and state["pending_commits"] == 2
         assert state["main"] == export.git_out(root, "rev-parse", "HEAD") and [t for _, t in state["pending"]] == [1_700_000_400, 1_700_000_500]
         # A worker's commit written long before it is merged: on the first-parent line the merge's time counts.
@@ -530,10 +572,10 @@ def freshness():
         merged_at = {**os.environ, **GIT_ENV, "GIT_AUTHOR_DATE": "@1700000600 +0000", "GIT_COMMITTER_DATE": "@1700000600 +0000"}
         subprocess.run(["git", "-C", str(root), "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge", "work"], check=True, env=merged_at, capture_output=True)
         push()
-        state = export.freshness(str(remote))
+        state = fresh.freshness(str(remote))
         assert 1_600_000_000 not in [t for _, t in state["pending"]], "the worker's commit itself is not on the first-parent line"
         assert state["pending"][-1][1] == 1_700_000_600 and state["behind_since"] == 1_700_000_400
-    assert export.trigger_pathspecs()[:2] == ["README.md", "AGENTS.md"] and "docs" in export.trigger_pathspecs()
+    assert fresh.trigger_pathspecs()[:2] == ["README.md", "docs"]
 
 
 def registry_and_repositories():
@@ -594,6 +636,15 @@ def registry_and_repositories():
         assert f"| [org/doku-x](/repositories/doku-x) | v1.2.3 at [{tagged[:12]}]" in home and "](/repositories/doku-x)" in (out / "domains/sdk.md").read_text()
         manifest = json.loads((out / export.MANIFEST).read_text())
         assert {"repository": "org/doku-x", "ref": "tag/v1.2.3", "commit": tagged, "documents": 3} in manifest["repositories"]
+        # A newer release tag than the row names is reported (the registry row is behind), never published by itself.
+        subprocess.run(["git", "-C", str(sdk), "tag", "v1.10.0"], check=True)
+        subprocess.run(["git", "-C", str(sdk), "tag", "v1.2.0"], check=True)
+        subprocess.run(["git", "-C", str(sdk), "push", "-q", str(served / "doku-x.git"), "refs/tags/v1.10.0", "refs/tags/v1.2.0"], check=True)
+        with mock.patch("sys.stderr") as said:
+            again = export.fetch_repositories(Path(directory) / "newer", [("org/doku-x", "v1.2.3", tagged)], base=f"file://{served.parent}/")
+        told = "".join(str(call) for call in said.write.call_args_list)
+        assert "org/doku-x names v1.2.3" in told and "v1.10.0" in told and "v1.2.0" not in told, told
+        assert again[0].revision == "v1.2.3", "the row's tag is published, not the newest"
         try:
             export.fetch_repositories(Path(directory) / "again", [("org/doku-x", "v9.9.9", tagged)], base=f"file://{served.parent}/")
         except RuntimeError as failed:
@@ -633,8 +684,7 @@ def registry_and_repositories():
 def windmill_freshness():
     """The scheduled check reports through the existing route: homelab_job_* (AutomationJobStale/Failing) and the page
     count WikiPagesNotPulled compares with the wiki's own."""
-    sys.modules.setdefault("wmill", type(sys)("wmill"))
-    check = load("wiki_freshness", "windmill/f/wiki/freshness.py")
+    check = fresh
     current = check.metrics_text({"current": True, "behind_since": None, "pages": 223}, 0, 1_800_000_000)
     assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1800000000' in current
     assert 'homelab_wiki_export_pages{job="wiki-publication",instance="windmill"} 223' in current
@@ -668,17 +718,21 @@ def windmill_freshness():
     assert 'homelab_job_last_success_timestamp_seconds{job="wiki-publication",instance="windmill"} 1800000000' in stale
     environ = {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "WM_TOKEN": "synthetic", "HOME": "/root", "WM_WORKSPACE": "w"}
     child = check.child_environment(environ, "/tmp/scratch")
-    assert child == {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "HOME": "/tmp/scratch"}, "the requirements, never the token"
+    assert child == {"PATH": "/usr/bin", "PYTHONPATH": "/tmp/windmill/cache/pip", "HOME": "/tmp/scratch", "GIT_TERMINAL_PROMPT": "0"}, "never the token"
     source = (ROOT / "windmill/f/wiki/freshness.py").read_text()
     # A requirements header replaces what Windmill infers from the imports, its own client included (the first live
     # run failed on "No module named 'wmill'"): listed, at the version the server runs (services/windmill/values.yaml).
     server = re.search(r'^  tag: "([0-9.]+)"$', (ROOT / "services/windmill/values.yaml").read_text(), re.M).group(1)
-    assert source.startswith(f"# requirements:\n# pyyaml==6.0.3\n# wmill=={server}\n"), "the script's whole dependency list"
-    assert "env=child_environment(os.environ" in source and "os.environ.copy()" not in source and "**os.environ" not in source
-    assert "--filter" not in (ROOT / "scripts/wiki-export.py").read_text(), "a full fetch: the partial clone against Forgejo is untested"
+    assert source.startswith(f"# requirements:\n# wmill=={server}\n#") or source.startswith(f"# requirements:\n# wmill=={server}\n\"\"\""), "the whole list"
+    assert "env = child_environment(os.environ if environ is None else environ" in source and "os.environ.copy()" not in source and "**os.environ" not in source
+    # The check's code is what was reviewed (audit A4-10): pushed by windmill-admin.py from the commit, never fetched and
+    # run at run time. Its only network call besides git is the metrics push.
+    assert "raw/branch" not in source and "EXPORTER" not in source and "exec(" not in source and "sys.executable" not in source
+    assert source.count("urlopen(") == 1 and source.count("urllib.request.Request(") == 1 and "urllib.request.Request(METRICS_URL" in source
+    assert "--filter" not in source, "a full fetch: the partial clone against Forgejo is untested"
     failed = check.metrics_text(None, 3, 1_800_000_000)
     assert "homelab_job_consecutive_failures" in failed and " 3\n" in failed and "last_success" not in failed
-    assert check.REMOTE == admin.GIT["repoUrl"] and check.EXPORTER.endswith("/raw/branch/main/scripts/wiki-export.py")
+    assert check.REMOTE == admin.GIT["repoUrl"] and (check.BRANCH, check.MANIFEST, check.REPOSITORY) == (export.BRANCH, export.MANIFEST, export.REPOSITORY)
     rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"] for r in g["rules"]}
     assert 'job="wiki-publication"' in rules["WikiPagesNotPulled"]["expr"] and "wiki_pages_total" in rules["WikiPagesNotPulled"]["expr"]
     assert rules["WikiPagesNotPulled"]["for"] == "1h", "longer than an export and the next pulls"
@@ -816,47 +870,44 @@ def documentation_maps():
         assert "terraform.tfvars" not in view("docs/hubs/x.md") and ".local/" not in view("docs/hubs/x.md"), name
 
 
-def forgejo_wiki():
-    """The Forgejo wiki: the harness's pages with Home from docs/home.md and the maps in the sidebar."""
-    with tempfile.TemporaryDirectory(prefix="forgejo-wiki-test-") as first, tempfile.TemporaryDirectory(prefix="forgejo-wiki-test-") as second:
-        config = forgejo.load_config(ROOT)
-        forgejo.wiki.export(config, Path(first), clean=True)
-        forgejo.wiki.export(config, Path(second), clean=True)
-        files = sorted(p.name for p in Path(first).glob("*.md"))
-        assert files == sorted(p.name for p in Path(second).glob("*.md"))
-        for name in files:
-            assert (Path(first) / name).read_bytes() == (Path(second) / name).read_bytes(), f"{name}: not reproducible"
-        pages = {name[:-3] for name in files}
-        assert {"Home", "_Sidebar", "_Footer", "All-pages", "handoff", "hubs-infrastructure-map"} <= pages
-        assert not [p for p in pages if p.lower() in ("home", "page-home") and p != "Home"], "docs/home.md is published once, as Home"
-        home = (Path(first) / "Home.md").read_text()
-        assert home.startswith("> Generated from [`docs/home.md`](") and "**ID:**" not in home and "```mermaid" in home
-        assert "](hubs-infrastructure-map)" in home and "<!--" not in home
-        sidebar = (Path(first) / "_Sidebar.md").read_text()
-        hubs = sorted((ROOT / "docs/hubs").glob("*.md"), key=lambda p: maps.meta(p.relative_to(ROOT))["nav_order"])
-        listed = re.findall(r"\]\((hubs-[a-z0-9-]+)\)", sidebar)
-        assert listed == [f"hubs-{hub.stem}" for hub in hubs], "every map, in its order"
-        assert "tasks-TASK" not in sidebar and "decisions-ADR" not in sidebar, "the sidebar is a way in, not the list of every page"
-        assert sidebar.index("**Maps**") < sidebar.index("**Start here**") < sidebar.index("**Indexes**") and "](All-pages)" in sidebar
-        everything = (Path(first) / "All-pages.md").read_text()
-        for name in files:
-            text = (Path(first) / name).read_text()
-            if not name.startswith(("_", "All-pages", "Home")):
-                assert text.startswith(f"> Generated from [`"), f"{name}: every page names its source"
-                assert f"]({name[:-3]})" in everything, f"{name}: not in All pages"
-            for _, link, _ in forgejo.LINK.findall(forgejo.FENCE.sub("", text)):
-                target = link.split("#")[0]
-                if target and not re.match(r"[a-z][a-z0-9+.-]*:", link, re.I):
-                    assert target in pages, f"{name}: {link} leads to no page"
-    # Link rules on a made-up page.
-    page = forgejo.wiki.Page("hubs-x", "docs/hubs/x.md", "X", "guide", None,
-                             "[p](handoff#now) [f](../../Makefile) [d](../../services/wiki) [e](https://example.org) [n](../nothing.txt)\n```\n[c](../../Makefile)\n```\n")
-    out = forgejo.repository_links(page, {"handoff"})
-    assert "[p](handoff#now)" in out and f"[f]({forgejo.SOURCE_URL}Makefile)" in out and f"[d]({forgejo.SOURCE_URL}services/wiki)" in out
-    assert "[e](https://example.org)" in out and "[n](../nothing.txt)" in out and "```\n[c](../../Makefile)\n```" in out
+def forgejo_wiki_retired():
+    """One exporter (audit A3-03, A3-04; ADR-028): no workflow publishes the Forgejo built-in wiki, and the vendored
+    harness's publication, were a step taken back from its template, would get no token: it could neither push nor
+    switch the built-in wiki back on through the API (bootstrap_wiki), which would undo the external Wiki tab."""
+    from harness import cli, wiki as harness_wiki
+
+    config = yaml.safe_load((ROOT / "harness.yaml").read_text())
+    token_env = config["wiki"]["token_env"]
+    template = (ROOT / "tools/agent-harness/harness/assets/workflows/harness-wiki-publish.yml").read_text()
+    assert "HARNESS_WIKI_TOKEN" in template and token_env != "HARNESS_WIKI_TOKEN", "the template's variable is not the one read"
+    assert not (ROOT / "scripts/forgejo-wiki.py").exists() and "forgejo-wiki" not in (ROOT / "Makefile").read_text()
+    def strings(node):  # what a workflow runs and sets: its keys and values, not its comments
+        if isinstance(node, dict):
+            return [str(k) for k in node] + [v for value in node.values() for v in strings(value)]
+        return [v for item in node for v in strings(item)] if isinstance(node, list) else [str(node)]
+
+    for path in sorted((ROOT / ".forgejo/workflows").glob("*.y*ml")):
+        text = "\n".join(strings(yaml.safe_load(path.read_text())))
+        for forbidden in ("publish-wiki", "forgejo-wiki", ".wiki.git", "HARNESS_WIKI", token_env, "wiki.publish", "bootstrap_wiki",
+                          "WIKI_TOKEN:", "has_wiki"):
+            assert forbidden not in text, f"{path.name}: {forbidden!r}: the Forgejo built-in wiki is no longer published"
+    for path in [ROOT / "Makefile", *sorted((ROOT / "scripts").glob("*"))]:
+        if path.is_file():
+            assert token_env not in path.read_text(), f"{path.name} sets the retired publication's token"
+    # What the harness does with that configuration, run through its own command with the template's environment.
+    calls = []
+    with mock.patch.object(harness_wiki, "publish", lambda config, **kwargs: calls.append(kwargs) or harness_wiki.PublishResult(remote="x")), \
+            mock.patch.dict(os.environ, {"HARNESS_WIKI_TOKEN": "synthetic-job-token", "HARNESS_WIKI_REMOTE": "https://forge.test/o/r.wiki.git"}), \
+            mock.patch("builtins.print"):
+        args = type("Args", (), {"root": str(ROOT), "token_file": None, "token_env": None, "remote": None, "dry_run": False,
+                                 "no_bootstrap": False, "message": None})()
+        cli.cmd_docs_publish_wiki(args)
+    assert calls and calls[0]["token"] is None, "the template's token never reaches the harness's publication"
+    source = (ROOT / "tools/agent-harness/harness/wiki.py").read_text()
+    assert "if not (bootstrap and token):" in source, "the vendored harness bootstraps (PATCH has_wiki) only with a token"
+    # The document checks still run before the export's token is in the environment, and never on a pull request.
     workflow = (ROOT / ".forgejo/workflows/harness-wiki-publish.yml").read_text()
-    assert "scripts/forgejo-wiki.py --publish" in workflow and "docs-maps.py --check" in workflow and "harness docs publish-wiki" not in workflow
-    assert workflow.index("docs-maps.py --check") < workflow.index("HARNESS_WIKI_TOKEN"), "checked before the token is in the environment"
+    assert "docs-maps.py --check" in workflow and workflow.index("docs-maps.py --check") < workflow.index("WIKI_EXPORT_TOKEN")
     assert "pull_request" not in yaml.safe_load(workflow).get(True, {}), "never on a pull request"
     assert "scripts/docs-maps.py" in recipe("netbox-docs") and "--check" in recipe("docs-maps-check")
 
@@ -873,14 +924,15 @@ def main():
     windmill_freshness()
     configuration()
     documentation_maps()
-    forgejo_wiki()
+    forgejo_wiki_retired()
     print("PASS: Wiki.js chart pinned with one replica, no volume and no bundled database, encrypted connection to the shared "
           "PostgreSQL, LAN-only route, legacy route removed, reproducible export with wiki front matter, provenance on every "
           "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "
           "documents (never a link, an oversized or a binary file) and no credential-shaped text, removals and renames as one commit on top of the last export, never over a newer export, freshness "
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
           "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; documentation maps equal to "
-          "the repository; Forgejo wiki reproducible with Home from docs/home.md, the maps in the sidebar and no dead link")
+          "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
+          "by any workflow and the harness's publication left without a token")
 
 
 if __name__ == "__main__":

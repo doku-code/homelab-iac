@@ -209,8 +209,9 @@ def test_content():
                    "<pre><code>make plane-sync-check   # &lt;b&gt;not bold&lt;/b&gt;</code></pre>",
                    "&lt;script&gt;alert(", "src/branch/main/docs/decisions/ADR-900-fixture.md#context",
                    "https://wiki.doku-lab.net/docs/decisions/adr-900-fixture", "https://example.invalid/page",
-                   "https://wiki.doku-lab.net/tasks/task-904-not-started", "<em>Not completed.</em>"):
+                   "<em>Not completed.</em>"):
         assert wanted in html, wanted
+    assert "https://wiki.doku-lab.net/tasks/" not in html, "task records are not pages of the portal (TASK-111)"
     for unwanted in ("<script", "Task template comment", "Relevant documents, prior decisions", "<h2>Context</h2>",
                      "<h2>Evidence</h2>", "not run", "<h1>"):
         assert unwanted not in html, unwanted

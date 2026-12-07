@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Writes the DokuLab documentation as the tree the wiki pulls (TASK-029, TASK-088).
+"""Writes the DokuLab documentation as the tree the wiki pulls (TASK-029, TASK-088, TASK-111; ADR-028).
 
 The wiki (Wiki.js, services/wiki) takes its pages from the branch `wiki` of this repository through its Git
-storage, in pull-only mode: the repositories are the source, the wiki is a reader's view of them. This script
-builds that branch's content:
+storage, in pull-only mode: the repositories are the source, the wiki is a reader's view of them. This script is
+the one publication of the documentation (the Forgejo built-in wiki is no longer published, ADR-028). It builds
+that branch's content:
 
-- from this repository: README.md, AGENTS.md, docs/ (without the archive), milestones/, tasks/ and history/,
-  as far as Git tracks them (an untracked or ignored file, `.local/` above all, is never read);
+- from this repository: README.md and docs/, as far as Git tracks them (an untracked or ignored file, `.local/`
+  above all, is never read), without the archive and the generated bulk (EXCLUDED_FILES). The task records,
+  milestones, history records and AGENTS.md (RECORDS_ON_FORGEJO) stay in Git and are linked on Forgejo wherever
+  a page refers to them;
 - from each SDK repository of the registry (docs/architecture/dokulab-program.md, section "Registry") that is
   public and names a release tag: its tracked Markdown at that tag, under repositories/<name>/;
-- a portal home (the wiki's home page, README.md of the tree), a domain overview and one page per operational
-  domain that has documents (domains/), grouped by the documents' own front matter (tags, topics, type), and
-  one index page per folder;
+- a portal home (the wiki's home page, README.md of the tree) arranged by audience (AUDIENCES: using the
+  platform, operating it, developing the SDKs, decisions, reference), a domain overview and one page per
+  operational domain that has documents (domains/), grouped by the documents' own front matter (tags, topics,
+  type), and one index page per folder;
 - every page gets the front matter the wiki reads (title, description, tags, `editor: markdown`), its title
   as first heading, and one line of provenance: repository, the commit that last changed the file (an
   immutable link), its path and a link to the file on its branch or tag; the related documents its front
-  matter names are linked under it;
+  matter names are linked under it (a page of the wiki, or the record on Forgejo);
 - links between documents become wiki paths, links to anything else of a repository become links to the file
   on Forgejo;
 - `.wiki-export.json` records what was exported from which commit (the wiki never reads a file whose name
-  starts with a dot); `--freshness` compares it with main.
+  starts with a dot); the scheduled check windmill/f/wiki/freshness.py compares it with main.
 
 Only regular files are read (never a symbolic link, a submodule or a path that leads out of the repository), each
 at most MAX_DOCUMENT bytes of UTF-8; anything else is left out and named on stderr. A document whose front matter
@@ -32,14 +36,12 @@ net behind gitleaks, not a replacement). The output is the same for the same com
                                                  applies the diff between the commit it last pulled and the new
                                                  one, deletions and renames included); nothing is pushed when
                                                  nothing changed
-  wiki-export.py --freshness REMOTE              read-only: whether the branch `wiki` of REMOTE is the export
-                                                 of main's newest change to what the export reads (one JSON line)
 The push uses git's own credentials; when WIKI_EXPORT_TOKEN is set it is taken out of this process's environment at
 start and given, as a header in the environment, to the one `git push` only (never on a command line, never in a URL,
 never to another child). An export never replaces a newer one: when the branch already holds the export of a commit
-that is not an ancestor of HEAD (a newer main, or a re-run of an old job), nothing is pushed. The SDK repositories and
---freshness are read anonymously: they are public. A registry row pins each release tag to its commit; the tag is
-checked against it before the clone.
+that is not an ancestor of HEAD (a newer main, or a re-run of an old job), nothing is pushed. The SDK repositories are
+read anonymously: they are public. A registry row pins each release tag to its commit; the tag is checked against it
+before the clone, and a newer release tag of the same repository is named in the output (the row is behind).
 """
 import argparse
 import base64
@@ -65,23 +67,28 @@ SOURCE_URL = f"{FORGEJO}{REPOSITORY}/src/branch/main/"
 BRANCH = "wiki"
 MANIFEST = ".wiki-export.json"
 REGISTRY = "docs/architecture/dokulab-program.md"
-SINGLE = ["README.md", "AGENTS.md"]
-TREES = ["docs", "milestones", "tasks", "history"]
+SINGLE = ["README.md"]
+TREES = ["docs"]
 EXCLUDED = ("docs/archive/",)
+# Generated bulk of docs/: the harness's catalogue and dashboard (tens of kilobytes of tables each, rewritten by every
+# change of a document). They stay in Git and are linked on Forgejo.
+EXCLUDED_FILES = ("docs/knowledge-map.md", "docs/dashboard.md")
+# Records kept in Git and not published (audit A3-06, ADR-028): the work state of tasks and milestones is
+# OpenProject's (ADR-027), their text is read on Forgejo. A page that links one, or names one in its front matter,
+# leads to the file on Forgejo; the portal home links each folder there.
+RECORDS_ON_FORGEJO = [("tasks", "Task records"), ("milestones", "Milestones"), ("history", "History records"),
+                      ("AGENTS.md", "Agent instructions")]
 # What a change of on main re-exports: the `paths` of .forgejo/workflows/harness-wiki-publish.yml (tests/wiki.py
-# checks they are the same). --freshness looks for commits touching these after the exported one.
-TRIGGERS = ["README.md", "AGENTS.md", "scripts/wiki-export.py", "scripts/forgejo-wiki.py", "scripts/docs-maps.py",
-            "docs/**", "milestones/**", "tasks/**", "history/**", "harness.yaml", "tools/agent-harness/**",
+# checks they are the same, and that windmill/f/wiki/freshness.py looks for the same paths).
+TRIGGERS = ["README.md", "docs/**", "scripts/wiki-export.py", "scripts/docs-maps.py",
             ".forgejo/workflows/harness-wiki-publish.yml"]
 INDEX_TITLES = {
-    "docs": "Documentation", "docs/architecture": "Architecture", "docs/decisions": "Decisions",
+    "docs": "Documentation", "docs/architecture": "Architecture", "docs/decisions": "Decisions", "docs/guides": "Guides",
     "docs/investigations": "Investigations", "docs/hubs": "Maps", "docs/reference": "Reference", "docs/reference/external": "External references",
-    "milestones": "Milestones", "tasks": "Tasks (historical record)", "history": "History",
+    "docs/issues": "Known issues",
 }
 INDEX_NOTES = {
-    "tasks": "The Git record of each program task: goal, scope, evidence and completion. Their work state (status, "
-             "assignment, progress) is owned by Plane (ADR-022, TASK-087); this list is kept as the record and, like "
-             "every page of this wiki, is read-only: change the repository.",
+    "docs/decisions": "Decision records are snapshots: a later decision supersedes an earlier one, it does not edit it.",
 }
 # The operational domains of the portal: (slug, title, what it covers, terms). A document of docs/ belongs to every
 # domain one of whose terms is among its tags or topics, or is `type:<its type>`; a domain no document belongs to
@@ -112,8 +119,8 @@ DOMAINS = [
      {"backup", "backups", "recovery", "pbs", "break-glass", "state"}),
     ("forgejo", "Forgejo and CI/CD", "The source of truth, its workflows, runners and checks.",
      {"forgejo", "ci", "runner", "runners", "merge-gate", "renovate", "deployment"}),
-    ("plane", "Plane and orchestration", "Work tracking and how the agents of the program are coordinated.",
-     {"plane", "orchestration", "agents", "program", "delegation", "subagents", "worktrees", "background-sessions",
+    ("plane", "Work tracking and orchestration", "OpenProject, the retiring Plane, and how the agents of the program are coordinated.",
+     {"plane", "openproject", "orchestration", "agents", "program", "delegation", "subagents", "worktrees", "background-sessions",
       "worker-rules", "brief-template", "claude-code", "backlog", "session-recovery", "intake", "program-sync",
       "reconciliation", "worker-broker", "project-management", "roadmap"}),
     ("sdk", "SDK catalog and interfaces", "The DokuLab repositories and packages, and the external interfaces used.",
@@ -133,7 +140,28 @@ DOMAINS = [
 DOMAIN_INDEXES = {"decisions": "docs/decisions", "procedures": "docs/guides"}
 # The maps (docs/hubs, tag `map`) are ways in: they appear in the domains of their subject, not under procedures.
 MAP_TAG = "map"
-START_HERE = ["docs/home.md", "docs/project-overview.md", "docs/handoff.md", "docs/architecture/platform.md"]
+# The portal home, by audience: (slug, title, who it is for, entry documents, domains). Every domain belongs to
+# exactly one audience; every entry is a published document (tests/wiki.py checks both).
+AUDIENCES = [
+    ("using", "Using the platform", "What runs, where it answers and how to sign in.",
+     ["docs/hubs/service-catalog.md", "docs/hubs/network-map.md", "docs/hubs/identity-and-secrets-map.md"],
+     ["services"]),
+    ("operating", "Operating the platform", "The current state, the procedures, backup and recovery, what to do when something fails.",
+     ["docs/handoff.md", "docs/hubs/operations.md", "docs/hubs/infrastructure-map.md", "docs/hubs/deployment-map.md",
+      "docs/architecture/backup-and-recovery.md", "docs/guides/tracing-a-failed-request.md"],
+     ["proxmox", "network", "storage", "kubernetes", "data-services", "garage", "recovery", "security", "forgejo",
+      "procedures", "troubleshooting"]),
+    ("developing", "Developing the SDKs", "The DokuLab repositories, their published releases and how the program builds them.",
+     ["docs/architecture/dokulab-program.md", "docs/hubs/ci-cd-map.md", "docs/guides/engineering-orchestration.md"],
+     ["sdk", "plane"]),
+    ("decisions", "Decisions", "Why the platform is built the way it is: the decision records and the vision they serve.",
+     ["docs/hubs/architecture-decisions.md", "docs/project-overview.md"],
+     ["decisions"]),
+    ("reference", "Reference", "Architecture, inventory, the maps and the external interfaces the platform uses.",
+     ["docs/architecture/platform.md", "docs/reference/infrastructure-inventory.md", "docs/home.md",
+      "docs/hubs/architecture-map.md", "docs/hubs/dependency-map.md"],
+     ["architecture"]),
+]
 RELATIONS = ["related", "related_decisions", "related_tasks", "related_milestones", "depends_on", "superseded_by"]
 # A page that looks like it holds a credential stops the export (what was matched is named, never the value).
 SENSITIVE = [
@@ -274,10 +302,34 @@ def hidden(source):
     return any(part.startswith(".") for part in source.split("/"))
 
 
+def eligible(root, paths):
+    """The Markdown documents under paths that the export's rules allow: tracked regular files outside hidden folders,
+    not marked private. scripts/openproject-migrate.py applies the same rules to the task records, which the portal
+    does not publish."""
+    return [s for s in tracked(root, paths) if s.endswith(".md") and not hidden(s) and publishable(root, s)]
+
+
 def sources(root=ROOT):
-    """This repository's published documents: tracked, outside the archive and hidden folders, not marked private."""
-    return [s for s in tracked(root, SINGLE + TREES)
-            if s.endswith(".md") and (s in SINGLE or "/" in s) and not s.startswith(EXCLUDED) and not hidden(s) and publishable(root, s)]
+    """This repository's published documents: eligible, outside the archive, not generated bulk."""
+    return [s for s in eligible(root, SINGLE + TREES)
+            if (s in SINGLE or "/" in s) and not s.startswith(EXCLUDED) and s not in EXCLUDED_FILES]
+
+
+def records(root=ROOT):
+    """The records kept on Forgejo that a front matter can name: ID -> (Forgejo URL of the file, title)."""
+    found = {}
+    for source in tracked(root, [path for path, _ in RECORDS_ON_FORGEJO]):
+        if not source.endswith(".md"):
+            continue
+        text = content(root, source)
+        try:
+            meta = split(text)[0] if text else {}
+        except yaml.YAMLError:
+            meta = {}
+        if meta.get("id"):
+            title = str(meta.get("title") or Path(source).stem)
+            found.setdefault(str(meta["id"]), (SOURCE_URL + source, f"{meta['id']} — {title}" if not title.startswith(str(meta["id"])) else title))
+    return found
 
 
 def sdk_sources(root):
@@ -383,15 +435,19 @@ def info_line(meta, repository, source):
     return "> " + " · ".join(parts + [provenance(repository, source)])
 
 
-def related_line(meta, by_id, own_id):
-    """The knowledge graph of the front matter, as links to the pages it names (a name without a page is left out)."""
-    links = []
+def related_line(meta, by_id, own_id, on_forgejo=None):
+    """The knowledge graph of the front matter, as links to the pages it names, or to the record on Forgejo for a
+    task, milestone or history record (a name with neither is left out)."""
+    links, on_forgejo = [], on_forgejo or {}
     for key in RELATIONS:
         for value in as_list(meta.get(key)):
             name = str(value)
-            if name in by_id and name != own_id and by_id[name] not in links:
-                links.append(by_id[name])
-    return "> **Related:** " + " · ".join(f"[{title}](/{page})" for page, title in links) if links else ""
+            if name == own_id:
+                continue
+            target = (f"/{by_id[name][0]}", by_id[name][1]) if name in by_id else on_forgejo.get(name)
+            if target and target not in links:
+                links.append(target)
+    return "> **Related:** " + " · ".join(f"[{title}]({url})" for url, title in links) if links else ""
 
 
 class Site:
@@ -416,6 +472,7 @@ class Site:
         for repository, source, meta, title in self.documents:
             if meta.get("id") and not repository.prefix:
                 self.by_id.setdefault(str(meta["id"]), (self.pages[(repository.name, source)], title))
+        self.on_forgejo = {}  # ID -> (URL, title) of the records kept on Forgejo (filled by build)
 
     def of(self, repository):
         return {source: page for (name, source), page in self.pages.items() if name == repository.name}
@@ -425,7 +482,7 @@ def render(site, repository, source, folders):
     meta, title, body = read(repository.root, source)
     body = rewrite_links(body, source, site.of(repository), folders, repository)
     description = one_line(meta.get("summary") or meta.get("description"))
-    related = related_line(meta, site.by_id, str(meta.get("id") or ""))
+    related = related_line(meta, site.by_id, str(meta.get("id") or ""), site.on_forgejo if not repository.prefix else None)
     head = f"# {title}\n\n{info_line(meta, repository, source)}\n" + (f">\n{related}\n" if related else "")
     if repository.prefix and source == "README.md":
         others = [(s, t) for r, s, _, t in site.documents if r is repository and s != "README.md"]
@@ -502,32 +559,42 @@ def domains_index(members):
     return front_matter("Domains", "The DokuLab documentation by operational domain", ["index", "domain"], {}) + "\n".join(lines) + "\n"
 
 
-def portal(site, home, members):
-    """The wiki's home page: domains, entry documents, maps and the repositories with their published revision."""
-    own = site.of(home)
+def portal(site, home, members, statuses=None):
+    """The wiki's home page, by audience (AUDIENCES): for each, its entry documents and its domains; the repositories
+    with their published revision and registry status under "Developing the SDKs"; the records kept on Forgejo."""
+    own, statuses = site.of(home), statuses or {}
     lines = ["# DokuLab documentation", "",
              f"> Generated from Git by `scripts/wiki-export.py`: export of {home.name} at "
              f"[{home.commit[:12]}]({FORGEJO}{home.name}/commit/{home.commit}). Each repository owns its documentation: "
-             "change it there, never here. Every page names its repository, commit and path.", "", "## Domains", ""]
-    lines += [f"- [{title}](/domains/{slug}) ({len(members[slug])})" for slug, title, _, _ in DOMAINS if slug in members]
-    lines += ["", "## Start here", ""]
-    for source in START_HERE:
-        if source in own:
-            meta, title, _ = read(home.root, source)
-            lines.append(f"- [{title}](/{own[source]}): {one_line(meta.get('summary'), 160)}")
+             "change it there, never here. Every page names its repository, commit and path.", ""]
     hubs = sorted((meta.get("nav_order", 99), title, own[source]) for r, source, meta, title in site.documents
                   if r is home and source.startswith("docs/hubs/"))
-    if hubs:
-        lines += ["", "## Maps", ""] + [f"- [{title}](/{page})" for _, title, page in hubs]
-    lines += ["", "## Repositories", "", "| Repository | Published revision | Documents |", "|------------|--------------------|-----------|"]
-    for repository in site.repositories:
-        landing = site.pages.get((repository.name, "README.md"))
-        lines.append(table_row([f"[{repository.name}](/{landing})" if landing else repository.name,
-                                f"{repository.revision} at [{repository.commit[:12]}]({FORGEJO}{repository.name}/commit/{repository.commit})",
-                                len(repository.documents)]))
-    records = [(f, INDEX_TITLES[f]) for f in ("docs/decisions", "milestones", "tasks", "history") if any(posixpath.dirname(s) == f for s in own)]
-    if records:
-        lines += ["", "## Records", ""] + [f"- [{title}](/{folder})" for folder, title in records]
+    for slug, title, who, entries, domains in AUDIENCES:
+        lines += [f"## {title}", "", who, ""]
+        for source in entries:
+            if source in own:
+                meta, doc_title, _ = read(home.root, source)
+                lines.append(f"- [{doc_title}](/{own[source]}): {one_line(meta.get('summary'), 160)}")
+        listed = [f"[{d_title}](/domains/{d_slug}) ({len(members[d_slug])})" for d_slug, d_title, _, _ in DOMAINS
+                  if d_slug in domains and d_slug in members]
+        if listed:
+            lines.append("- By topic: " + " · ".join(listed))
+        if slug == "decisions" and any(posixpath.dirname(s) == "docs/decisions" for s in own):
+            lines.append("- [Every decision record](/docs/decisions)")
+        if slug == "reference" and hubs:
+            lines.append("- Maps: " + " · ".join(f"[{h_title}](/{page})" for _, h_title, page in hubs))
+        if slug == "developing":
+            lines += ["", "| Repository | Published revision | Status | Documents |", "|------------|--------------------|--------|-----------|"]
+            for repository in site.repositories:
+                landing = site.pages.get((repository.name, "README.md"))
+                lines.append(table_row([f"[{repository.name}](/{landing})" if landing else repository.name,
+                                        f"{repository.revision} at [{repository.commit[:12]}]({FORGEJO}{repository.name}/commit/{repository.commit})",
+                                        statuses.get(repository.name, ""), len(repository.documents)]))
+        lines.append("")
+    lines += ["## Kept in Git, not published here", "",
+              "Read them on Forgejo. The work state of tasks and milestones is OpenProject's (ADR-027).", ""]
+    lines += [f"- [{title}]({home.url(path)}{'' if path.endswith('.md') else '/'})" for path, title in RECORDS_ON_FORGEJO]
+    lines += [f"- [{read(home.root, path)[1]}]({home.url(path)})" for path in EXCLUDED_FILES if (Path(home.root) / path).is_file()]
     return front_matter("DokuLab documentation", "Portal of the DokuLab documentation, generated from Git", ["index", "home"], {}) + "\n".join(lines) + "\n"
 
 
@@ -573,6 +640,21 @@ def read_registry(root=ROOT):
     return entries, skipped_rows
 
 
+def registry_status(root=ROOT):
+    """Repository -> the registry's status cell (`public`, `public, being retired: ...`), as the portal shows it; empty
+    when the registry is missing (a fixture)."""
+    path = Path(root) / REGISTRY
+    text = path.read_text() if path.is_file() else ""
+    if "\n## Registry" not in text:
+        return {}
+    found = {}
+    for line in text.split("\n## Registry", 1)[1].split("\n## ", 1)[0].splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 7 and re.fullmatch(r"`[\w.-]+/[\w.-]+`", cells[0]):
+            found[cells[0].strip("`")] = one_line(cells[5].replace("**", ""), 120)
+    return found
+
+
 def registry(root=ROOT):
     return read_registry(root)[0]
 
@@ -600,6 +682,17 @@ def tag_commit(url, tag, env):
     return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
 
 
+def newer_tags(url, tag, env):
+    """Release tags vX.Y.Z of the remote newer than tag, highest first: the registry row is behind them. Named in the
+    output, never published by themselves: a release reaches the portal through a reviewed change of its row."""
+    code, out, err = bounded(["git", "ls-remote", "--tags", "--refs", url, "refs/tags/v*"], env)
+    if code != 0:
+        raise RuntimeError(err.strip()[-300:])
+    version = lambda name: tuple(int(part) for part in name[1:].split("."))  # noqa: E731
+    found = {line.rsplit("/", 1)[-1] for line in out.split("\n") if "\trefs/tags/" in line}
+    return sorted((t for t in found if re.fullmatch(r"v\d+\.\d+\.\d+", t) and version(t) > version(tag)), key=version, reverse=True)
+
+
 def size_of(directory):
     return sum(path.lstat().st_size for path in Path(directory).rglob("*"))
 
@@ -617,6 +710,10 @@ def fetch_repositories(work, entries, base=FORGEJO):
             commit = tag_commit(url, tag, env)
             if commit != pinned:
                 raise RuntimeError(f"the tag points at {commit or 'nothing'}, the registry pins {pinned}")
+            newer = newer_tags(url, tag, env)
+            if newer:
+                print(f"wiki-export: registry row {name} names {tag}; the repository has the newer release tag(s) "
+                      f"{', '.join(newer)}: update the row (docs/architecture/dokulab-program.md, Registry)", file=sys.stderr)
             code, _, err = bounded(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
                                     url, str(target)], env)
             if code != 0:
@@ -640,6 +737,7 @@ def build(out, repositories=(), root=ROOT):
             shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
     home = home_repository(root)
     site = Site([home, *repositories])
+    site.on_forgejo = {key: value for key, value in records(root).items() if key not in site.by_id}
     documents = home.documents
     folders = sorted({posixpath.dirname(s) for s in documents if "/" in s}
                      | {posixpath.dirname(posixpath.dirname(s)) for s in documents if s.count("/") > 1})
@@ -655,7 +753,7 @@ def build(out, repositories=(), root=ROOT):
     for slug, items in members.items():
         written[f"domains/{slug}.md"] = domain_page(slug, site, items)
     written["domains.md"] = domains_index(members)
-    written["README.md"] = portal(site, home, members)
+    written["README.md"] = portal(site, home, members, registry_status(root))
     for name, text in written.items():
         check_sensitive(name, text)
     written[MANIFEST] = json.dumps({
@@ -755,48 +853,14 @@ def publish(remote, with_repositories=True, root=ROOT):
     return False
 
 
-def trigger_pathspecs():
-    """TRIGGERS as git pathspecs (`docs/**` is the folder docs)."""
-    return [t[:-3] if t.endswith("/**") else t for t in TRIGGERS]
-
-
-def freshness(remote, now=None):
-    """Whether the branch `wiki` of remote is the export of main's newest change to what the export reads.
-
-    Read-only and anonymous. `pending` lists the commits of main's first-parent line after the exported one that
-    touch a path the export reads, oldest first, as [hash, commit time]; `behind_since` is the first one's time (None
-    when current). On the first-parent line a merge's own time is when its change reached main; a commit that reached
-    main by fast-forward keeps its author's time, so the scheduled check (windmill/f/wiki/freshness.py) records when
-    it first saw each pending commit and uses that instead. `pages` is the number of pages of the export."""
-    now = int(now if now is not None else time.time())
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    with tempfile.TemporaryDirectory(prefix="wiki-freshness-") as directory:
-        subprocess.run(["git", "init", "--quiet", "--bare", directory], check=True, capture_output=True)
-        subprocess.run(["git", "-C", directory, "fetch", "--quiet", remote,
-                        "+refs/heads/main:refs/heads/main", f"+refs/heads/{BRANCH}:refs/heads/{BRANCH}"],
-                       check=True, env=env, capture_output=True, timeout=600)
-        manifest = json.loads(git_out(directory, "show", f"{BRANCH}:{MANIFEST}"))
-        exported = next(r["commit"] for r in manifest["repositories"] if r["repository"] == REPOSITORY)
-        main = git_out(directory, "rev-parse", "main")
-        if subprocess.run(["git", "-C", directory, "merge-base", "--is-ancestor", exported, "main"], capture_output=True).returncode != 0:
-            raise ValueError(f"the exported commit {exported[:12]} is not on main")
-        log = git_out(directory, "log", "--first-parent", "--reverse", "--format=%H %ct", f"{exported}..main", "--", *trigger_pathspecs())
-        pending = [[sha, int(when)] for sha, when in (line.split() for line in log.split("\n") if line)]
-    return {"main": main, "exported": exported, "current": not pending, "behind_since": pending[0][1] if pending else None,
-            "pending": pending[:500], "pending_commits": len(pending), "pages": int(manifest["pages"]), "checked_at": now}
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--out")
     group.add_argument("--publish")
-    group.add_argument("--freshness")
     parser.add_argument("--no-repositories", action="store_true", help="leave the SDK repositories out (offline)")
     args = parser.parse_args()
-    if args.freshness:
-        print(json.dumps(freshness(args.freshness), sort_keys=True))
-    elif args.publish:
+    if args.publish:
         publish(args.publish, not args.no_repositories)
         for name, reason in read_registry()[1]:
             print(f"wiki-export: registry row {name} not published: {reason}")

@@ -49,8 +49,8 @@ GATED = ("validate.yml", "harness-docs-validate.yml")
 NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
                    "triggers": ("workflow_dispatch",)},
-    "harness-wiki-publish.yml": {"reason": "publishes the generated wiki to Forgejo: publication, not a check",
-                                 "on_sha256": "63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5"},
+    "harness-wiki-publish.yml": {"reason": "publishes the documentation to the Wiki.js page tree (branch wiki): publication, not a check",
+                                 "on_sha256": "a557ec091e971f7ec55230c605f122b1a282ae5c8f7042c7600786b0962be887"},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
 }

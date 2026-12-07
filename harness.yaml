@@ -154,7 +154,7 @@ verification:
     run: make wiki-check
     detected: false
     verified: true
-    description: Renders the pinned Wiki.js chart and checks route, database, the documentation export and the configuration tool against an in-memory wiki (workstation only; needs helm and the chart download)
+    description: Renders the pinned Wiki.js chart and checks route, database, the documentation export, the configuration tool against an in-memory wiki, the retired Forgejo-wiki publication and the Wiki tab tool against a fake Forgejo (workstation only; needs helm and the chart download)
   - name: authentik-check
     run: make authentik-check
     detected: false
@@ -212,9 +212,13 @@ history:
   - HEAD
   limit: 50
   skip_history_only_commits: true
-# Wiki publication (operator decision 2026-11-17): .forgejo/workflows/harness-wiki-publish.yml is the
-# adapted template (main-only gate, homelab-iac runner, vendored harness, job token only); keep the
-# adaptations when `harness update` reports it as a conflict.
+# Wiki publication (operator decision 2026-11-17; one exporter since TASK-111, ADR-028): the Forgejo built-in wiki
+# is no longer published; scripts/wiki-export.py publishes to Wiki.js. .forgejo/workflows/harness-wiki-publish.yml
+# is the adapted template without the harness's publish step; keep it so when `harness update` reports a conflict.
+# This section only drives `harness docs export-wiki` (a local preview). `token_env` names a variable that no
+# workflow and no Make target sets: `harness docs publish-wiki`, which reads its token from that variable,
+# then has no token, cannot push and never reaches bootstrap_wiki, which would switch the built-in wiki back on
+# through the API and undo the external Wiki tab (tests/wiki.py fails if a workflow sets it or publishes there).
 wiki:
   home_title: homelab-iac documentation
   include:
@@ -228,4 +232,4 @@ wiki:
   include_readme: true
   home_from_readme: true
   remote: null
-  token_env: HARNESS_WIKI_TOKEN
+  token_env: HARNESS_WIKI_PUBLICATION_RETIRED_SEE_ADR_028

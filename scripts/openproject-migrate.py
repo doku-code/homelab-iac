@@ -182,7 +182,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o600):
 def render_records(root: Path, config: dict, commit: str | None) -> list[dict]:
     """Every task record with its destination fields and its description."""
     wiki = _wiki_export()
-    publishable = set(wiki.sources(root))
+    publishable = set(wiki.eligible(root, ["tasks"]))
     docs = plane_description.doc_index(root)
     links = {"forgejo": config["content"]["forgejo"], "wiki": config["content"]["wiki"], "exclude": hidden}
     tasks = oc.task_records(root)
@@ -195,7 +195,7 @@ def render_records(root: Path, config: dict, commit: str | None) -> list[dict]:
         meta, body = plane_description.split_task(text)
         withheld = None
         if path not in publishable:
-            withheld = "the wiki export does not publish it (untracked or visibility: private)"
+            withheld = "the wiki export's rules withhold it (untracked or visibility: private)"
         else:
             try:
                 wiki.check_sensitive(path, text)
