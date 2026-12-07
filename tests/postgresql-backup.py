@@ -971,10 +971,14 @@ def test_drill():
     # a play with any_errors_fatal at an unreachable host even when the task ignores it). What stops the drill is
     # asserted: one primary that answered, and at the start of the restore what it read.
     find = read["tasks"][0]
-    assert "8008/cluster" in find["ansible.builtin.uri"]["url"] and find["ignore_unreachable"] is True and "run_once" not in find
+    assert find["ansible.builtin.include_tasks"] == "../roles/pgbackrest/tasks/primary.yml"
+    ask = load_yaml("ansible/roles/pgbackrest/tasks/primary.yml")[0]
+    assert "8008/cluster" in ask["ansible.builtin.uri"]["url"] and ask["ignore_unreachable"] is True and "run_once" not in ask
+    assert ask["failed_when"] is False and ask["ansible.builtin.uri"]["timeout"] == 10, "Patroni stopped: passed over, not failed"
     assert "any_errors_fatal" not in read
     one_primary = next(t for t in read["tasks"] if "ansible.builtin.assert" in t)["ansible.builtin.assert"]["that"]
-    assert "drill_leaders | length == 1" in one_primary and "hostvars[drill_leaders[0]].drill_cluster.json is defined" in one_primary
+    assert one_primary == ["pgbackrest_leaders | length == 1", "pgbackrest_leaders[0] in groups['postgresql']",
+                           "pgbackrest_leaders[0] in pgbackrest_answered"], one_primary
     names = [t["name"] for t in read["tasks"]]
     assert names.index(next(n for n in names if n.startswith("Require one primary"))) < names.index(
         "Read the backup to restore and the marker row the restored copy must hold")
@@ -1021,6 +1025,47 @@ def test_drill():
     # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
     source = (ROLE / "files/pgbackrest-run.py").read_text()
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
+
+
+def test_drill_members():
+    """The drill's first play run for real (Ansible, stand-ins for Patroni and the commands, a stand-in connection for a
+    member whose node is down), followed by the restore's first check on localhost, the drill target's stand-in: a
+    member down or with its Patroni stopped is passed over and the drill passes with exit 0; members that disagree or
+    a primary that does not answer stop it before anything reaches the drill target."""
+    plays = load_yaml("ansible/playbooks/restore-drill-postgresql.yml")
+    target = {"name": "The drill target's first check", "hosts": "localhost", "gather_facts": False,
+              "tasks": [plays[1]["pre_tasks"][0]]}
+    first = plays[1]["pre_tasks"][0]["name"]
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    scenarios = (
+        # name, Patroni per member, members down, passes, text
+        ("all answer", {"pg-01": one, "pg-02": one, "pg-03": one}, (), True, ""),
+        ("a member down", {"pg-01": one, "pg-03": one}, ("pg-02",), True, ""),
+        ("a member with Patroni stopped", {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), True, ""),
+        ("after a failover, the old primary down", {"pg-02": three, "pg-03": three}, ("pg-01",), True, ""),
+        ("two primaries named", {"pg-01": one, "pg-02": one, "pg-03": three}, (), False, "name 2 primary (pg-01, pg-03)"),
+        ("the named primary down", {"pg-02": one, "pg-03": one}, ("pg-01",), False, "or the primary itself did not answer"),
+        ("the named primary's Patroni stopped", {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), False,
+         "The members that answered (pg-02, pg-03)"),
+        ("nobody answers", {}, ("pg-01", "pg-02", "pg-03"), False, ""),
+    )
+
+    def ran(scenario):
+        name, patroni, down, passes, text = scenario
+        rc, out, state = member_play([dict(plays[0]), dict(target)], patroni, down=down)
+        expect = [c for c in state["calls"] if "drill-expect" in " ".join(c)]
+        if passes:
+            leader = next(m["name"] for m in next(iter(patroni.values()))["members"] if m["role"] == "leader")
+            assert rc == 0, (name, out[-3000:])
+            assert [c[0] for c in expect] == [leader], (name, state["calls"])
+            assert f"TASK [{first}]" in out, name
+        else:
+            assert rc != 0 and not expect, (name, rc, state["calls"])
+            assert f"TASK [{first}]" not in out, f"{name}: the drill target was reached"
+            assert text in " ".join(out.split()), (name, out[-3000:])
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
 
 
 def ansible_eval(cases, hosts="localhost", host_vars=None):
@@ -1498,6 +1543,143 @@ def restart_play(cluster, switchover="ok", in_place=False, drop=(), **extra):
         return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
 
 
+MEMBER_STANDINS = {
+    # The members' Patroni, as scripted per member: the cluster it answers with, or "stopped" (SSH answers, :8008
+    # refuses: what ansible.builtin.uri reports for a refused connection).
+    "pg_uri_member": """#!/usr/bin/python
+import json, os, urllib.parse
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(url=dict(type="str", required=True), return_content=dict(type="bool", default=False),
+                                          timeout=dict(type="int", default=30), member=dict(type="str", required=True)),
+                       supports_check_mode=True)
+with open(os.environ["STANDIN_STATE"]) as handle:
+    state = json.load(handle)
+answer = state["patroni"].get(module.params["member"], "stopped")
+if answer == "stopped":
+    module.fail_json(msg="Status code was -1 and not [200]: Request failed: <urlopen error [Errno 111] Connection refused>",
+                     status=-1, url=module.params["url"])
+module.exit_json(changed=False, status=200, json=answer)
+""",
+    # Every command a member runs: recorded with its member; drill-expect answers with the expected backup, journalctl
+    # with a line, the rest with "read on <member>"; a command named in state["fails"] fails.
+    "pg_command_member": """#!/usr/bin/python
+import json, os
+from ansible.module_utils.basic import AnsibleModule
+
+module = AnsibleModule(argument_spec=dict(argv=dict(type="list", elements="str"), cmd=dict(type="str"), name=dict(type="str"),
+                                          state=dict(type="str"), member=dict(type="str", required=True)))
+path = os.environ["STANDIN_STATE"]
+with open(path) as handle:
+    state = json.load(handle)
+words = module.params["argv"] or (module.params["cmd"] or "").split() or ["systemctl", module.params["state"], module.params["name"]]
+member = module.params["member"]
+state["calls"].append([member] + words)
+with open(path, "w") as handle:
+    json.dump(state, handle)
+text = " ".join(words)
+if any(fail in text for fail in state.get("fails", [])):
+    module.fail_json(msg="failed: " + text, rc=1, stdout="", stdout_lines=[])
+if "drill-expect" in text:
+    stdout = json.dumps({"label": "20261207-041500F", "marker": "42"})
+elif words[0] == "journalctl":
+    stdout = "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)"
+else:
+    stdout = "read on " + member
+module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines())
+""",
+}
+
+# A member whose node is down: every connection fails, which Ansible reports as unreachable.
+CONNECTION_DOWN = """from ansible.errors import AnsibleConnectionFailure
+from ansible.plugins.connection import ConnectionBase
+
+
+class Connection(ConnectionBase):
+    transport = "pg_down"
+    has_pipelining = False
+
+    def _connect(self):
+        raise AnsibleConnectionFailure("pg_down: no route to host")
+
+    def exec_command(self, cmd, in_data=None, sudoable=True):
+        self._connect()
+
+    def put_file(self, in_path, out_path):
+        self._connect()
+
+    def fetch_file(self, in_path, out_path):
+        self._connect()
+
+    def close(self):
+        pass
+"""
+
+
+def patroni_answer(leader, members=MEMBERS):
+    """/cluster as a member's Patroni answers it when it names leader the primary."""
+    return {"members": [{"name": name, "role": "leader" if name == leader else "replica",
+                         "state": "running" if name == leader else "streaming"} for name in members]}
+
+
+def member_play(plays, patroni, down=(), limit=None, extra_vars=None, **state):
+    """Plays on the group postgresql (and localhost) run by ansible-playbook, the members local but for those in down
+    (their node unreachable), Patroni's /cluster and every command, unit and shell replaced by stand-ins; the role's
+    task file primary.yml with the same stand-ins. patroni: {member: /cluster answer or "stopped"}. Returns (exit code,
+    output, state with the calls each member made)."""
+    def stand_in(tasks):
+        for task in tasks:
+            for key in ("block", "rescue", "always"):
+                stand_in(task.get(key, []))
+            for module, standin in (("ansible.builtin.uri", "pg_uri_member"), ("ansible.builtin.command", "pg_command_member"),
+                                    ("ansible.builtin.shell", "pg_command_member"),
+                                    ("ansible.builtin.systemd_service", "pg_command_member")):
+                if module in task:
+                    args = task.pop(module)
+                    task[standin] = {**({"argv": args} if isinstance(args, list) else args), "member": "{{ inventory_hostname }}"}
+                    if standin == "pg_uri_member":
+                        task[standin].pop("status_code", None)
+            task.pop("become_user", None)
+            task.pop("environment", None)
+        return tasks
+
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for name, text in MEMBER_STANDINS.items():
+            (base / "library").mkdir(exist_ok=True)
+            (base / "library" / f"{name}.py").write_text(text)
+        (base / "connection_plugins").mkdir()
+        (base / "connection_plugins" / "pg_down.py").write_text(CONNECTION_DOWN)
+        role = base / "roles" / "pgbackrest"
+        (role / "tasks").mkdir(parents=True)
+        (role / "defaults").mkdir()
+        (role / "defaults" / "main.yml").write_text((ROLE / "defaults/main.yml").read_text())
+        (role / "tasks" / "primary.yml").write_text(yaml.safe_dump(stand_in(load_yaml("ansible/roles/pgbackrest/tasks/primary.yml"))))
+        for play in plays:
+            play["become"] = False
+            play["strategy"] = "linear"
+            stand_in(play.get("pre_tasks", []))
+            stand_in(play.get("tasks", []))
+        (base / "playbooks").mkdir()
+        (base / "playbooks" / "play.yml").write_text(yaml.safe_dump(plays))
+        hosts = {name: {"ansible_connection": "pg_down" if name in down else "local", "ansible_host": name,
+                        "ansible_python_interpreter": sys.executable} for name in MEMBERS}
+        inventory = {"all": {"hosts": {"localhost": {"ansible_connection": "local", "ansible_python_interpreter": sys.executable}},
+                             "children": {"postgresql": {"hosts": hosts}}}}
+        (base / "inventory.json").write_text(json.dumps(inventory))
+        state_path = base / "state.json"
+        state_path.write_text(json.dumps({"patroni": patroni, "calls": [], **state}))
+        env = ansible_env(base, ANSIBLE_LIBRARY=str(base / "library"), ANSIBLE_CONNECTION_PLUGINS=str(base / "connection_plugins"),
+                          STANDIN_STATE=str(state_path), ANSIBLE_FORKS="1")
+        command = [str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "playbooks" / "play.yml")]
+        if limit:
+            command += ["--limit", limit]
+        if extra_vars:
+            command += ["-e", json.dumps(extra_vars)]
+        result = subprocess.run(command, capture_output=True, text=True, env=env, cwd=base)
+        return result.returncode, result.stdout + result.stderr, json.loads(state_path.read_text())
+
+
 def test_keys_and_gates():
     buckets = load_yaml("services/garage/buckets.yaml")
     assert buckets["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
@@ -1598,6 +1780,7 @@ def script_and_alerts():
 def drill_and_gates():
     test_drill_expect()
     test_drill()
+    test_drill_members()
     test_keys_and_gates()
 
 

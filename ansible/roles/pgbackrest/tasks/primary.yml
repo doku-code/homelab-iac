@@ -1,0 +1,29 @@
+---
+# Who the primary is, as the members themselves say (TASK-070). Each member asks its own Patroni for /cluster; a member
+# that cannot be reached, or whose Patroni does not answer, is passed over: never asked on another's behalf, never a
+# failed host (2026-12-07: the node of pg-01 was down; a member whose Patroni is stopped answers SSH and refuses
+# :8008). Used by this role, the restore drill and the members' backup targets (postgresql-backup-members.yml); each
+# decides what it requires of the result:
+#   pgbackrest_answered  the members whose Patroni answered with the cluster
+#   pgbackrest_leaders   the leaders they name, each once (one, when they agree)
+- name: Ask this member's Patroni who the primary is
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:8008/cluster"
+    return_content: true
+    timeout: 10
+  register: pgbackrest_cluster
+  failed_when: false
+  check_mode: false
+  ignore_unreachable: true
+
+- name: Name the primary from the members that answered
+  ansible.builtin.set_fact:
+    pgbackrest_answered: "{{ pgbackrest_answers | map(attribute='inventory_hostname') | list }}"
+    pgbackrest_leaders: >-
+      {{ pgbackrest_answers | map(attribute='pgbackrest_cluster.json.members') | flatten
+         | selectattr('role', 'equalto', 'leader') | map(attribute='name') | unique | list }}
+  vars:
+    pgbackrest_answers: >-
+      {{ groups['postgresql'] | map('extract', hostvars) | selectattr('pgbackrest_cluster', 'defined')
+         | selectattr('pgbackrest_cluster.json', 'defined') | selectattr('pgbackrest_cluster.json.members', 'defined') | list }}
+  run_once: true
