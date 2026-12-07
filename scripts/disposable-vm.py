@@ -27,7 +27,6 @@ import json
 import os
 import re
 import shutil
-import ssl
 import subprocess
 import sys
 import time
@@ -36,6 +35,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_metrics  # noqa: E402 - VictoriaMetrics' address (scripts/job_metrics.py)
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client
 STACK = ROOT / "terraform/stacks/disposable-vm"
 PLAYBOOK = ROOT / "ansible/playbooks/configure-disposable-vm.yml"
 PIN_HOSTKEY = ROOT / "scripts/pin-guest-hostkey.sh"
@@ -134,25 +136,22 @@ class Proxmox:
     none) and never printed."""
 
     def __init__(self, endpoint, cafile=None):
-        self.base = endpoint.rstrip("/") + "/api2/json"
+        self.endpoint = endpoint
         self.cafile = cafile
-        self.headers = None
+        self.reader = None
         self.context = None
 
     def connect(self):
-        if self.headers is None:
+        if self.reader is None:
             token = os.environ.get("PROXMOX_VE_API_TOKEN")
             if not token:
                 raise Failure(EXIT_GUARD, "PROXMOX_VE_API_TOKEN missing: run through doku-secrets run /pve-management")
-            self.headers = {"Authorization": f"PVEAPIToken={token}"}
-            self.context = ssl.create_default_context(cafile=self.cafile)
+            self.reader = ProxmoxReader(self.endpoint, token, cafile=self.cafile)  # scripts/proxmox_read.py: GET only
+            self.context = self.reader.context
 
     def get(self, path, **params):
         self.connect()
-        url = self.base + path + (("?" + urllib.parse.urlencode(params)) if params else "")
-        request = urllib.request.Request(url, headers=self.headers, method="GET")
-        with urllib.request.urlopen(request, context=self.context, timeout=20) as response:
-            return json.load(response)["data"]
+        return self.reader.get(path, **params)
 
     def nodes(self):
         return self.get("/nodes")
@@ -749,7 +748,7 @@ def parse(argv):
     parser.add_argument("--state-dir", default=str(ROOT / ".local/disposable"))
     parser.add_argument("--pve-endpoint", default=os.environ.get("DISPOSABLE_PVE_ENDPOINT", f"https://{NODE_ADDRESS}:8006/"))
     parser.add_argument("--cafile", default=os.environ.get("PVE_CA_FILE") or None)
-    parser.add_argument("--metrics-url", default=os.environ.get("DISPOSABLE_METRICS_URL", "http://192.168.0.55:8428"))
+    parser.add_argument("--metrics-url", default=os.environ.get("DISPOSABLE_METRICS_URL", job_metrics.VICTORIAMETRICS_URL))
     parser.add_argument("--known-hosts", default=os.environ.get("KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")))
     parser.add_argument("--lock-timeout", type=int, default=300, help="seconds to wait for another run's lock")
     sub = parser.add_subparsers(dest="command", required=True)

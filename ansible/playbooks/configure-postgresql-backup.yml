@@ -1,0 +1,15 @@
+---
+# PostgreSQL native backups (TASK-070): pgBackRest on the members of doku-pg, repository in Garage. Run through
+# `make postgresql-backup-configure` from the operator workstation, over the access `make postgresql-configure` uses
+# (the OpenTofu inventory of terraform/stacks/postgresql: SSH as the members' administrator, key-only, sudo). No root
+# SSH, no new client of PostgreSQL. Credentials from the environment (store path /postgresql).
+# Guide: docs/guides/postgresql-backups.md.
+- name: Configure pgBackRest on the PostgreSQL members
+  hosts: postgresql
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files:
+    - ../vars/postgresql-backup.yml
+  roles:
+    - pgbackrest

@@ -1,0 +1,13 @@
+# Managed by Ansible (role pgbackrest): the repository's state for Alloy's textfile collector.
+[Unit]
+Description=pgBackRest metrics of {{ pgbackrest_stanza }}
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/default/pgbackrest-run
+ExecStart=/usr/bin/python3 /usr/local/sbin/pgbackrest-run metrics
+Nice=10
+TimeoutStartSec=10min

@@ -155,7 +155,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `d="$(mktemp -d)"; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done; rm -rf "$d"` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-migrate log-redaction; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate log-redaction windmill-netbox shared-clients; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 

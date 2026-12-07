@@ -56,6 +56,9 @@ from doku_netbox.observe import ObservationError, load_snapshot, parse_disk, par
 from doku_netbox.observe import discover as observe
 from doku_netbox.plan import SENSITIVE, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client
+
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
@@ -134,19 +137,23 @@ def http(method, url, headers, body=None, context=None):
 
 
 class Proxmox:
-    """Read-only client: it can only send GET requests."""
+    """Read-only client (scripts/proxmox_read.py): it can only send GET requests."""
 
     def __init__(self, source, token):
-        self.base = source["endpoint"].rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
         if source.get("insecure"):
-            self.context = ssl._create_unverified_context()  # noqa: S323 - the old host has a self-signed certificate
+            context = ssl._create_unverified_context()  # noqa: S323 - the old host has a self-signed certificate
         else:
-            self.context = ssl.create_default_context(cafile=str(ROOT / source["ca"]))
+            context = ssl.create_default_context(cafile=str(ROOT / source["ca"]))
             # Proxmox node certificates name the host; the endpoint is an IP address listed in the certificate.
+        self.reader = ProxmoxReader(source["endpoint"], token, context=context, timeout=30)
+        self.base, self.context = self.reader.base, context
 
     def get(self, path):
-        return http("GET", self.base + path, self.headers, context=self.context)["data"]
+        try:
+            return self.reader.get(path)
+        except urllib.error.HTTPError as error:
+            # The body explains validation errors; it holds field names and messages, not credentials.
+            raise RuntimeError(f"GET {(self.base + path).split('?')[0]}: HTTP {error.code} {error.read().decode()[:400]}") from None
 
 
 # ───────────────────────── the package's inputs: configuration, observations, intended machines ─────────────────────────

@@ -1,0 +1,186 @@
+---
+id: ARCH-backup-and-recovery
+title: "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy"
+summary: "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups"
+type: architecture
+status: current
+importance: 4
+created: 2026-12-05
+updated: 2026-12-07
+tags: [architecture, backup, recovery, pbs, garage, postgresql, pgbackrest]
+component: backup
+topics: [backup, recovery, coverage, restore-order, key-custody, failure-domain, 3-2-1]
+related: [TASK-070, TASK-066, TASK-068, TASK-071, TASK-073, ADR-024, ADR-023, ADR-020, ADR-012, ADR-004, ARCH-data-services, GUIDE-postgresql-backups]
+related_decisions: [ADR-024, ADR-023, ADR-020, ADR-012, ADR-004]
+related_implementations: [services/pbs/backup-jobs.yaml, services/garage/buckets.yaml, ansible/roles/pgbackrest, tests/backup-coverage.py]
+source_paths: [services/pbs/backup-jobs.yaml, services/garage/buckets.yaml, services/argocd/apps, ansible/roles/pgbackrest, tests/backup-coverage.py]
+---
+
+# Backup and recovery
+
+## Overview
+
+Two mechanisms carry the platform's backups, both on TrueNAS
+([ADR-012](../decisions/ADR-012-external-nvme-storage-truenas-backups.md)):
+
+- **Proxmox Backup Server** ([ADR-024](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md),
+  TASK-066, [guide](../guides/proxmox-backup-server-on-truenas-install-configure-register.md)): whole guests, client-side
+  encrypted, the jobs of `services/pbs/backup-jobs.yaml`. **Crash-consistent** images: what a power cut would leave.
+  Not running yet (its VM exists, stopped; 2026-12-05).
+- **Native backups into Garage** ([Garage](../guides/garage.md), bucket per consumer): **application-consistent** copies
+  made by the application's own tool. The first is PostgreSQL's ([guide](../guides/postgresql-backups.md), pgBackRest
+  into `doku-pg-backup`), which covers every application database on the shared cluster at once.
+
+Git holds everything that defines the platform (roots, roles, values, blueprints, dashboards, rules); the recovery
+bundle (age-encrypted, [ADR-004](../decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)) holds the bootstrap
+secrets (`/pve-management`, `/postgresql`, `/k3s`, `/ingress`, `/phase`, `/pbs`). A backup covers only what neither
+can rebuild: data.
+
+## Structure
+
+### Failure domain: one disk
+
+PBS's datastore (500 GiB zvol) and Garage's data (120 GiB) are on the **same single USB disk**, `backup-pool`
+(TASK-065). This is **not resilient, not highly available and not 3-2-1**: one disk failure loses every PBS backup and
+every object in Garage at once, and both sit in the same house as the hosts. Today the platform has two copies of the
+data that matters (live on the Proxmox hosts' NVMe or TrueNAS's own pools, the backup on the USB disk), on two devices,
+in one place. The column *Outside `backup-pool`* of the matrix lists what needs a further copy; the follow-up tasks below
+add them.
+
+Garage is never a dependency of PBS recovery: PBS reads its own datastore, with keys from the bundle or the paper copy.
+Garage's own recovery needs neither PBS nor PostgreSQL (its metadata snapshots and Git).
+
+### Coverage matrix
+
+One row per service. The first column names the service and, in backticks, the keys `tests/backup-coverage.py` matches:
+every Argo CD application (`services/argocd/apps/*.yaml`) and every `services/<name>/service.yaml` must appear in one
+row, and so must the services of TASK-070. *Consistency*: **app** = application-consistent (the application's tool,
+a dump or WAL-consistent backup), **crash** = crash-consistent image, **Git** = rebuilt from the repository. *State
+today* (2026-12-05): **covered** (works now), **designed** (built in the repository, not deployed), **blocked** (named
+blocker), **out of scope**. Anything not checked against the repository is marked *unverified*.
+
+| Service | Data lives | Covered by | Consistency | Restore (one line) | Needs first | State today | Outside `backup-pool` |
+|---|---|---|---|---|---|---|---|
+| Shared PostgreSQL `postgresql` `doku-pg` | pg-01..03 (VMs 361–363), data disk 40 GiB each, NVMe; every application database below | pgBackRest → Garage `doku-pg-backup` (daily, WAL continuous); PBS images of 361–363 (daily) | app, point in time (≤ 15 min loss); PBS crash | a member lost: Patroni re-clones it; data lost: `pgbackrest restore` ([guide](../guides/postgresql-backups.md#restore-drill)), proven by the drill into a disposable VM | Garage, reached through the edge pair (or Garage's own port, Restore order below); passphrase and read key from the bundle (`/postgresql`); Git. Not Phase | designed (TASK-070 part 2; checklist in the guide); PBS blocked on TASK-066 | yes: follow-up 1 (a second pgBackRest repository) |
+| Plane `plane` | database `plane` (doku-pg); attachments in the bundled MinIO, PVC 10 Gi `nvme-shared` on storage-01 (Garage `plane-uploads` after TASK-071); Valkey and RabbitMQ on `local-path` (transient); `SECRET_KEY` in Phase `/plane` | database: row 1; attachments: storage-01's PBS image today, after TASK-071 the hourly Garage → MinIO mirror and its weekly verify | database app; attachments crash (image) / object copy (mirror) | database: drill restore, then `pg_dump plane` → `pg_restore` (follow-up 2); attachments: copy back from the other store ([Plane guide](../guides/plane.md#object-storage)) | doku-pg, Garage or MinIO, Phase `/plane`; nothing needs Plane | designed (database); attachments blocked on TASK-071 and TASK-066 | after TASK-071 the MinIO mirror on storage-01 is the copy outside it |
+| OpenProject `openproject` | database `openproject` (doku-pg); attachments in Garage `openproject-attachments` (quota 20 GiB); memcached and temporary volumes hold nothing; secret key base and administrator password in Phase `/openproject` ([guide](../guides/openproject.md#backup)) | database: row 1; attachments: **none** (one copy in Garage, on its single disk); secrets: Phase, whose database is in row 1 | database app; attachments — | database from row 1 together with the secret key base of `/openproject` (it encrypts stored tokens), then `make openproject-deploy`; attachments cannot be restored | k3s, doku-pg, Garage, Phase `/openproject`; nothing needs OpenProject | designed (database); attachments have no mechanism yet (open item of TASK-092) | yes for the attachments once people or agents attach files: no second copy exists |
+| Forgejo (TrueNAS app) `forgejo` | repositories `tank/forgejo_repos`; bundled PostgreSQL `apps-pool/apps/forgejo/postgres`; packages, LFS and attachments in the app's data (path unverified) | **none** (no snapshot task, replication or cloud sync, TASK-037); repositories also in every clone (code only) | — | design note *Forgejo* below | TrueNAS, its API key (`/truenas`) | blocked: no mechanism yet (follow-up 3); database moves to doku-pg with TASK-073 | yes: the source of truth of the repository itself |
+| Phase `phase` | VM 308 `mgmt-secrets-01`, Compose in `/opt/phase` (Redis cache); database `phase` (doku-pg); server keys `/phase` | database: row 1; VM: PBS daily; configuration Git + bundle `/phase` | database app; VM crash | rebuild with `make phase-configure` from the bundle's `/phase`, database from row 1 (or the VM from PBS) | doku-pg, the bundle; Phase itself never | designed (database); VM image blocked on TASK-066 | the bundle is it (operator's copy, open) |
+| Authentik `authentik` | VM 354 `infra-identity-01`, `/opt/authentik` (media, certificates); database `authentik` (doku-pg); blueprints Git; secret key Phase `/authentik` | database: row 1; VM: PBS daily | database app; files crash | `make authentik-deploy` (Git, `/authentik`), database from row 1, media from the VM image | doku-pg, Phase; no tool needs Authentik (ADR-017) | designed (database); files blocked on TASK-066 | no (rebuildable, database covered) |
+| Vaultwarden `vaultwarden` | CT 309 `mgmt-vault-01`, `/var/lib/vaultwarden` (attachments, sends, RSA key); database `vaultwarden` (doku-pg) | database: row 1; container: PBS daily | database app; files crash | container from PBS (or `make vaultwarden-configure`), database from row 1 | doku-pg, PBS key (bundle or paper) | designed (database); files blocked on TASK-066 | yes: the vaults (design note) |
+| NetBox `netbox` | database `netbox` (doku-pg); media 1 Gi and plugins 1 Gi PVCs `nvme-shared` (storage-01); Valkey cache and queue | database: row 1; PVCs: storage-01's image | database app; PVCs crash | `make netbox-deploy`, database from row 1, media from storage-01; Git-owned objects again with `scripts/netbox-sync.py` | k3s, doku-pg, storage-01; nothing needs NetBox (ADR-016) | designed (database); media blocked on TASK-066 | no |
+| Windmill `windmill` | database `windmill` (doku-pg: scripts, schedules, run history, workspace-encrypted variables); scripts in Git (`windmill/`) | database: row 1; scripts Git | app | `make windmill-deploy`, database from row 1 | k3s, doku-pg; nothing needs Windmill (ADR-005) | designed | no |
+| Wiki.js `wiki` | database `wiki` (doku-pg); pages generated from Git; no volume ([wiki guide](../guides/wiki.md#backup-and-recovery)) | database: row 1; pages Git | app | `make wiki-deploy`, `make wiki-configure`; database from row 1 | k3s, doku-pg; nothing needs the wiki | designed | no |
+| Observability `monitoring` `grafana` `victoriametrics` `loki` | VM 355 `infra-observability-01`: VictoriaMetrics (90 days), Loki (7 days), Alertmanager state; Grafana's database `grafana` (doku-pg); dashboards and rules Git; collectors in k3s (`monitoring`, stateless) | Grafana: row 1; VM: PBS daily; the rest Git | Grafana app; history crash | `make observability-configure` (empty history) or the VM from PBS; `make observability-deploy` for the collectors | nothing of this list (history is expendable) | designed (Grafana); history blocked on TASK-066 | no |
+| Home Assistant `home-assistant` | VM 390, its own disk (SQLite recorder, configuration); Home Assistant's own backups on the same disk ([guide](../guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)) | PBS daily; Home Assistant's backups | crash (image); app (its backup file) | the VM from PBS, or a new VM and its backup file | PBS | blocked on TASK-066 (own backups on the same disk only) | recommended: its backup file (operator) |
+| DNS pair `dns` | VMs 370/371; settings from Git (`ansible/vars/dns.yml`); query logs only | Git; PBS daily | Git | rebuild with the root and `configure-dns.yml`; the other member answers meanwhile | nothing | covered (Git) | no |
+| Edge pair `edge` `ingress` | CTs 372/373; sites from Git (`ansible/vars/edge.yml`); the wildcard certificate (Let's Encrypt, re-issued); cert-manager in k3s (`ingress`) likewise | Git; PBS daily | Git | rebuild with `configure-edge.yml` (token `/ingress`, a bootstrap path); `make ingress-certs-deploy` in k3s | the bundle's `/ingress` | covered (Git) | no |
+| k3s and Argo CD `k3s` `argocd` `headlamp` `homepage` `renovate` | VMs 310–312, embedded etcd; Argo CD and every application rebuilt from Git, Secrets written from Phase by the `*-deploy` targets; volumes on storage-01 (next row) or `local-path` (transient) | Git and Phase; PBS weekly images; etcd snapshots by k3s's defaults (every 12 h, 5 kept, on each server's disk; not set in the role: unverified on the nodes) | Git; etcd snapshot app; image crash | rebuild the cluster from its roots and roles, Argo CD syncs; or `k3s server --cluster-reset --cluster-reset-restore-path=<snapshot>` | Phase or the bundle (`/k3s`); storage-01 for volumes | covered (Git); images blocked on TASK-066 | no |
+| Shared volumes `storage` (storage-01) | VM 350, data disk 300 GiB (NFS, `nvme-shared`): Plane's MinIO, NetBox's media and plugins | PBS daily | crash | the VM from PBS (or a file from it) | PBS | blocked on TASK-066 | yes while Plane's attachments have no other copy (TASK-071) |
+| OpenTofu state `opentofu-state` | local `terraform.tfstate` of every root on mgmt-control-01 (VM 100); the only state of `pve-management-control` | PBS daily image of VM 100 | crash (files at rest between runs) | a file from VM 100's backup (PBS file restore) | PBS, its key from the bundle or paper | blocked on TASK-066; no copy outside the VM today | yes: follow-up 4 (age-encrypted export beside the bundle) |
+| Media `media` (Jellyfin, Seerr, Radarr, Sonarr, Prowlarr) | CTs 381–385; the Arr tools' databases on doku-pg; Jellyfin's SQLite on its container | databases: row 1; containers: PBS media daily; `make media-backup` (manual, [guide](../guides/media-stack.md)) | databases app; containers crash | containers from PBS, databases from row 1 | doku-pg, PBS | designed (databases); containers blocked on TASK-066 | no |
+| Garage itself `garage` | TrueNAS app; metadata `backup-pool/garage/meta`, data `backup-pool/garage/data` | metadata: Garage's snapshots every 6 h; data: it is the backup target | app (metadata snapshot) | [Garage guide](../guides/garage.md#backup-and-recovery) | TrueNAS, Git | covered (metadata) | its contents: per row above |
+| PBS itself `pbs` | VM on TrueNAS; system disk on `apps-pool`, datastore zvol on `backup-pool`; configuration in the bundle's PBS companion | the companion file, Git | — | [PBS guide](../guides/proxmox-backup-server-on-truenas-install-configure-register.md#recovery) | Git, the bundle, the paper master key | blocked on TASK-066 | the datastore itself (ADR-024: a second copy is follow-up) |
+| Runners and remote access `runners` `tailscale` | VMs 302, 303; CTs 306, 307; Git | Git; PBS daily (303 excluded) | Git | rebuild from their roots and roles | nothing | covered (Git) | no |
+| Recovery bundle `recovery-bundle` | `.local/recovery/` on mgmt-control-01, age-encrypted | the operator's copy outside the homelab (**not made yet**, handoff) | — | open with the age identity | the age identity (operator) | blocked: the operator's copy | yes: it is the independent path for every key |
+| Other TrueNAS apps `nextcloud` `plex` | TrueNAS apps and pools | not in TASK-070 | — | — | — | out of scope (operator, 2026-12-05) | — |
+
+### Data that needs a copy outside `backup-pool`
+
+1. PostgreSQL's repository (every application database): follow-up 1.
+2. Forgejo's repositories, database and packages: follow-up 3 (today not even one backup).
+3. The OpenTofu state of the workstation: follow-up 4.
+4. The recovery bundle and the PBS companion: the operator's copy outside the homelab.
+5. Vaultwarden's vaults: the operator's encrypted export outside the homelab is the simplest second copy.
+6. PBS's datastore as a whole (ADR-024's second copy): a second disk, then a sync job.
+7. OpenProject's attachments (Garage `openproject-attachments`): no copy of any kind yet; small until the migration
+   brings attachments, then a mirror like Plane's or a bucket-level copy (open item of TASK-092).
+
+## Key flows
+
+**Restore order** (nothing needs what it restores): Git and the recovery bundle → PBS (Git, bundle, paper master key)
+and Garage (TrueNAS, Git) → the edge pair (Git, bundle `/ingress`) → the shared PostgreSQL (Garage through the edge
+pair, bundle) → Phase (PostgreSQL, bundle) → DNS, k3s (bundle or Phase) → everything else. Plane and the wiki are needed
+by nothing. pgBackRest reaches Garage only at `s3.doku-lab.net`, pinned to the edge pair's address: while the edge pair
+itself is being rebuilt, `pgbackrest_s3_storage_host: http://192.168.0.13:30188` (role pgbackrest) connects straight to
+Garage's S3 port on the NAS, plain HTTP on the LAN with the same signed name (the repository is encrypted before it
+leaves the member; the request signatures and object names are not). That pgBackRest option is verified in its 2.60.1
+source; that Garage accepts the requests that way is *unverified* until it is first used.
+
+**A new service** gets its row in the change that deploys it ([adding a service](../guides/adding-a-service.md));
+`tests/backup-coverage.py` fails for an Argo CD application or a `services/<name>/service.yaml` without one.
+
+## Constraints
+
+- One USB disk holds PBS and Garage (above): not 3-2-1.
+- Garage has no object lock or versioning: a key with write rights can delete (the PostgreSQL members' key can).
+- TrueNAS apps other than Forgejo and Garage (Nextcloud, Plex) are outside TASK-070 (operator, 2026-12-05); the
+  workstation has no SSH to TrueNAS, only its API key.
+- Client-side encryption from the first backup, and no key whose only usable copy depends on what it protects
+  (ADR-024; the operator's rule for every backup).
+
+## Design notes for the rest of TASK-070
+
+The smallest mechanism per service, its blocker, the follow-up. PostgreSQL itself is built ([guide](../guides/postgresql-backups.md)).
+
+- **PostgreSQL, considered and not built.** (1) `archive_mode=always` on every member would close the unplanned-failover
+  gap the guide's limits describe (a standby archives what it streamed too). pgBackRest refuses it unless
+  `archive-mode-check=n`, and its reference warns that this is "critical to ensure that only one archiver is writing to
+  the repository": three members pushing the same segments to one repository is the case that warning is about. Weigh it
+  only with a second repository or after a failover drill shows the gap matters. (2) A weekly `pgbackrest verify` (it
+  checks that the backups' and archive's files in the repository are valid, reading them back from Garage), as a timer on
+  the primary with its result in the metrics: the restore drill covers the newest backup only. Neither is built.
+
+- **Plane.** The database is covered by PostgreSQL's backups. Attachments: until TASK-071 switches Plane to Garage the
+  MinIO volume on storage-01 is the only copy, covered by nothing until PBS runs (then by storage-01's crash-consistent
+  image). After TASK-071: Garage `plane-uploads` with the hourly mirror to MinIO and the weekly verify; what still has
+  one copy is what was uploaded since the last mirror run (at most an hour). `SECRET_KEY` (`/plane`) is in Phase only:
+  restoring Plane needs Phase, which is fine because nothing in Phase's recovery needs Plane. Nothing new to build.
+- **Forgejo on TrueNAS.** No SSH to TrueNAS; the API key (`/truenas`) is the path. The smallest mechanism is what
+  TrueNAS itself offers through its API: a periodic snapshot task (`pool.snapshottask`) on `tank/forgejo_repos` and the
+  app's datasets (`apps-pool/apps/forgejo`, its PostgreSQL included), and a local replication task (`replication`) to
+  `backup-pool/replicas/forgejo`, declared in a file and reconciled like `scripts/truenas-storage.py` does for datasets.
+  Consistency: each dataset's snapshot is atomic, so the bundled PostgreSQL restarts from it as from a power cut
+  (crash-consistent); the repositories and the database are on different pools, so they are not mutually consistent
+  (a push between the two snapshots is in one only). An application-consistent copy (`forgejo dump`, or `pg_dump` of
+  its database) needs a command inside the app's container: whether the TrueNAS 25.10 API can run one without a shell
+  is **unverified**; TASK-073 (the database on doku-pg) removes the need for the database. The replica on `backup-pool`
+  is unencrypted (ZFS replication of an unencrypted dataset): the operator's rule asks for client-side encryption of
+  backups; on the NAS itself that means an encrypted target dataset, which is the follow-up's decision. **Blocker**:
+  whether the stored API key may create snapshot and replication tasks (its role, unverified), and a restore check
+  without a shell (a clone of the replica mounted read-only by a disposable VM over NFS is the candidate). Follow-up 3.
+- **Phase.** Database by PostgreSQL's backups; its server keys are `/phase`, a bootstrap path of the bundle; the VM by PBS.
+  Without its keys a restored database is unreadable, which is why the bundle holds them. Nothing new to build; a
+  restore drill of Phase itself (database restored with the drill, Phase started against it on a disposable VM, one
+  secret read back) is follow-up 5.
+- **Authentik.** Database by PostgreSQL's backups; `/opt/authentik` (media, certificates) by PBS's image; blueprints in
+  Git. No blocker beyond TASK-066. A file-level restore of `/opt/authentik/media` belongs to follow-up 6.
+- **Vaultwarden.** Database by PostgreSQL's backups; `/var/lib/vaultwarden` (attachments, sends, the RSA key that signs
+  sessions) by PBS's image of CT 309. A lost RSA key only signs everyone out. No blocker beyond TASK-066; the vaults are
+  the users' most valuable data: the operator's encrypted export, kept outside, is the second copy (operator's).
+- **NetBox.** Database by PostgreSQL's backups; media and plugins PVCs by storage-01's image; plugins are reinstalled
+  from pinned versions anyway. No blocker beyond TASK-066.
+- **Windmill.** Database by PostgreSQL's backups (its variables are encrypted with a key held in the same database, so
+  the restored database is complete); scripts and flows in Git. Nothing new.
+- **OpenTofu state.** Files on VM 100, covered by PBS once it runs. The smallest independent copy: a Make target that
+  writes every root's `terraform.tfstate` into one age-encrypted archive beside the bundle (same recipients, same
+  handling as `make pbs-recovery-export`), run after every apply. No new tool; no remote state (postponed by the
+  handoff). Follow-up 4.
+
+## Follow-up tasks
+
+For the lead to register (titles and one line each):
+
+1. **PostgreSQL backups: a second repository outside `backup-pool`** — pgBackRest `repo2` (another disk or an off-site S3
+   store) with its own retention and the same passphrase custody; the drill against it.
+2. **PostgreSQL: restore runbooks for the whole cluster and for one database** — Patroni's custom bootstrap from
+   pgBackRest (cluster in place) and drill-restore → `pg_dump` → `pg_restore` (one application), each exercised once.
+3. **Forgejo on TrueNAS: declared ZFS snapshots and local replication to `backup-pool` through the TrueNAS API** —
+   reconciled from a file, encrypted target dataset, a read-only restore check without a shell.
+4. **OpenTofu state: age-encrypted export of every root's state beside the recovery bundle** — after each apply,
+   copied off with the bundle.
+5. **Phase restore drill** — the database from PostgreSQL's backup and `/phase` from the bundle on a disposable VM; one
+   secret read back.
+6. **File-level restore drill from PBS** — Vaultwarden's data directory, Authentik's media, NetBox's media from the
+   guests' images, after TASK-066.
+7. **Recovery bundle copy outside the homelab** (operator) — the independent key path of PBS and PostgreSQL depends on it.

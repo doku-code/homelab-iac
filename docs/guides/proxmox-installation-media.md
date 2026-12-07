@@ -222,9 +222,9 @@ what is really there).
 | `scripts/pve-discover.py` (`make mgmt-discover`) | storage check (`--image-datastore local`) | `local` | `pve-management` | — | — | read-only, unchanged |
 | Ansible `get_url` (roles and playbooks) | binaries, archives, signing keys (OpenTofu, k3s, Traefik, runner, …) | — | guests | — | pinned versions | **no installation media**: out of scope |
 
-The doku-tofu-modules module `headless-vm-disposable` (consumed by `disposable-vm`) and the in-repository
-`terraform/modules/headless-vm` (consumed by `deploy-runner` and the legacy `pve-lab-k3s`) take the image as a
-volume ID (`image_id`): they need no change; their callers choose `media`.
+The doku-tofu-modules modules `headless-vm-disposable` (consumed by `disposable-vm`) and `headless-vm` (consumed by
+`deploy-runner` since TASK-109), and the in-repository copy `terraform/modules/headless-vm` (kept only for the legacy
+`pve-lab-k3s`) take the image as a volume ID (`image_id`): they need no change; their callers choose `media`.
 
 ## Live roots: migration notes for the lead
 
@@ -232,7 +232,7 @@ Switching `datastore_id` of a live root's `proxmox_download_file` replaces it: t
 file (the token lacks `Datastore.Allocate`, so the apply fails half-way; with the privilege it deletes a file a
 running guest may still name) and downloads it again. **Do not switch in place.** Per root:
 
-- **VM roots whose disk ignores `import_from`** (`deploy-runner` through `modules/headless-vm`, `ci-runner`, `k3s`,
+- **VM roots whose disk ignores `import_from`** (`deploy-runner` through doku-tofu-modules `headless-vm`, `ci-runner`, `k3s`,
   `storage`, `postgresql`, `dns`, `phase`, `authentik`, `observability`) and **container roots that ignore
   `template_file_id`** (`edge`, `vaultwarden`, `media`): leave as is until a guest is rebuilt. To switch one later,
   in one change: add `removed { from = proxmox_download_file.<name> lifecycle { destroy = false } }` (the pattern

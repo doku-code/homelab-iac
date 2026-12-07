@@ -7,6 +7,7 @@ throw-away key. Nothing reaches a real store.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -285,6 +286,73 @@ def cli_settings():
     assert "--config $(CURDIR)/doku-secrets.toml" in line and "--store-file $(CURDIR)/.local/secret-store" in line
 
 
+def private_names():
+    """The script uses doku-secrets' exported names only, apart from dotenv_line and write_bundle, which 0.1.0 keeps in
+    its stores module and 0.1.1 exports (TASK-109, audit A1-07): it loads with either."""
+    import ast
+    import doku_secrets
+    import doku_secrets.stores
+    tree = ast.parse(SCRIPT.read_text())
+    private = sorted({(node.module, alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                      and node.module and node.module.startswith("doku_secrets.") for alias in node.names})
+    assert private == [("doku_secrets.stores", "dotenv_line"), ("doku_secrets.stores", "write_bundle")], private
+    used = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name) and node.value.id == "doku_secrets"}
+    assert used - {"__version__"} <= set(doku_secrets.__all__), sorted(used - set(doku_secrets.__all__))
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    exported = {name: getattr(doku_secrets, name, None) for name in ("dotenv_line", "write_bundle")}
+    try:
+        for name in exported:  # 0.1.0: not exported
+            if hasattr(doku_secrets, name):
+                delattr(doku_secrets, name)
+        old = load("homelab_secrets_010")
+        assert old.dotenv_line is doku_secrets.stores.dotenv_line and old.write_bundle is doku_secrets.stores.write_bundle
+
+        def line(key, value):
+            return "0.1.1"
+
+        def bundle(*args):
+            return None
+
+        doku_secrets.dotenv_line, doku_secrets.write_bundle = line, bundle  # 0.1.1: exported
+        new = load("homelab_secrets_011")
+        assert new.dotenv_line is line and new.write_bundle is bundle
+    finally:
+        for name, value in exported.items():
+            if value is None:
+                if hasattr(doku_secrets, name):
+                    delattr(doku_secrets, name)
+            else:
+                setattr(doku_secrets, name, value)
+    # The path check is resolved at import, under the same guard as the other names: a package without it stops the
+    # script at once with the "not the pinned version" exit, not at the first path.
+    saved = doku_secrets.check_path
+    del doku_secrets.check_path
+    try:
+        load("homelab_secrets_without_check_path")
+    except SystemExit as stopped:
+        assert stopped.code == 2
+    else:
+        raise AssertionError("a doku-secrets without check_path is refused at import")
+    finally:
+        doku_secrets.check_path = saved
+    assert old.check_path is doku_secrets.check_path and old.InvalidPathError is doku_secrets.InvalidPathError
+    assert old.valid_path("/apps/grafana") and not old.valid_path("/My_App") and not old.valid_path("../etc")
+    assert old.check_paths(["/k3s", "/apps/x"]) == ["/k3s", "/apps/x"]
+    try:
+        old.check_paths(["/k3s", "/My_App"])
+    except doku_secrets.InvalidPathError as error:
+        assert error.exit_code == 2 and "My_App" in str(error)
+    else:
+        raise AssertionError("an invalid path is refused")
+
+
 def reexec():
     """Started by an interpreter without the package, the script re-executes itself once in the repository's venv;
     with the marker set it stops (no loop), and a process that only imports it is never replaced."""
@@ -307,10 +375,14 @@ def reexec():
 
 
 if __name__ == "__main__":
-    main()
+    if shutil.which("age") and shutil.which("age-keygen"):
+        main()
+    else:  # the end-to-end part encrypts a real bundle; the delegation and name checks below need no age
+        print("SKIPPED: the end-to-end store tests (age or age-keygen is not installed); run make phase-check where they are")
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
     cli_settings()
+    private_names()
     reexec()
     print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration; "
           "Infisical stays local and refuses loader keys and invalid folders; one bounded re-exec into the venv "

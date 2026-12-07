@@ -80,7 +80,7 @@ class FakeGarage:
             return [{"id": i, "name": k["name"], "expired": False} for i, k in self.keys.items()]
         if endpoint == "GetBucketInfo":
             bucket = self.buckets[query["id"]]
-            return {"id": query["id"], "globalAliases": bucket["aliases"], "keys": [
+            return {"id": query["id"], "globalAliases": bucket["aliases"], "bytes": bucket.get("bytes", 0), "objects": 0, "keys": [
                 {"accessKeyId": k, "name": self.keys[k]["name"], "permissions": p, "bucketLocalAliases": []} for k, p in bucket["grants"].items()],
                 "quotas": dict(bucket.get("quotas") or {"maxSize": None, "maxObjects": None}), "corsRules": bucket.get("corsRules")}
         if endpoint == "UpdateBucket":
@@ -167,11 +167,19 @@ def call(command, args=(), env=None):
 
 def buckets():
     config = buckets_tool.load()
-    # The committed file: the self-test's two keys and buckets, Plane's bucket with its three keys (TASK-071) and
-    # OpenProject's bucket with its one key, quota and CORS rule (TASK-092).
+    # The committed file: the self-test's two keys and buckets, Plane's bucket with its three keys (TASK-071),
+    # OpenProject's bucket with its one key, quota and CORS rule (TASK-092) and PostgreSQL's backup bucket with its two
+    # keys and quota (TASK-070).
     plane_keys = {"plane-uploads", "plane-uploads-read", "plane-uploads-admin"}
-    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments"} | plane_keys
-    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "openproject-attachments"}
+    pg_keys = {"doku-pg-backup", "doku-pg-backup-read"}
+    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments"} | plane_keys | pg_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "openproject-attachments",
+                                      "doku-pg-backup"}
+    # PostgreSQL's backups (TASK-070): the members' key writes, the drill's key only reads; both in /postgresql, a
+    # bootstrap path of the recovery bundle. The quotas leave at least half of the 120 GiB to the other consumers.
+    assert config["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
+    assert config["buckets"]["doku-pg-backup"]["quota"] == {"max_size": 40 * 1024 ** 3} and "cors" not in config["buckets"]["doku-pg-backup"]
+    assert sum(b.get("quota", {}).get("max_size", 0) for b in config["buckets"].values()) <= config["layout"]["capacity"] // 2
     openproject = config["buckets"]["openproject-attachments"]
     assert openproject["grants"] == {"openproject-attachments": ["read", "write"]}, "one key of its own, never owner"
     assert openproject["quota"] == {"max_size": 20 * 1024 ** 3} and openproject["quota"]["max_size"] < config["layout"]["capacity"]
@@ -201,7 +209,8 @@ def buckets():
     assert config["admin_url"] == "http://192.168.0.13:30190"
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
                                                                  "plane-uploads": "/plane", "plane-uploads-read": "/plane",
-                                                                 "plane-uploads-admin": "/garage", "openproject-attachments": "/openproject"}, \
+                                                                 "plane-uploads-admin": "/garage", "openproject-attachments": "/openproject",
+                                                                 "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql"}, \
         "each key to its consumer's store path"
 
     # From here on a fake admin API on loopback: the committed file is checked above in the gate too.
@@ -219,15 +228,16 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env=env)
     assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
 
-    # First plan on an empty Garage: layout, six keys, four buckets, their grants, one bucket's settings; nothing changes.
+    # First plan on an empty Garage: layout, eight keys, five buckets, their grants, two buckets' settings; nothing changes.
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 10 and out.count("would allow read, write\n") == 4, out
+    assert out.count("would create") == 13 and out.count("would allow read, write\n") == 5, out
     assert 'bucket openproject-attachments: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
     assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
            '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
-    assert out.count("would set") == 2, "only the bucket that declares settings"
+    assert 'bucket doku-pg-backup: would set the quota to {"maxSize": 42949672960, "maxObjects": null}' in out, out
+    assert out.count("would set") == 3, "only the buckets that declare settings"
     assert "grant plane-uploads-read on plane-uploads: would allow read\n" in out, out
     assert "grant plane-uploads-admin on plane-uploads: would allow owner\n" in out and out.count("owner") == 1, out
     assert "key plane-uploads: would create; its secret goes to /plane as PLANE_UPLOADS_ACCESS_KEY_ID and PLANE_UPLOADS_SECRET_ACCESS_KEY" in out, out
@@ -239,7 +249,7 @@ def buckets():
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
     assert set(names) == {"garage-selftest-a", "garage-selftest-b", "plane-uploads", "plane-uploads-read", "plane-uploads-admin",
-                          "openproject-attachments"}
+                          "openproject-attachments", "doku-pg-backup", "doku-pg-backup-read"}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
     for side in "ab":
         assert by_alias[f"garage-selftest-{side}"]["grants"] == {names[f"garage-selftest-{side}"]: {"read": True, "write": True, "owner": False}}
@@ -250,15 +260,18 @@ def buckets():
     assert by_alias["openproject-attachments"]["quotas"] == {"maxSize": 21474836480, "maxObjects": None}
     assert by_alias["openproject-attachments"]["corsRules"] == [{"AllowedOrigin": ["https://openproject.doku-lab.net"],
                                                                 "AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600, "ID": "rule-0"}]
-    (update,) = garage.updates
-    assert update[0] == next(i for i, b in garage.buckets.items() if b["aliases"] == ["openproject-attachments"]), "the one bucket with settings"
+    assert by_alias["doku-pg-backup"]["grants"] == {names["doku-pg-backup"]: {"read": True, "write": True, "owner": False},
+                                                    names["doku-pg-backup-read"]: {"read": True, "write": False, "owner": False}}
+    assert by_alias["doku-pg-backup"]["quotas"] == {"maxSize": 42949672960, "maxObjects": None} and not by_alias["doku-pg-backup"].get("corsRules")
+    assert {u[0] for u in garage.updates} == {i for i, b in garage.buckets.items() if b["aliases"][0] in ("openproject-attachments", "doku-pg-backup")} \
+        and len(garage.updates) == 2, "the two buckets with settings, once each"
     written = stored.read_text()
     for name, key in names.items():
         prefix = name.upper().replace("-", "_")
         assert f"{prefix}_ACCESS_KEY_ID={key}\n{prefix}_SECRET_ACCESS_KEY={garage.keys[key]['secret']}\n" in written
         assert garage.keys[key]["secret"] not in out, "a secret is never printed"
     assert written.count("/garage-selftest\n") == 2 and written.count("/plane\n") == 2 and written.count("/garage\n") == 1
-    assert written.count("/openproject\n") == 1
+    assert written.count("/openproject\n") == 1 and written.count("/postgresql\n") == 2
     assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|UpdateKey$)", c)}, "never deletes or revokes"
 
     # Idempotent; what the file does not name is reported and left alone.
@@ -292,6 +305,16 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_APPLY_APPROVED": "yes"})
     assert code == 0 and set(garage.updates[-1][1]) == {"corsRules"} and openproject_bucket["corsRules"][0]["AllowedMethod"] == ["GET", "HEAD"], out
     del plane_bucket["corsRules"], plane_bucket["quotas"]
+
+    # What a bucket holds is said beside its quota when it is at it (every write fails) or close to it (TASK-070).
+    by_alias["doku-pg-backup"]["bytes"] = 45 * 2 ** 30
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 0 and "WARNING bucket doku-pg-backup: holds 45.0 GiB, at or above its quota of 40.0 GiB" in out, out
+    by_alias["doku-pg-backup"]["bytes"] = 35 * 2 ** 30
+    code, out = call(buckets_tool.cmd_plan, env=env)
+    assert code == 0 and "bucket doku-pg-backup: holds 35.0 GiB, 88 % of its quota of 40.0 GiB" in out and "WARNING" not in out, out
+    by_alias["doku-pg-backup"]["bytes"] = 0
+    assert "holds" not in call(buckets_tool.cmd_plan, env=env)[1]
 
     # A layout that exists is never changed; staged changes and two keys of one name stop the script.
     garage.layout["roles"][0]["capacity"] = 10

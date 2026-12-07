@@ -15,8 +15,10 @@ import os
 import ssl
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 
 # Minimum privileges for terraform/stacks/pve-management-control, from the PVE API schema
 # (apidoc permissions for qemu create/config/start, download-url, agent and task status).
@@ -80,19 +82,6 @@ def capacity(status):
     }
 
 
-class Client:
-    def __init__(self, endpoint, token, cafile=None):
-        self.base = endpoint.rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
-        self.context = ssl.create_default_context(cafile=cafile)
-
-    def get(self, api_path, **params):
-        url = self.base + api_path + (("?" + urllib.parse.urlencode(params)) if params else "")
-        request = urllib.request.Request(url, headers=self.headers, method="GET")
-        with urllib.request.urlopen(request, context=self.context, timeout=20) as response:
-            return json.load(response)["data"]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--endpoint", required=True)
@@ -102,7 +91,7 @@ def main():
     parser.add_argument("--bridge")
     parser.add_argument("--cafile", default=os.environ.get("PVE_CA_FILE") or None)
     args = parser.parse_args()
-    client = Client(args.endpoint, os.environ["PROXMOX_VE_API_TOKEN"], args.cafile)
+    client = ProxmoxReader(args.endpoint, os.environ["PROXMOX_VE_API_TOKEN"], args.cafile)
     refused = {}
 
     def read(api_path, default, **params):

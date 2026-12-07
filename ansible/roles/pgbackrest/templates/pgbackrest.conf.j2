@@ -1,0 +1,38 @@
+# Managed by Ansible (role pgbackrest, TASK-070). No secrets here: the key and the passphrase are in
+# conf.d/secrets.conf (0640 root:postgres). Guide: docs/guides/postgresql-backups.md.
+[global]
+repo1-type=s3
+repo1-s3-endpoint={{ pgbackrest_s3_endpoint }}
+repo1-s3-bucket={{ pgbackrest_s3_bucket }}
+repo1-s3-region={{ pgbackrest_s3_region }}
+repo1-s3-uri-style=path
+repo1-storage-verify-tls=y
+{% if pgbackrest_s3_storage_host %}
+# The edge pair is being rebuilt: straight to Garage's S3 port (docs/architecture/backup-and-recovery.md).
+repo1-storage-host={{ pgbackrest_s3_storage_host }}
+{% endif %}
+repo1-path={{ pgbackrest_repo_path }}
+# Encrypted by pgBackRest on this host before anything is sent; Garage only holds ciphertext.
+repo1-cipher-type=aes-256-cbc
+repo1-retention-full-type=count
+repo1-retention-full={{ pgbackrest_retention_full }}
+# Small files bundled, changed blocks only in differentials: fewer objects and less space in Garage.
+repo1-bundle=y
+repo1-block=y
+compress-type=zst
+compress-level=3
+# One process and no forced checkpoint: the backup runs on the primary, so it spreads its load.
+process-max=1
+start-fast=n
+backup-standby=n
+archive-async=y
+spool-path=/var/spool/pgbackrest
+archive-push-queue-max={{ pgbackrest_archive_push_queue_max }}
+log-path=/var/log/pgbackrest
+log-level-file=detail
+log-level-console=info
+
+[{{ pgbackrest_stanza }}]
+pg1-path={{ pgbackrest_pg_path }}
+pg1-socket-path={{ pgbackrest_pg_socket }}
+pg1-port=5432

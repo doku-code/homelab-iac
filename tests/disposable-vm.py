@@ -980,7 +980,9 @@ def test_entry_point():
         if saved is not None:
             os.environ["PROXMOX_VE_API_TOKEN"] = saved
     source = SCRIPT.read_text()
-    assert source.count("urllib.request.Request(") == 1 and 'method="GET"' in source, "the Proxmox client only reads"
+    reader = (ROOT / "scripts/proxmox_read.py").read_text()
+    assert "urllib.request.Request(" not in source and "ProxmoxReader(" in source, "Proxmox through the shared client"
+    assert reader.count("urllib.request.Request(") == 1 and 'method="GET"' in reader, "the Proxmox client only reads"
     assert "secrets.py" not in source, "never call scripts/secrets.py"
     assert "print(os.environ" not in source and "--token" not in source
 

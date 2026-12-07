@@ -1,3 +1,3 @@
 summary: "NetBox: next free address and VMID for a role"
-description: "Proposes the next free address and VMID for a new machine of a role, with gateway, DNS servers and allowed hosts, from NetBox. Read-only: nothing is reserved."
+description: "Proposes the next free address and VMID for a new machine of a role, with gateway, DNS servers and allowed hosts, from NetBox, through doku-netbox's next_free (the same allocation as the workstation). Walks every address range of the role in address order, matches the role by slug or id, refuses rules without a vmid_range, returns null for missing hosts, minimum or OpenTofu root, and lists the role's ranges. Read-only: nothing is reserved."
 kind: script

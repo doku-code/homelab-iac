@@ -207,6 +207,14 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/postgresql, Patroni role and access rules offline
         run: make postgresql-check
 
+      # Offline only (TASK-070): rendered templates, the scheduled-run script against fake commands, alerts, Make gates.
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline
+        run: make postgresql-backup-check
+
+      # The coverage matrix of docs/architecture/backup-and-recovery.md lists every service of the repository.
+      - name: Test the backup coverage matrix offline
+        run: .venv/bin/python tests/backup-coverage.py
+
       # Offline only: mocked provider, rendered templates; synthetic login hash.
       - name: Validate OpenTofu root terraform/stacks/dns, AdGuard Home role and Make guards offline
         run: make dns-check
@@ -235,9 +243,10 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/edge, the edge proxy role, its routes against the DNS answers and Make guards offline
         run: make edge-check
 
-      # Offline only: mocked provider, rendered templates; synthetic keys.
-      - name: Validate OpenTofu root terraform/stacks/phase, the secret store's role, its Compose project and Make guards offline
-        run: make phase-vm-check
+      # Offline only: mocked provider, rendered templates; synthetic keys. phase-check adds the store wrapper's tests
+      # (fake stores; its end-to-end part SKIPPED without age).
+      - name: Validate OpenTofu root terraform/stacks/phase, the secret store's role and wrapper, its Compose project and Make guards offline
+        run: make phase-check
 
       # Offline only: mocked provider and playbook syntax; the role's templates are checked on the workstation with the charts.
       - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
@@ -274,6 +283,22 @@ jobs:
           set -euo pipefail
           DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet
           .venv/bin/python tests/windmill.py
+
+      # Offline: a loopback fake NetBox and the doku-netbox the controller environment installed from the pins.
+      - name: Test Windmill's NetBox scripts on doku-netbox offline
+        run: .venv/bin/python tests/windmill-netbox.py
+
+      # Offline: loopback HTTP servers only; no Proxmox, no VictoriaMetrics.
+      - name: Test the scripts' shared Proxmox read client and job-metrics push offline
+        run: .venv/bin/python tests/shared-clients.py
+
+      # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
+      # out (the merge gate's steps unit).
+      - name: Test NetBox's reconciliation and units and Windmill's scripts offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/netbox.py
+          .venv/bin/python tests/windmill-k3s.py
 
       - name: Test runner configuration offline
         run: .venv/bin/python tests/runner-connections.py
@@ -352,6 +377,10 @@ jobs:
       - name: Test Plane's object-storage migration tool and its settings offline
         run: .venv/bin/python tests/plane-objects.py
 
+      # Offline only: a fake Forgejo and registry on 127.0.0.1, a fake twine, a sentinel credential (TASK-113).
+      - name: Test the SDK release check and the workstation upload offline
+        run: .venv/bin/python tests/sdk-release.py
+
       # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |
@@ -393,6 +422,11 @@ jobs:
       # API v3 client and plan/apply against a fake API object (no listener, no credential).
       - name: Test the OpenProject structure, its API client and plan/apply offline
         run: .venv/bin/python tests/openproject-structure.py
+
+      # The administration checklist as a tool (TASK-094): plan/apply, resume, DIFFERENT classes, guards and secrets
+      # against a fake of the 18.0.1 pages and API v3 (no listener, no credential).
+      - name: Test the OpenProject administration tool offline
+        run: .venv/bin/python tests/openproject-admin.py
 
       # The migration of the task records (TASK-095): renderer on the real records, plan/apply/verify against the fake.
       - name: Test the OpenProject migration offline

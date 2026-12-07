@@ -2,7 +2,9 @@
 """Offline checks of the CI runners (TASK-033, TASK-078, ADR-025): ci-runner-01 is the trusted runner (the private
 Homelab repositories and the publication process), the pool runners hold every registration a fork pull request
 can reach; registrations only from the environment, no infrastructure credential, the general label `validation`
-beside the old labels, the Podman socket only on the publication process, which is off unless asked for, capacity
+beside the old labels, the Podman socket only on the publication process, which is off unless asked for, its label
+never a validation label, no publication credential in any runner configuration (TASK-113), every label image by digest
+(a refused tag reference), the ci-base image built from checked downloads under a new version, capacity
 from the runner's size, job limits in one memory slice, timeouts, the nightly clean-up, base images of trusted
 builds pinned by digest, monitoring by scrape (no write path for the runners), the memory preflight of the pool's
 plan, guarded Make targets, the Homepage card.
@@ -33,7 +35,7 @@ from jinja2 import Environment
 ROOT = Path(__file__).resolve().parents[1]
 PLAYBOOK = ROOT / "ansible/playbooks/configure-ci-runner.yml"
 ROLE = ROOT / "ansible/roles/forgejo_runner"
-CI_BASE = "git.doku-lab.net/doku-code/ci-base:1.0.0"
+CI_BASE_NAME = "git.doku-lab.net/doku-code/ci-base"
 SOCKET = "/run/podman/podman.sock"
 OPTIONS = "--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-parent=ci-jobs.slice"
 RUNNER_01 = {f"{p}_CONNECTION_{f}" for p in ("CEM", "CUSTOM_THEME", "OSS_ARCHIVE") for f in ("UUID", "TOKEN")}
@@ -42,18 +44,33 @@ RUNNER_02 = {f"CI_RUNNER_02_{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "DOKU_A
 REGISTRY = {"REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"}
 ALL = REGISTRY | RUNNER_01 | PUBLISH | RUNNER_02
 PINNED = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?/[a-z0-9._/-]+:[\w.-]+@sha256:[0-9a-f]{64}")
+# The job image of every ci-base label, from the playbook (a digest reference), and the name Podman records for it.
+CI_BASE = yaml.safe_load(PLAYBOOK.read_text())[0]["vars"]["ci_runner_ci_base_image"]
+CI_BASE_KEPT = re.sub(r":[^:/@]+@", "@", CI_BASE)
+
+
+def labels_of(connection):
+    """A registration's labels as the runner gets them: the image variable substituted."""
+    return [label.replace("{{ ci_runner_ci_base_image }}", CI_BASE) for label in connection["labels"]]
 
 
 def static_checks(play, text):
     assert play["hosts"] == "ci_runner" and play["roles"] == ["doku.infra.headless_baseline", "forgejo_runner"]
     variables = play["vars"]
     connections, publish = variables["ci_runner_connections"], variables["ci_runner_publish_connections"]
+    # Every label image by digest (audit A2-03), except the accepted tag references, a list that only shrinks.
+    assert PINNED.fullmatch(CI_BASE) and CI_BASE.startswith(CI_BASE_NAME + ":"), CI_BASE
+    accepted = variables["ci_runner_tag_images_accepted"]
+    assert set(accepted) <= {"git.doku-lab.net/cem/cem-ci:1.0.3"}, accepted
     for name, connection in {**connections, **publish}.items():
         for label in connection["labels"]:
-            assert re.fullmatch(r"[a-z-]+:docker://git\.doku-lab\.net/[a-z-]+/[a-z-]+:\d+\.\d+\.\d+", label), f"pinned job image: {label}"
+            assert "ci-base" not in label or label.endswith(":docker://{{ ci_runner_ci_base_image }}"), f"{name}: ci-base only through the variable"
+        for label in labels_of(connection):
+            image = label.split(":docker://", 1)[1]
+            assert re.fullmatch(r"[a-z-]+:docker://\S+", label) and (PINNED.fullmatch(image) or image in accepted), f"pinned job image: {label}"
     # The general label: on every registration whose job image is ci-base, always that image; cem keeps its own.
     for name, connection in connections.items():
-        names = {label.split(":", 1)[0]: label.split(":", 1)[1] for label in connection["labels"]}
+        names = {label.split(":", 1)[0]: label.split(":", 1)[1] for label in labels_of(connection)}
         if any(image == f"docker://{CI_BASE}" for image in names.values()):
             assert names.get("validation") == f"docker://{CI_BASE}", f"{name}: validation runs ci-base"
         else:
@@ -74,6 +91,11 @@ def static_checks(play, text):
     assert [l.split(":", 1)[0] for l in publish["homelab-iac"]["labels"]] == ["homelab-publish"]
     assert not {l.split(":", 1)[0] for c in connections.values() for l in c["labels"]} & {"homelab-publish", "homelab-deploy"}
     assert variables["ci_runner_publish_enabled"] is False, "publication is off unless asked for"
+    # No release process (TASK-113, review round 1): package uploads run from the workstation, never on a runner.
+    assert not {k for k in variables if "release" in k}, "no runner process holds an upload credential"
+    trusted = {l.split(":", 1)[0] for c in publish.values() for l in c["labels"]}
+    validation = {l.split(":", 1)[0] for c in connections.values() for l in c["labels"]}
+    assert trusted == {"homelab-publish"} and not trusted & validation, (trusted, validation)
     # Work caches: named volumes of the registration that uses them, never a host path.
     assert {n: c.get("volumes", []) for n, c in connections.items() if c.get("volumes")} == {"oss-archive": ["oss-archive-cache"]}
 
@@ -88,7 +110,8 @@ def static_checks(play, text):
     assert variables["forgejo_runner_registry_auth_required"] is True
 
     # The runners execute code from any branch and from fork pull requests: no infrastructure credential (ADR-008).
-    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH"):
+    # No publication credential in a runner configuration either (TASK-113): no job environment, no upload token.
+    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH", "PACKAGE", "TWINE", "instance_envs"):
         assert word not in text, f"{word} must never reach a CI runner"
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text), "no registration identity in Git"
     tasks = {task["name"]: task for task in play["pre_tasks"]}
@@ -130,6 +153,7 @@ def static_checks(play, text):
     assert set(re.search(r"^CI_RUNNER_POOL_SECRETS := (.*)$", makefile, re.M).group(1).split()) == REGISTRY | RUNNER_02
     assert re.search(r"^CI_RUNNER_PUBLISH \?= disabled$", makefile, re.M)
     assert "-e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)" in makefile
+    assert "RELEASE" not in makefile.split("ci-runner-configure:", 1)[1].split("\n\n", 1)[0], "no release process"
     assert "configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)" in makefile
 
     # Monitoring without a write path: the runners are not among the hosts that push (their job containers would push
@@ -167,6 +191,39 @@ def static_checks(play, text):
     publish_workflow = (ROOT / ".forgejo/workflows/publish-ci-base.yml").read_text()
     assert "runs-on: homelab-publish" in publish_workflow and f"- {SOCKET}:/var/run/docker.sock" in publish_workflow
     trusted_images(variables)
+    ci_base_image(publish_workflow)
+
+
+def ci_base_image(publish_workflow):
+    """ci-base (audit A2-03): a new version per publication, refused when the registry holds it already; every
+    download in the Dockerfile checked against a committed sha256 (gitleaks equal to validate.yml's), no installer
+    script, no Infisical CLI (nothing in CI uses it)."""
+    assert ":1.0.0" not in publish_workflow and "inputs.version" in publish_workflow, "no fixed tag in the workflow"
+    steps = yaml.safe_load(publish_workflow)["jobs"]["publish"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    absent = next(i for i, run in enumerate(runs) if "scripts/ci-base-digest.sh --absent" in run)
+    build = next(i for i, run in enumerate(runs) if "podman build" in run)
+    assert absent < build, "the version is checked before anything is built"
+    assert "--digestfile" in runs[build] and "org.opencontainers.image.version=" in runs[build]
+    dockerfile = (ROOT / "services/ci-images/base/Dockerfile").read_text()
+    assert "infisical" not in dockerfile.lower() and "| bash" not in dockerfile and "setup.deb.sh" not in dockerfile
+    validate = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    for name in ("GITLEAKS_VERSION", "GITLEAKS_SHA256"):
+        pinned = re.search(rf'{name}: "?([0-9a-f.]+)"?', validate).group(1)
+        assert re.search(rf"^ARG {name}={re.escape(pinned)}$", dockerfile, re.M), f"Dockerfile {name} differs from validate.yml"
+    commands = [c for c in dockerfile.replace("\\\n", " ").split("&&") if "curl " in c and " -o " in c]
+    assert commands, "the Dockerfile downloads gitleaks"
+    for command in commands:
+        target = command.split(" -o ", 1)[1].split()[0]
+        assert re.search(rf"sha256sum --check --strict", dockerfile) and f'"$GITLEAKS_SHA256" {target}' in dockerfile, command
+    assert re.search(r"python3 python3-venv", dockerfile), "the SDK workflows' interpreter is in the image"
+    # The digest helper: anonymous, refuses a malformed version before any network access.
+    script = (ROOT / "scripts/ci-base-digest.sh").read_text()
+    assert "Authorization: Bearer" in script and "-u " not in script and "netrc" not in script
+    for bad in ("1.0", "v1.0.0", "1.0.0-rc1", ""):
+        result = subprocess.run([str(ROOT / "scripts/ci-base-digest.sh"), "--absent", bad], capture_output=True, text=True,
+                                env={"PATH": "/usr/bin:/bin", "CI_BASE_REGISTRY": "registry.invalid"})
+        assert result.returncode == 2 and "usage" in result.stderr, (bad, result.stderr)
 
 
 def trusted_images(variables):
@@ -363,7 +420,8 @@ def executed_checks(play):
         result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH}})
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
         rendered = load(directory)
-        assert set(rendered) == {"ci-runner-01-main", "ci-runner-01-publish", "ci-runner-01-role", "ci-runner-02-main", "ci-runner-02-role"}, sorted(rendered)
+        assert set(rendered) == {"ci-runner-01-main", "ci-runner-01-publish", "ci-runner-01-role",
+                                 "ci-runner-02-main", "ci-runner-02-role"}, sorted(rendered)
         assert rendered["ci-runner-01-publish"] == {"enabled": False}
         role = rendered["ci-runner-01-role"]
         assert role["written"] == ["main"] and role["removed"] == ["publish"], role
@@ -381,6 +439,7 @@ def executed_checks(play):
             assert config["container"]["docker_host"] == "-" and config["container"]["privileged"] is False
             assert config["container"]["options"] == OPTIONS
             assert "cache" not in config, "validation keeps the runner's cache server"
+            assert "envs" not in config["runner"], "no job environment from a validation process"
             assert 'Environment="HOME=/var/lib/forgejo-runner"' in main["unit"] and "OOMScoreAdjust=-500" in main["unit"]
             for connection in config["server"]["connections"].values():
                 assert connection["url"] == "https://git.doku-lab.net/"
@@ -399,10 +458,10 @@ def executed_checks(play):
         assert first["cem"]["uuid"] == secrets["CEM_CONNECTION_UUID"] and first["cem"]["token"] == secrets["CEM_CONNECTION_TOKEN"]
         assert second["homelab-iac"]["uuid"] == secrets["CI_RUNNER_02_HOMELAB_IAC_CONNECTION_UUID"]
         assert second["doku-platform"]["token"] == secrets["CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_TOKEN"]
-        assert rendered["ci-runner-02-main"]["keep_images"] == [CI_BASE]
+        assert rendered["ci-runner-02-main"]["keep_images"] == [CI_BASE_KEPT], rendered["ci-runner-02-main"]["keep_images"]
         node = play["vars"]["ci_runner_publish_base_image"]
         node_by_digest = re.sub(r":[^:/@]+@", "@", node)
-        assert rendered["ci-runner-01-main"]["keep_images"] == sorted({CI_BASE, "git.doku-lab.net/cem/cem-ci:1.0.3", node_by_digest})
+        assert rendered["ci-runner-01-main"]["keep_images"] == sorted({CI_BASE_KEPT, "git.doku-lab.net/cem/cem-ci:1.0.3", node_by_digest})
 
         prune_check(Path(directory) / "ci-runner-01-ci-runner-prune", rendered["ci-runner-01-main"], node_by_digest)
         unit = (Path(directory) / "ci-runner-01-ci-runner-prune.service").read_text()
@@ -426,6 +485,7 @@ def executed_checks(play):
         assert publish["config"]["server"]["connections"]["homelab-iac"]["uuid"] == secrets["PUBLISH_HOMELAB_IAC_CONNECTION_UUID"]
         assert 'Environment="HOME=/var/lib/forgejo-runner/publish"' in publish["unit"] and "Description=Forgejo Actions runner (publish)" in publish["unit"]
         assert "-c /etc/forgejo-runner/publish.yml" in publish["unit"] and "OOMScoreAdjust=-500" in publish["unit"]
+        assert "envs" not in publish["config"]["runner"], "no job environment from the publication process"
 
         # The operator's decision taken (-e ci_runner_egress_filter=true): it covers the pool host only; ci-runner-01's
         # private jobs and the publication build stay unfiltered (review 078b, finding 2).
@@ -452,6 +512,15 @@ def executed_checks(play):
         filter_missing = copy.deepcopy(play)
         filter_missing["vars"]["ci_runner_pool_hosts"] = []
         enabled = ("-e", "ci_runner_publish_enabled=true")
+        trusted_validation = copy.deepcopy(play)
+        trusted_validation["vars"]["ci_runner_connections"]["doku-automation"]["labels"].append("homelab-publish:docker://{{ ci_runner_ci_base_image }}")
+        trusted_validation_elsewhere = copy.deepcopy(play)
+        trusted_validation_elsewhere["vars"]["ci_runner_connections"]["cem"]["labels"].append("homelab-publish:docker://{{ ci_runner_ci_base_image }}")
+        by_tag = copy.deepcopy(play)
+        by_tag["vars"]["ci_runner_ci_base_image"] = CI_BASE_NAME + ":1.1.0"
+        not_accepted = copy.deepcopy(play)
+        not_accepted["vars"]["ci_runner_tag_images_accepted"] = []
+        digests = "Require every label image by digest (a tag can be pushed again)"
         visibility = "Require every registration's `public` to match what Forgejo shows an anonymous client"
         # Every registration of both runners was read (anonymously: the production task, checked in static_checks).
         scopes = {s for path in Path(directory).glob("ci-runner-0*-visibility.read") for s in json.loads(path.read_text())}
@@ -466,6 +535,11 @@ def executed_checks(play):
             ("publication and validation share a registration", play, {**secrets, "PUBLISH_HOMELAB_IAC_CONNECTION_UUID": secrets["OSS_ARCHIVE_CONNECTION_UUID"]},
              "ci-runner-01,", enabled, distinct),
             ("a public registration beside the publication process", public_beside_publish, secrets, "ci-runner-01,", (), placement),
+            ("the publication label also a validation label (pool)", trusted_validation, secrets, "ci-runner-02,", (), placement),
+            ("a trusted label also a validation label (another runner's)", trusted_validation_elsewhere, secrets, "ci-runner-02,", (), placement),
+            ("ci-base by tag on the pool", by_tag, secrets, "ci-runner-02,", (), digests),
+            ("ci-base by tag on the trusted runner", by_tag, secrets, "ci-runner-01,", enabled, digests),
+            ("a tag reference no longer accepted", not_accepted, secrets, "ci-runner-01,", (), digests),
             ("a registration that does not say whether it is public", no_flag, secrets, "ci-runner-01,", (), placement),
             ("a host path as a work cache", host_path, secrets, "ci-runner-01,", (), placement),
             ("unknown runner", play, secrets, "ci-runner-09,", (), placement),
@@ -498,11 +572,13 @@ def prune_check(script, rendered, node_by_digest):
     """The clean-up keeps this runner's job images, the publication base image (pulled by digest, no tag) and the
     named work cache; removes the rest nothing uses; does nothing while the publication process runs."""
     images = {  # id: names podman reports (RepoTags, RepoDigests)
-        "a1": [CI_BASE, "git.doku-lab.net/doku-code/ci-base@sha256:" + "1" * 64],
+        "a1": [CI_BASE_KEPT],  # pulled by name:tag@digest: Podman records the digest name only
         "a2": ["git.doku-lab.net/cem/cem-ci:1.0.3"],
         "a3": [node_by_digest],
         "a4": ["docker.io/library/node:22-bookworm", "docker.io/library/node@sha256:" + "2" * 64],
         "a5": ["git.doku-lab.net/doku-code/ci-base:0.9.0"],
+        # the label's tag, but another digest (the tag was pushed again): not kept
+        "a6": [CI_BASE.split("@")[0], CI_BASE_NAME + "@sha256:" + "1" * 64],
     }
     # podman image inspect --format <format> <id>: the id is the fifth argument.
     cases = "".join(f"      {i}) printf '%s ' {' '.join(names)} ;;\n" for i, names in images.items())
@@ -513,7 +589,7 @@ def prune_check(script, rendered, node_by_digest):
             fake.write_text("#!/bin/sh\n"
                             f"echo \"$*\" >> {log}\n"
                             "case \"$1 $2\" in\n"
-                            "  'images --quiet') printf '%s\\n' a1 a2 a3 a4 a5 a1 ;;\n"
+                            "  'images --quiet') printf '%s\\n' a1 a2 a3 a4 a5 a6 a1 ;;\n"
                             "  'image inspect')\n"
                             "    case \"$5\" in\n" + cases + "    esac ;;\n"
                             "  'volume ls') printf '%s\\n' oss-archive-cache act-1234-env act-1234-workdir ;;\n"
@@ -529,7 +605,7 @@ def prune_check(script, rendered, node_by_digest):
             assert calls == [] and "skipped" in result.stderr, "nothing is removed during a publication"
             continue
         removed = {c.split()[-1] for c in calls if c.startswith(("rmi ", "volume rm "))}
-        assert removed == {"a4", "a5", "act-1234-env", "act-1234-workdir"}, removed
+        assert removed == {"a4", "a5", "a6", "act-1234-env", "act-1234-workdir"}, removed
         assert "oss-archive-cache" not in removed and node_by_digest in rendered["keep_images"]
         assert "container prune --force --filter until=24h" in calls and "image prune --force" in calls
         assert "volume ls --quiet --filter dangling=true --filter until=24h" in calls, "only volumes no container uses, older than a day"
@@ -828,6 +904,8 @@ def make_guards():
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=yes"],
                              cwd=ROOT, capture_output=True, text=True, env=no_publish)
     assert refused.returncode != 0 and "CI_RUNNER_PUBLISH is enabled or disabled" in refused.stderr, refused.stderr
+    refused = subprocess.run(["make", "ci-base-digest"], cwd=ROOT, capture_output=True, text=True, env=clean)
+    assert refused.returncode != 0 and "CI_BASE_VERSION" in refused.stderr, refused.stderr
     # A misspelt pass-through is refused before anything runs (the Makefile's *_ARGS guard).
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_ARGS=--check"], cwd=ROOT, capture_output=True, text=True, env=clean)
     assert refused.returncode != 0 and "read by no target" in refused.stderr, refused.stderr
@@ -895,8 +973,9 @@ def main():
     egress_filter(play)
     restart_selection()
     executed_checks(play)
-    print("PASS: trusted placement (public registrations on the pool, publication on ci-runner-01 only and off by "
-          "default), registrations from the environment only, no infrastructure credential, validation label beside "
+    print("PASS: trusted placement (public registrations on the pool, publication on ci-runner-01 only, "
+          "off by default, its label never a validation label, no publication credential in a runner configuration), label images by digest, ci-base from checked downloads "
+          "under a new version, registrations from the environment only, no infrastructure credential, validation label beside "
           "the old ones, the socket only on the publication process, capacity from size, job limits in one slice, "
           "clean-up keeps job images and work caches, trusted base images pinned, monitoring by scrape, memory "
           "preflight, Make guards, Homepage card")

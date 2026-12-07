@@ -190,6 +190,85 @@
     enabled: true
     state: started
 
+# WAL archiving (TASK-070, ansible/vars/postgresql-backup.yml). With "pgbackrest" every member's archive_command calls
+# pgBackRest: without it installed and configured, every segment would fail to archive and stay in pg_wal.
+- name: Check the WAL-archiving switch
+  ansible.builtin.assert:
+    that: postgresql_wal_archive in ['off', 'pgbackrest', 'retiring']
+    fail_msg: postgresql_wal_archive is one of off, pgbackrest, retiring (ansible/vars/postgresql-backup.yml).
+
+- name: Look for pgBackRest and its configuration
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/bin/pgbackrest, /etc/pgbackrest/pgbackrest.conf, /etc/pgbackrest/conf.d/secrets.conf]
+  register: patroni_pgbackrest_files
+  when: postgresql_wal_archive == 'pgbackrest'
+
+- name: Refuse WAL archiving before pgBackRest is configured on this member
+  ansible.builtin.assert:
+    that: patroni_pgbackrest_files.results | map(attribute='stat.exists') | min
+    fail_msg: >-
+      postgresql_wal_archive is "pgbackrest" but pgBackRest is not configured on {{ inventory_hostname }}: run
+      make postgresql-backup-configure first (docs/guides/postgresql-backups.md).
+  when: postgresql_wal_archive == 'pgbackrest'
+
+# The files are not enough: archive-push needs the repository's stanza. Read only (pgbackrest info). Stanza status 1
+# (missing stanza path) or 3 (missing stanza data) refuses; an unreadable repository (Garage down) does not block the
+# configuration of PostgreSQL itself, PostgreSQLWALArchiveFailing says it.
+- name: Read the repository's stanza
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ patroni_scope }}", --output=json, info]
+  become: true
+  become_user: postgres
+  register: patroni_pgbackrest_info
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: postgresql_wal_archive == 'pgbackrest'
+
+- name: Refuse WAL archiving into a repository without the stanza
+  ansible.builtin.assert:
+    that: >-
+      not (patroni_pgbackrest_info.rc == 0
+           and ((patroni_pgbackrest_info.stdout | from_json | first).status.code | int) in [1, 3])
+    fail_msg: >-
+      The backup repository has no stanza {{ patroni_scope }} yet: run make postgresql-backup-configure while a primary
+      runs (it creates the stanza), then this target again (docs/guides/postgresql-backups.md).
+  when: postgresql_wal_archive == 'pgbackrest'
+
+# "off" removes archive_command, but archive_mode leaves only with a restart: until then the primary keeps every WAL
+# segment, with no bound. The way back is "retiring" (archive_command /bin/true), the restart, then "off".
+# "off" is accepted only where it is known: a member that holds a database must answer, and say off; a member being
+# built (no PG_VERSION yet) has no archive_mode to keep. A failed read (PostgreSQL down) refuses.
+- name: Find whether this member holds a database
+  ansible.builtin.stat:
+    path: "{{ patroni_data_dir }}/PG_VERSION"
+  register: patroni_has_database
+  when: postgresql_wal_archive == 'off'
+
+- name: Read whether WAL archiving is in effect on this member
+  ansible.builtin.command:
+    argv: [psql, -X, -At, -c, SHOW archive_mode]
+  become: true
+  become_user: postgres
+  register: patroni_live_archive_mode
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: postgresql_wal_archive == 'off' and patroni_has_database.stat.exists
+
+- name: Refuse "off" unless archive_mode is known to be off
+  ansible.builtin.assert:
+    that: not patroni_has_database.stat.exists or (patroni_live_archive_mode.rc == 0 and patroni_live_archive_mode.stdout == 'off')
+    fail_msg: >-
+      {% if patroni_live_archive_mode.rc | default(1) == 0 %}archive_mode is still {{ patroni_live_archive_mode.stdout }}
+      on {{ inventory_hostname }}: setting postgresql_wal_archive to "off" now would empty archive_command and the primary
+      would keep every WAL segment. Go through "retiring", restart (make postgresql-restart-pending), then "off"
+      (docs/guides/postgresql-backups.md, Rollback).{% else %}archive_mode could not be read on {{ inventory_hostname }}
+      ({{ patroni_live_archive_mode.stderr | default('') | trim }}): "off" is written only where it is known to be off.
+      Start PostgreSQL on that member, or keep the switch where it was.{% endif %}
+  when: postgresql_wal_archive == 'off'
+
 - name: Write the cluster-wide Patroni settings
   ansible.builtin.template:
     src: dcs.yml.j2
@@ -240,6 +319,28 @@
   delay: 4
   until: patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | selectattr('state', 'equalto', 'running') | list | length == 1
 
+# The cluster-wide settings are written only by a play that reached the leader: its checks (archive_mode, pgBackRest,
+# the stanza) ran there. "off" needs more: every member of the group in the play, each having read off (or holding no
+# database yet), since a standby still running archive_mode on would, after a failover, keep every segment with no
+# bound. A play missing what it needs leaves the settings as they are and says so.
+- name: Name what the cluster-wide write lacks
+  ansible.builtin.set_fact:
+    patroni_cluster_write_missing: >-
+      {{ ([] if patroni_leader_name in ansible_play_hosts else ['the leader ' ~ patroni_leader_name])
+         + ((groups['postgresql'] | difference(ansible_play_hosts) | sort) if postgresql_wal_archive == 'off' else []) }}
+  vars:
+    patroni_leader_name: "{{ (patroni_cluster.json.members | selectattr('role', 'equalto', 'leader') | first).name }}"
+  run_once: true
+
+- name: Say why the cluster-wide settings are not applied
+  ansible.builtin.debug:
+    msg: >-
+      The cluster-wide Patroni settings were not applied: this play did not reach {{ patroni_cluster_write_missing | join(', ') }}
+      ({{ '"off" needs every member, each read off' if postgresql_wal_archive == 'off' else 'the leader' }}; --limit, or a
+      member that failed). Run make postgresql-configure without --limit to apply them.
+  run_once: true
+  when: patroni_cluster_write_missing | length > 0
+
 - name: Apply the cluster-wide Patroni settings
   ansible.builtin.command:
     argv: [patronictl, -c, /etc/patroni/config.yml, edit-config, --replace, /etc/patroni/dcs.yml, --force]
@@ -248,6 +349,7 @@
   register: patroni_edit_config
   changed_when: "'Not changed' not in patroni_edit_config.stdout"
   run_once: true
+  when: patroni_cluster_write_missing | length == 0
 
 - name: Create application roles and databases on the primary
   ansible.builtin.include_tasks: apps.yml

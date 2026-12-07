@@ -1,3 +1,7 @@
+# Retired copy, kept only for its last consumer: the Stage A root terraform/stacks/pve-lab-k3s, whose guests were
+# deleted on 2026-11-21 (docs/handoff.md: never apply it) and which tests/stage-a.py still reads. Every other root uses
+# doku-tofu-modules `headless-vm` pinned by commit; tests/collection-adoption.py fails if another root sources this.
+# Delete it together with pve-lab-k3s (TASK-109).
 # No required_version here: each root pins its engine (Terraform for legacy roots, OpenTofu for new ones).
 terraform {
   required_providers {

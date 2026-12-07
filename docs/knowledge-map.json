@@ -323,6 +323,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -341,6 +349,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -663,6 +675,10 @@
         },
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -1262,6 +1278,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1283,6 +1307,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -1687,6 +1715,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -2281,6 +2313,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2443,6 +2483,10 @@
         },
         {
           "from": "ADR-027",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -2898,6 +2942,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2919,6 +2971,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -3034,6 +3090,18 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         }
@@ -3084,6 +3152,7 @@
       ],
       "relations": {
         "related": [
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "ADR-020",
@@ -3097,13 +3166,18 @@
           "TASK-077",
           "TASK-078",
           "TASK-079",
-          "TASK-081"
+          "TASK-081",
+          "TASK-113"
         ],
         "related_milestones": [
           "M024"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related"
+        },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
@@ -3277,6 +3351,159 @@
       ]
     },
     {
+      "id": "ADR-028",
+      "title": "Package and image publication credentials live in Phase and are used from the workstation",
+      "summary": "No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md",
+      "tags": [
+        "ci",
+        "security",
+        "packages",
+        "supply-chain"
+      ],
+      "component": "ci",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Package and image publication credentials live in Phase and are used from the workstation",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008",
+          "ADR-021",
+          "ADR-025",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa"
+        ],
+        "related_tasks": [
+          "TASK-113"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-backup-and-recovery",
+      "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
+      "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "backup",
+        "recovery",
+        "coverage",
+        "restore-order",
+        "key-custody",
+        "failure-domain",
+        "3-2-1"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/pbs/backup-jobs.yaml",
+        "services/garage/buckets.yaml",
+        "services/argocd/apps",
+        "ansible/roles/pgbackrest",
+        "tests/backup-coverage.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/backup-and-recovery.md",
+      "tags": [
+        "architecture",
+        "backup",
+        "recovery",
+        "pbs",
+        "garage",
+        "postgresql",
+        "pgbackrest"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Backup and recovery",
+        "Overview",
+        "Structure",
+        "Failure domain: one disk",
+        "Coverage matrix",
+        "Data that needs a copy outside `backup-pool`",
+        "Key flows",
+        "Constraints",
+        "Design notes for the rest of TASK-070",
+        "Follow-up tasks"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "TASK-066",
+          "TASK-068",
+          "TASK-071",
+          "TASK-073",
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004",
+          "ARCH-data-services",
+          "GUIDE-postgresql-backups"
+        ],
+        "related_decisions": [
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004"
+        ],
+        "related_implementations": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ],
+        "source_paths": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "services/argocd/apps",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "ARCH-data-services",
       "title": "Data services: inventory and consolidation",
       "summary": "Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation.",
@@ -3366,6 +3593,10 @@
       "backrefs": [
         {
           "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
         {
@@ -4539,7 +4770,7 @@
     {
       "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
+      "summary": "Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -4550,7 +4781,13 @@
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
         "scripts/ci-runner-pool-preflight.py",
-        "tests/ci-runner.py"
+        "scripts/ci-base-digest.sh",
+        "scripts/sdk-release-upload.py",
+        "scripts/sdk_release_check.py",
+        "services/ci-images/base/Dockerfile",
+        ".forgejo/workflows/publish-ci-base.yml",
+        "tests/ci-runner.py",
+        "tests/sdk-release.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4572,7 +4809,13 @@
       "headings": [
         "CI runners: the pool, the publication process, rebuild and capacity expansion",
         "What runs where",
+        "Trust model (Forgejo 17.0.1, forgejo-runner 13.0.0)",
+        "SDK releases (TASK-113, audit A2-01)",
+        "Image publication: the same cure, proposed (design only)",
         "First deployment (TASK-078), in order",
+        "A new ci-base version (TASK-113, audit A2-03)",
+        "SDK releases: first setup (TASK-113)",
+        "An SDK release",
         "Rebuild a runner",
         "Add capacity",
         "Clean-up and limits"
@@ -4580,6 +4823,7 @@
       "relations": {
         "related": [
           "ADR-025",
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -4591,12 +4835,22 @@
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
           "scripts/ci-runner-pool-preflight.py",
-          "tests/ci-runner.py"
+          "scripts/ci-base-digest.sh",
+          "scripts/sdk-release-upload.py",
+          "scripts/sdk_release_check.py",
+          "services/ci-images/base/Dockerfile",
+          ".forgejo/workflows/publish-ci-base.yml",
+          "tests/ci-runner.py",
+          "tests/sdk-release.py"
         ]
       },
       "backrefs": [
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -4915,6 +5169,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
       ]
@@ -6034,6 +6292,9 @@
         "services/openproject/structure.yaml",
         "services/openproject/permissions-18.0.1.yaml",
         "scripts/openproject_checklist.py",
+        "scripts/openproject-admin.py",
+        "scripts/openproject_web.py",
+        "tests/openproject-admin.py",
         "scripts/openproject_api.py",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
@@ -6068,6 +6329,7 @@
         "Live checklist (the lead)",
         "Permission checks with each role's token",
         "Transition checks",
+        "Administration",
         "Administration checklist",
         "Not verified against a live instance"
       ],
@@ -6075,6 +6337,7 @@
         "related": [
           "GUIDE-openproject-migration",
           "REF-openproject-api-v3",
+          "REF-openproject-18-admin-forms",
           "ADR-021",
           "ADR-022",
           "ARCH-dokulab-program",
@@ -6085,6 +6348,9 @@
           "services/openproject/structure.yaml",
           "services/openproject/permissions-18.0.1.yaml",
           "scripts/openproject_checklist.py",
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/openproject-admin.py",
           "scripts/openproject_api.py",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
@@ -6095,6 +6361,10 @@
       "backrefs": [
         {
           "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
           "field": "related"
         },
         {
@@ -6311,6 +6581,185 @@
       ]
     },
     {
+      "id": "GUIDE-postgresql-backups",
+      "title": "PostgreSQL backups: pgBackRest into Garage, key custody, restore drill",
+      "summary": "Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "pgbackrest",
+        "wal-archiving",
+        "point-in-time-recovery",
+        "key-recovery",
+        "restore-drill",
+        "garage"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/pgbackrest",
+        "ansible/vars/postgresql-backup.yml",
+        "ansible/playbooks/configure-postgresql-backup.yml",
+        "ansible/playbooks/restart-postgresql-pending.yml",
+        "ansible/playbooks/restore-drill-postgresql.yml",
+        "ansible/roles/patroni_postgresql",
+        "services/garage/buckets.yaml",
+        "services/observability/alerts.yml",
+        "services/observability/log-alerts.yml",
+        "tests/postgresql-backup.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/postgresql-backups.md",
+      "tags": [
+        "guide",
+        "postgresql",
+        "patroni",
+        "backup",
+        "pgbackrest",
+        "garage",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "PostgreSQL backups",
+        "Design",
+        "Sizing",
+        "prints per member: <database_bytes>|<wal_bytes since reset>|<seconds since reset>; W = wal_bytes / seconds · 86400",
+        "Key custody and recovery",
+        "Monitoring",
+        "Dropped WAL",
+        "A full bucket",
+        "Restore drill",
+        "After a major-version upgrade",
+        "A rebuilt or new member",
+        "Limits",
+        "Live checklist (the lead)",
+        "1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.",
+        "prints three lines like \"pg-01 | CHANGED | rc=0 >>\" then \"<database_bytes>|<wal_bytes>|<seconds>\"",
+        "2. The bucket, its two keys and its quota.",
+        "prints: \"key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID …\",",
+        "the same for doku-pg-backup-read, \"bucket doku-pg-backup: would create\", two grants,",
+        "'bucket doku-pg-backup: would set the quota to {\"maxSize\": 42949672960, \"maxObjects\": null}",
+        "(now {\"maxSize\": null, \"maxObjects\": null})'; nothing else for this bucket",
+        "prints the same as done, then \"after apply:\" and \"Garage matches services/garage/buckets.yaml\"",
+        "3. The passphrase (made once, never printed).",
+        "4. The bundle with the new values of /postgresql (OPERATOR: then the copy outside the homelab, which lifts the blocker,",
+        "and the paper copy of the passphrase if wanted).",
+        "5. First the package, simulated on one member (read only; apt-get -s takes no lock):",
+        "\"Inst pgbackrest (2.60.1-1.pgdg13+1 …)\" and perhaps new libraries; STOP if any line is \"Inst <name> [\" (an",
+        "upgrade: the bracket holds the installed version) or \"Remv <name>\" for postgresql-*, libpq*, patroni, etcd-server,",
+        "etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too (\"Refuse an",
+        "installation that would upgrade or remove the PostgreSQL and Patroni stack\"), and output with neither \"Inst",
+        "pgbackrest\" nor \"pgbackrest is already the newest version\" (\"Refuse a simulation it does not understand\").",
+        "STOP POINT: read the simulation's output and then the check-mode run's output below before anything else.",
+        "Then pgBackRest on the members, check mode first: package, files, units \"changed\"; stanza-create skipped; no failure.",
+        "recap failed=0 on pg-01..03; \"Create or check the stanza\" changed on the primary only",
+        "each member: \"stanza: doku-pg\", \"status: error (no valid backups)\" — expected before the first backup",
+        "6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block",
+        "makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.",
+        "STOP POINT: \"active\"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):",
+        "pgbackrest_metrics_timestamp_seconds{instance=\"pg-01\"} exists. Only then the other two:",
+        "if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes",
+        "in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~\"pg-0.\"} is 1 on three members",
+        "7. The switch: commit postgresql_wal_archive: \"pgbackrest\" in ansible/vars/postgresql-backup.yml (the Patroni role",
+        "refuses it on a member without step 5). Check mode, then the settings (a reload; nothing restarts):",
+        "STOP POINT after the check mode: the diff of /etc/patroni/dcs.yml holds exactly the three keys archive_command,",
+        "archive_mode \"on\", archive_timeout 900, and nothing restarts (no \"Restart\" task changed). Then the real run: the",
+        "same diff; \"Apply the cluster-wide Patroni settings\" changed once",
+        "STOP POINT: the three members with \"Pending restart: *\", the same leader and timeline as before, none restarted",
+        "8. Nothing archives yet (archive_mode is still off): no alert expected besides PostgreSQLBackupNeverCompleted later.",
+        "9. OPERATOR'S APPROVAL (given: \"supported rolling restart and controlled switchover procedures\"): the standbys",
+        "restarted one at a time, then a controlled switchover. Applications connected to the primary lose their",
+        "connections once, at the switchover (seconds: they reconnect to the new primary); a standby's restart drops only",
+        "that standby's connections. Never all members at once.",
+        "\"Refuse unless the cluster is healthy\" ok first (not paused, one running leader, every member streaming with a",
+        "known lag; otherwise nothing restarts and the message names the member); the same check at the start of every",
+        "member's turn (\"Refuse this member's turn unless the cluster is healthy\"); each standby restarted, then \"Wait",
+        "until /cluster shows this member streaming again\" retries for tens of seconds (Patroni publishes a member's state",
+        "once per 10-s loop: a restarted standby reads \"running\" first) and is ok, up to five minutes; \"Read the cluster",
+        "again\" may retry up to a minute for a candidate at lag 0 (lag in /cluster is up to a loop old); \"Refuse the",
+        "primary's turn unless every standby streams again\" ok (also every standby within 1 MiB of lag,",
+        "maximum_lag_on_failover, and a candidate at lag 0); \"Switch over to the restarted standby\"",
+        "changed on the old primary (patronictl: 'Successfully switched over to \"pg-0N\"'); \"Wait until the candidate leads",
+        "and the old primary streams from it\" ok; \"Require one leader, every other member streaming, nothing pending, and",
+        "the expected timeline\" ok.",
+        "If the switchover is refused or does not complete, the play stops with \"did not complete (…)\" and the cluster as",
+        "it is: read `patronictl -c /etc/patroni/config.yml list` and `journalctl -u patroni` on both members; nothing was",
+        "restarted in place. Run the step again once the cluster is healthy (members already restarted are skipped).",
+        "If the old primary leads again before its own restart (a failback), the play stops with \"leads again\" and",
+        "restarts nothing in place.",
+        "POSTGRESQL_PRIMARY_IN_PLACE=yes restarts the primary in place instead: the lesser path (a longer interruption, the",
+        "same leader), only on the operator's word.",
+        "restart, every replica streaming within 1 MiB of lag, 0 after a minute",
+        "STOP POINT right after the switchover, on the new primary: the first real push.",
+        "a segment archived, failed_count 0, \"pushed WAL file\" lines; if pushes fail and keep failing, go to \"retiring\"",
+        "(Rollback) before the queue fills.",
+        "10. Archiving end to end and the daily timer.",
+        "\"Check archiving end to end\" ok on the primary; \"Schedule the daily backup\" changed",
+        "11. The first full backup (minutes; the primary's load stays at idle priority).",
+        "the primary's journal: \"pgbackrest-run: backup succeeded (type full, marker 1, <n> s)\"; the others: \"not the primary\"",
+        "\"status: ok\", one full backup, its database and repository sizes, a WAL range: record them in TASK-070",
+        "STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:",
+        "status.code 0; archive[].database.id and min/max (segment names); backup[].label, type, timestamp.start/stop",
+        "(epoch seconds), info.size, info.repository.delta, annotation.marker, error absent or false. A field that differs",
+        "from the \"unverified until read live\" table: stop, and correct the script and this guide first.",
+        "12. The restore drill into a disposable VM, then the point-in-time variant.",
+        "JSON with \"name\": \"lab-disp-0N\", \"status\": \"ok\"",
+        "\"restore drill passed: backup <label> (full), marker 1:<nonce>, <n> databases read\"; the clean-up tasks ok",
+        "wait two minutes, note the time T (UTC). WAL written at T reaches the repository only when its segment closes",
+        "(archive_timeout: at most 15 minutes later): wait until T + 17 minutes. Earlier, the drill refuses before restoring",
+        "anything (\"the segment holding the target is not archived yet: wait until HH:MM UTC\"); wait and run it again.",
+        "Never force a WAL switch for the drill. Then:",
+        "\"restore drill passed: …, marker 2:<nonce>, …\" (the newest marker before T, reached by WAL replay)",
+        "13. OPERATOR (the bundle's copy outside the homelab exists): the key-recovery run, with the bundle as the store.",
+        ".local/secret-store = recovery (the handoff's procedure), SECRET_STORE unset; then",
+        "the same \"restore drill passed\" line: the bundle's passphrase and read key restore. Select phase again.",
+        "14. Alerts reach Discord: a failed run on purpose (an unknown type fails on the primary, after nothing was written).",
+        "the primary: non-zero exit and \"pgbackrest-run: backup FAILED: unknown backup type 'induced'\";",
+        "PostgreSQLBackupFailed (instance pg-0N) in Discord within ~15 minutes, resolved after",
+        "Rollback"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "ADR-015",
+          "ADR-023",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ARCH-backup-and-recovery",
+          "GUIDE-garage",
+          "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
+        ],
+        "source_paths": [
+          "ansible/roles/pgbackrest",
+          "ansible/vars/postgresql-backup.yml",
+          "ansible/playbooks/configure-postgresql-backup.yml",
+          "ansible/playbooks/restart-postgresql-pending.yml",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/roles/patroni_postgresql",
+          "services/garage/buckets.yaml",
+          "services/observability/alerts.yml",
+          "services/observability/log-alerts.yml",
+          "tests/postgresql-backup.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "title": "PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back",
       "summary": "What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.",
@@ -6351,6 +6800,12 @@
         "The upgrade",
         "1. raise patroni_postgresql_version in the role, commit",
         "2. from the workstation:",
+        "3. always, once it ends: a full configure, all members, no --limit. The upgrade applies the role to the leader",
+        "alone, then to one standby at a time; with WAL archiving \"off\" (TASK-070) the cluster-wide Patroni settings are",
+        "written only by a run that reaches every member, so the upgrade's last play may say \"The cluster-wide Patroni",
+        "settings were not written during the upgrade\".",
+        "expected: \"Apply the cluster-wide Patroni settings\" ok or changed on the leader, no \"were not applied\" line,",
+        "every member ok; then make postgresql-status shows three members, one leader, the new version.",
         "What it leaves behind",
         "The way back",
         "Rehearsing",
@@ -9871,6 +10326,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-plane-external-s3-garage",
           "field": "related_milestones"
         },
@@ -10854,6 +11313,63 @@
       ]
     },
     {
+      "id": "REF-openproject-18-admin-forms",
+      "title": "OpenProject 18.0.1 administration pages and forms the administration tool submits",
+      "summary": "The 18.0.1 routes, form fields, data attributes and API v3 calls scripts/openproject-admin.py relies on, file by file, and what the source did not settle.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-admin-forms.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "administration"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails, Primer forms, Turbo), API v3",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1",
+      "version": "OpenProject 18.0.1 (tag v18.0.1)",
+      "headings": [
+        "OpenProject 18.0.1 administration pages and forms",
+        "Session, sign-in, version",
+        "Statuses (checklist B)",
+        "Types (checklist C)",
+        "Custom fields and form configurations (checklist D)",
+        "Roles (checklist E)",
+        "Workflows (checklist F)",
+        "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
+        "Accounts and API tokens (the live checklist's account step)",
+        "Boards",
+        "What the source did not settle"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3"
+        ],
+        "related_implementations": [
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/fixtures/openproject/fake_openproject_web.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-openproject-api-v3",
       "title": "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
       "summary": "OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.",
@@ -10914,6 +11430,75 @@
         },
         {
           "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+      "title": "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+      "summary": "pgBackRest 2.60.1 (trixie-pgdg) for PostgreSQL 18 under Patroni: package, S3 calls Garage v2.6.0 serves, client-side encryption, settings and restore options",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pgbackrest",
+        "postgresql",
+        "garage",
+        "s3",
+        "backup"
+      ],
+      "component": null,
+      "technology": "pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pgbackrest.org/configuration.html",
+      "version": "pgBackRest 2.60.1-1.pgdg13+1 (apt.postgresql.org trixie-pgdg); PostgreSQL 18; Garage v2.6.0",
+      "headings": [
+        "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+        "Purpose",
+        "Package",
+        "Commands",
+        "Usage example",
+        "Settings used (`/etc/pgbackrest/pgbackrest.conf`)",
+        "Garage v2.6.0 against what pgBackRest calls",
+        "Patroni",
+        "Controlled switchover (Patroni 4.0.7)",
+        "Alloy's textfile collector (the metrics' path)",
+        "Log rotation (package)",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-070"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "ansible/roles/pgbackrest",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/vars/postgresql-backup.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
       ]
@@ -16211,6 +16796,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
@@ -16352,6 +16941,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -16521,6 +17114,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -16529,11 +17126,19 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
         {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
           "field": "related_tasks"
         },
         {
@@ -16606,6 +17211,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -16749,6 +17358,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
@@ -19227,6 +19840,14 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
           "field": "related_tasks"
         },
@@ -19300,18 +19921,21 @@
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
     "cli-reference": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
@@ -19342,7 +19966,8 @@
       "ADR-024",
       "ADR-025",
       "ADR-026",
-      "ADR-027"
+      "ADR-027",
+      "ADR-028"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -19372,6 +19997,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
@@ -19568,6 +20194,9 @@
     "adguard": [
       "TASK-022"
     ],
+    "administration": [
+      "REF-openproject-18-admin-forms"
+    ],
     "adoption": [
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "TASK-109"
@@ -19607,6 +20236,7 @@
       "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
@@ -19663,8 +20293,11 @@
     "backup": [
       "ADR-012",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
@@ -19697,6 +20330,7 @@
       "ADR-008",
       "ADR-014",
       "ADR-025",
+      "ADR-028",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
@@ -19725,6 +20359,7 @@
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
@@ -19867,7 +20502,9 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -19898,11 +20535,14 @@
     ],
     "garage": [
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-garage",
       "GUIDE-openproject",
+      "GUIDE-postgresql-backups",
       "REF-garage-v2-admin-api",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "TASK-092",
       "TASK-100",
@@ -19936,6 +20576,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
@@ -20201,6 +20842,7 @@
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "TASK-092",
       "TASK-093",
@@ -20247,6 +20889,7 @@
     ],
     "packages": [
       "ADR-021",
+      "ADR-028",
       "ARCH-dokulab-program",
       "M016"
     ],
@@ -20256,12 +20899,14 @@
     "patroni": [
       "ADR-013",
       "ADR-015",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-018",
       "TASK-038"
     ],
     "pbs": [
       "ADR-024",
+      "ARCH-backup-and-recovery",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
@@ -20272,6 +20917,11 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028",
       "TASK-112"
+    ],
+    "pgbackrest": [
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
     ],
     "phase": [
       "ADR-004",
@@ -20313,11 +20963,14 @@
       "ADR-013",
       "ADR-015",
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-openproject",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "TASK-018",
       "TASK-038",
       "TASK-092"
@@ -20423,6 +21076,8 @@
     "recovery": [
       "ADR-020",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
@@ -20449,7 +21104,9 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -20520,6 +21177,7 @@
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],
@@ -20542,6 +21200,7 @@
     "security": [
       "ADR-008",
       "ADR-025",
+      "ADR-028",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
@@ -20593,6 +21252,7 @@
       "ADR-001"
     ],
     "supply-chain": [
+      "ADR-028",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "TASK-113"
     ],
