@@ -221,8 +221,9 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     for login in logins:
         found = client.collection("users", [{"login": {"operator": "=", "values": [login]}}])
         found = [u for u in found if u.get("login") == login]
-        members = {lg for logins in config["members"].values() for lg in logins}
-        if found and login in members and ("admin" not in found[0] or found[0]["admin"]):
+        # every login the file names, a member or not: none of them may be an administrator, and an answer that does
+        # not show the flag is not taken for "no"
+        if found and ("admin" not in found[0] or found[0]["admin"]):
             users[login] = found[0]
             plan.block("user", login, "is an administrator: a role holder never is (an administrator bypasses the "
                        "role's permissions and workflow); use a non-administrator account" if found[0].get("admin") else
@@ -313,7 +314,16 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
             continue
         existing = client.collection("memberships", [{"project": {"operator": "=", "values": [str(project["id"])]}}])
         check_principals(client, ident, existing, plan, principals)
-        by_principal = {op.href_id(m["_links"].get("principal")): m for m in existing}
+        by_principal: dict = {}
+        for m in existing:
+            by_principal.setdefault(op.href_id(m["_links"].get("principal")), []).append(m)
+        logins_by_id = {str(u["id"]): login for login, u in users.items()}
+        for pid, held_by in by_principal.items():
+            if len(held_by) > 1:   # which one would count is not known: neither is taken for the member's roles
+                plan.block("member", f"{ident}/{logins_by_id.get(str(pid)) or f'principal {pid}'}",
+                           f"holds {len(held_by)} memberships in this project ("
+                           + ", ".join(f"#{m.get('id')}" for m in held_by) + "): one is expected; read them in "
+                           "Project settings → Members before changing anything")
         for role_key, logins in config["members"].items():
             role_name = config["roles"][role_key]["name"]
             role_id = roles.get(role_name)
@@ -323,7 +333,10 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
                 if not user or role_id is None:
                     plan.wait("member", name, f"user {login}" if not user else f"role {role_name}")
                     continue
-                membership = by_principal.get(str(user["id"]))
+                held_by = by_principal.get(str(user["id"])) or []
+                if len(held_by) > 1:
+                    continue      # blocked above
+                membership = held_by[0] if held_by else None
                 if membership:
                     held = {op.href_id(r) for r in membership["_links"].get("roles") or []}
                     if held == {str(role_id)}:

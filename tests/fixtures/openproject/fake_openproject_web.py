@@ -803,7 +803,10 @@ class Fake:
         return status, [("Content-Type", "application/hal+json")], json.dumps(data).encode()
 
     def user_json(self, u):
-        return {"_type": "User", "id": u["id"], "login": u["login"], "admin": u["admin"], "status": u["status"]}
+        shown = {"_type": "User", "id": u["id"], "login": u["login"], "admin": u["admin"], "status": u["status"]}
+        if u["admin"] is None:   # a test's answer without the flag (the admin tool must fail closed)
+            shown.pop("admin")
+        return shown
 
     def project_json(self, p):
         parent = {"href": f"{API}/projects/{p['parent']}"} if p.get("parent") else {"href": None}

@@ -29,6 +29,7 @@ projects:
     doku-ansible-collection: {identifier: doku-ansible-collection, name: doku-ansible-collection, forgejo: doku-automation/doku-ansible-collection}
     renovate-config: {identifier: renovate-config, name: renovate-config, forgejo: doku-platform/renovate-config}
     dokulab-sandbox: {identifier: dokulab-sandbox, name: dokulab-sandbox, forgejo: doku-platform/dokulab-sandbox}
+    doku-engineering: {identifier: doku-engineering, name: doku-engineering, forgejo: doku-platform/doku-engineering}
   domains: {}
 
 # Every spelling of `program.repo` found in tasks/, mapped explicitly: to a repository key above, or to `parent`
@@ -44,6 +45,7 @@ repository_spellings:
   doku-automation/doku-tofu-modules: doku-tofu-modules
   doku-automation/doku-ansible-collection: doku-ansible-collection
   doku-platform/dokulab-sandbox: dokulab-sandbox
+  doku-platform/doku-engineering: doku-engineering
   doku-automation/doku-plane-sdk + Homelab/homelab-iac: parent
   Homelab/homelab-iac + doku-platform/renovate-config: parent
   forgejo (doku-automation, doku-platform) + homelab-iac: parent

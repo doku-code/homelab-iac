@@ -545,6 +545,15 @@ next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")["admin"
 code, out, err = r("apply")
 check(code == 1 and "refused: account dokulab-worker is an administrator" in err, f"an administrator account is refused ({err.strip()})")
 check(not any(t["user"] != 1 for t in r.fake.tokens.values()), "no account token is minted while one account is an administrator")
+# an answer that does not show the administrator flag is refused, not taken for "no" (fail closed)
+r = Run()
+r("apply")
+r.fake.structure_apply()
+next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")["admin"] = None
+code, out, err = r("apply")
+check(code == 1 and "refused: account dokulab-worker: the answer does not show `admin`" in err,
+      f"a missing administrator flag is refused ({err.strip()})")
+check(not any(t["user"] != 1 for t in r.fake.tokens.values()), "no account token is minted while one flag is not shown")
 
 r = Run()
 r.fake.users[1]["force"] = True

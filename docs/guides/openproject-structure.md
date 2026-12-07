@@ -53,7 +53,9 @@ supported, reproducible and upgrade-safe mechanisms. An earlier Rails-runner see
 
 The parent project is `dokulab-program`, "DokuLab Engineering — Program Management". It has one subproject per
 repository of the [registry](../architecture/dokulab-program.md#registry), with the repository's name as name and
-identifier. Today that is eight subprojects, `dokulab-sandbox` included. There is no domain project: every task
+identifier. Today that is nine subprojects, `dokulab-sandbox` and `doku-engineering` included: ten projects, each
+with one membership per DokuLab role account (40), and the operator's once its address is set (10 more). There is no
+domain project: every task
 record belongs to a repository or, for work across repositories, to the parent. A domain project is added only for
 records that belong to no repository; `tests/openproject-structure.py` refuses a domain project that would stay
 empty.
@@ -68,7 +70,10 @@ At commit 27996dfd7 (2026-12-07) the 106 records (77 with a program block, 29 ol
 parent 4, doku-tofu-modules 3, doku-netbox-sdk 2, and one each for doku-secrets-sdk, doku-plane-sdk,
 doku-ansible-collection and dokulab-sandbox; the counts grow with the task records (the migration plan prints them). **renovate-config receives
 none**: its only task (TASK-054) also concerns homelab-iac, so it goes to the parent. The project still exists, for
-the repository's future work, as Plane had it.
+the repository's future work, as Plane had it. **doku-engineering receives none either** (2026-12-07): its task,
+TASK-110, has `program.repo: homelab-iac`, and no record names the toolkit's repository yet. Its project exists for
+the repository's own releases and findings (the lead's decision of 2026-12-07); a record routes there once its
+`program.repo` is `doku-platform/doku-engineering`, a spelling `repository_spellings` maps.
 
 ## Statuses
 
@@ -213,9 +218,13 @@ created by `openproject-structure apply` like the service accounts. TASK-097, th
 **The live order.** One step at a time; each one's output is read before the next.
 
 0. Before anything is stored: `make openproject-structure-plan`. It must print
-   `operator   operator: not planned: OPENPROJECT_OPERATOR_EMAIL is not set` and nothing else new. If it prints
-   `the existing account's memberships are checked`, an account `operator` already exists: stop and find out whose
-   it is. Until step 2 has created the role, this plan blocks on `role DokuLab Operator: missing`: that is expected.
+   `operator   operator: not planned: OPENPROJECT_OPERATOR_EMAIL is not set` and nothing else new. Until step 2 has
+   created the role, this plan blocks on `role DokuLab Operator: missing`: that is expected. Stop on any of these:
+   - `the existing account's memberships are checked`: an account `operator` already exists; find out whose it is;
+   - `differs: its roles are not exactly …`, `holds 2 memberships in this project` or `does not show admin`: the plan
+     now compares every DokuLab membership's roles exactly and reads every account's administrator flag, which no
+     run has done live yet. Inspect that membership or account in *Project settings → Members* (or *Administration
+     → Users*) and decide from what you read; never change it by hand without that read.
 1. The operator stores the address at `/openproject-operator` (above). The lead reads back key names only:
    `scripts/secrets.py inventory`.
 2. `make openproject-admin-plan` and read it: role DokuLab Operator to create, with its permissions (checklist E5),
@@ -233,10 +242,25 @@ created by `openproject-structure apply` like the service accounts. TASK-097, th
 4. `scripts/secrets.py run /openproject-operator -- make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes`.
    This prints `created    user operator` and one `created    member <project>/operator` per project. Run it again:
    it prints `applied: 0 created; nothing to do`.
+
+   If the first apply stops with `operator   operator: BLOCKING an account with this login exists and is not the
+   operator's` right after `created    user operator`, the account just created is the operator's: the identity check
+   needs the `email` field in the users list an administrator reads, and 18.0.1 showing it is not verified. Stop; do not
+   retry and do not loosen the check. Check that the field exists without printing its value, through the repository's
+   client (it prints the number of accounts, whether `email` is in the answer, and the status):
+
+   `scripts/secrets.py run /openproject -- env OPENPROJECT_URL=https://openproject.doku-lab.net .venv/bin/python -c 'import sys; sys.path.insert(0, "scripts"); import openproject_api as op; c = op.Client(token_env=op.ADMIN_TOKEN_ENV); u = [x for x in c.collection("users", [{"login": {"operator": "=", "values": ["operator"]}}]) if x.get("login") == "operator"]; print(len(u), "account(s); email field present:", bool(u) and "email" in u[0], "; status:", u[0].get("status") if u else "-")'`
+
+   `1 account(s); email field present: False` means the field is missing: report it, and the identity check is
+   changed in the code (reviewed) before anything else runs. `True` with status `invited` means the address differs
+   from the stored one: compare the two in the store's and OpenProject's web interfaces.
 5. `make openproject-structure-plan`, without the address: the line `the existing account's memberships are checked;
    its identity (address and status) is not compared in this run`, `member     <project>/operator: ok (DokuLab
-   Operator)` per project, and `plan: nothing to do`. Read one membership's roles directly as well
-   (`GET /api/v3/memberships?filters=…` for the parent project, with the administrator's token): exactly one role.
+   Operator)` per project, and `plan: nothing to do`. The plan compares each membership's roles exactly, so no direct
+   read of a membership is needed.
+
+   5b. Optional: the step 3 plan again, now with the address. It must print `the existing account's address and
+   status match`: the identity check works live.
 6. The operator does the sign-in steps below. Afterwards, plan again: no BLOCKING. The operator confirms in
    *My account* that the account is not an administrator.
 
@@ -920,7 +944,7 @@ G1. make openproject-admin-plan: nothing to do, no DIFFERENT line (it reads ever
 G2. Role permissions and workflow transitions: after the accounts have tokens, run make openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the administrator holds no role) and record the result in the task.
 
 H. In each DokuLab project, after make openproject-structure-apply created it (verify live)
-H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), enable "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (Types → <type> → Projects → add the projects, or in a project: Project settings → Work packages → Types → + Type; the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
+H1. Types: in each of the 10 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox, doku-engineering), enable "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (Types → <type> → Projects → add the projects, or in a project: Project settings → Work packages → Types → + Type; the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
 H2. Custom fields: nothing per project. In 18.0.1 a project offers a work package field when a type enabled there has it in its form configuration (D, H1; Project settings → Work packages → Custom fields only shows it). The plan then shows no `missing in the work package schema` line.
 H3. Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the administrator who ran apply is listed (verify live: whether creating a project through the API makes an administrator its member), remove that membership: the plan blocks every administrator member.
 H4. make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.

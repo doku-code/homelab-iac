@@ -690,7 +690,8 @@ def registry_repositories() -> dict[str, str]:
     for line in table.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         found = re.fullmatch(r"`([A-Za-z0-9._-]+/([a-z0-9._-]+))`", cells[0]) if len(cells) > 5 else None
-        if found and "not created" not in cells[5]:
+        # a repository created after Plane's retirement began carries "no Plane project" (OpenProject only)
+        if found and "not created" not in cells[5] and "no Plane project" not in cells[5]:
             out[found.group(2)] = found.group(1)
     return out
 
