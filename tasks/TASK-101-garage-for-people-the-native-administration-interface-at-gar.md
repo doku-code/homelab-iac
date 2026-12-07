@@ -3,7 +3,7 @@ id: TASK-101
 title: 'Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik'
 summary: Garage 2.6.0's own web interface routed LAN-only behind Authentik, StorageUI evaluated against Garage and deployed on k3s if it passes, read-only keys for backup buckets, S3 endpoint unchanged
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M026
 created: 2026-12-05
@@ -26,12 +26,13 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 Garage 2.6.0 (installed) serves its administration interface on the admin port under /ui/ without a token and refuses /v2/ without one: no upgrade needed. Delivered offline by the worker (worker/task-101-garage daa59bb78, four commits): garage.doku-lab.net LAN-only behind Authentik on the cluster''s Traefik with a narrow path set, StorageUI 0.2.2 as one stateless Deployment at storage.doku-lab.net with its network policies, keys storage-ui-read (read only) and storage-ui-write (bucket operator-files only), cards, probes that expect the sign-in redirect, guides with the live checklist. Open before merge: the image digest pin, the live compatibility test in a disposable container (browsing, prefixes, previews, upload, download, refusal of a write with the read-only key), the review, an amendment of ADR-020 for a name whose access check is Authentik''s.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
+  stage: review
+  agent: claude-worker session aa3de06b, claude-opus-5-5 at medium, 2026-12-05 20:31Z to 21:07Z
+  workspace: /srv/agent-work/task-101-garage
   branch: ''
   pr: ''
   ci: none

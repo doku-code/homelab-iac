@@ -3,7 +3,7 @@ id: TASK-103
 title: 'Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard'
 summary: 'A failed click can be traced from the edge to the application in Grafana: status, upstream, redirect and authentication errors, with no token, cookie or secret collected'
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M026
 created: 2026-12-05
@@ -24,12 +24,15 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 credential triage of everything Loki holds (retention 168 h; jobs pods and journal; scripts that print counts, key names, lengths and hash comparisons only): no usable credential. Plane web and admin log request headers but every Cookie value is the proxy''s REDACTED marker (985 of 1538 lines), no Authorization or API key header; Plane''s worker logs one line per public API call with headers, body and response body: the API key header is a constant marker and token_identifier a digest equal to no stored key; Ansible module invocations in the journals hold only no_log markers; Vaultwarden logs the first 17 characters of a token, the constant JWT header; Grafana stars its secrets. Found and not usable: single-use OAuth authorization codes and the outpost''s signed state in the old Authentik pods'' request lines (until 12-02) and in argocd-server''s Callback line at each sign-in (continues), an expired download signature in the Argo CD repo-server. One item for the operator: the
+  token of a Plane workspace invitation of 2026-12-04 19:24Z in the worker''s task arguments (usable only while that invitation is pending; out of Loki on 12-11). No session invalidation or rotation needed on this evidence.'
+- '2026-12-05 not in Loki and not examined: Authentik on its guest and the other Compose guests (Docker local driver), the edge pair''s access log (4xx and 5xx request lines with query strings, journal on the edge containers), k3s Traefik (no access log). Order set for the worker: the redaction stages for the streams Loki already receives are delivered, reviewed and deployed first, before any new source is shipped; Loki''s unauthenticated query port stays a separate change for the operator''s decision.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
+  stage: implementation
+  agent: claude-worker session cb249a74, claude-opus-5-5 at medium, started 2026-12-05 21:05Z (TASK-103 then TASK-104; redaction first)
+  workspace: /srv/agent-work/task-103-access-logs
   branch: ''
   pr: ''
   ci: none

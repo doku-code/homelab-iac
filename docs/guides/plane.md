@@ -68,6 +68,17 @@ nothing from outside the namespace. Outgoing traffic is not restricted.
 
 `plane.doku-lab.net` answers with the cluster's ingress (`ansible/vars/dns.yml`).
 
+### The web container's request limit
+
+Plane's web container is Caddy serving the built front end, and its image limits each client address to 300 requests
+a minute (`/etc/caddy/Caddyfile`, zone `static`). The key is the real client: Caddy trusts private proxies and Traefik
+sends `X-Forwarded-For` (read in the container's access log on 2026-12-05: `client_ip` was the browser's address,
+`remote_ip` the Traefik pod). One cold page load asks for about 350 files, so a first visit or a forced reload got
+HTTP 429 with `Retry-After: 59` on the page and its scripts for a minute, while the API and the card's status stayed
+fine. `patches/web-caddyfile.yaml` mounts the same file with one number changed (`web/Caddyfile`: `events 1500`);
+`tests/plane.py` fails when anything else differs from the image's file, so a new Plane version means reading its
+Caddyfile again. To see refusals: `{namespace="plane", container="plane-web"} |= "429"` in Grafana's Explore.
+
 ## Sign-in: local accounts only (exception to ADR-017)
 
 The Community Edition has email and password, magic codes (SMTP) and Google, GitHub, GitLab and Gitea OAuth. OIDC

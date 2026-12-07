@@ -348,6 +348,7 @@ evidence:
 - t
 - c
 - h
+- '2026-12-05 the gate passed 7c16319d0 and Forgejo''s Validate failed on it (run 798): tests/merge-gate.py''s stat stub assumed the workstation''s coreutils (uutils 0.10.0: install and chmod 000 clear the setgid bit under a setgid directory, mode 0) while CI''s image has GNU coreutils (the bit stays, mode 2000). Reproduced on the workstation with the GNU binaries; the stub now maps both (cand/b6). Root cause of the class: the gate and CI run the same steps with different tool implementations and versions; follow-up in TASK-090 (one pinned toolchain for both).'
 program:
   repo: homelab-iac
   stage: operational-verification

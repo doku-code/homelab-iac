@@ -92,8 +92,31 @@ def answer_file():
     assert g["reboot-mode"] == "power-off", "the datastore disk is attached to a stopped VM"
     assert net == {"source": "from-answer", "cidr": "192.168.0.15/24", "gateway": "192.168.0.1", "dns": "192.168.0.20",
                    "filter": {"ID_NET_NAME_MAC": "enx00a098660015"}}
-    assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": "PBS-OS"} and "disk-list" not in disk
-    assert "PBS-DATASTORE" not in text and answer["first-boot"]["source"] == "from-iso"
+    # One source for the serial: the VM file's system disk (never the datastore's), no literal in the template.
+    vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
+    system = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach", "always") != "after-install"]
+    datastore = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach") == "after-install"]
+    assert len(system) == len(datastore) == 1
+    assert disk["filesystem"] == "ext4" and disk["filter"] == {"ID_SERIAL": system[0]["serial"]} and "disk-list" not in disk
+    assert datastore[0]["serial"] not in text and answer["first-boot"]["source"] == "from-iso"
+    # The reference's example matches the file's serial exactly, as the answer file does (no glob, no old value).
+    reference = (ROOT / "docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md").read_text()
+    assert f"device-match disk ID_SERIAL='{system[0]['serial']}'`" in reference and "PBS-OS" not in reference
+    template = (ROOT / "services/pbs/answer.toml.j2").read_text()
+    assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in template and system[0]["serial"] not in template
+    # Another serial in the file is what the answer file selects; a file without one, or with two system disks, or with
+    # a serial udev would not keep as is, is refused.
+    other = {**vm, "devices": [dict(system[0], serial="Ab3dE6gH")] + datastore}
+    assert tomllib.loads(iso.render_answer(SETTINGS, HASH, KEY, other))["disk-setup"]["filter"] == {"ID_SERIAL": "Ab3dE6gH"}
+    for devices in ([{k: v for k, v in system[0].items() if k != "serial"}] + datastore, system * 2 + datastore,
+                    [dict(system[0], serial="A" * 21)], [dict(system[0], serial='x" y')], datastore,
+                    [dict(system[0], serial="Ab3dE6gH-part1")] + datastore,
+                    system + [dict(datastore[0], serial=system[0]["serial"])]):
+        try:
+            iso.render_answer(SETTINGS, HASH, KEY, {**vm, "devices": devices})
+            raise AssertionError(f"accepted {devices}")
+        except SystemExit as stop:
+            assert stop.code == 1
     assert not [k for section in answer.values() for k in section if "_" in k], "kebab-case keys (snake_case is deprecated)"
     # Refusals: a clear password or a broken key line never reaches the file.
     for password_hash, key in (("clear-text-password", KEY), (HASH, 'ssh-ed25519 AAAA"; injected = "x'), (HASH, "not a key")):
@@ -154,7 +177,7 @@ def datastore_disk():
                    "FAKE_SIZE": str(500 * 2**30), "FAKE_LSBLK": LSBLK_PBS_LVM, "FAKE_BLKID_OUT": "", "FAKE_BLKID_ERR": "",
                    "FAKE_BLKID_RC": "2", "FAKE_WIPEFS": "", **fake}
             result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", "pbs-datastore", "xfs",
-                                     str(400 * 2**30)], capture_output=True, text=True, env=env)
+                                     str(500 * 2**30)], capture_output=True, text=True, env=env)
             return result.returncode, (json.loads(result.stdout) if result.returncode == 0 else result.stderr)
 
         assert examine() == (0, {"disk": "/dev/vdb", "bytes": 500 * 2**30, "state": "empty"})
@@ -164,6 +187,8 @@ def datastore_disk():
                 ({"FAKE_DISK": "/dev/sda", "FAKE_ROOT": "/dev/sda2", "FAKE_LSBLK": LSBLK_PARTITION}, "is the system disk"),
                 ({"FAKE_LSBLK": ""}, "no disk found under the root filesystem"),
                 ({"FAKE_SIZE": str(32 * 2**30)}, "not the datastore disk"),
+                ({"FAKE_SIZE": str(600 * 2**30)}, "not the 536870912000 of the datastore zvol"),   # larger: wrong too
+                ({"FAKE_SIZE": str(500 * 2**30 - 512)}, "not the datastore disk"),
                 ({"FAKE_SIZE": ""}, "cannot be read"),
                 ({"FAKE_BLKID_ERR": "blkid: /dev/vdb: Permission denied\n"}, "could not be probed"),  # exit 2 with an error
                 ({"FAKE_BLKID_RC": "4"}, "could not be probed"),
@@ -176,6 +201,127 @@ def datastore_disk():
     # The tree form the first version parsed prints glyphs: never used again.
     code = "\n".join(line for line in script.read_text().splitlines() if not line.lstrip().startswith("#"))
     assert "lsblk -nso NAME" not in code and "lsblk -rnso NAME,TYPE" in code
+
+
+def role_values(defaults, vm=None, volsize=None):
+    """The role's derived datastore values, rendered as Ansible renders them (native types), the two files answered
+    from the repository or from the arguments."""
+    from jinja2.nativetypes import NativeEnvironment
+    env = NativeEnvironment(undefined=jinja2.StrictUndefined)
+    files = {"services/truenas/vms/pbs.yaml": vm if vm is not None else yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text()),
+             "services/truenas/storage.yaml": yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())}
+    if volsize is not None:
+        for dataset in files["services/truenas/storage.yaml"]["datasets"]:
+            if dataset["name"] == "backup-pool/pbs-datastore":
+                dataset["volsize"] = volsize
+    env.globals["lookup"] = lambda kind, path: next(yaml.safe_dump(v) for k, v in files.items() if path.endswith("/../../" + k))
+    env.filters["from_yaml"] = yaml.safe_load
+    env.filters["regex_replace"] = lambda value, pattern, replacement="": re.sub(pattern, replacement, str(value))  # to_text
+
+    def regex_search(value, pattern, *groups, ignorecase=False):
+        """Ansible's regex_search with back-references: the list of those groups, None without a match."""
+        found = re.search(pattern, str(value), re.I if ignorecase else 0)
+        # Jinja alone reads the template's '\1' as chr(1); Ansible passes it on as written: both name group 1.
+        index = [ord(g) if len(g) == 1 and ord(g) < 10 else int(g.lstrip("\\")) for g in groups]
+        return None if found is None else [found.group(i) for i in index]
+    env.filters["regex_search"] = regex_search
+    values = {"playbook_dir": "ansible/playbooks"}
+    names = ("pbs_vm", "pbs_storage", "pbs_datastore_devices", "pbs_datastore_serial", "pbs_datastore_disk",
+             "pbs_datastore_zvols", "pbs_datastore_volsize", "pbs_datastore_size_pattern", "pbs_datastore_size_parts",
+             "pbs_datastore_bytes")
+    for name in names:
+        values[name] = env.from_string(defaults[name]).render(values)
+    return values
+
+
+def identifies(defaults, conditions, vm=None, volsize=None):
+    """The role's "Refuse a datastore disk the files do not identify" conditions, evaluated on the derived values."""
+    values = role_values(defaults, vm=vm, volsize=volsize)
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.tests["match"] = lambda value, pattern, ignorecase=False: re.match(pattern, str(value), re.I if ignorecase else 0) is not None
+    env.tests["search"] = lambda value, pattern: re.search(pattern, str(value)) is not None
+    # Ansible passes a string literal's backslashes on as written ('\Z' stays \Z); plain jinja2 would read them as
+    # escapes: doubled here, the stand-in sees what Ansible sees.
+    return all(env.compile_expression(condition.replace("\\", "\\\\"))(**values) for condition in conditions)
+
+
+def derive(defaults, identify, present, cases, stats):
+    """Each case (a VM file, a volsize) rendered with the role's defaults, and the role's conditions on it: through
+    ansible-playbook on localhost when Ansible is importable, else the jinja2 stand-ins. Returns the results per case,
+    the presence condition per stat stand-in, and which engine ran."""
+    try:
+        import ansible  # noqa: F401
+        from ansible.release import __version__
+    except ImportError:
+        results = {}
+        for name, (vm, volsize) in cases.items():
+            values = role_values(defaults, vm=vm, volsize=volsize)
+            results[name] = {"disk": values["pbs_datastore_disk"], "bytes": int(values["pbs_datastore_bytes"]),
+                             "zvols": [z["name"] for z in values["pbs_datastore_zvols"]],
+                             "devices": len(values["pbs_datastore_devices"]),
+                             "identify": identifies(defaults, identify, vm=vm, volsize=volsize)}
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        held = {name: bool(env.compile_expression(present)(pbs_disk=stat)) for name, stat in stats.items()}
+        return results, held, "jinja2 stand-ins (Ansible is not importable here)"
+    return derive_ansible(identify, present, cases, stats) + (f"ansible-playbook {__version__} on localhost",)
+
+
+def derive_ansible(identify, present, cases, stats):
+    """One ansible-playbook run on localhost: the defaults read the repository's two files through their own lookups
+    (the playbook lies at playbook_dir/../.. of copies of them); each case then replaces pbs_vm and pbs_storage with
+    set_fact (above include_vars) and the derived values follow; every result is written to a JSON file there."""
+    import tempfile
+    playbook_bin = Path(sys.executable).parent / "ansible-playbook"
+    with tempfile.TemporaryDirectory(prefix="pbs-role-") as tmp:
+        work = Path(tmp)
+        (work / "ansible/playbooks").mkdir(parents=True)
+        (work / "services/truenas/vms").mkdir(parents=True)
+        for path in ("services/truenas/vms/pbs.yaml", "services/truenas/storage.yaml"):
+            (work / path).write_text((ROOT / path).read_text())
+        storage_doc = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+        items = []
+        for index, (name, (vm, volsize)) in enumerate(cases.items()):
+            storage = copy.deepcopy(storage_doc)
+            if volsize is not None:
+                for dataset in storage["datasets"]:
+                    if dataset["name"] == "backup-pool/pbs-datastore":
+                        dataset["volsize"] = volsize
+            items.append({"name": name, "index": index, "vm": vm, "storage": storage})
+        condition = " and ".join(f"({c})" for c in identify)
+        values = ("{'disk': pbs_datastore_disk, 'bytes': pbs_datastore_bytes | int, "
+                  "'zvols': pbs_datastore_zvols | map(attribute='name') | list, "
+                  "'devices': pbs_datastore_devices | length, 'identify': (" + condition + ") | bool}")
+        result = "{{ " + values + " | to_json }}"
+        # set_fact runs on the controller (no module process per case); one copy writes every result at the end.
+        (work / "ansible/playbooks/case.yml").write_text(json.dumps([
+            {"ansible.builtin.set_fact": {"pbs_vm": "{{ item.vm }}", "pbs_storage": "{{ item.storage }}"}},
+            {"ansible.builtin.set_fact": {"role_results": "{{ role_results | default({}) | combine({item.index | string: " + values + "}) }}"}}]))
+        tasks = [{"ansible.builtin.include_vars": str(ROLE / "defaults/main.yml")},
+                 {"ansible.builtin.copy": {"dest": str(work / "out-files.json"), "content": result, "mode": "0600"}}]
+        for index, stat in enumerate(stats.values()):
+            tasks.append({"ansible.builtin.set_fact": {"pbs_disk": stat}})
+            tasks.append({"ansible.builtin.set_fact": {f"held_{index}": "{{ " + present + " }}"}})
+        held = "{{ {" + ", ".join(f"{json.dumps(n)}: held_{i} | bool" for i, n in enumerate(stats)) + "} | to_json }}"
+        tasks.append({"ansible.builtin.copy": {"dest": str(work / "out-stats.json"), "content": held, "mode": "0600"}})
+        tasks.append({"ansible.builtin.include_tasks": str(work / "ansible/playbooks/case.yml"),
+                      "loop": items, "loop_control": {"label": "{{ item.name }}"}})
+        tasks.append({"ansible.builtin.copy": {"dest": str(work / "out-cases.json"), "content": "{{ role_results | to_json }}",
+                                               "mode": "0600"}})
+        book = work / "ansible/playbooks/role-values.yml"
+        book.write_text(json.dumps([{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                                      "vars": {"ansible_python_interpreter": sys.executable}, "tasks": tasks}]))
+        env = {**os.environ, "ANSIBLE_LOCALHOST_WARNING": "false", "ANSIBLE_INVENTORY_UNPARSED_WARNING": "false",
+               "ANSIBLE_LOCAL_TEMP": str(work / "local"), "ANSIBLE_REMOTE_TEMP": str(work / "remote"),
+               "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "false"}
+        run = subprocess.run([str(playbook_bin), "-i", "localhost,", str(book)], capture_output=True, text=True, env=env, cwd=tmp)
+        assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-2000:]
+        cases_out = json.loads((work / "out-cases.json").read_text())
+        results = {item["name"]: cases_out[str(item["index"])] for item in items}
+        files = json.loads((work / "out-files.json").read_text())
+        # The repository case through the defaults' own lookups equals the same case through set_fact.
+        if "repository" in results:
+            assert files == results["repository"], (files, results["repository"])
+        return results, json.loads((work / "out-stats.json").read_text())
 
 
 def role():
@@ -196,7 +342,75 @@ def role():
     for text in ((ROLE / "tasks/main.yml").read_text(), (ROLE / "files/datastore-disk.sh").read_text()):
         for line in [l for l in text.splitlines() if "mkfs" in l and not l.lstrip().startswith("#")]:
             assert not re.search(r"\s-[a-zA-Z]*f\b|--force", line), f"mkfs is never forced: {line}"
-    assert defaults["pbs_datastore_filesystem"] == "xfs" and defaults["pbs_datastore_disk"] == "/dev/disk/by-id/virtio-PBS-DATASTORE"
+    assert defaults["pbs_datastore_filesystem"] == "xfs"
+    # The device path and size derive from the VM and storage files: the datastore disk's serial, never the system's.
+    # Every case below is rendered by Ansible itself when it is importable (the jinja2 stand-in otherwise; which one
+    # ran is printed), the role's own conditions evaluated on it.
+    vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
+    (datastore,) = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach") == "after-install"]
+    (system,) = [d for d in vm["devices"] if d["dtype"] == "DISK" and d.get("attach", "always") != "after-install"]
+    identify = by_name["Refuse a datastore disk the files do not identify"]["ansible.builtin.assert"]["that"]
+    present = by_name["Refuse to go on without the datastore disk"]["ansible.builtin.assert"]["that"]
+
+    def with_serial(serial):
+        return {**vm, "devices": [d if d is not datastore else dict(d, serial=serial) for d in vm["devices"]]}
+    storage = load("truenas_storage", "scripts/truenas-storage.py")
+    accepted = ("500GiB", "1TiB", 536870912000, "536870912000", "64MiB", "500G", "500 GiB", "500GB", "500gib", " 500 g ",
+                "64K", "1M", "500B", "500 b")
+    refused = ("500 PiB", "500GiBs", "5.5GiB", "", "GiB", True, "-1G")
+    bad_serials = (system["serial"], system["serial"] + "-part3", "PBS-part1", "A" * 21, "a/b", "PBS-DATASTORE\n",
+                   "PBS-part1\n")
+    cases = {"repository": (vm, None), "other": (with_serial("Xy12ab34"), None), "partition-like": (with_serial("PBS-partition"), None),
+             "no datastore disk": ({**vm, "devices": [d for d in vm["devices"] if d is not datastore]}, None)}
+    cases.update({f"serial {serial}": (with_serial(serial), None) for serial in bad_serials})
+    cases.update({f"volsize {volsize!r}": (vm, volsize) for volsize in accepted + refused})
+    # pbs_disk as ansible.builtin.stat (follow: true) returns it: missing, a link to a regular file, a block device.
+    stats = {"missing": {"stat": {"exists": False}}, "a file": {"stat": {"exists": True, "isblk": False, "isreg": True}},
+             "a block device": {"stat": {"exists": True, "isblk": True}}}
+    results, held, engine = derive(defaults, identify, present, cases, stats)
+    print(f"role values and conditions: {engine}")
+    base = results["repository"]
+    assert base["disk"] == f"/dev/disk/by-id/virtio-{datastore['serial']}" != f"/dev/disk/by-id/virtio-{system['serial']}"
+    assert base["bytes"] == 500 * 2**30 and base["zvols"] == ["backup-pool/pbs-datastore"] and base["identify"] is True
+    assert results["other"]["disk"] == "/dev/disk/by-id/virtio-Xy12ab34"
+    assert "PBS-DATASTORE" not in (ROLE / "defaults/main.yml").read_text().replace("# ", "")
+    # The role refuses, before it looks at any disk, files that do not identify the datastore disk; then a path that
+    # does not exist or is not a block device; then (the script) the system disk or another size.
+    assert by_name["Find the datastore disk"]["ansible.builtin.stat"]["follow"] is True
+    assert held == {"missing": False, "a file": False, "a block device": True}, held
+    names = [t["name"] for t in tasks]
+    assert names.index("Refuse a datastore disk the files do not identify") < names.index("Find the datastore disk") < \
+        names.index("Refuse to go on without the datastore disk") < names.index("Examine the datastore disk (system disk, size, signatures)")
+    serial_rule = next(c for c in identify if "pbs_datastore_serial is match" in c)
+    pattern = re.search(r"match\('(.*)'\)", serial_rule).group(1)
+    for serial, ok in (("PBS-DATASTORE", True), ("LvZQ5aZp", True), ("A" * 20, True), ("A" * 21, False), ("PBS DS", False),
+                       ("", False), ("a/b", False), ("PBS-DATASTORE\n", False)):
+        assert bool(re.match(pattern, serial)) == ok, serial
+    no_disk = results["no datastore disk"]
+    assert no_disk["devices"] == 0 and no_disk["identify"] is False
+    # The identification refuses a serial that is another disk's, or that ends in -part<N> (udev's name of a partition
+    # of the disk with the serial before it).
+    for serial in bad_serials:
+        assert results[f"serial {serial}"]["identify"] is False, serial
+    assert results["partition-like"]["identify"] is True
+    # One parser: every form scripts/truenas-storage.py accepts gives the role the same bytes; what it refuses, the role
+    # refuses too (before any disk is looked at).
+    for volsize in accepted:
+        result = results[f"volsize {volsize!r}"]
+        assert result["bytes"] == storage.size(volsize) and result["identify"] is True, (volsize, result)
+    # The guide says how to grow the datastore without tripping the exact-size refusal: storage file, apply, VM restart,
+    # then the role.
+    guide = " ".join((ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text().split())
+    growth = guide[guide.index("Growing the datastore therefore goes in this order"):]
+    assert growth.index("services/truenas/storage.yaml") < growth.index("make truenas-storage-apply") < \
+        growth.index("restart the VM at a quiet moment") < growth.index("make pbs-configure")
+    for volsize in refused:
+        try:
+            storage.size(volsize)
+            raise AssertionError(f"the storage tool accepted {volsize!r}")
+        except storage.Invalid:
+            pass
+        assert results[f"volsize {volsize!r}"]["identify"] is False, volsize
     order = [t["name"] for t in tasks]
     examine = by_name["Examine the datastore disk (system disk, size, signatures)"]
     assert order.index(examine["name"]) < order.index(mkfs["name"]) and examine["ansible.builtin.script"].startswith("datastore-disk.sh ")

@@ -1061,6 +1061,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1095,6 +1099,10 @@
         {
           "from": "M015",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-015",
@@ -1674,6 +1682,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1974,6 +1986,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -1996,6 +2012,10 @@
         {
           "from": "M026",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-026",
@@ -2438,6 +2458,18 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2674,6 +2706,14 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2684,6 +2724,10 @@
         {
           "from": "M025",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-api-v3",
+          "field": "related"
         },
         {
           "from": "TASK-056",
@@ -2854,12 +2898,20 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
         {
           "from": "M025",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
         },
         {
           "from": "TASK-072",
@@ -3378,6 +3430,7 @@
           "ADR-022",
           "GUIDE-engineering-orchestration",
           "GUIDE-plane",
+          "GUIDE-openproject",
           "GUIDE-agent-worker-rules",
           "GUIDE-wiki",
           "ARCH-platform",
@@ -3410,6 +3463,14 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
           "field": "related"
         },
         {
@@ -3446,6 +3507,10 @@
         },
         {
           "from": "M023",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-api-v3",
           "field": "related"
         },
         {
@@ -4700,6 +4765,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -4806,6 +4875,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
         {
           "from": "GUIDE-plane",
           "field": "related"
@@ -5727,6 +5800,276 @@
       ]
     },
     {
+      "id": "GUIDE-openproject",
+      "title": "OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback",
+      "summary": "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "project-management",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage",
+        "s3",
+        "secrets",
+        "backup",
+        "mcp"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/openproject/values.yaml",
+        "services/openproject/access.yaml",
+        "services/argocd/apps/openproject.yaml",
+        "services/garage/buckets.yaml",
+        "ansible/vars/postgresql-apps.yml",
+        "ansible/roles/patroni_postgresql/tasks/apps.yml",
+        "scripts/garage-buckets.py",
+        "scripts/ensure-secrets.py",
+        "tests/openproject.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject Community Edition",
+        "What runs where",
+        "Sign-in: local accounts only (exception to ADR-017)",
+        "Secrets",
+        "Deployment",
+        "Live checklist",
+        "Integrations",
+        "Resources",
+        "Backup",
+        "Recovering from a failed seeder",
+        "Rollback"
+      ],
+      "relations": {
+        "related": [
+          "TASK-072",
+          "TASK-070",
+          "ADR-011",
+          "ADR-015",
+          "ADR-017",
+          "ADR-021",
+          "ADR-023",
+          "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "GUIDE-garage",
+          "GUIDE-plane"
+        ],
+        "source_paths": [
+          "services/openproject/values.yaml",
+          "services/openproject/access.yaml",
+          "services/argocd/apps/openproject.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "ansible/roles/patroni_postgresql/tasks/apps.yml",
+          "scripts/garage-buckets.py",
+          "scripts/ensure-secrets.py",
+          "tests/openproject.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-openproject-migration",
+      "title": "Migrating the task records into OpenProject",
+      "summary": "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "plane",
+        "migration",
+        "work-packages",
+        "mapping",
+        "verification"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/openproject-migrate.py",
+        "scripts/plane_content.py",
+        "scripts/openproject_api.py",
+        "scripts/openproject_config.py",
+        "services/openproject/structure.yaml",
+        "tests/openproject-migrate.py",
+        "tests/fixtures/openproject"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-migration.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "program",
+        "migration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Migrating the task records into OpenProject",
+        "What is written, in order",
+        "What is not rendered",
+        "Text sent to OpenProject and notifications",
+        "History: what is not kept",
+        "Attachments",
+        "Files",
+        "Decisions",
+        "Commands",
+        "The scratch run first",
+        "The real run",
+        "The cutover freeze",
+        "Not verified against a live instance"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3",
+          "GUIDE-plane",
+          "ADR-021",
+          "ADR-022",
+          "ARCH-dokulab-program"
+        ],
+        "source_paths": [
+          "scripts/openproject-migrate.py",
+          "scripts/plane_content.py",
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "services/openproject/structure.yaml",
+          "tests/openproject-migrate.py",
+          "tests/fixtures/openproject"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-openproject-structure",
+      "title": "OpenProject structure as code",
+      "summary": "The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "openproject",
+        "project-management",
+        "structure",
+        "roles",
+        "workflows",
+        "queries",
+        "boards",
+        "administration"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/openproject/structure.yaml",
+        "services/openproject/permissions-18.0.1.yaml",
+        "scripts/openproject_checklist.py",
+        "scripts/openproject_api.py",
+        "scripts/openproject_config.py",
+        "scripts/openproject-structure.py",
+        "tests/openproject-structure.py",
+        "tests/fixtures/openproject"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-structure.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject structure as code",
+        "Overview",
+        "Projects and the mapping of task records",
+        "Statuses",
+        "Types, priorities, labels, custom fields, versions",
+        "Roles and what Community Edition can express",
+        "Queries",
+        "Boards",
+        "Live checklist (the lead)",
+        "Permission checks with each role's token",
+        "Transition checks",
+        "Administration checklist",
+        "Not verified against a live instance"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-migration",
+          "REF-openproject-api-v3",
+          "ADR-021",
+          "ADR-022",
+          "ARCH-dokulab-program",
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration"
+        ],
+        "source_paths": [
+          "services/openproject/structure.yaml",
+          "services/openproject/permissions-18.0.1.yaml",
+          "scripts/openproject_checklist.py",
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "scripts/openproject-structure.py",
+          "tests/openproject-structure.py",
+          "tests/fixtures/openproject"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-api-v3",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
@@ -5803,6 +6146,7 @@
         "Plane Community Edition on k3s",
         "What runs where",
         "How Argo CD renders it",
+        "The web container's request limit",
         "Sign-in: local accounts only (exception to ADR-017)",
         "Sign-up: invitations only",
         "Deployment",
@@ -5908,6 +6252,18 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
           "field": "related"
         },
         {
@@ -6076,8 +6432,11 @@
         "prints: \"/truenas: generated TRUENAS_VM_DISPLAY_PASSWORD_PBS; 0 already present\" (or \"… present, nothing",
         "generated\"): the VM display's password (step 3), names only",
         "2. The prepared ISO, in .local/pbs/ (official ISO checked against its SHA-256, answer file 0600, assistant in a",
-        "pinned container), then onto the media dataset as the VM's CD-ROM.",
+        "pinned container), then onto the media dataset as the VM's CD-ROM. The answer file selects the system disk by the",
+        "serial services/truenas/vms/pbs.yaml records: an ISO prepared before the file recorded LvZQ5aZp (it selected",
+        "PBS-OS, which no disk has) is prepared and copied again here, and so is one prepared before the file changes again.",
         "prints: \".local/pbs/pbs-installer.iso: sha256 <hex>\" and \"next: copy it to the NAS as /mnt/backup-pool/media/…\"",
+        "prints: filter.ID_SERIAL = \"LvZQ5aZp\" (the system disk's serial in the VM file; never PBS-DATASTORE)",
         "The copy goes through a Proxmox node's mount of the media dataset (no SSH to TrueNAS); same checksum on both sides.",
         "First remove our own installer file of an earlier installation, if there is one: scp over an existing file keeps",
         "that file's mode, and step 4 leaves this name at 0644 (\"File mode\"). Only this installer file is removed.",
@@ -6088,11 +6447,14 @@
         "prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: \"pbs: to create (2 vCPU, 4096 MiB)\", \"device DISK /dev/zvol/fast-pool/vms/pbs-os:",
         "to attach (order 1000)\", the CD-ROM (1001), the NIC (1002), \"device DISPLAY: to attach (order 1004); password: set",
         "from the environment\", and the datastore disk \"attached after the installation (run again with --installed)\".",
-        "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):",
-        "pbs: exists (id 2, STOPPED)     (autostart already False: set by hand on 2026-12-06, no line for it)",
-        "device DISK /dev/zvol/fast-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
+        "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp' as the file records, no",
+        "display), exactly (exit 2, the target succeeds; autostart is already False live since 2026-12-06: no line for it):",
+        "pbs: exists (id 2, STOPPED)",
         "device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
         "device DISPLAY: to attach (order 1004); password: set from the environment",
+        "\"manual: pbs: device DISK … serial is 'X', the file says 'Y'; TrueNAS 25.10.7 does not change a disk's serial",
+        "after creation …\" (exit 1): record 'X' in services/truenas/vms/pbs.yaml, then **repeat step 2 (make pbs-iso, the",
+        "copy, \"600 0\", both checksums)**: the ISO's filter changes with the file.",
         "\"manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set\" means make truenas-vms-secrets has not run.",
         "\"exists … and is not managed here\" means another VM has the name: check it, then rename it in TrueNAS or add",
         "TRUENAS_VMS_ADOPT=yes to plan and apply.",
@@ -6105,17 +6467,32 @@
         "the TrueNAS interface: Virtualization → pbs) (its devices are attached then)",
         "(exit 3, make: \"Error 3\": the run stops there; either try may also just succeed). A few minutes later the plan shows",
         "\"pbs: exists (id N, STOPPED)\" and the devices to attach; apply again: \"pbs: attached DISK …\", \"… CDROM …\",",
-        "\"… NIC …\", \"… DISPLAY\", and \"pbs: set the serial of DISK /dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'\" when TrueNAS",
-        "stored another serial (as it did live); exit 0. For the VM of the first run: \"pbs: set the serial of DISK",
-        "/dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'\", \"pbs: attached DISPLAY\"; exit 0. \"TrueNAS did not keep serial …\"",
-        "(exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is",
+        "\"… NIC …\", \"… DISPLAY\"; exit 0.",
+        "On a fresh NAS TrueNAS may store another serial than the LvZQ5aZp sent (whether it keeps a serial sent at creation",
+        "is not observed yet). The apply then says, after \"pbs: attached DISK /dev/zvol/fast-pool/vms/pbs-os\":",
+        "truenas-vms: pbs: TrueNAS stored serial 'X' for DISK /dev/zvol/fast-pool/vms/pbs-os, not the 'LvZQ5aZp' sent;",
+        "TrueNAS 25.10.7 does not change a disk's serial after creation (…): record the live serial in",
+        "services/truenas/vms/pbs.yaml (serial: 'X'), then rebuild what was derived from it (…)",
+        "truenas-vms: pbs: every device of this run is attached, the VM left as it was (not started); running the plan",
+        "again is safe: it shows the serial as a manual line until the file records it",
+        "(exit 1): record 'X' in the file (a commit through the lead), **repeat step 2 (make pbs-iso, the copy, \"600 0\",",
+        "both checksums)**: the ISO's filter changes with the file; then plan again.",
+        "For the VM of the first run: \"pbs: attached DISPLAY\"; exit 0. Live check: the plan right after the display is",
         "attached shows neither `differs from the store` nor `not comparable` for the display's password; record in",
         "TASK-066 what it showed (no line: compared and equal; \"not comparable\": vm.query does not return it).",
         "The start below refuses, printing the plan, while",
-        "the plan shows \"serial to set\" (the answer file installs only on the disk with serial PBS-OS), anything else to",
-        "create or update, a manual line or a VM not ready, and while a DISK or RAW device not in the file is attached",
+        "the plan shows anything to create or update, a manual line (a serial that differs above all: the answer file",
+        "installs only on the disk with the file's serial) or a VM not ready, and while a DISK or RAW device not in the file is attached",
         "(\"a disk not in the file is attached (… (order N))\": the installer could take it; detach it in TrueNAS).",
-        "prints: \"pbs: exists (id N, STOPPED)\" and only the datastore disk \"attached after the installation …\"; exit 0",
+        "prints: \"pbs: exists (id N, STOPPED)\" and only the datastore disk \"attached after the installation …\", and",
+        "possibly \"device DISPLAY (id N): password: not comparable (TrueNAS does not return it)\", the line recorded",
+        "above (whether vm.query returns the password is not observed yet); exit 0",
+        "**The last check before the start: the ISO on the NAS selects the disk the file records.** Nothing in the tool",
+        "checks the ISO: if services/truenas/vms/pbs.yaml's system serial changed after step 2 ran (the fresh-NAS case",
+        "above, any edit of that line), **repeat step 2 first**. A stale ISO selects no disk and the installer stops on its",
+        "error (reboot-on-error = false; not observed here), so nothing is installed: no harm, but no installation either.",
+        "prints: filter.ID_SERIAL = \"<the system disk's serial in services/truenas/vms/pbs.yaml>\" (LvZQ5aZp today)",
+        "prints: the same hex twice (the copy on the NAS is the ISO prepared from that answer file); otherwise repeat step 2",
         "prints: \"pbs: started (console: the VM's display in the TrueNAS interface)\". Wait until TrueNAS shows it stopped.",
         "\"pbs: not started: … pbs-installer.iso … Permission denied\" (or similar): the root-only ISO (\"File mode\"). Never",
         "0644 for this file: read the VM process's user from that error or from TrueNAS, then",
@@ -6132,9 +6509,16 @@
         "prints: \"pbs: exists (id N, STOPPED)\", \"  autostart: False -> True\" and",
         "\"device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)\"",
         "(exit 2, changes to apply: the target succeeds)",
-        "prints: \"pbs: updated autostart (a running VM takes it at its next start)\", \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\", and, when TrueNAS stored a serial of its own",
-        "for it (as it did for pbs-os), \"pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to",
-        "'PBS-DATASTORE'\" (configure-pbs.yml formats the datastore disk only by that serial); exit 0",
+        "prints: \"pbs: updated autostart (a running VM takes it at its next start)\" when the file's autostart differs from",
+        "the VM's, \"pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore\"; exit 0. When TrueNAS stored a serial of its own",
+        "for it: \"truenas-vms: pbs: TrueNAS stored serial 'X' for DISK /dev/zvol/backup-pool/pbs-datastore, not the",
+        "'PBS-DATASTORE' sent; …\" (exit 1): record 'X' as the datastore disk's serial in services/truenas/vms/pbs.yaml (a",
+        "commit through the lead); configure-pbs.yml derives /dev/disk/by-id/virtio-X from it, nothing else to rebuild.",
+        "Then read the serial TrueNAS stored, before make pbs-configure (step 7) relies on it:",
+        "prints exactly \"pbs: exists (id N, STOPPED)\", and possibly the \"password: not comparable\" line recorded in",
+        "step 3 (exit 0): every serial TrueNAS holds equals the file's. A line",
+        "\"manual: pbs: device DISK /dev/zvol/backup-pool/pbs-datastore serial is 'X', the file says 'PBS-DATASTORE'; …\"",
+        "(exit 1) is the stored serial: record it as above, then plan again until it prints only the first line.",
         "6. Pin the host key: compare with the fingerprints the first boot wrote on the VM's login screen (its display).",
         "First, a live check (not verifiable offline): the display opens with the stored password (32 hexadecimal",
         "characters; SPICE refuses a ticket over 60, which the API does not check). If it rejects the stored value, the",
@@ -9095,6 +9479,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-truenas-25-10-7-virtual-machine-api",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-065",
           "field": "milestone"
         },
@@ -9456,6 +9844,74 @@
         {
           "from": "TASK-104",
           "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "M027",
+      "title": "Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance",
+      "summary": "Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "milestone",
+      "status": "active",
+      "path": "milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance",
+        "Objective",
+        "Scope",
+        "Expected deliverables",
+        "Dependencies",
+        "Acceptance criteria",
+        "Verification evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-107",
+          "TASK-108",
+          "TASK-109",
+          "TASK-110",
+          "TASK-111",
+          "TASK-112"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-107",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-108",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-109",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-110",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-111",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-112",
+          "field": "milestone"
         }
       ]
     },
@@ -9911,6 +10367,140 @@
       ]
     },
     {
+      "id": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "title": "OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP",
+      "summary": "OpenProject 18.0.1 and chart 15.0.0 under Argo CD: pins, lookup values, external PostgreSQL and extensions, S3 on Garage, editions, MCP, API v3, sizing; sourced, UNVERIFIED marked",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "helm",
+        "argocd",
+        "postgresql",
+        "garage",
+        "s3",
+        "mcp"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails, fog/CarrierWave, GoodJob), Helm chart openproject, Garage admin API v2",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/helm-charts/releases/download/openproject-15.0.0/openproject-15.0.0.tgz",
+      "version": "OpenProject v18.0.1, chart openproject 15.0.0 (appVersion 18.0.0), openproject-token 8.17.0, Garage v2.6.0",
+      "headings": [
+        "OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP",
+        "Purpose",
+        "Releases and pins",
+        "Community versus Enterprise",
+        "Chart 15.0.0 values the project uses (CH:values.yaml)",
+        "Argo CD",
+        "PostgreSQL",
+        "Attachments on S3 (fog)",
+        "Settings and seeding",
+        "MCP server and API v3",
+        "Sizing",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject",
+          "REF-plane-external-s3-garage",
+          "ADR-011",
+          "ADR-017",
+          "ADR-023"
+        ],
+        "related_implementations": [
+          "services/openproject/values.yaml",
+          "services/argocd/apps/openproject.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "scripts/garage-buckets.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-openproject-api-v3",
+      "title": "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
+      "summary": "OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-0-1-api-v3-and-administration.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "api"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails), API v3",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1/docs/api/apiv3",
+      "version": "OpenProject 18.0.1 (tag v18.0.1)",
+      "headings": [
+        "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "ADR-022",
+          "ARCH-dokulab-program"
+        ],
+        "related_implementations": [
+          "scripts/openproject_api.py",
+          "scripts/openproject_config.py",
+          "scripts/openproject-structure.py",
+          "services/openproject/structure.yaml",
+          "scripts/openproject_checklist.py",
+          "scripts/openproject-migrate.py",
+          "services/openproject/permissions-18.0.1.yaml",
+          "tests/fixtures/openproject/fake_openproject.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-plane-external-s3-garage",
       "title": "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
       "summary": "Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses",
@@ -9973,6 +10563,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
           "field": "related"
         }
       ]
@@ -10147,6 +10741,62 @@
           "services/truenas/storage.yaml",
           "scripts/truenas-storage.py",
           "scripts/truenas-apps.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "REF-truenas-25-10-7-virtual-machine-api",
+      "title": "TrueNAS 25.10.7 virtual machine API",
+      "summary": "The vm.* methods scripts/truenas-vms.py calls on TrueNAS 25.10.7, and what the live system showed: a disk's serial is read-only after creation, a display needs a password, libvirt starts on first use",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/truenas-25-10-7-virtual-machine-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "truenas",
+        "api",
+        "vm"
+      ],
+      "component": null,
+      "technology": "TrueNAS middleware JSON-RPC API (WebSocket)",
+      "priority": null,
+      "milestone": null,
+      "source": "core.get_methods of the installed system (read by the lead on 2026-12-05; reduced copy: tests/fixtures/truenas-api/truenas-api-25.10.7-vm.json) ; the lead's live runs of scripts/truenas-vms.py, 2026-12-05 ; Linux include/uapi/linux/virtio_blk.h ; systemd rules.d/60-persistent-storage.rules.in",
+      "version": "TrueNAS-25.10.7",
+      "headings": [
+        "TrueNAS 25.10.7 virtual machine API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "A disk's serial is fixed at creation",
+        "Display devices",
+        "libvirt on first use",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-066"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/truenas-vms.py",
+          "scripts/pbs-iso.py",
+          "ansible/roles/pbs"
         ]
       },
       "backrefs": []
@@ -15115,6 +15765,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-truenas-25-10-7-virtual-machine-api",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-070",
           "field": "depends_on"
         }
@@ -15413,6 +16067,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -15567,6 +16225,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
@@ -16892,7 +17554,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md",
       "tags": [
         "openproject",
@@ -17237,7 +17899,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-100-homepage-audit-and-corrections-every-card-a-usable-destinati.md",
       "tags": [
         "homepage",
@@ -17274,6 +17936,16 @@
         "depends_on": [
           "TASK-099"
         ],
+        "related_implementations": [
+          "services/plane/patches/web-caddyfile.yaml",
+          "services/plane/web/Caddyfile",
+          "services/homepage/config/services.yaml"
+        ],
+        "related_tests": [
+          "tests/plane.py",
+          "tests/homepage.py",
+          "tests/service-integration.py"
+        ],
         "milestone": [
           "M026"
         ]
@@ -17297,7 +17969,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md",
       "tags": [
         "garage",
@@ -17357,7 +18029,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md",
       "tags": [
         "authentik",
@@ -17392,6 +18064,12 @@
         "depends_on": [
           "TASK-099"
         ],
+        "related_implementations": [
+          "services/authentik/blueprints/homelab-proxmox.yaml"
+        ],
+        "related_tests": [
+          "tests/authentik.py"
+        ],
         "milestone": [
           "M026"
         ]
@@ -17415,7 +18093,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md",
       "tags": [
         "logging",
@@ -17587,6 +18265,10 @@
         {
           "from": "TASK-106",
           "field": "depends_on"
+        },
+        {
+          "from": "TASK-107",
+          "field": "depends_on"
         }
       ]
     },
@@ -17639,6 +18321,336 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "TASK-107",
+      "title": "Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject",
+      "summary": "Point-in-time audit with revisions and evidence: inventory, adoption matrix, duplicates, release and README quality, CI baseline, workflow coverage, obsolete integrations, remediation backlog",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
+      "tags": [
+        "audit",
+        "sdk",
+        "ci",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-105"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-108",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-109",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-110",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-111",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-112",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-108",
+      "title": "Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance",
+      "summary": "One ADR and the project instructions state who owns what (Git, Wiki.js, OpenProject), the six maturity stages of a package, the release, README and PR standards, and the review cadence",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md",
+      "tags": [
+        "conventions",
+        "adr",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-110",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-111",
+          "field": "depends_on"
+        }
+      ]
+    },
+    {
+      "id": "TASK-109",
+      "title": "SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired",
+      "summary": "Each reusable package runs as a published artifact in an operational path of its consumer; local copies are reconciled into the library and retired or justified, with a check against reappearance",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md",
+      "tags": [
+        "sdk",
+        "adoption"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-110",
+      "title": "Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted",
+      "summary": "The smallest versioned toolkit that initializes and checks repositories, renders templates and assembles release notes, adopted by homelab-iac and the SDK repositories",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md",
+      "tags": [
+        "toolkit",
+        "conventions",
+        "release"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107",
+          "TASK-108"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-111",
+      "title": "Documentation publication to Wiki.js from every repository and the Forgejo external wiki links",
+      "summary": "One-way publication of Git documentation into owned Wiki.js namespaces with provenance, dry run and freshness checks, navigation by topic, and each repository's Wiki tab pointing at its section",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md",
+      "tags": [
+        "wikijs",
+        "forgejo",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Documentation publication to Wiki.js from every repository and the Forgejo external wiki links",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107",
+          "TASK-108"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-112",
+      "title": "CI performance reporting, history in VictoriaMetrics and regression detection across the repositories",
+      "summary": "Workflows and the merge gate write a summary and a structured report with stage durations, a collector feeds the existing monitoring, regressions against a rolling baseline raise a warning",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md",
+      "tags": [
+        "ci",
+        "performance",
+        "observability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "CI performance reporting, history in VictoriaMetrics and regression detection across the repositories",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -17649,7 +18661,10 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
@@ -17715,6 +18730,9 @@
       "GUIDE-map-services",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -17767,7 +18785,8 @@
       "M023",
       "M024",
       "M025",
-      "M026"
+      "M026",
+      "M027"
     ],
     "overview": [
       "DOC-project-overview"
@@ -17881,7 +18900,13 @@
       "TASK-103",
       "TASK-104",
       "TASK-105",
-      "TASK-106"
+      "TASK-106",
+      "TASK-107",
+      "TASK-108",
+      "TASK-109",
+      "TASK-110",
+      "TASK-111",
+      "TASK-112"
     ]
   },
   "by_tag": {
@@ -17896,6 +18921,12 @@
     ],
     "adguard": [
       "TASK-022"
+    ],
+    "adoption": [
+      "TASK-109"
+    ],
+    "adr": [
+      "TASK-108"
     ],
     "age": [
       "ADR-004",
@@ -17924,6 +18955,10 @@
       "TASK-017",
       "TASK-018"
     ],
+    "api": [
+      "REF-openproject-api-v3",
+      "REF-truenas-25-10-7-virtual-machine-api"
+    ],
     "architecture": [
       "ARCH-data-services",
       "ARCH-dokulab-program",
@@ -17937,13 +18972,16 @@
       "ADR-006",
       "ADR-011",
       "GUIDE-map-deployment",
+      "GUIDE-openproject",
       "GUIDE-plane",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-024",
       "TASK-026",
       "TASK-092"
     ],
     "audit": [
-      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
+      "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "TASK-107"
     ],
     "authentication": [
       "ADR-017"
@@ -18015,7 +19053,9 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
       "TASK-033",
-      "TASK-090"
+      "TASK-090",
+      "TASK-107",
+      "TASK-112"
     ],
     "cilium": [
       "ADR-019",
@@ -18044,6 +19084,10 @@
     ],
     "configuration": [
       "TASK-094"
+    ],
+    "conventions": [
+      "TASK-108",
+      "TASK-110"
     ],
     "corosync": [
       "TASK-106"
@@ -18132,7 +19176,10 @@
     "documentation": [
       "TASK-029",
       "TASK-035",
-      "TASK-088"
+      "TASK-088",
+      "TASK-107",
+      "TASK-108",
+      "TASK-111"
     ],
     "edge": [
       "ADR-020",
@@ -18159,10 +19206,13 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -18180,7 +19230,8 @@
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "TASK-014",
-      "TASK-102"
+      "TASK-102",
+      "TASK-111"
     ],
     "forward-auth": [
       "TASK-027"
@@ -18189,7 +19240,9 @@
       "ADR-023",
       "ARCH-data-services",
       "GUIDE-garage",
+      "GUIDE-openproject",
       "REF-garage-v2-admin-api",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "TASK-092",
       "TASK-100",
@@ -18219,6 +19272,9 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "GUIDE-plane",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -18246,6 +19302,7 @@
     ],
     "helm": [
       "REF-helm-charts-bundled-data-services",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-090"
     ],
     "history": [
@@ -18327,6 +19384,7 @@
       "ADR-019",
       "ADR-020",
       "GUIDE-map-services",
+      "GUIDE-openproject",
       "GUIDE-plane",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-015",
@@ -18395,6 +19453,7 @@
     ],
     "mcp": [
       "ADR-027",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-096"
     ],
     "media": [
@@ -18406,6 +19465,7 @@
     ],
     "migration": [
       "ADR-001",
+      "GUIDE-openproject-migration",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "TASK-005",
       "TASK-019",
@@ -18461,11 +19521,17 @@
       "TASK-034",
       "TASK-046",
       "TASK-091",
-      "TASK-103"
+      "TASK-103",
+      "TASK-112"
     ],
     "openproject": [
       "ADR-027",
+      "GUIDE-openproject",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "M025",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "TASK-092",
       "TASK-093",
       "TASK-094",
@@ -18528,7 +19594,8 @@
     "performance": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
-      "TASK-028"
+      "TASK-028",
+      "TASK-112"
     ],
     "phase": [
       "ADR-004",
@@ -18570,8 +19637,10 @@
       "ADR-015",
       "ADR-023",
       "ARCH-data-services",
+      "GUIDE-openproject",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-018",
       "TASK-038",
       "TASK-092"
@@ -18582,6 +19651,8 @@
     "program": [
       "ADR-022",
       "ARCH-dokulab-program",
+      "GUIDE-openproject-migration",
+      "GUIDE-openproject-structure",
       "M017",
       "M018",
       "M019",
@@ -18697,13 +19768,19 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-api-v3",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
+    ],
+    "release": [
+      "TASK-110"
     ],
     "reliability": [
       "ADR-026",
@@ -18756,13 +19833,16 @@
       "ADR-023",
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
+      "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],
     "sdk": [
       "ARCH-dokulab-program",
       "M016",
-      "TASK-089"
+      "TASK-089",
+      "TASK-107",
+      "TASK-109"
     ],
     "secrets": [
       "ADR-004",
@@ -18830,6 +19910,9 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "TASK-039"
     ],
+    "toolkit": [
+      "TASK-110"
+    ],
     "traefik": [
       "TASK-021",
       "TASK-022",
@@ -18846,6 +19929,7 @@
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "REF-truenas-25-10-7-virtual-machine-api",
       "TASK-037",
       "TASK-105"
     ],
@@ -18868,6 +19952,9 @@
     "vision": [
       "DOC-project-overview"
     ],
+    "vm": [
+      "REF-truenas-25-10-7-virtual-machine-api"
+    ],
     "wiki": [
       "ARCH-dokulab-program",
       "GUIDE-wiki",
@@ -18876,6 +19963,9 @@
       "TASK-029",
       "TASK-035",
       "TASK-088"
+    ],
+    "wikijs": [
+      "TASK-111"
     ],
     "windmill": [
       "ADR-005",

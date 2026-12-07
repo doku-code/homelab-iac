@@ -3,7 +3,7 @@ id: TASK-095
 title: 'Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping'
 summary: Idempotent, resumable, dry-run-first migration of the 64 program tasks and the historical records into self-contained work packages with stable TASK identifiers, verified against the manifest
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -26,10 +26,12 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 delivered (ebf910a30): plan, apply, verify for the 91 task records; lead''s decisions: all 88 dependencies kept, no attachments in Plane, no project for renovate-config. Operator''s requirement of 2026-12-05: Git may supply the reconciled definitions, but Plane-originated discussions, operator decisions and historical evidence are not silently overwritten: the blanket acceptance of conflicts is under review (a committed decision per conflict and the losing value kept as a note are the lead''s proposal to the reviewer).'
+- '2026-12-05 review decisions: the blanket acceptance of conflicts is removed for a committed decisions file (every Plane-originated difference or Plane-only object blocks until decided; the losing value kept as a note); the comparison widened to descriptions, labels, assignees and every relation kind; the export and a bound manifest mandatory for apply and verify; no retry of a POST except on 429 with a look-up before re-posting; escaping of all imported text; verify against the export''s counts. With the worker.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: review
   agent: none
   workspace: ''
   branch: ''

@@ -2,10 +2,13 @@
 """Generate the secrets a service needs and that the store does not hold yet (ADR-004).
 
   scripts/ensure-secrets.py [--hex-chars N] /authentik AUTHENTIK_SECRET_KEY SSO_GRAFANA_CLIENT_SECRET ...
+  scripts/ensure-secrets.py --mixed /openproject OPENPROJECT_ADMIN_PASSWORD
 
 Every missing key gets 32 random bytes as 64 hexadecimal characters, written with `scripts/secrets.py set`;
 --hex-chars N (even, 16 to 64) gives N/2 random bytes as N characters instead, for a consumer with a length limit
 (a SPICE display password: at most 60).
+--mixed puts "Aa1-" in front: a password for an application whose rules ask for an upper-case and a lower-case
+letter, a digit and a special character (OpenProject's default rules); the random bits stay the same.
 A key that already has a value is never replaced: this creates, it does not rotate. Values are never printed.
 """
 import os
@@ -35,13 +38,16 @@ def present(path, keys):
 
 
 def main(argv):
-    chars = 64
-    if argv[:1] == ["--hex-chars"]:
+    chars, mixed = 64, False
+    while argv[:1] and argv[0] in ("--hex-chars", "--mixed"):
+        if argv[0] == "--mixed":
+            mixed, argv = True, argv[1:]
+            continue
         if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) % 2 or not 16 <= int(argv[1]) <= 64:
             die("--hex-chars takes an even number from 16 to 64")
         chars, argv = int(argv[1]), argv[2:]
     if len(argv) < 2 or not argv[0].startswith("/"):
-        die("usage: ensure-secrets.py [--hex-chars N] /path KEY [KEY ...]")
+        die("usage: ensure-secrets.py [--hex-chars N] [--mixed] /path KEY [KEY ...]")
     path, keys = argv[0], argv[1:]
     for key in keys:
         if not KEY_RE.match(key):
@@ -50,7 +56,7 @@ def main(argv):
     if not missing:
         print(f"{path}: {len(keys)} present, nothing generated")
         return
-    lines = "".join(f"{key}={os.urandom(chars // 2).hex()}\n" for key in missing)
+    lines = "".join(f"{key}={'Aa1-' if mixed else ''}{os.urandom(chars // 2).hex()}\n" for key in missing)
     stored = subprocess.run(STORE + ["set", path], input=lines, text=True, stdout=subprocess.DEVNULL)
     if stored.returncode != 0:
         die(f"could not store the new values at {path}")

@@ -953,9 +953,11 @@ evidence:
 - y
 - e
 - d
+- '2026-12-05 review round 1 fixed by the worker (blocker: the external S3 Secret renamed; rendered fixture, argocd-access step, network policies, retry, account without token); the lead rendered chart 15.0.0 with helm as the committed fixture (integrate/task-092 5854d9f5a); tests pass with and without helm; round 2 requested.'
+- '2026-12-05 review round 2 (opus, high) on 5854d9f5a: merge; the ten round-1 items fixed; two minors and nits applied by the lead (the resync without a revision, the seeder alert also reading the Job''s Failed condition, the project step run from main after the merge, the sign-on wiring check matching Authentik''s host name). The card says being deployed until the live acceptance. From the reviewer''s memory and to observe live: Cilium admitting kubelet probes under the default-deny policy, Argo CD''s ordering of the account before the pods, the failed count of a Job whose pods restart in place.'
 program:
   repo: homelab-iac
-  stage: review
+  stage: ci
   agent: worker session task-092-openproject (claude-opus-5-5, medium); reviewer review-092 (opus, high)
   workspace: /srv/agent-work/task-092-openproject
   branch: wt/task-092-openproject (lead integration branch integrate/task-092)

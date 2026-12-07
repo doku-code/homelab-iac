@@ -3,7 +3,7 @@ id: TASK-102
 title: 'Authentik integration audit and remediation: applications, providers, outposts and flows against deployed services, Forgejo sign-in, documented exceptions'
 summary: Authentik's inventory reconciled with reality, Forgejo's authentication verified without breaking Git, API, registry, runners or Renovate, and every exception stated with its reason
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M026
 created: 2026-12-05
@@ -20,14 +20,17 @@ related:
 related_decisions:
 - ADR-017
 - ADR-020
-related_implementations: []
-related_tests: []
+related_implementations:
+- services/authentik/blueprints/homelab-proxmox.yaml
+related_tests:
+- tests/authentik.py
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-05 the Proxmox client allows pve-compute.doku-lab.net and 192.168.0.14:8006 (blueprint and tests/authentik.py, cand/b6): the realm is cluster-wide and the fifth node''s addresses were missing since it joined on 2026-11-24. Not yet applied to Authentik; a sign-in from that node is not verified by a person.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

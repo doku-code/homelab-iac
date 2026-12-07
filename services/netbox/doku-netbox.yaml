@@ -149,8 +149,7 @@ ranges:
 - start: 192.168.0.33
   end: 192.168.0.35
   role: ci-runner
-  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner (terraform/stacks/ci-runner), .34-.35 the pool for public repositories (terraform/stacks/ci-runner-pool, ADR-025); scraped
-    by the observability VM, never pushing'
+  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner; .34-.35 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)'
 - start: 192.168.0.40
   end: 192.168.0.49
   role: k3s-server
@@ -701,9 +700,8 @@ devices:
   role: nas
   platform: truenas-25-10
   cluster: truenas
-  description: 'TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core''s former boot disk, one disk: the apps since 2026-12-06),
-    fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), boot-pool (180 GB SATA SSD alone since 2026-12-07, no mirror; the eUSB module stays installed, unused).
-    Not built from this repository'
+  description: 'TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM. Pools: tank (2 x 8 TB mirror), fast-pool (1 TB NVMe), fastpool (1 TB USB SSD), backup-pool (1 TB USB), boot-pool (180
+    GB SATA SSD)'
   ports:
   - name: bond0
     type: lag

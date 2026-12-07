@@ -1,0 +1,276 @@
+# The shared text corpus (TASK-095 review round 5, decision B): every adversarial input of review rounds 2 to 5
+# and a handful of benign ones. Two uses: offline, tests/openproject-migrate.py checks gfm() against rule A on each
+# entry (adversarial: no unescaped form outside what rule A protects; benign: exactly `expected`, so the cosmetic
+# cost is visible here); live, `make openproject-text-check` writes gfm(source) of each entry to a work package in
+# the scratch project and judges what OpenProject rendered (docs/guides/openproject-migration.md).
+# Fields: id, kind (adversarial|benign), source, expected (benign, and a-1 to a-3), note. Entries plane-*: Plane text, also the
+# corpus of neutral() (HOSTILE).
+entries:
+- id: plane-01
+  kind: adversarial
+  source: <mention class="mention" data-id="1" data-type="user" data-text="@admin">@admin</mention>
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-02
+  kind: adversarial
+  source: <macro class="toc"></macro> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;b&gt; &amp;
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-03
+  kind: adversarial
+  source: '{{toc}} {{work_package_button(Task)}} [[Wiki page]] [[Sandbox:Wiki|text]]'
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-04
+  kind: adversarial
+  source: '#12 ##12 ###12 (#3) see#4 x #12.'
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-05
+  kind: adversarial
+  source: version#3 version:"Release 1.0.0" project#12 project:"My project"
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-06
+  kind: adversarial
+  source: attachment:file.zip meeting#12 meeting:"M" document#12 document:"D" message#1218 r43 commit:f30e13e4
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-07
+  kind: adversarial
+  source: user#4 user:"johndoe" @johndoe mail@example.org source:"some/file" wp#1 view#2
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-08
+  kind: adversarial
+  source: |-
+    # heading
+    - item
+    1. one
+    > quote
+    ```
+    code
+    ```
+    | a | b |
+    |---|---|
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-09
+  kind: adversarial
+  source: '*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) ![img](x.png) <https://example.org>'
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-10
+  kind: adversarial
+  source: \#12 \<b> back\slash
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-11
+  kind: adversarial
+  source: '!#12 already bang'
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-12
+  kind: adversarial
+  source: "line\r\nwindows\rold mac"
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-13
+  kind: adversarial
+  source: '`plane-comment:HOMEL-1:0123456789ab`'
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: plane-14
+  kind: adversarial
+  source: ünïcødé — “quotes” 🙂 ⁠
+  note: 'round 2: Plane text (neutral() and gfm())'
+- id: r2-gfm-1
+  kind: adversarial
+  source: 'PR #1 merged; see ##12 and ###3, version#4, user#5, user:"bob", project:"x", r43, commit:abc'
+  note: 'round 2: link forms, tags, macros, mentions in Markdown of ours'
+- id: r2-gfm-2
+  kind: adversarial
+  source: <mention data-id="1">@admin</mention> <macro class="toc"></macro> {{toc}} [[Wiki]] @alice
+  note: 'round 2: link forms, tags, macros, mentions in Markdown of ours'
+- id: r2-gfm-3
+  kind: adversarial
+  source: workPackageValue:1:subject projectLabel:status \#12 user\#4
+  note: 'round 2: link forms, tags, macros, mentions in Markdown of ours'
+- id: r2-gfm-4
+  kind: adversarial
+  source: |-
+    | a | #2 |
+    |---|---|
+    - [ ] task #7
+    > quote #8
+  note: 'round 2: link forms, tags, macros, mentions in Markdown of ours'
+- id: r3-1
+  kind: adversarial
+  source: |-
+    ``` `x`
+    see #12 <mention data-id="3" data-type="user">
+  note: 'round 3: a backtick line whose info string holds a backtick opens no fence'
+- id: r3-2
+  kind: adversarial
+  source: a](b "#12 <macro class=toc></macro>")
+  note: 'round 3: a title without link text'
+- id: r3-3
+  kind: adversarial
+  source: \`#12 <x> `
+  note: 'round 3: an escaped backtick opens no span'
+- id: r3-4
+  kind: adversarial
+  source: '&#35;12 user&#35;4 &num;5 &#x23;6 a & b'
+  note: 'round 3: entities spelling a link form'
+- id: r4-1
+  kind: adversarial
+  source: \[a](b "#12 <macro class=toc></macro>")
+  note: 'round 4: an escaped [ makes no link'
+- id: r4-2
+  kind: adversarial
+  source: '[a](<x "#12 <m>")'
+  note: 'round 4: an invalid destination'
+- id: r4-3
+  kind: adversarial
+  source: '[](#12 <macro class=toc></macro>'
+  note: 'round 4: an incomplete link'
+- id: r4-4
+  kind: adversarial
+  source: '[a\](#12)'
+  note: 'round 4: an escaped ]'
+- id: r4-5
+  kind: adversarial
+  source: |-
+    see `a
+    b` #12 <macro class=toc></macro> `c`
+  note: 'round 4: a code span across a line break'
+- id: r4-6
+  kind: adversarial
+  source: |-
+    - a `b
+    - c #12 <m>` d
+  note: 'round 4: a code span across list items'
+- id: r5-1
+  kind: adversarial
+  source: '[x](/u`) #12 <macro class="toc"></macro> ` `'
+  note: 'round 5: 1a backtick in a destination'
+- id: r5-2
+  kind: adversarial
+  source: '[x](/u "a`") #12 <mention class="mention" data-id="4" data-type="user">@x</mention> ` `'
+  note: 'round 5: 1b backtick in a title'
+- id: r5-3
+  kind: adversarial
+  source: |-
+    [r]: /u``
+    b #12 <macro class="toc"></macro> ` `
+  note: 'round 5: 1c backtick in a reference definition'
+- id: r5-4
+  kind: adversarial
+  source: |-
+    - ```
+      x
+      ```
+    #12 <macro class="toc"></macro>
+  note: 'round 5: 2a fence in a list item, closed by its indented closer'
+- id: r5-5
+  kind: adversarial
+  source: |-
+    - a
+
+      ```
+      x
+    #12 <macro class="toc"></macro>
+  note: 'round 5: 2b fence in a list item, ended by an unindented line'
+- id: r5-6
+  kind: adversarial
+  source: |-
+    | a | b |
+    |---|---|
+    | `x | #12 <macro class="toc"></macro> ` |
+  note: 'round 5: 3 table cell split before code spans'
+- id: r5-7
+  kind: adversarial
+  source: '*https://a.example/x*#12'
+  note: 'round 5: 4 bare URL ended by *'
+- id: r5-8
+  kind: adversarial
+  source: '*https://a.example/x*user#4'
+  note: 'round 5: 4 bare URL ended by * (user#)'
+- id: r5-9
+  kind: adversarial
+  source: ~~https://a.example/x~~#12
+  note: 'round 5: 4 bare URL in ~~'
+- id: r5-10
+  kind: adversarial
+  source: https://x,#12
+  note: 'round 5: 4 bare URL ended by ,'
+- id: r5-11
+  kind: adversarial
+  source: https://x-#12 and https://x.example/a.#12
+  note: 'round 5: 4 bare URL ending in - and in .'
+- id: a-1
+  kind: adversarial
+  source: '![i](https://img.example/p.png) ![j](x.png)'
+  expected: '!\[i](https://img.example/p.png) !\[j](x.png)'
+  note: 'round 5 decision (1): an image is never kept; its [ is escaped, the construct is text'
+- id: a-2
+  kind: adversarial
+  source: '[a](//other.example/x) #12'
+  expected: '\[a](//other.example/x) !#12'
+  note: 'round 5 decision (2): a destination starting with // (or / and a backslash) is escaped as text'
+- id: a-3
+  kind: adversarial
+  source: 'https://x.example/&#35;12 [b](https://x.example/?q=&#35;12)'
+  expected: 'https://x.example/&amp;!#35;12 \[b](https://x.example/?q=&amp;!#35;12)'
+  note: 'round 5 decision (3): a URL or destination holding a character reference is escaped as text'
+- id: benign-fence
+  kind: benign
+  source: |-
+    ```sh
+    make openproject-migrate-plan TASK=<id>
+    curl -s https://op.example/api/v3/work_packages/<id>
+    ```
+  expected: |-
+    ```sh
+    make openproject-migrate-plan TASK=<id>
+    curl -s https://op.example/api/v3/work_packages/<id>
+    ```
+  note: a fenced shell block with <id> placeholders
+- id: benign-inline-code
+  kind: benign
+  source: Close it with `make close ID=#12` after review.
+  expected: Close it with `make close ID=#12` after review.
+  note: 'inline code holding #12'
+- id: benign-link
+  kind: benign
+  source: See [the guide](docs/guides/openproject-migration.md#text-sent-to-openproject) and https://www.openproject.org/docs/.
+  expected: See [the guide](docs/guides/openproject-migration.md#text-sent-to-openproject) and <https://www.openproject.org/docs/>.
+  note: a normal link and a bare URL
+- id: benign-table
+  kind: benign
+  source: |-
+    | Step | Command |
+    |---|---|
+    | plan | `make openproject-migrate-plan` |
+    | issue | `#12` |
+  expected: |-
+    | Step | Command |
+    |---|---|
+    | plan | `make openproject-migrate-plan` |
+    | issue | `!#12` |
+  note: 'a table: its code spans are not protected'
+- id: benign-nested-fence
+  kind: benign
+  source: |-
+    1. Plan:
+
+       ```sh
+       make plan ID=<id>
+       ```
+    2. Apply.
+  expected: |-
+    1. Plan:
+
+       ```sh
+       make plan ID=&lt;id>
+       ```
+    2. Apply.
+  note: 'a list with a nested fence: not protected'
+- id: benign-heading
+  kind: benign
+  source: |-
+    ## Result
+
+    *Done* in **two** steps; nothing linked.
+  expected: |-
+    ## Result
+
+    *Done* in **two** steps; nothing linked.
+  note: heading and emphasis

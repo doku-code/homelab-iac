@@ -48,7 +48,7 @@ deprecated since 4.0 (kebab-case only). [verified: roadmap, wiki "Automated Inst
 | `proxmox-auto-install-assistant validate-answer answer.toml` | syntax and semantic check | run in the container by `scripts/pbs-iso.py` |
 | `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso` | embeds the answer file and the first-boot executable | `--fetch-from partition` / `http` are the alternatives |
 | `proxmox-auto-install-assistant device-info -t disk` | udev properties a filter can match | on a live system |
-| `proxmox-auto-install-assistant device-match disk ID_SERIAL='PBS-OS*'` | which disks a filter selects | JSON list |
+| `proxmox-auto-install-assistant device-match disk ID_SERIAL='LvZQ5aZp'` | which disks a filter selects (the exact serial of `services/truenas/vms/pbs.yaml`, no glob) | JSON list |
 | `proxmox-auto-install-assistant inspect-iso <iso>` | shows the embedded answer (secrets redacted) | `--show-sensitive` to see them |
 
 Answer file sections used: `[global]` (`keyboard`, `country`, `fqdn`, `mailto`, `timezone`, exactly one of
@@ -60,8 +60,13 @@ wins), `[disk-setup]` (`filesystem = ext4 | xfs | zfs`; `disk-list` or `filter.*
 
 - **There is no size filter for disks**: only udev properties (`ID_SERIAL`, `ID_SERIAL_SHORT`, `ID_MODEL`, `ID_WWN`,
   `DEVNAME`). A virtio disk's serial becomes `ID_SERIAL` (TrueNAS `vm.device.create` `attributes.serial`). [verified:
-  wiki; inferred for the virtio udev rule]. TASK-066 therefore selects the system disk by serial `PBS-OS` **and** attaches
+  wiki; the virtio udev rule: systemd's 60-persistent-storage.rules, see the
+  [TrueNAS VM API reference](truenas-25-10-7-virtual-machine-api.md)]. TASK-066 therefore selects the system disk by the
+  serial `services/truenas/vms/pbs.yaml` records (`LvZQ5aZp`, fixed by TrueNAS at creation) **and** attaches
   the datastore disk only after the installation (`attach: after-install`, `scripts/truenas-vms.py --installed`).
+- A disk filter that matches no disk (an ISO prepared for another serial): the installer is expected to stop with an
+  error and, with `reboot-on-error = false`, stay on it, installing nothing. [unverified: neither read in the
+  installer's source nor observed]
 - Logs on the installer: `/tmp/fetch_answer.log`, `/tmp/auto_installer.log`, `/tmp/install-low-level-start-session.log`.
 - The assistant is a Debian package; the workstation is Ubuntu, so `scripts/pbs-iso.py` runs it in
   `debian:13-slim` pinned by digest, after checking the keyring's SHA-256.

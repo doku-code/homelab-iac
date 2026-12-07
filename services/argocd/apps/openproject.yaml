@@ -1,0 +1,42 @@
+# OpenProject Community Edition under Argo CD (TASK-092): the pinned official chart with the values from this
+# repository, plus the manifests of services/openproject/access.yaml. The Secrets openproject-secret-key-base,
+# openproject-database, openproject-s3-credentials and openproject-seed-admin are not in Git: `make openproject-secrets` writes
+# them from the secret store before this file is applied. The chart's seeder Job is a Sync hook (values.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: openproject
+  namespace: argocd
+spec:
+  project: platform
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: openproject
+  sources:
+    - repoURL: https://charts.openproject.org
+      chart: openproject
+      targetRevision: 15.0.0
+      helm:
+        releaseName: openproject
+        valueFiles:
+          - $values/services/openproject/values.yaml
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      path: services/openproject
+      directory:
+        include: access.yaml
+  syncPolicy:
+    # A change merged on main is applied; a change made by hand in the cluster is reverted. Nothing is
+    # deleted automatically: removing an object from Git leaves it in the cluster until a person prunes it.
+    automated:
+      prune: false
+      selfHeal: true
+    # A failed seeder (migrations) fails the sync, and automated sync does not try the same revision again: three
+    # more attempts with backoff (a database briefly unavailable), then a person reads the Job (guide, "Recovering
+    # from a failed seeder").
+    retry:
+      limit: 3
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}

@@ -1,0 +1,355 @@
+# The structure of the DokuLab program in OpenProject Community Edition 18.0.1 (TASK-094; guide:
+# docs/guides/openproject-structure.md). One file, read by:
+#   - scripts/openproject_config.py: validation, a task record's project and status (also used by the migration,
+#     TASK-095);
+#   - scripts/openproject-structure.py plan|apply: projects, users, memberships, versions, labels and saved queries
+#     through API v3, and the read-only verification of everything below that has no write API;
+#   - scripts/openproject_checklist.py (make openproject-structure-checklist): statuses, types, workflows, roles and
+#     custom fields, entered by a person in the administration interface (no write API; the plan is the gate).
+# Checked by tests/openproject-structure.py against the registry (docs/architecture/dokulab-program.md "Registry")
+# and every task record in tasks/. Nothing in this file is a secret: logins and e-mail addresses are synthetic
+# (.invalid), tokens live in the secret store only.
+format: homelab-iac-openproject-structure/1
+openproject: 18.0.1
+
+# The parent project and one subproject per participating repository of the registry. A domain project exists only
+# where a task record carries work that belongs to no repository: today there is none (every record maps to a
+# repository or, for work across repositories, to the parent), so `domains` is empty.
+projects:
+  parent:
+    identifier: dokulab-program
+    name: DokuLab Engineering — Program Management
+    description: Program-level work of the DokuLab engineering program (objectives, milestones, cross-repository work).
+  repositories:
+    homelab-iac: {identifier: homelab-iac, name: homelab-iac, forgejo: Homelab/homelab-iac}
+    doku-secrets-sdk: {identifier: doku-secrets-sdk, name: doku-secrets-sdk, forgejo: doku-automation/doku-secrets-sdk}
+    doku-netbox-sdk: {identifier: doku-netbox-sdk, name: doku-netbox-sdk, forgejo: doku-automation/doku-netbox-sdk}
+    doku-plane-sdk: {identifier: doku-plane-sdk, name: doku-plane-sdk, forgejo: doku-automation/doku-plane-sdk}
+    doku-tofu-modules: {identifier: doku-tofu-modules, name: doku-tofu-modules, forgejo: doku-automation/doku-tofu-modules}
+    doku-ansible-collection: {identifier: doku-ansible-collection, name: doku-ansible-collection, forgejo: doku-automation/doku-ansible-collection}
+    renovate-config: {identifier: renovate-config, name: renovate-config, forgejo: doku-platform/renovate-config}
+    dokulab-sandbox: {identifier: dokulab-sandbox, name: dokulab-sandbox, forgejo: doku-platform/dokulab-sandbox}
+  domains: {}
+
+# Every spelling of `program.repo` found in tasks/, mapped explicitly: to a repository key above, or to `parent`
+# (work across repositories, or on something that is not a repository of the registry). An unknown spelling is an
+# error (tests/openproject-structure.py, the plan and the migration refuse it): add it here, never guess.
+repository_spellings:
+  homelab-iac: homelab-iac
+  Homelab/homelab-iac: homelab-iac
+  doku-automation/doku-secrets-sdk: doku-secrets-sdk
+  doku-automation/doku-netbox-sdk: doku-netbox-sdk
+  doku-automation/doku-plane-sdk: doku-plane-sdk
+  doku-tofu-modules: doku-tofu-modules
+  doku-automation/doku-tofu-modules: doku-tofu-modules
+  doku-automation/doku-ansible-collection: doku-ansible-collection
+  doku-platform/dokulab-sandbox: dokulab-sandbox
+  doku-automation/doku-plane-sdk + Homelab/homelab-iac: parent
+  Homelab/homelab-iac + doku-platform/renovate-config: parent
+  forgejo (doku-automation, doku-platform) + homelab-iac: parent
+# A task record without a program block (the 27 records older than the program) is history of this repository.
+records_without_program: homelab-iac
+
+# Statuses, in board order. category: to_do | in_progress | closed (18.0.1: Status.category is an enum of these
+# three; `isClosed` in API v3 is derived from it). excluded_from_totals: left out of progress totals. The default
+# status of a new work package is Backlog.
+statuses:
+  - {name: Backlog, category: to_do, default: true}
+  - {name: Ready, category: to_do}
+  - {name: Implementation, category: in_progress}
+  - {name: Review, category: in_progress}
+  - {name: Waiting for CI, category: in_progress}
+  - {name: Blocked, category: to_do}
+  - {name: Waiting for Approval, category: to_do}
+  - {name: Publication, category: in_progress}
+  - {name: Integration / Operational Verification, category: in_progress}
+  - {name: Done, category: closed}
+  - {name: Cancelled, category: closed, excluded_from_totals: true}
+  - {name: Superseded, category: closed, excluded_from_totals: true}
+
+# A task record's status (first rule that applies; scripts/openproject_config.py status_of):
+#   1. status completed → by_status.completed; cancelled → Superseded when the record names superseded_by, else
+#      by_status.cancelled;
+#   2. status blocked, or program.blockers set with no program.agent: Waiting for Approval when
+#      program.authorization starts with one of approval_prefixes, else Blocked;
+#   3. a stage past planned → by_stage;
+#   4. stage planned: Backlog while a depends_on record is not completed or no workstream is set (not triaged),
+#      else Ready.
+# A record without a program block takes its stage from records_without_program_stage (by its status).
+status_mapping:
+  by_status: {completed: Done, cancelled: Cancelled, blocked: Blocked}
+  superseded: Superseded
+  approval: Waiting for Approval
+  approval_prefixes: ["needs the operator", "needs operator", "required"]
+  by_stage:
+    implementation: Implementation
+    review: Review
+    ci: Waiting for CI
+    publication: Publication
+    consumer-integration: Integration / Operational Verification
+    operational-verification: Integration / Operational Verification
+  ready: Ready
+  not_ready: Backlog
+  stages_by_status:   # the stages each status admits (scripts/plane-sync.py STATUS_STAGES); any other pair is an error
+    planned: [planned]
+    in-progress: [planned, implementation, review, ci, publication, consumer-integration, operational-verification]
+    blocked: [planned, implementation, review, ci, publication, consumer-integration, operational-verification]
+    completed: [done]
+    cancelled: [planned, implementation, review, ci, publication, consumer-integration, operational-verification]
+  records_without_program_stage: {planned: planned, in-progress: implementation, blocked: planned, completed: done, cancelled: planned}
+
+# Harness priority → OpenProject's seeded priorities (Low, Normal, High, Immediate).
+priorities: {critical: Immediate, high: High, medium: Normal, low: Low}
+
+# Types. reuse: seeded by OpenProject's standard basic data (app/seeders/standard.yml at v18.0.1) and kept;
+# add: created from the administration checklist. Every type here gets the workflows below and the custom fields. A migrated record is a
+# Task unless type_overrides names it (empty today: no record states another kind).
+types:
+  reuse: [Task, Feature, Bug]
+  add: [Technical Debt, Infrastructure Change, Security Finding, Operational Verification, Architecture Decision]
+  default: Task
+type_overrides: {}
+
+# Project roles (Community Edition: permissions per role, workflows per role and type). Every permission is named
+# explicitly and must be a project permission of services/openproject/permissions-18.0.1.yaml (generated from the
+# 18.0.1 sources: the checklist prints each with the label the administration interface shows). None of them is
+# global (instance administration) or a module DokuLab does not use. The roles OpenProject seeds (Member, Reader,
+# Project admin, …) stay as they are and are given to nobody in DokuLab's projects.
+roles:
+  lead:
+    name: DokuLab Lead
+    permissions:
+      # project: see it, its members, attributes and activity; the milestones are versions the lead closes
+      - view_project
+      - search_project
+      - view_members
+      - view_project_attributes
+      - view_project_activity
+      - manage_versions
+      # work packages: everything coordination needs (create, edit, move between projects, relations, versions,
+      # comments, attachments, watchers)
+      - view_work_packages
+      - add_work_packages
+      - edit_work_packages
+      - move_work_packages
+      - copy_work_packages
+      - export_work_packages
+      - add_work_package_comments
+      - edit_own_work_package_comments
+      - edit_work_package_comments
+      - add_work_package_attachments
+      - manage_work_package_relations
+      - manage_subtasks
+      - assign_versions
+      - change_work_package_status
+      - work_package_assigned
+      - view_work_package_watchers
+      - add_work_package_watchers
+      - delete_work_package_watchers
+      # the shared views: saved queries and boards
+      - save_queries
+      - manage_public_queries
+      - show_board_views
+      - manage_board_views
+    # Left out on purpose: manage_members, edit_project, select_project_modules, archive_project, copy_projects,
+    # add_subprojects, manage_types, manage_categories, manage_project_variants (project administration: the
+    # instance administrator's, through openproject-structure apply); delete_work_packages, import_work_packages
+    # (irreversible or bulk: the administrator's); share_work_packages (no outside sharing); the internal-comment
+    # permissions (possibly an Enterprise feature: not verified); news, forums and repository (modules not used).
+  # worker: read, comment, create work packages, attach files, change the status of work assigned to it along its
+  # workflow (Implementation → Review only); no edit_work_packages (so no priority, subject, description, version or
+  # assignee change), no delete, no member, query, board or version management.
+  worker:
+    name: DokuLab Worker
+    permissions: [view_project, view_members, view_work_packages, add_work_packages, add_work_package_comments,
+                  edit_own_work_package_comments, add_work_package_attachments, change_work_package_status,
+                  work_package_assigned, view_work_package_watchers]
+  # reader: read only.
+  reader:
+    name: DokuLab Reader
+    permissions: [view_project, view_members, view_work_packages, view_work_package_watchers]
+  # migration: the service account of scripts/openproject-migrate.py (TASK-095), not an administrator. It creates the
+  # work packages with their status and fields, sets versions and labels, adds relations, comments (the imported
+  # notes) and attachments, and closes the versions of finished milestones. Nothing else: no deletion, no move, no
+  # member, query or board management. Its token lives apart from the administrator's (/openproject-migration).
+  migration:
+    name: DokuLab Migration
+    permissions: [view_project, view_work_packages, add_work_packages, edit_work_packages, add_work_package_comments,
+                  add_work_package_attachments, manage_work_package_relations, assign_versions, manage_versions]
+# What the worker role must never hold (tests/openproject-structure.py checks the list above against it).
+worker_forbidden_permissions: [edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
+  manage_members, manage_versions, assign_versions, manage_public_queries, save_queries, manage_board_views,
+  manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_project, manage_types,
+  manage_categories, share_work_packages, import_work_packages, select_project_modules, add_subprojects]
+
+# Workflows (per role and type; entered by hand: checklist section F; checked with the guide's transition table). lead: every transition among the statuses above, on every type. worker: only these,
+# and only on a work package assigned to it (assignee: true). reader: none. With no transition out of Backlog for
+# the worker, a work package it creates can only start in Backlog.
+workflows:
+  lead: all
+  # a non-administrator creates a work package only in a status its role reaches from the default one: every
+  # transition, so a record lands in the status its evidence supports (Done, Cancelled included)
+  migration: all
+  worker:
+    - {from: Implementation, to: Review, assignee: true}
+  reader: []
+
+# Work package custom fields, on every type above and in every project (is_for_all).
+custom_fields:
+  task_id:
+    name: Task identifier
+    format: string
+    searchable: true
+    regexp: "^TASK-[0-9]{3,}$"
+    max_length: 16
+  source:
+    name: Source reference
+    format: string
+    searchable: true
+    max_length: 255     # "<repository>:<path>@<40-character commit>"
+
+# Labels (new in 18.0, global, created through POST /api/v3/labels): the workstreams and the operator-approval flag.
+labels:
+  workstreams:
+    Infrastructure: "Workstream: Infrastructure"
+    Automation SDK: "Workstream: Automation SDK"
+    Engineering Platform: "Workstream: Engineering Platform"
+    Operational Workflows: "Workstream: Operational Workflows"
+    Observability: "Workstream: Observability"
+    Security and Recovery: "Workstream: Security and Recovery"
+    Experiments: "Workstream: Experiments"
+    Home Services: "Workstream: Home Services"
+  approval: "Approval: operator"
+
+# Program milestones: one version per record in milestones/, defined in the parent project and shared with its
+# subprojects. Name: "<id> <title>"; no dates. Created open; the migration (TASK-095) closes the versions of
+# completed or cancelled milestones after it has assigned the work packages (a closed version takes none).
+versions:
+  source: milestones/
+  sharing: descendants
+  status_by_milestone: {planned: open, active: open, blocked: open, completed: closed, cancelled: closed}
+
+# Accounts (API v3 POST /users, by an administrator's token). Created invited, with a synthetic .invalid address;
+# the administrator sets each password and creates each API token in the account (no API creates tokens). None of
+# them is an administrator, and the instance administrator (the account made at installation) is a member of
+# nothing: it enters the administration checklist and runs openproject-structure apply, nothing else. The plan
+# blocks when a member below is an administrator. A login in `members` that is not listed here must exist: the plan
+# reports it missing and never creates it.
+users:
+  lead: {login: dokulab-lead, first_name: DokuLab, last_name: Lead, email: dokulab-lead@agents.invalid}
+  worker: {login: dokulab-worker, first_name: DokuLab, last_name: Worker, email: dokulab-worker@agents.invalid}
+  reader: {login: dokulab-reader, first_name: DokuLab, last_name: Reader, email: dokulab-reader@agents.invalid}
+  migration: {login: dokulab-migration, first_name: DokuLab, last_name: Migration, email: dokulab-migration@agents.invalid}
+# Memberships in the parent and every subproject: role key → logins.
+members:
+  lead: [dokulab-lead]
+  worker: [dokulab-worker]
+  reader: [dokulab-reader]
+  migration: [dokulab-migration]
+
+# Saved queries, public. scope: global (no project: every project) or projects (one per project, the parent and
+# each subproject). Filters are API v3 filter instances; names refer to the objects above and are resolved to
+# their ids by the plan. `statuses`/`priorities`/`labels` hold names; `values` holds literal values.
+# What a filter cannot express is in `limits` and in the guide (docs/guides/openproject-structure.md "Queries").
+queries:
+  - key: active-assignments
+    name: Active assignments
+    scope: global
+    sort: [[priority, desc], [updatedAt, desc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Implementation, Review, Waiting for CI, Publication, Integration / Operational Verification]}
+      - {filter: assignee, operator: "*"}
+  - key: dependency-ready
+    name: Dependency-ready work
+    scope: global
+    sort: [[priority, desc], [id, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Ready]}
+      - {filter: assignee, operator: "!*"}
+    limits: >-
+      A query cannot say "not blocked by an open work package": the `blocked` filter takes work package ids
+      (Queries::WorkPackages::Filter::BlockedFilter), not a status of the blocker. The query lists Ready and
+      unassigned; the lead's selection reads each candidate's `blocked` relations and keeps it only when every
+      blocker is closed.
+  - key: unassigned-backlog
+    name: Unassigned backlog
+    scope: global
+    sort: [[priority, desc], [id, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Backlog, Ready]}
+      - {filter: assignee, operator: "!*"}
+  - key: review-queue
+    name: Review queue
+    scope: global
+    sort: [[updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Review]}
+  - key: waiting-ci
+    name: Waiting for CI
+    scope: global
+    sort: [[updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Waiting for CI]}
+  - key: waiting-publication
+    name: Waiting for publication
+    scope: global
+    sort: [[updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Publication]}
+  - key: blocked
+    name: Blocked
+    scope: global
+    sort: [[priority, desc], [updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Blocked]}
+  - key: operator-decisions
+    name: Operator decisions and approvals
+    scope: global
+    sort: [[priority, desc], [updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "o"}
+      - {filter: label, operator: "=", labels: ["Approval: operator"]}
+    limits: >-
+      Filters combine with AND only. Work in Waiting for Approval carries the approval label too (the migration
+      sets it from program.authorization), so the label alone selects both.
+  - key: p0-work
+    name: P0 work
+    scope: global
+    sort: [[updatedAt, desc]]
+    filters:
+      - {filter: status, operator: "o"}
+      - {filter: priority, operator: "=", priorities: [Immediate]}
+  - key: operational-verification
+    name: Operational verification
+    scope: global
+    sort: [[priority, desc], [updatedAt, asc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Integration / Operational Verification]}
+  - key: recently-completed
+    name: Recently completed
+    scope: global
+    sort: [[updatedAt, desc]]
+    filters:
+      - {filter: status, operator: "=", statuses: [Done]}
+      - {filter: updatedAt, operator: ">t-", values: ["14"]}
+    limits: Changed in the last 14 days while Done (OpenProject has no "closed on" filter; a later edit counts).
+  - key: repository-status
+    name: Status by repository
+    scope: projects
+    sort: [[priority, desc]]
+    group_by: status
+    filters:
+      - {filter: status, operator: "o"}
+
+# The links a migrated description carries (TASK-095): the repository on Forgejo (source at the commit rendered
+# from) and the Wiki.js portal (scripts/wiki-export.py's page rule); the same bases as services/plane/projects.yaml.
+content:
+  forgejo: https://git.doku-lab.net/Homelab/homelab-iac
+  wiki: https://wiki.doku-lab.net
+
+# Boards are not automated (POST /api/v3/grids creates boards in the code but is not documented for them): one
+# status board per project, created by hand (guide "Boards"), with these columns. The plan only reports which exist.
+boards:
+  name: Status board
+  columns: [Backlog, Ready, Implementation, Review, Waiting for CI, Blocked, Waiting for Approval, Publication,
+            Integration / Operational Verification, Done]

@@ -8,9 +8,10 @@
   apply [vm…]    create the VMs and devices that are missing and update VM settings (TRUENAS_VMS_APPROVED=yes);
                  refused while the plan lists a manual difference
   start <vm>     start a VM that has a file (TRUENAS_VMS_APPROVED=yes); its autostart covers every later boot.
-                 Refused, with the plan's lines, while that VM's plan has anything to create or update (a disk's
-                 serial to set: the installer would find no disk), a manual line, or the VM is not ready, and
-                 while a DISK or RAW device not in the file is attached (the installer could take it)
+                 Refused, with the plan's lines, while that VM's plan has anything to create or update, a manual
+                 line (a disk whose serial differs from the file above all: the installer would find no disk), or
+                 the VM is not ready, and while a DISK or RAW device not in the file is attached (the installer
+                 could take it)
 
 A device marked `attach: after-install` (a disk the installer must never see) is attached only when the run says
 the installation is over: --installed (make … TRUENAS_VMS_INSTALLED=yes).
@@ -21,10 +22,14 @@ has it). A VM of the same name without it (an older one, someone else's) is left
 
 Never deletes a VM or a device, never touches a VM without a file, never attaches a disk another VM uses, and only
 calls the methods of the installed API (TrueNAS 25.10.7, core.get_methods read live on 2026-12-05; the tests hold
-a reduced copy: tests/fixtures/truenas-api/). A disk is created with the file's serial; a disk whose serial differs
-(TrueNAS 25.10.7 stored a generated one on the first live run) is corrected through vm.device.update, only while the VM
-is stopped ("serial to set"; otherwise manual). Every other device difference is reported as manual, with what to
-change in the TrueNAS interface: this tool changes no other device setting, and the run ends with 1 until it matches.
+a reduced copy: tests/fixtures/truenas-api/). A disk's serial is fixed at its creation: TrueNAS 25.10.7 refuses to
+change it ("vm.device.update: [EINVAL] attributes.serial: This field is read-only.", seen live on 2026-12-05), so this
+tool never calls vm.device.update. A disk is created with the file's serial and read back at once: when TrueNAS stored
+another one (it holds the generated 'LvZQ5aZp' for the first live run's system disk), the run says so with the
+remedy and ends with 1, the remaining devices still attached. A live serial that differs from the file is a manual
+line with the same remedy: record the live serial in the file, then rebuild what was derived from it
+(SERIAL_DERIVED). Every other device difference is reported as manual, with what to change in the TrueNAS interface:
+this tool changes no device setting, and the run ends with 1 until it matches.
 TrueNAS starts libvirt on first use: on a NAS that never ran a VM, vm.create answered "Failed to connect to libvirt"
 and the next call took longer than the client's 30 s while creating the VM all the same (25.10.7, 2026-12-05).
 vm.create and vm.start therefore wait LONG_CALL_SECONDS (the exporter keeps its own 30 s); vm.create is tried at
@@ -80,6 +85,20 @@ LIBVIRT_DOWN = "Failed to connect to libvirt"
 # vm.create refusals worth another look at vm.query: libvirt starting, or a VM made by an earlier, unanswered call.
 RETRY_AFTER = (LIBVIRT_DOWN, "already exists", "Libvirt Domain")
 DISPLAY_PASSWORD_LENGTH = (16, 60)
+# A virtio disk's serial as the guest sees it: the kernel keeps VIRTIO_BLK_ID_BYTES (20) bytes, udev sets ID_SERIAL
+# from it and links /dev/disk/by-id/virtio-<ID_SERIAL> (systemd's 60-persistent-storage.rules); a longer serial or a
+# character a file name or udev would not keep as is would make them differ from the file.
+SERIAL_PATTERN = r"[A-Za-z0-9._-]{1,20}"
+# udev links a partition as /dev/disk/by-id/virtio-<serial>-part<N>: a serial ending so would name another disk's
+# partition. And one serial per disk: the installer's filter and the by-id link would otherwise take either disk.
+PARTITION_SUFFIX = r"-part[0-9]+"
+SERIAL_FIXED = ("TrueNAS 25.10.7 does not change a disk's serial after creation (vm.device.update: [EINVAL] "
+                "attributes.serial: This field is read-only.)")
+# What is derived from a VM's disk serials, to rebuild when the file records another one.
+SERIAL_DERIVED = {
+    "pbs": "the answer file selects the system disk by its serial: make pbs-iso, then copy the ISO to the media dataset "
+           "again (the guide's step 2); configure-pbs.yml reads the datastore disk's from the file itself",
+}
 # Live devices not in a file that an installer would see as a disk: start refuses while one is attached.
 DISK_TYPES = ("DISK", "RAW")
 # Exit codes: 0 nothing to do, 1 an error or a manual difference, 2 changes to apply (plan), 3 a VM not ready yet.
@@ -222,8 +241,25 @@ def display_error(error):
 
 
 def comparable(value):
-    """Whether vm.query gave the display's password itself: not null, not empty, not a mask of one repeated * or •."""
+    """Whether vm.query gave the display's password itself: not null, not empty, not a mask of one repeated * or •.
+    Which of these TrueNAS 25.10.7 returns to an API key is unobserved (the guide's step 3 records it)."""
     return isinstance(value, str) and value != "" and not re.fullmatch(r"([*•])\1*", value)
+
+
+def serial_remedy(name, live):
+    """What to do when TrueNAS holds another serial than the file: the file follows TrueNAS."""
+    return (f"record the live serial in services/truenas/vms/{name}.yaml (serial: '{live}'), then rebuild what was "
+            f"derived from it ({SERIAL_DERIVED.get(name, 'whatever selects this disk by its serial')})")
+
+
+def stored_serial(session, name, path):
+    """The serial TrueNAS holds for the VM's disk at path, read back after its creation."""
+    for vm in session.call("vm.query"):
+        if vm["name"] == name:
+            for device in vm.get("devices", []):
+                if live_dtype(device) == "DISK" and device["attributes"].get("path") == path:
+                    return device["attributes"].get("serial")
+    return None
 
 
 def die(message, code=1):
@@ -254,7 +290,7 @@ def validate(name, document):
         problems.append("memory (MiB) is required")
     if not str(document.get("description", "")).endswith(MARKER):
         problems.append(f"description must end with {MARKER!r} (how this tool knows its own VMs)")
-    paths = []
+    paths, serials = [], []
     for index, device in enumerate(document.get("devices") or []):
         dtype = device.get("dtype")
         if dtype not in DEVICE_KEYS:
@@ -268,6 +304,18 @@ def validate(name, document):
         if dtype in ("DISK", "CDROM") and not device.get("path"):
             problems.append(f"devices[{index}]: a {dtype} names its path")
         if dtype == "DISK":
+            # A string only: YAML reads `serial:`/`serial: null` as None and `12345`/`0x1F` as integers, which would be
+            # sent as they are (None: TrueNAS generates one; an integer against a string schema).
+            serial = device.get("serial", "")
+            if "serial" in device and not (isinstance(serial, str) and re.fullmatch(SERIAL_PATTERN, serial)):
+                problems.append(f"devices[{index}]: a disk's serial is a quoted string of 1 to 20 characters of A-Z a-z 0-9 "
+                                ". _ - (the kernel keeps 20 bytes of a virtio serial; udev's ID_SERIAL and by-id name must "
+                                "equal it)")
+            elif isinstance(serial, str) and re.search(PARTITION_SUFFIX + r"\Z", serial):
+                problems.append(f"devices[{index}]: a disk's serial never ends in -part<N> (udev's name of a partition of "
+                                "the disk whose serial comes before it)")
+            elif serial:
+                serials.append(serial)
             if not str(device.get("path", "")).startswith("/dev/zvol/"):
                 problems.append(f"devices[{index}]: a disk is an existing zvol (/dev/zvol/…); this tool creates none")
             paths.append(device.get("path"))
@@ -275,13 +323,28 @@ def validate(name, document):
             problems.append(f"devices[{index}]: a CD-ROM image lies under /mnt/")
     if len(paths) != len(set(paths)):
         problems.append("a disk is declared twice")
+    if len(serials) != len(set(serials)):
+        problems.append("two disks have the same serial (the installer's filter and the by-id link would take either)")
     if problems:
         die(f"{name}.yaml: " + "; ".join(problems))
     return document
 
 
+def unique_serials(documents):
+    """One serial per disk across the VMs of the directory, too: a disk may move to another VM, a serial must not repeat."""
+    seen = {}
+    for name, document in documents.items():
+        for device in document.get("devices") or []:
+            if device.get("dtype") == "DISK" and device.get("serial"):
+                if device["serial"] in seen and seen[device["serial"]] != name:
+                    die(f"{name}.yaml: serial {device['serial']!r} is also a disk's of {seen[device['serial']]}.yaml; one "
+                        "serial per disk")
+                seen[device["serial"]] = name
+
+
 def load(names):
     documents = {path.stem: validate(path.stem, yaml.safe_load(path.read_text())) for path in sorted(VMS.glob("*.yaml"))}
+    unique_serials(documents)
     unknown = set(names) - set(documents)
     if unknown:
         die(f"no file for {', '.join(sorted(unknown))} in {VMS.relative_to(ROOT)}")
@@ -319,12 +382,12 @@ def describe(device):
 
 class Plan:
     def __init__(self):
-        self.create_vm, self.update_vm, self.create_devices, self.update_devices = {}, {}, {}, {}
+        self.create_vm, self.update_vm, self.create_devices = {}, {}, {}
         self.waiting, self.manual, self.lines, self.foreign, self.not_ready = {}, [], [], [], []
         self.extra_disks = {}
 
     def changes(self):
-        return bool(self.create_vm or self.update_vm or self.create_devices or self.update_devices)
+        return bool(self.create_vm or self.update_vm or self.create_devices)
 
 
 def managed(vm):
@@ -382,19 +445,11 @@ def compare(session, documents, installed=False, adopt=False):
                     differs["order"] = (live.get("order"), device["order"])
                 if device["dtype"] == "DISK" and "serial" in differs:
                     now, then = differs.pop("serial")
-                    state = vm.get("status", {}).get("state")
-                    if state == "STOPPED":
-                        # The whole attribute set as TrueNAS holds it, with the file's serial: nothing else changes.
-                        attrs = dict(live["attributes"], serial=then)
-                        plan.update_devices.setdefault(name, []).append((live["id"], attrs, device))
-                        out(f"  device {describe(device)} (id {live['id']}): serial to set ({now!r} -> {then!r})")
-                    else:
-                        plan.manual.append(f"{name}: device {describe(device)} serial is {now!r}, the file says {then!r}; "
-                                           f"this tool sets it only while the VM is stopped (it is {state or 'in an unknown state'}): "
-                                           "stop the VM, then apply")
+                    plan.manual.append(f"{name}: device {describe(device)} serial is {now!r}, the file says {then!r}; "
+                                       f"{SERIAL_FIXED}: {serial_remedy(name, now)}")
                 for key, (now, then) in differs.items():
                     plan.manual.append(f"{name}: device {describe(device)} {key} is {now!r}, the file says {then!r}; this "
-                                       "tool changes no device setting but a disk's serial: edit it in the TrueNAS interface")
+                                       "tool changes no device setting: edit it in the TrueNAS interface")
                 if device["dtype"] == "DISPLAY":
                     # Equality only; neither the stored nor the live value is ever printed.
                     wanted_password, problem = display_password(name)
@@ -449,27 +504,6 @@ def compare(session, documents, installed=False, adopt=False):
     return plan
 
 
-def set_serials(session, plan):
-    """The disks whose serial differs, on stopped VMs: vm.device.update with the attributes as read and the file's
-    serial, then read back (TrueNAS must have kept it)."""
-    for name, updates in plan.update_devices.items():
-        for device_id, attrs, device in updates:
-            # vm.device.update(id: integer, vm_device_update: {attributes: object, vm: integer, order: integer|null}),
-            # read from the live schema (core.get_methods, TrueNAS 25.10.7) on 2026-12-05: attributes alone is sent.
-            try:
-                session.call("vm.device.update", device_id, {"attributes": attrs})
-            except RuntimeError as error:
-                die(f"{name}: TrueNAS refused the serial update of {describe(device)}: {error}; nothing else was changed: "
-                    "set the serial in the TrueNAS interface (the VM's devices, the disk, Serial) and run the plan again")
-            (kept,) = [d for vm in session.call("vm.query") if vm["name"] == name for d in vm.get("devices", [])
-                       if d["id"] == device_id] or [{}]
-            if kept.get("attributes", {}).get("serial") != attrs["serial"]:
-                die(f"{name}: TrueNAS did not keep serial {attrs['serial']!r} on {describe(device)} (it reads "
-                    f"{kept.get('attributes', {}).get('serial')!r}): set it in the TrueNAS interface (the VM's devices, "
-                    "the disk, Serial) and run the plan again")
-            print(f"{name}: set the serial of {describe(device)} to {attrs['serial']!r}")
-
-
 def apply(session, documents, installed=False, adopt=False):
     plan = compare(session, documents, installed, adopt)
     print("\n".join(plan.lines))
@@ -488,7 +522,7 @@ def apply(session, documents, installed=False, adopt=False):
     for name, (vm_id, changed) in plan.update_vm.items():
         session.call("vm.update", vm_id, changed)
         print(f"{name}: updated {', '.join(sorted(changed))} (a running VM takes it at its next start)")
-    set_serials(session, plan)
+    replaced = []
     if plan.create_devices:
         vms = {vm["name"]: vm["id"] for vm in session.call("vm.query")}
         for name, devices in plan.create_devices.items():
@@ -505,13 +539,26 @@ def apply(session, documents, installed=False, adopt=False):
                     message = display_error(error) if device["dtype"] == "DISPLAY" else str(error)
                     die(f"{name}: {describe(device)} could not be attached: {message}")
                 print(f"{name}: attached {describe(device)}")
+                if device["dtype"] == "DISK" and "serial" in device:
+                    # Read back at once: the serial cannot be changed later (SERIAL_FIXED).
+                    try:
+                        stored = stored_serial(session, name, device["path"])
+                    except (RuntimeError, OSError) as error:  # OSError: a timeout or a closed connection
+                        die(f"{name}: {describe(device)} was attached, but its serial could not be read back ({error}); "
+                            "the remaining devices of this run were not attached: run the plan again, it shows the "
+                            "state (a serial that differs from the file as a manual line)")
+                    if stored != device["serial"]:
+                        replaced.append(name)
+                        print(f"truenas-vms: {name}: TrueNAS stored serial {stored!r} for {describe(device)}, not the "
+                              f"{device['serial']!r} sent; {SERIAL_FIXED}: {serial_remedy(name, stored)}", file=sys.stderr)
+    if replaced:
+        print(f"truenas-vms: {', '.join(sorted(set(replaced)))}: every device of this run is attached, the VM left as it "
+              "was (not started); running the plan again is safe: it shows the serial as a manual line until the file "
+              "records it", file=sys.stderr)
+        return 1
     if plan.not_ready:
         return EXIT_NOT_READY
     left = compare(session, documents, installed, adopt)
-    if left.update_devices and not (left.manual or left.create_vm or left.update_vm or left.create_devices):
-        # A disk just created with a serial TrueNAS replaced (seen on 25.10.7): the VM is still stopped, set it now.
-        set_serials(session, left)
-        left = compare(session, documents, installed, adopt)
     return 1 if left.changes() or left.manual else 0
 
 
@@ -557,8 +604,8 @@ def run(args, documents, session):
     (vm,) = [vm for vm in session.call("vm.query") if vm["name"] == name] or die(f"{name}: not on TrueNAS; apply first")
     if not managed(vm):
         die(f"{name}: the VM of this name is not managed here (no {MARKER!r}); not started")
-    # The VM starts only as its file says: nothing to create or update (a serial to set above all: the answer
-    # file installs only on the disk with the file's serial), no manual line, not in ERROR. A device that waits
+    # The VM starts only as its file says: nothing to create or update, no manual line (a serial that differs above
+    # all: the answer file installs only on the disk with the file's serial), not in ERROR. A device that waits
     # for --installed is not a reason to refuse.
     plan = compare(session, documents, args.installed)
     if plan.changes() or plan.manual or plan.foreign:

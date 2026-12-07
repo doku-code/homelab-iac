@@ -159,9 +159,11 @@ evidence:
 - y
 - e
 - t
+- '2026-12-05 delivered with TASK-095 (worker/task-094-structure ebf910a30): structure.yaml, the seed, plan and apply through API v3, the migration tool; tests pass on the workstation; nothing has run against an OpenProject. Operator''s requirements of 2026-12-05 for the review: the seeding mechanism for statuses, types, roles and workflows reviewed independently; supported, reproducible, upgrade-safe mechanisms only, no direct database manipulation to get around a missing API operation.'
+- '2026-12-05 independent review (opus, high) of ebf910a30 with TASK-095: six majors, four minors. Decisions (lead, on the operator''s instruction of the same day): the seed creates and changes nothing: statuses, types, custom fields, roles and workflows are entered in the administration interface from a checklist generated from structure.yaml and verified by the plan and by a permission and transition table under non-administrator accounts; the role DokuLab Lead gets an explicit permission list; migrate and verify run as a non-administrator account; https only. With the worker (.local/reviews/094-095-findings.md).'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: review
   agent: worker session task-094-openproject-structure (claude-opus-5-5, medium)
   workspace: /srv/agent-work/task-094-openproject-structure
   branch: task/task-094-openproject-structure

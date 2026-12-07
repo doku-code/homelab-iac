@@ -56,6 +56,7 @@ is the file that names the host for Traefik.
 | `media.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](../../services/media/access.yaml) |
 | `metrics.doku-lab.net` | 192.168.0.21 |  |  |
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](../../services/netbox/access.yaml) |
+| `openproject.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/openproject/access.yaml`](../../services/openproject/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |
 | `phase.doku-lab.net` | 192.168.0.21 |  |  |
@@ -67,7 +68,7 @@ is the file that names the host for Traefik.
 | `pve-lab.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-management.doku-lab.net` | 192.168.0.21 |  |  |
 | `qbit.doku-lab.net` | 192.168.0.21 |  |  |
-| `s3.doku-lab.net` | 192.168.0.21 |  |  |
+| `s3.doku-lab.net` | 192.168.0.21 |  | [`services/openproject/values.yaml`](../../services/openproject/values.yaml) |
 | `seerr.doku-lab.net` | 192.168.0.21 |  | [`services/media/access.yaml`](../../services/media/access.yaml) |
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |

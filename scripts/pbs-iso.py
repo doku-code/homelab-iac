@@ -6,7 +6,9 @@
 1. the official ISO (downloaded into .local/pbs/ when --source is not given) is checked against the checksum of
    services/pbs/pbs.yaml;
 2. the answer file services/pbs/answer.toml.j2 is rendered into .local/pbs/answer.toml (mode 0600) with the SHA-512
-   crypt of PBS_ROOT_PASSWORD (openssl, the password on standard input only) and PBS_ROOT_SSH_PUBLIC_KEY;
+   crypt of PBS_ROOT_PASSWORD (openssl, the password on standard input only), PBS_ROOT_SSH_PUBLIC_KEY and the system
+   disk's serial from services/truenas/vms/pbs.yaml, the one source of it (filter.ID_SERIAL: the installer takes no
+   other disk); refused when that file gives none;
 3. proxmox-auto-install-assistant, installed in a pinned Debian 13 container from the Proxmox repository (keyring
    checked), validates the answer file and writes .local/pbs/pbs-installer.iso with the answer file and
    services/pbs/first-boot.sh embedded.
@@ -28,6 +30,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = ROOT / "services/pbs/pbs.yaml"
+VM = ROOT / "services/truenas/vms/pbs.yaml"
+# What udev keeps of a virtio disk's serial as ID_SERIAL (scripts/truenas-vms.py SERIAL_PATTERN).
+SERIAL = r"[A-Za-z0-9._-]{1,20}"
 WORK = ROOT / ".local/pbs"
 OUTPUT = "pbs-installer.iso"
 
@@ -41,6 +46,24 @@ def settings():
     return yaml.safe_load(SETTINGS.read_text())
 
 
+def system_serial(vm=None):
+    """The serial of the VM's system disk: its one DISK installed on (not attach: after-install). TrueNAS fixes it at
+    creation; the file records what TrueNAS holds."""
+    import re
+    vm = vm if vm is not None else yaml.safe_load(VM.read_text())
+    disks = [d for d in vm.get("devices") or [] if d.get("dtype") == "DISK" and d.get("attach", "always") != "after-install"]
+    if len(disks) != 1:
+        die(f"{VM.relative_to(ROOT)}: expected one system disk (a DISK without attach: after-install), found {len(disks)}")
+    serial = disks[0].get("serial")
+    if not isinstance(serial, str) or not re.fullmatch(SERIAL, serial) or re.search(r"-part[0-9]+\Z", serial):
+        die(f"{VM.relative_to(ROOT)}: the system disk has no usable serial ({serial!r}): the answer file selects the disk "
+            "by it; record the serial TrueNAS holds (make truenas-vms-plan shows it)")
+    others = [d for d in vm.get("devices") or [] if d.get("dtype") == "DISK" and d is not disks[0] and d.get("serial") == serial]
+    if others:
+        die(f"{VM.relative_to(ROOT)}: another disk has the system disk's serial {serial!r}: the filter would take either")
+    return serial
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -49,8 +72,9 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def render_answer(values, password_hash, public_key):
+def render_answer(values, password_hash, public_key, vm=None):
     """The answer file; refuses values that would break its TOML strings or its meaning."""
+    serial = system_serial(vm)
     if not password_hash.startswith("$6$") or any(c in password_hash for c in '"\\\n'):
         die("the password hash is not a SHA-512 crypt string")
     if not public_key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")) or any(c in public_key for c in '"\\\n'):
@@ -59,7 +83,8 @@ def render_answer(values, password_hash, public_key):
         (ROOT / "services/pbs/answer.toml.j2").read_text())
     return template.render(pbs_fqdn=values["fqdn"], pbs_timezone=values["timezone"], pbs_address=values["address"],
                            pbs_gateway=values["gateway"], pbs_dns=values["dns"], pbs_mac=values["mac"],
-                           pbs_root_password_hashed=password_hash, pbs_root_ssh_public_key=public_key.strip())
+                           pbs_root_password_hashed=password_hash, pbs_root_ssh_public_key=public_key.strip(),
+                           pbs_system_serial=serial)
 
 
 def hash_password(password):

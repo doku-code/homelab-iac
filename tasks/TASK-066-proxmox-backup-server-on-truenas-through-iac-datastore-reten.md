@@ -225,6 +225,8 @@ evidence:
 - l
 - o
 - w
+- '2026-12-05 first live apply for the VM as the first run left it: TrueNAS 25.10.7 refused the serial change (vm.device.update: attributes.serial is read-only), nothing changed. Decision: a serial is fixed at creation and recorded in the VM file (system disk: the generated LvZQ5aZp), the ISO filter and the role''s datastore path derive from the file; the tool never updates a serial and still never deletes a device. Delivered by the worker (worker/task-066-disk-serial 721947915, four commits; tests truenas-vms, pbs, truenas-storage pass on the workstation); independent review (opus, high) running.'
+- '2026-12-05 independent review (opus, high) of the disk-serial change: no blocker or major, no path that installs on or formats the wrong disk; ten items fixed by the worker (a serial must be a quoted string, unique per disk and never ending in -part<N>; the not-comparable display password line; the ISO check before the start; one size parser; the role''s values and refusals evaluated through ansible-playbook in the test): worker/task-066-disk-serial e0ba18e81, tests truenas-vms, pbs, truenas-storage, truenas pass on the workstation.'
 program:
   repo: homelab-iac
   stage: operational-verification
