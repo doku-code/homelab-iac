@@ -100,8 +100,11 @@ prometheus.relabel "ci_runners" {
 // take, every 15 s: the figure that shows a saturated line or a dead DNS at once. "web": does each service answer,
 // every minute, asked where the service itself answers (inside the cluster, or its own address), not through a
 // route that would answer 403 for it. A sign-in page or a redirect counts as an answer.
+// "k3s_api" (outage of 2026-12-07): the Kubernetes API through kube-vip's address and on each server, every 15 s from
+// this VM, so the probe needs nothing in the cluster. Anonymous requests may be refused (401): an answer proves a TLS
+// handshake and an HTTP status from the API server, not that etcd has a leader (the etcd rules say that).
 prometheus.exporter.blackbox "net" {
-	config = "{ modules: { tcp: { prober: tcp, timeout: 5s }, dns: { prober: dns, timeout: 5s, dns: { query_name: adguard.doku-lab.net, query_type: A } } } }"
+	config = "{ modules: { tcp: { prober: tcp, timeout: 5s }, dns: { prober: dns, timeout: 5s, dns: { query_name: adguard.doku-lab.net, query_type: A } }, k3s_api: { prober: http, timeout: 5s, http: { valid_status_codes: [200, 401], tls_config: { insecure_skip_verify: true } } } } }"
 
 	target {
 		name    = "internet-cloudflare"
@@ -156,6 +159,30 @@ prometheus.exporter.blackbox "net" {
 		name    = "edge-02"
 		address = "192.168.0.73:443"
 		module  = "tcp"
+	}
+
+	target {
+		name    = "k3s-api-vip"
+		address = "https://192.168.0.45:6443/readyz"
+		module  = "k3s_api"
+	}
+
+	target {
+		name    = "k3s-api-server-01"
+		address = "https://192.168.0.40:6443/readyz"
+		module  = "k3s_api"
+	}
+
+	target {
+		name    = "k3s-api-server-02"
+		address = "https://192.168.0.41:6443/readyz"
+		module  = "k3s_api"
+	}
+
+	target {
+		name    = "k3s-api-server-03"
+		address = "https://192.168.0.42:6443/readyz"
+		module  = "k3s_api"
 	}
 }
 

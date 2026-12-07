@@ -7,6 +7,12 @@ metricAllowlist:
   - kube_pod_container_status_restarts_total
   - kube_pod_container_status_waiting_reason
   - kube_pod_container_resource_limits
+  # Outage of 2026-12-07: the N-1 memory rule (requests against allocatable), why a container restarted, and pods
+  # left Terminating.
+  - kube_pod_container_resource_requests
+  - kube_pod_container_status_last_terminated_reason
+  - kube_pod_deletion_timestamp
+  - kube_node_status_allocatable
   - kube_deployment_spec_replicas
   - kube_deployment_status_replicas_available
   - kube_statefulset_replicas
