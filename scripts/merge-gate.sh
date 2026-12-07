@@ -42,7 +42,9 @@
 #   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> cases_skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
 #   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
 #   Before it, per step in the plan's order: "ok N/M <label> (<s>s)", "skip N/M <label> (<reason>)", "cancel N/M ...",
-#   and "merge-gate: timing steps=<wall>s summed=<s>s jobs=<n> concurrent=<n>" (scripts/merge-gate-report.py reads them).
+#   and "merge-gate: timing steps=<wall>s summed=<s>s jobs=<n> concurrent=<n> memory_high=<n> memory_max=<n>"
+#   (the last two: the high and max counters of the gate's cgroup's memory.events, or "memory_events=unavailable";
+#   scripts/merge-gate-report.py reads them).
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
 #   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
 set -euo pipefail
@@ -469,8 +471,22 @@ if [[ -n $failed_at ]]; then
 fi
 flush
 wall=$(( $(us_now) - gate_start ))
+# MemoryHigh throttles without killing, and the unit is collected before the lead could read its memory.events: the
+# gate reads its own cgroup's counters here (in the steps unit, the unit's cgroup). high > 0: the steps were throttled.
+memory_events() {
+  local path file key value high="" max=""
+  path=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+  file=${MERGE_GATE_CGROUP_ROOT:-/sys/fs/cgroup}$path/memory.events
+  if [[ -n $path && -r $file ]]; then
+    while read -r key value; do
+      case $key in high) high=$value ;; max) max=$value ;; esac
+    done < "$file"
+  fi
+  if [[ $high =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]]; then echo "memory_high=$high memory_max=$max"
+  else echo "memory_events=unavailable"; fi
+}
 # Before the result line: nothing of the gate's may follow it (lead-integrate.sh refuses a gate line after it).
-echo "merge-gate: timing steps=$(fmt_secs "$wall")s summed=$(fmt_secs "$summed")s jobs=$jobs concurrent=${#concurrent[@]}"
+echo "merge-gate: timing steps=$(fmt_secs "$wall")s summed=$(fmt_secs "$summed")s jobs=$jobs concurrent=${#concurrent[@]} $(memory_events)"
 if [[ -n $failed_at ]]; then
   echo "merge-gate: candidate $sha tree $tree NOT validated; work directory kept: $work"
   exit 1

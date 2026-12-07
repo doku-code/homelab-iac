@@ -447,7 +447,7 @@ merge-gate: --- last 40 lines of its output ---
   | boom-on-stderr
 merge-gate: --- end of output; full log: <work>/logs/005.log ---
 merge-gate: cancel  6/8 validate.yml: after (not started: step 5 failed)
-merge-gate: timing steps=4.2s summed=4.3s jobs=4 concurrent=0
+merge-gate: timing steps=4.2s summed=4.3s jobs=4 concurrent=0 memory_high=0 memory_max=0
 merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
 ```
 
@@ -508,7 +508,11 @@ concurrent steps and the report runs nothing concurrently and writes no report: 
 whose parser writes no `concurrent.tsv`, and `lead-integrate.sh` is the lead's checkout of main, which has no report yet.
 The first concurrent run, the first report and the first memory peak come with the next integration. The lead then
 compares in the reports the steps unit's memory peak, the wall time and the self-skipped cases with the default of 4
-jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before changing the default.
+jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before changing the default. `MemoryHigh` throttles
+and never kills, and the unit is collected before the lead could read it, so the gate prints its own cgroup's
+`memory.events` counters in the timing line (`memory_high=<n> memory_max=<n>`, or `memory_events=unavailable`) and the
+report keeps them: a peak near 6G with a long wall time, or `high` above 0, means the steps were throttled: lower the
+jobs.
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where

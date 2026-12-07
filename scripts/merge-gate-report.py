@@ -50,7 +50,8 @@ SECONDS = re.compile(r"^([0-9]+(?:\.[0-9]+)?)s$")
 CANCEL = re.compile(r"^(?:stopped after ([0-9.]+)s|not started): step (\d+) failed$")
 CANDIDATE = re.compile(r"^merge-gate: candidate ([0-9a-f]{40,64}) tree ([0-9a-f]{40,64})")
 TOOLS = re.compile(r"^merge-gate-steps: tools verified: (.*)$")
-TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=(\d+) concurrent=(\d+)$")
+TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=(\d+) concurrent=(\d+)"
+                    r"(?: memory_high=(\d+) memory_max=(\d+)| memory_events=unavailable)?$")
 SKIPPED_CASE = re.compile(r"^merge-gate: skipped-case (\d+) \| ")
 PEAK = re.compile(r"([0-9]+(?:\.[0-9]+)?)([BKMGTPE]?)")
 RESULT = re.compile(r"^merge-gate: (PASS|CHECKS-PASS|CHECKS-FAIL|MAPS-STALE) ")
@@ -97,7 +98,10 @@ def parse_output(lines) -> dict:
                     out["tools"][text(name)] = text(version)
         elif m := TIMING.match(line):
             out["timing"] = {"wall_seconds": float(m.group(1)), "summed_seconds": float(m.group(2)),
-                             "jobs": int(m.group(3)), "concurrent": int(m.group(4))}
+                             "jobs": int(m.group(3)), "concurrent": int(m.group(4)),
+                             # memory.events of the gate's cgroup: None when the gate could not read them
+                             "memory_high_events": int(m.group(5)) if m.group(5) else None,
+                             "memory_max_events": int(m.group(6)) if m.group(6) else None}
         elif m := SKIPPED_CASE.match(line):
             cases[int(m.group(1))] = cases.get(int(m.group(1)), 0) + 1
         elif m := RESULT.match(line):
@@ -232,6 +236,14 @@ def compare(report: dict, previous: dict | None) -> dict | None:
             "note": "" if previous.get("jobs") == report.get("jobs") else "the previous run used another number of jobs"}
 
 
+def memory_line(report: dict) -> str:
+    timing = (main_unit(report) or {}).get("timing") or {}
+    high, cap = timing.get("memory_high_events"), timing.get("memory_max_events")
+    if high is None:
+        return "not reported"
+    return (f"high {high}, max {cap}" + (" (**throttled above MemoryHigh: lower the jobs**)" if high or cap else ""))
+
+
 def markdown(report: dict) -> str:
     def cell(value) -> str:
         return str(value).replace("|", "\\|").replace("`", "'")
@@ -248,7 +260,8 @@ def markdown(report: dict) -> str:
                 if report["totals"].get("steps_conflicting") else ""),
              "- memory peak of the steps unit: " + (f"{report['memory_peak_bytes'] / 2 ** 30:.2f} GiB (systemd)"
                                                     if report.get("memory_peak_bytes") is not None else
-                                                    "not reported (systemd-run prints it from systemd 256 on)"), ""]
+                                                    "not reported (systemd-run prints it from systemd 256 on)"),
+             "- memory.events of the steps unit: " + memory_line(report), ""]
     comparison = report.get("comparison")
     for warning in (comparison or {}).get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")

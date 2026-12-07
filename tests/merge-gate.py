@@ -1080,7 +1080,8 @@ def check_gate_concurrency(tmp: Path):
     running = max(sum(starts[n] <= t < ends[n] for n in "abcd") for t in (starts[n] for n in "abcd"))
     assert running == 2, f"at most MERGE_GATE_JOBS at once, and that many: {running}"
     assert starts["after"] >= max(ends[n] for n in "abcd"), "a barrier starts after every step before it"
-    timing = re.search(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=2 concurrent=4$", out, re.M)
+    timing = re.search(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=2 concurrent=4 "
+                       r"(memory_high=\d+ memory_max=\d+|memory_events=unavailable)$", out, re.M)
     assert timing, out  # its seconds are not compared: this test itself runs inside a loaded gate
     assert out.index("merge-gate: timing ") < out.index("merge-gate: PASS "), "nothing of the gate's after the result"
 
@@ -1103,6 +1104,17 @@ def check_gate_concurrency(tmp: Path):
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
         marks=marks, middle=concurrent_steps(("a", "1.5"), ("b", "0.2"), ("c", "1.5"), ("d", "0.2")))})
     commit_all(repo, env, "toy: four concurrent checks again")
+
+    # memory.events of the gate's own cgroup (path from /proc/self/cgroup): its high and max counters, or unavailable.
+    cgroup = Path((Path("/proc/self/cgroup").read_text().split("0::", 1) + [""])[1].strip().lstrip("/"))
+    fake_root = tmp / "cgroup-root"
+    (fake_root / cgroup).mkdir(parents=True)
+    (fake_root / cgroup / "memory.events").write_text("low 0\nhigh 7\nmax 2\noom 0\noom_kill 0\n")
+    for root, expected in ((fake_root, "memory_high=7 memory_max=2"), (tmp / "no-cgroup", "memory_events=unavailable")):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_CGROUP_ROOT=str(root)),
+                     check=False)
+        assert result.returncode == 0 and re.search(rf"^merge-gate: timing .* concurrent=4 {expected}$", result.stdout, re.M), \
+            result.stdout
 
     # MERGE_GATE_JOBS=1: every step alone, in order, as before.
     (marks / "times").unlink()
@@ -1330,7 +1342,7 @@ def gate_output(sha, seconds, fail=False):
         lines += [f"merge-gate: ok    3/5 validate.yml: Test the gate (offline) ({seconds[1]}s)",
                   f"merge-gate: ok    4/5 validate.yml: Slow check ({seconds[2]}s)",
                   "merge-gate: ok    5/5 harness-docs-validate.yml: docs (0.4s)",
-                  "merge-gate: timing steps=99.0s summed=120.0s jobs=6 concurrent=2",
+                  "merge-gate: timing steps=99.0s summed=120.0s jobs=6 concurrent=2 memory_high=0 memory_max=0",
                   f"merge-gate: PASS sha={sha} tree={TREE} ran=4 skipped=1 cases_skipped=1 total=5 tools=verified base=none plan=lead"]
     return "\n".join(lines) + "\n"
 
@@ -1347,7 +1359,17 @@ def check_report(tmp: Path):
     assert parsed["steps"][2] == {"index": 3, "workflow": "validate.yml", "name": "Test the gate (offline)", "result": "ok", "seconds": 50.0}
     assert parsed["steps"][1]["cases_skipped"] == 1 and parsed["result_line"] == "PASS" and parsed["sha"] == SHA_A
     assert parsed["tools"] == {"gitleaks": "8.30.1", "terraform": "1.16.1", "tofu": "1.13.9"} and parsed["tools_verified"]
-    assert parsed["timing"] == {"wall_seconds": 99.0, "summed_seconds": 120.0, "jobs": 6, "concurrent": 2}
+    assert parsed["timing"] == {"wall_seconds": 99.0, "summed_seconds": 120.0, "jobs": 6, "concurrent": 2,
+                                "memory_high_events": 0, "memory_max_events": 0}
+    throttled = R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2 memory_high=12 memory_max=0"])
+    assert throttled["timing"]["memory_high_events"] == 12 and throttled["timing"]["memory_max_events"] == 0
+    assert R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2 memory_events=unavailable"]
+                          )["timing"]["memory_high_events"] is None
+    assert R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2"])["timing"]["jobs"] == 4, \
+        "the format before the memory counters still reads"
+    report = {"units": [{"label": "main", "mode": "steps", "timing": throttled["timing"]}]}
+    assert R.memory_line(report) == "high 12, max 0 (**throttled above MemoryHigh: lower the jobs**)"
+    assert R.memory_line({"units": []}) == "not reported"
     failed = R.parse_output(gate_output(SHA_B, (3.0,), fail=True).splitlines())
     assert [(s["index"], s["result"]) for s in failed["steps"]] == [(1, "skipped"), (2, "ok"), (3, "failed"), (4, "cancelled"), (5, "cancelled")]
     assert failed["steps"][2]["exit"] == 1 and failed["steps"][3]["seconds"] == 2.0, failed["steps"]
