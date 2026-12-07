@@ -5,11 +5,15 @@ Each script installs the hash-pinned doku-netbox from the DokuLab index (never p
 client; next_free calls the library's `next_free`. Here the pip call is captured instead of run (the library comes
 from the repository environment, installed from requirements-doku.txt), NetBox is a small HTTP server on loopback
 that pages its answers and checks the token, and `wmill` is a stub. No NetBox, Windmill or credential is needed.
+
+The merge gate's steps unit denies loopback: there the pins, the install (each script's installer entered directly) and
+the registry-down case still run, without a listener; the cases against the fake NetBox print SKIPPED (CI runs them).
 """
 import ast
 import copy
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -129,10 +133,36 @@ class FakeNetBox:
         self.http.server_close()
 
 
-def run(name, data=DATA, registry_down=False, **kwargs):
-    """main() of one script against a fake NetBox; returns its result, the pip commands and the requests."""
+def wmill_stub():
     wmill = types.ModuleType("wmill")
     wmill.get_variable = lambda path: {"f/netbox/read_token": TOKEN}[path]
+    return wmill
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(f"windmill_netbox_{name}", FOLDER / f"{name}.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.NETBOX_URL == "https://netbox.doku-lab.net"
+    return script
+
+
+class NoNetBox:
+    """Stands in for the fake NetBox where nothing may be read (the registry is down): no listener, no requests."""
+
+    url = "http://127.0.0.1:9"
+    requests = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+
+def run(name, data=DATA, registry_down=False, **kwargs):
+    """main() of one script against a fake NetBox (none when the registry is down); returns its result, the pip
+    commands and the requests."""
     pip = []
 
     def fake_run(argv, check):
@@ -142,11 +172,9 @@ def run(name, data=DATA, registry_down=False, **kwargs):
             raise subprocess.CalledProcessError(1, argv)
         return types.SimpleNamespace(returncode=0)
 
-    with mock.patch.dict(sys.modules, {"wmill": wmill}), FakeNetBox(copy.deepcopy(data)) as netbox:
-        spec = importlib.util.spec_from_file_location(f"windmill_netbox_{name}", FOLDER / f"{name}.py")
-        script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(script)
-        assert script.NETBOX_URL == "https://netbox.doku-lab.net"
+    netbox = NoNetBox() if registry_down else FakeNetBox(copy.deepcopy(data))
+    with mock.patch.dict(sys.modules, {"wmill": wmill_stub()}), netbox:
+        script = load_script(name)
         script.NETBOX_URL = netbox.url  # the client accepts plain HTTP on loopback only
         path = list(sys.path)
         with mock.patch.object(script.subprocess, "run", fake_run):
@@ -202,6 +230,29 @@ def install_command(pip):
     assert argv[argv.index("--only-binary") + 1] == ":all:"
     assert "--extra-index-url" not in argv and "--index-url" not in argv, "the index comes from the pinned lines only"
     assert requirements == pinned_requirement()
+
+
+def installer():
+    """Each script's installer on its own: the pinned install, the library first on the import path inside the block,
+    the path and the run's directory as before afterwards. No NetBox is read."""
+    for name in SCRIPTS:
+        pip = []
+
+        def fake_run(argv, check):
+            pip.append((argv, Path(argv[argv.index("-r") + 1]).read_text()))
+            return types.SimpleNamespace(returncode=0)
+
+        with mock.patch.dict(sys.modules, {"wmill": wmill_stub()}):
+            script = load_script(name)
+        path = list(sys.path)
+        with mock.patch.object(script.subprocess, "run", fake_run), script.doku_netbox():
+            ((argv, _),) = pip
+            target = argv[argv.index("--target") + 1]
+            assert sys.path[0] == target and sys.path[1:] == path, f"{name}: the library first on the import path"
+            assert Path(target).parent.is_dir()
+        install_command(pip)
+        assert sys.path == path, f"{name}: the import path is restored"
+        assert not Path(target).parent.exists(), f"{name}: the run's directory is removed"
 
 
 def next_free():
@@ -286,7 +337,14 @@ def registry_down():
 
 def main():
     pins()
+    installer()
     registry_down()
+    # From here on a fake NetBox on loopback.
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED scripts against the fake NetBox: no loopback in the merge gate's steps unit (CI runs it)")
+        print("PASS: Windmill NetBox scripts pin and install doku-netbox from requirements-doku.txt's lines, and stop "
+              "with the registry named when it is down (no loopback here)")
+        return
     next_free()
     list_roles()
     inventory_summary()
