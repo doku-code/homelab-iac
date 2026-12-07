@@ -1,0 +1,14 @@
+# The repositories scripts/ci-collector.py reads (TASK-112): their Actions runs, read-only, from git.doku-lab.net.
+# public: true reads anonymously; false needs CI_COLLECTOR_TOKEN (a read-only token, read:repository) in the
+# environment, and is skipped without it. A repository that answers 404 (deleted, renamed) is reported and skipped.
+# runner_labels: the labels always written, with zero when no job runs or waits on them (a new label a job asks for
+# is added on its own).
+repositories:
+  - {name: Homelab/homelab-iac, public: true}
+  - {name: doku-automation/doku-secrets-sdk, public: true}
+  - {name: doku-automation/doku-netbox-sdk, public: true}
+  - {name: doku-automation/doku-plane-sdk, public: true}
+  - {name: doku-automation/doku-tofu-modules, public: true}
+  - {name: doku-automation/doku-ansible-collection, public: true}
+  - {name: doku-platform/renovate-config, public: true}
+runner_labels: [homelab-iac, homelab-publish, homelab-deploy]
