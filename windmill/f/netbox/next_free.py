@@ -13,6 +13,7 @@ machine without custom fields counts as having no VMID. The result adds `ranges`
 doku-netbox comes from the DokuLab index only, hash-pinned (the lines below are requirements-doku.txt's, kept equal by
 tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org.
 """
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -28,22 +29,29 @@ doku-netbox==0.2.1 \\
 """
 
 
-def doku_netbox() -> None:
-    """Installs the pinned doku-netbox into a directory of this run and puts it first on the import path."""
-    work = Path(tempfile.mkdtemp(prefix="doku-netbox-"))
-    (work / "requirements.txt").write_text(DOKU_NETBOX)
-    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
-                    "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
-                   check=True)
-    sys.path.insert(0, str(work / "lib"))
+@contextlib.contextmanager
+def doku_netbox():
+    """The pinned doku-netbox, installed into a directory of this run and first on the import path while the block
+    runs; the directory is removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix="doku-netbox-") as directory:
+        work = Path(directory)
+        (work / "requirements.txt").write_text(DOKU_NETBOX)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
+                        "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
+                       check=True)
+        sys.path.insert(0, str(work / "lib"))
+        try:
+            yield
+        finally:
+            sys.path.remove(str(work / "lib"))
 
 
 def main(role: str = "k3s-server", cluster: str = "doku-lab"):
-    doku_netbox()
-    from doku_netbox.allocation import next_free
-    from doku_netbox.client import NetBox
+    with doku_netbox():
+        from doku_netbox.allocation import next_free
+        from doku_netbox.client import NetBox
 
-    proposal = next_free(NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token")), role, cluster)
-    for key in ("proxmox_hosts", "minimum", "opentofu_root"):
-        proposal.setdefault(key, None)
-    return proposal
+        proposal = next_free(NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token")), role, cluster)
+        for key in ("proxmox_hosts", "minimum", "opentofu_root"):
+            proposal.setdefault(key, None)
+        return proposal

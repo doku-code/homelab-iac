@@ -8,6 +8,7 @@ NetBox is read through doku-netbox's client (TASK-109): TLS verified, pagination
 doku-netbox comes from the DokuLab index only, hash-pinned (the lines below are requirements-doku.txt's, kept equal by
 tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org.
 """
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -24,34 +25,41 @@ doku-netbox==0.2.1 \\
 """
 
 
-def doku_netbox() -> None:
-    """Installs the pinned doku-netbox into a directory of this run and puts it first on the import path."""
-    work = Path(tempfile.mkdtemp(prefix="doku-netbox-"))
-    (work / "requirements.txt").write_text(DOKU_NETBOX)
-    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
-                    "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
-                   check=True)
-    sys.path.insert(0, str(work / "lib"))
+@contextlib.contextmanager
+def doku_netbox():
+    """The pinned doku-netbox, installed into a directory of this run and first on the import path while the block
+    runs; the directory is removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix="doku-netbox-") as directory:
+        work = Path(directory)
+        (work / "requirements.txt").write_text(DOKU_NETBOX)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
+                        "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
+                       check=True)
+        sys.path.insert(0, str(work / "lib"))
+        try:
+            yield
+        finally:
+            sys.path.remove(str(work / "lib"))
 
 
 def main():
-    doku_netbox()
-    from doku_netbox.client import NetBox
+    with doku_netbox():
+        from doku_netbox.client import NetBox
 
-    api = NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token"))
-    machines = api.list("virtualization/virtual-machines")
-    devices = api.list("dcim/devices")
+        api = NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token"))
+        machines = api.list("virtualization/virtual-machines")
+        devices = api.list("dcim/devices")
 
-    def tags(record):
-        return {tag["slug"] for tag in record["tags"]}
+        def tags(record):
+            return {tag["slug"] for tag in record["tags"]}
 
-    return {
-        "devices": len(devices),
-        "virtual_machines": len(machines),
-        "defined_in_git": sum("iac" in tags(m) for m in machines),
-        "discovered": sum("discovered" in tags(m) for m in machines),
-        "needs_review": sum("needs-review" in tags(r) for r in machines + devices),
-        "by_role": dict(sorted(Counter((m["role"] or {}).get("slug", "none") for m in machines).items())),
-        "by_status": dict(sorted(Counter(m["status"]["value"] for m in machines).items())),
-        "by_host": dict(sorted(Counter((m["device"] or {}).get("name", "none") for m in machines).items())),
-    }
+        return {
+            "devices": len(devices),
+            "virtual_machines": len(machines),
+            "defined_in_git": sum("iac" in tags(m) for m in machines),
+            "discovered": sum("discovered" in tags(m) for m in machines),
+            "needs_review": sum("needs-review" in tags(r) for r in machines + devices),
+            "by_role": dict(sorted(Counter((m["role"] or {}).get("slug", "none") for m in machines).items())),
+            "by_status": dict(sorted(Counter(m["status"]["value"] for m in machines).items())),
+            "by_host": dict(sorted(Counter((m["device"] or {}).get("name", "none") for m in machines).items())),
+        }

@@ -150,7 +150,12 @@ def run(name, data=DATA, **kwargs):
             try:
                 result = script.main(**kwargs)
             finally:
+                restored = sys.path == path
                 sys.path[:] = path
+        # The run's directory (the pip target's parent) is gone and the import path is as before, error or not.
+        for argv, _ in pip:
+            assert not Path(argv[argv.index("--target") + 1]).parent.exists(), "the run's directory is removed"
+        assert restored, "the import path is restored"
         return result, pip, netbox.requests
 
 

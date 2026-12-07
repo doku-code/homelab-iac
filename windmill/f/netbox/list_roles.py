@@ -8,6 +8,7 @@ NetBox is read through doku-netbox's client (TASK-109): TLS verified, pagination
 doku-netbox comes from the DokuLab index only, hash-pinned (the lines below are requirements-doku.txt's, kept equal by
 tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org.
 """
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -23,37 +24,44 @@ doku-netbox==0.2.1 \\
 """
 
 
-def doku_netbox() -> None:
-    """Installs the pinned doku-netbox into a directory of this run and puts it first on the import path."""
-    work = Path(tempfile.mkdtemp(prefix="doku-netbox-"))
-    (work / "requirements.txt").write_text(DOKU_NETBOX)
-    subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
-                    "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
-                   check=True)
-    sys.path.insert(0, str(work / "lib"))
+@contextlib.contextmanager
+def doku_netbox():
+    """The pinned doku-netbox, installed into a directory of this run and first on the import path while the block
+    runs; the directory is removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix="doku-netbox-") as directory:
+        work = Path(directory)
+        (work / "requirements.txt").write_text(DOKU_NETBOX)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
+                        "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
+                       check=True)
+        sys.path.insert(0, str(work / "lib"))
+        try:
+            yield
+        finally:
+            sys.path.remove(str(work / "lib"))
 
 
 def main():
-    doku_netbox()
-    from doku_netbox.client import NetBox
+    with doku_netbox():
+        from doku_netbox.client import NetBox
 
-    api = NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token"))
-    ranges = {r["role"]["slug"]: r for r in api.list("ipam/ip-ranges") if r.get("role")}
-    roles = []
-    for context in api.list("extras/config-contexts"):
-        rules = (context.get("data") or {}).get("provisioning")
-        if not rules:
-            continue
-        for role in context["roles"]:
-            address_range = ranges.get(role["slug"])
-            roles.append({
-                "role": role["slug"],
-                "name": role["name"],
-                "opentofu_root": rules["opentofu_root"],
-                "ansible_group": rules["ansible_group"],
-                "vmid_range": rules["vmid_range"],
-                "proxmox_hosts": rules["proxmox_hosts"],
-                "minimum": rules["minimum"],
-                "address_range": f"{address_range['start_address']} - {address_range['end_address']}" if address_range else None,
-            })
-    return sorted(roles, key=lambda entry: entry["role"])
+        api = NetBox(NETBOX_URL, wmill.get_variable("f/netbox/read_token"))
+        ranges = {r["role"]["slug"]: r for r in api.list("ipam/ip-ranges") if r.get("role")}
+        roles = []
+        for context in api.list("extras/config-contexts"):
+            rules = (context.get("data") or {}).get("provisioning")
+            if not rules:
+                continue
+            for role in context["roles"]:
+                address_range = ranges.get(role["slug"])
+                roles.append({
+                    "role": role["slug"],
+                    "name": role["name"],
+                    "opentofu_root": rules["opentofu_root"],
+                    "ansible_group": rules["ansible_group"],
+                    "vmid_range": rules["vmid_range"],
+                    "proxmox_hosts": rules["proxmox_hosts"],
+                    "minimum": rules["minimum"],
+                    "address_range": f"{address_range['start_address']} - {address_range['end_address']}" if address_range else None,
+                })
+        return sorted(roles, key=lambda entry: entry["role"])
