@@ -6,12 +6,12 @@ type: investigation
 status: current
 importance: 5
 created: 2026-11-16
-updated: 2026-11-17
+updated: 2026-12-06
 tags: [investigation, inventory, proxmox, cluster, hardware]
 topics: [proxmox, cluster, quorum, corosync, hardware, nvme, storage, network, capacity, placement, pve-management, pve-core, pve-infra, pve-lab, pve-compute, k3s, runner, ceph]
 applies_to: [proxmox]
 related_tasks: [TASK-013]
-related: [ARCH-platform, DOC-project-overview, GUIDE-handoff, ADR-010, ADR-012, INV-legacy-inventory, M002, M003, M004, M006, M011]
+related: [GUIDE-proxmox-hosts, ARCH-platform, DOC-project-overview, GUIDE-handoff, ADR-010, ADR-012, INV-legacy-inventory, M002, M003, M004, M006, M011]
 ---
 
 # New Proxmox cluster inventory
@@ -55,12 +55,13 @@ Raw output (with disk serials and MAC addresses): `.local/audit/2026-11-16/` on 
 | Node | IP | Machine | CPU (cores/threads) | RAM | Boot/data disk | NIC (negotiated) |
 |------|----|---------|---------------------|-----|----------------|------------------|
 | `pve-management` | 192.168.0.10 | Lenovo ThinkCentre M90q Tiny | Intel i5-10500T, 6C/12T, VT-x | 32 GB DDR4-3200 (2 × 16 GB, since 2026-11-28; 16 GB before) | KIOXIA BG6 256 GB NVMe (DRAM-less) | Intel I219-LM, e1000e, **1 GbE** |
-| `pve-core` | 192.168.0.11 | Lenovo ThinkStation P350 Tiny | Intel i7-11700, 8C/16T, VT-x | 32 GB DDR4-3200 (2×16) | Kingston NV1 1 TB NVMe (DRAM-less) | Intel I219-LM, e1000e, **1 GbE** (+ unused Wi-Fi) |
+| `pve-core` | 192.168.0.11 | Lenovo ThinkStation P350 Tiny | Intel i7-11700, 8C/16T, VT-x | 32 GB DDR4-3200 (2×16) | Kingston NV1 1 TB NVMe (DRAM-less) until 2026-12-06; since then Samsung PM981a 256 GB (Proxmox) + Samsung 970 EVO 1 TB (guests, `core-vms`) | Intel I219-LM, e1000e, **1 GbE** (+ unused Wi-Fi) |
 | `pve-infra` | 192.168.0.12 | AZW MINI S | Intel Celeron **N5095A**, 4C/4T, VT-x | 8 GB DDR4-2667 | NGFF 256 GB **SATA** M.2 SSD (no NVMe) | Realtek RTL8111, r8169, **1 GbE** (+ unused Wi-Fi) |
 | `pve-lab` (new) | 192.168.0.16 | ORIGIMAGIC Nebula | AMD Ryzen 7 6800H, 8C/16T, AMD-V | 32 GB DDR5-4800 (2×16; 28 GiB visible, iGPU reserve) | Lexar NM610 PRO 512 GB NVMe (DRAM-less) | Realtek RTL8125, r8169, **2.5 GbE** (+ unused Wi-Fi) |
 
-IOMMU is enabled on every node. Each node has **exactly one** SSD, holding the Proxmox install and its
-storage. Stable disk IDs: `/dev/disk/by-id/nvme-eui.*` (NVMe) and `ata-*` (pve-infra), listed in the raw audit.
+IOMMU is enabled on every node. At this audit each node had **exactly one** SSD, holding the Proxmox install and its
+storage; since 2026-12-06 `pve-core` (and `pve-compute`, the fifth node) have a boot disk and a guest disk: see
+[Disks since 2026-12-06](#disks-since-2026-12-06). Stable disk IDs: `/dev/disk/by-id/nvme-eui.*` (NVMe) and `ata-*` (pve-infra), listed in the raw audit.
 
 Differences from the operator's 2026-11-16 brief: `pve-infra` is a Celeron N5095A (not an Intel N95) with
 a SATA SSD; `pve-management` is a ThinkCentre M90q with 32 GB (16 GB until 2026-11-28). [ADR-010](../decisions/ADR-010-new-proxmox-cluster-on-pve-management.md)
@@ -76,11 +77,24 @@ shared storage, 16 GiB unallocated in each VG.
 | Node | `local-lvm` thin pool | Used | `local` free |
 |------|-----------------------|------|--------------|
 | `pve-management` | 141 GiB | VM 100 disk (120 GiB thin, ~17 % written) | 50 GiB |
-| `pve-core` | 849 GiB | empty | 31 GiB |
+| `pve-core` | 849 GiB (until 2026-12-06; now 168 GiB, see below) | empty | 31 GiB |
 | `pve-infra` | 170 GiB (SATA) | empty | 31 GiB |
 | `pve-lab` | 403 GiB | empty | 31 GiB |
 
 The Ubuntu Desktop ISO exists only on `pve-management`'s `local`.
+
+### Disks since 2026-12-06 (observed by the lead on the nodes)
+
+Boot disk change of 2026-12-06; nothing else changed (names, addresses, membership, guests' identifiers and sizes).
+Which storage a new guest uses: [Proxmox hosts](../guides/proxmox-hosts.md).
+
+| Node | Boot disk (VG `pve`) | `local-lvm` | Guest disk | Guest storage |
+|------|----------------------|-------------|------------|---------------|
+| `pve-core` | Samsung PM981a 256 GB: root 40 GiB, swap 8 GiB | thin pool `data` 168 GiB, no guest volume | Samsung 970 EVO 1 TB (was `pve-compute`'s boot disk), whole-disk PV, VG `vg_core_vms`, thin pool `data` 907 GiB (metadata 4 GiB, chunk 64k) | `core-vms` (lvmthin, images and rootdir, `nodes pve-core`): VM 311, 361 (two disks), 370, CT 306, 373, cloud-init drives included |
+| `pve-compute` | Samsung PM981a 256 GB: root 64 GiB, swap 8 GiB | thin pool `data` 144 GiB, empty | Samsung 990 PRO 2 TB (unchanged), VG `vg_lab_vms` | `lab-vms` (`nodes pve-compute`): VM 302, 303, 308, 310, 350, 363, CT 309 and the operator's Windows VMs 501, 502, 503, 700, 701, cloud-init drives included |
+
+The Kingston NV1 (SNVS1000G) 1 TB, `pve-core`'s only disk until then, is out of the machine and not reused yet.
+`pve-core` boots headless only with GRUB's countdown style ([guide](../guides/proxmox-hosts.md#headless-boot-on-pve-core)).
 
 ### Network (verified)
 

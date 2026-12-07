@@ -1,0 +1,82 @@
+---
+id: TASK-106
+title: "pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01"
+summary: Find why pve-core froze with power on, decide on a watchdog, and explain about 27,000 corosync retransmit lines per day on that node only
+type: task
+status: planned
+priority: high
+milestone: M023
+created: 2026-12-07
+updated: 2026-12-07
+tags: [proxmox, pve-core, reliability, corosync]
+depends_on: [TASK-105]
+related: [M023, GUIDE-proxmox-hosts]
+related_decisions: []
+related_implementations: []
+related_tests: []
+tests_justification: ""
+verification_commands: []
+evidence: []
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01
+
+## Goal
+
+`pve-core` stays reachable, or restarts by itself when it does not, and the cluster network of that node is as
+quiet as the other four.
+
+## Context
+
+- 2026-12-06 20:12:38Z: `pve-core` froze with its power on (the operator's observation); its journal ends
+  mid-stream with no error, temperatures and load were normal a minute before, the network card's error counters
+  are zero, both disks pass SMART. It was power-cycled at 23:03Z and booted unattended. It carried k3s-server-02,
+  pg-01, dns-01, ts-router-01 and infra-edge-02; the platform kept serving on the other members for three hours and
+  nobody was told: no alert reached the operator.
+- The freeze happened hours after the node's boot disk was replaced and its guests moved to a second NVMe
+  (TASK-105), and while the NAS was off (its NFS storage `media` timing out on every node).
+- Since 2026-12-01 `pve-core` logs about 27,000 corosync `Retransmit List` lines per day; `pve-compute` logged
+  eleven on 2026-12-06. The node is the one on the SFP28 card. Not shown to be related to the freeze.
+- [Proxmox hosts](../docs/guides/proxmox-hosts.md).
+
+## Acceptance criteria
+
+- [ ] A hang of a Proxmox host ends in a reboot without a person (hardware or systemd watchdog; the operator decides:
+      it also reboots a node that is merely very slow) and leaves evidence (pstore or a crash dump).
+- [ ] A Proxmox node that leaves the cluster raises an alert that reaches the operator (find why this one did not).
+- [ ] The retransmissions are explained (link, switch port, MTU, the card's firmware) and gone, or shown harmless.
+- [ ] If it freezes again: kernel, firmware and both NVMe disks examined with what the evidence shows.
+
+## Verification
+
+```
+```
+
+## Tests
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

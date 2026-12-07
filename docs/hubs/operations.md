@@ -38,7 +38,8 @@ The commands in use and the current state are in the [handoff](../handoff.md) ("
    so its pods restart elsewhere one by one. Without that, Kubernetes waits five minutes before it moves them, and
    every service with its single replica on that node is down meanwhile (observed on 2026-11-25).
 3. Volumes of the `local-path` class stay on their node: what uses them waits for the node to return.
-4. Afterwards: `kubectl uncordon <node>`, move the guests back, check PostgreSQL (`patronictl list`) and the runners.
+4. Afterwards: `kubectl uncordon <node>`, move the guests back onto their node's guest storage (`--targetstorage core-vms`
+   to `pve-core`, `lab-vms` to `pve-compute`, `local-lvm` elsewhere: [Proxmox hosts](../guides/proxmox-hosts.md)), check PostgreSQL (`patronictl list`) and the runners.
 
 ## Known issues
 

@@ -63,3 +63,11 @@ run "rejects_other_nodes_ranges_and_oversized_disks" {
   }
   expect_failures = [var.profile]
 }
+
+run "rejects_lab_vms_outside_pve_compute" {
+  command = plan
+  variables {
+    disk_datastore = "lab-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}

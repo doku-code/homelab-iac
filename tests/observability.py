@@ -469,7 +469,7 @@ def charts_and_collectors():
     plane_metrics = {m for r in plane.values() for m in re.findall(r"\bkube_[a-z_]+", r["expr"])}
     assert plane_metrics == {"kube_job_status_failed", "kube_cronjob_status_last_successful_time", "kube_cronjob_spec_suspend"}
     assert plane_metrics <= ksm_allowed, sorted(plane_metrics - ksm_allowed)
-    # The Proxmox hosts: the agent adds the hardware sensors there and nowhere else; the dashboard and the three
+    # The Proxmox hosts: the agent adds the hardware sensors there and nowhere else; the dashboard and the four
     # rules only ask for what those collectors give, and the ingest route lets the five hosts in.
     assert defaults["alloy_agent_hardware"] is False and defaults["alloy_agent_hardware_collectors"] == ["hwmon"]
     hosts = yaml.safe_load((ROOT / "ansible/inventories/proxmox-hosts.yml").read_text())["all"]["children"]["proxmox_hosts"]
@@ -481,7 +481,11 @@ def charts_and_collectors():
     asked = [t["expr"] for panel in hardware["panels"] for t in panel.get("targets", [])] + [r["expr"] for r in rules if r["alert"].startswith("Proxmox")]
     families = {name.split("_")[1] for query in asked for name in re.findall(r"\bnode_[a-z0-9_]+", query)}
     assert families <= {"hwmon", "cpu", "memory", "load1", "pressure", "network"}, sorted(families)
-    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 3 and (OBS / "dashboards/proxmox-hosts.json").is_file()
+    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 4 and (OBS / "dashboards/proxmox-hosts.json").is_file()
+    # The NVMe rule covers every disk of every host by chip name: no device, model, size or host filter that a disk
+    # swap (pve-core and pve-compute, 2026-12-06) would leave behind.
+    nvme = by_name["ProxmoxNvmeHot"]["expr"]
+    assert 'chip_name="nvme"' in nvme and not re.search(r"instance=|device=|sensor=|nvme\d|GB|TB", nvme), nvme
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.

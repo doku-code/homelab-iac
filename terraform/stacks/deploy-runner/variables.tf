@@ -35,6 +35,10 @@ variable "profile" {
     condition     = var.profile.vm_id >= 100 && var.profile.vm_id < 9000 && var.profile.cores >= 1 && var.profile.memory >= 1024 && var.profile.disk_gb >= 10
     error_message = "Use a VMID 100-8999 (9000+ is reserved for disposable CI guests), >= 1 core, 1024 MiB, 10 GiB."
   }
+  validation {
+    condition     = (var.profile.disk_datastore != "lab-vms" || var.profile.node == "pve-compute") && (var.profile.disk_datastore != "core-vms" || var.profile.node == "pve-core")
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only (disk and cloud-init drive; since 2026-12-06 the runner's are on lab-vms)."
+  }
 }
 
 variable "image" {

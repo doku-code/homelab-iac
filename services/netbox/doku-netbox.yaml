@@ -602,7 +602,7 @@ devices:
   platform: proxmox-ve-9
   cluster: doku-lab
   facts: 192.168.0.11
-  description: Intel Core i7-11700, 32 GB RAM, 1 TB NVMe, a 25 Gb SFP28 card
+  description: Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card
   ports:
   - name: vmbr0
     type: bridge
@@ -653,7 +653,8 @@ devices:
   platform: proxmox-ve-9
   cluster: doku-lab
   facts: 192.168.0.14
-  description: AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 1 TB and 2 TB NVMe. The old environment until 2026-11-24 (then named pve-lab)
+  description: AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (storage lab-vms). The old environment until 2026-11-24 (then named
+    pve-lab)
   ports:
   - name: vmbr0
     type: bridge
@@ -700,7 +701,9 @@ devices:
   role: nas
   platform: truenas-25-10
   cluster: truenas
-  description: 'TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository'
+  description: 'TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core''s former boot disk, one disk: the apps since 2026-12-06),
+    fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), boot-pool (180 GB SATA SSD alone since 2026-12-07, no mirror; the eUSB module stays installed, unused).
+    Not built from this repository'
   ports:
   - name: bond0
     type: lag

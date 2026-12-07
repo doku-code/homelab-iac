@@ -1,6 +1,7 @@
 # Proxmox Backup Server (TASK-066), a VM run by TrueNAS itself: scripts/truenas-vms.py plans and applies this file
 # (make truenas-vms-plan / truenas-vms-apply). Its two disks are zvols of the storage file of TASK-065: the system on
-# the SSD pool, the datastore on backup-pool (a single USB disk, not resilient). Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+# fast-pool (one NVMe disk, not redundant; moved from apps-pool on 2026-12-06), the datastore on backup-pool (a single
+# USB disk, not resilient). Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
 name: pbs
 description: Proxmox Backup Server (TASK-066), pbs.doku-lab.net, 192.168.0.15. Managed by scripts/truenas-vms.py
 vcpus: 2
@@ -10,7 +11,11 @@ threads: 1
 cpu_mode: HOST-PASSTHROUGH
 memory: 4096           # MiB: PBS asks 4 GiB for itself plus about 1 GiB per TiB of datastore (0.5 TiB here)
 bootloader: UEFI
-autostart: true
+# false until PBS is installed and checked (the guide's checklist turns it to true, then make truenas-vms-apply):
+# with true, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. Before the installation every
+# start boots the installer ISO, so a NAS reboot must not start it unattended. The tool changes it with vm.update on
+# the existing VM, nothing else (a running VM keeps running; the setting counts at the NAS's next boot).
+autostart: false
 time: UTC
 shutdown_timeout: 120
 # A console in the TrueNAS interface: the installer's progress, and the SSH host key the first boot prints.
@@ -24,8 +29,10 @@ devices:
   # tool sends this value at creation; if TrueNAS stores another, the apply says so: record that one here, then
   # rebuild the ISO (make pbs-iso) and copy it again. A serial is at most 20 characters of A-Z a-z 0-9 . _ - (the
   # kernel keeps 20 bytes of a virtio disk's serial; udev names the disk by it: tests/truenas-vms.py).
+  # The disk moved from apps-pool to fast-pool on 2026-12-06 (replication, then vm.device.update of the path): the
+  # serial stayed.
   - dtype: DISK
-    path: /dev/zvol/apps-pool/vms/pbs-os
+    path: /dev/zvol/fast-pool/vms/pbs-os
     type: VIRTIO
     serial: LvZQ5aZp
     order: 1000

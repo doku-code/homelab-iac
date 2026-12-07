@@ -49,7 +49,7 @@ resource "proxmox_virtual_environment_container" "edge" {
     swap      = each.value.swap
   }
   disk {
-    datastore_id = var.disk_datastore
+    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
     size         = each.value.disk_gb
   }
   # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the container's own nftables

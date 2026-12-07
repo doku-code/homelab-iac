@@ -17,6 +17,9 @@ variable "profile" {
     cores      = number
     memory     = number
     os_disk_gb = number
+    # Storage of this VM's disk and cloud-init drive when it is not var.disk_datastore: since the boot disk change
+    # of 2026-12-06 pve-core keeps its guests on core-vms and pve-compute on lab-vms; other nodes keep local-lvm.
+    disk_datastore = optional(string)
   })
   validation {
     condition     = contains(["pve-core", "pve-infra", "pve-lab", "pve-compute"], var.profile.node)
@@ -30,6 +33,10 @@ variable "profile" {
     condition     = var.profile.cores >= 1 && var.profile.memory >= 1024 && var.profile.os_disk_gb >= 10
     error_message = "Need >= 1 core, 1024 MiB and a 10 GiB disk."
   }
+  validation {
+    condition     = (var.profile.disk_datastore != "lab-vms" || var.profile.node == "pve-compute") && (var.profile.disk_datastore != "core-vms" || var.profile.node == "pve-core")
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+  }
 }
 
 variable "standby" {
@@ -42,6 +49,9 @@ variable "standby" {
     cores      = number
     memory     = number
     os_disk_gb = number
+    # Storage of this VM's disk and cloud-init drive when it is not var.disk_datastore: since the boot disk change
+    # of 2026-12-06 pve-core keeps its guests on core-vms and pve-compute on lab-vms; other nodes keep local-lvm.
+    disk_datastore = optional(string)
   })
   default = null
   validation {
@@ -62,6 +72,13 @@ variable "standby" {
       try(var.standby.vm_id, 0) != var.profile.vm_id && try(var.standby.ipv4, "") != var.profile.ipv4
     )
     error_message = "The standby is another VM on another Proxmox host: that is its whole point."
+  }
+  validation {
+    condition = var.standby == null || (
+      (try(var.standby.disk_datastore, null) != "lab-vms" || try(var.standby.node, "") == "pve-compute") &&
+      (try(var.standby.disk_datastore, null) != "core-vms" || try(var.standby.node, "") == "pve-core")
+    )
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
   }
 }
 

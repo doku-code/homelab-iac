@@ -4,9 +4,10 @@
 # pve-lab 28 GiB with 16 GiB allocated (so the third server gets 6 GiB, not 8).
 proxmox_endpoint = "https://192.168.0.10:8006/" # cluster API via pve-management; TLS verified against the cluster CA
 
+# Disks and cloud-init drives (2026-12-06): pve-compute's guests on lab-vms, pve-core's on core-vms, others on local-lvm.
 nodes = {
-  "k3s-server-01" = { node = "pve-lab", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false }
-  "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 8192, disk_gb = 64 }
+  "k3s-server-01" = { node = "pve-compute", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false, disk_datastore = "lab-vms" }
+  "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "core-vms" }
   # Operator decision 2026-11-18: the third etcd member also runs on pve-lab for now. Losing pve-lab then
   # stops the Kubernetes API (two of three members) until it is back; losing pve-core is tolerated.
   "k3s-server-03" = { node = "pve-lab", vm_id = 312, role = "server", ipv4 = "192.168.0.42/24", cores = 4, memory = 6144, disk_gb = 64 }

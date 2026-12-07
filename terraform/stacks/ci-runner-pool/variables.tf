@@ -50,9 +50,13 @@ variable "image_id" {
 }
 
 variable "disk_datastore" {
-  description = "Thin pool on the node's NVMe (pve-lab: local-lvm)."
+  description = "Storage of the runners' disks and cloud-init drives: the node's guest storage (since 2026-12-06 core-vms on pve-core, lab-vms on pve-compute, local-lvm elsewhere)."
   type        = string
   default     = "local-lvm"
+  validation {
+    condition     = alltrue([for r in var.runners : (var.disk_datastore != "lab-vms" || r.node == "pve-compute") && (var.disk_datastore != "core-vms" || r.node == "pve-core")])
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+  }
 }
 
 variable "bridge" {

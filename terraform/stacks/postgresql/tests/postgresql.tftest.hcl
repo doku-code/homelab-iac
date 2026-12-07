@@ -81,7 +81,7 @@ run "a_member_names_its_own_disk_datastore" {
   command = plan
   variables {
     nodes = {
-      pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
+      pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, disk_datastore = "core-vms" }
       pg-02 = { node = "pve-lab", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
       pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, disk_datastore = "lab-vms" }
     }
@@ -90,8 +90,10 @@ run "a_member_names_its_own_disk_datastore" {
     condition = (
       alltrue([for d in proxmox_virtual_environment_vm.node["pg-03"].disk : d.datastore_id == "lab-vms"]) &&
       proxmox_virtual_environment_vm.node["pg-03"].initialization[0].datastore_id == "lab-vms" &&
-      alltrue([for d in proxmox_virtual_environment_vm.node["pg-01"].disk : d.datastore_id == "local-lvm"]) &&
-      proxmox_virtual_environment_vm.node["pg-01"].initialization[0].datastore_id == "local-lvm"
+      alltrue([for d in proxmox_virtual_environment_vm.node["pg-01"].disk : d.datastore_id == "core-vms"]) &&
+      proxmox_virtual_environment_vm.node["pg-01"].initialization[0].datastore_id == "core-vms" &&
+      alltrue([for d in proxmox_virtual_environment_vm.node["pg-02"].disk : d.datastore_id == "local-lvm"]) &&
+      proxmox_virtual_environment_vm.node["pg-02"].initialization[0].datastore_id == "local-lvm"
     )
     error_message = "A member's own disk_datastore holds both disks and the cloud-init drive; the others keep var.disk_datastore."
   }
@@ -104,6 +106,18 @@ run "rejects_lab_vms_outside_pve_compute" {
       pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, disk_datastore = "lab-vms" }
       pg-02 = { node = "pve-lab", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
       pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
+    }
+  }
+  expect_failures = [var.nodes]
+}
+
+run "rejects_core_vms_outside_pve_core" {
+  command = plan
+  variables {
+    nodes = {
+      pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
+      pg-02 = { node = "pve-lab", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
+      pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, disk_datastore = "core-vms" }
     }
   }
   expect_failures = [var.nodes]
