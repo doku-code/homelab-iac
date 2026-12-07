@@ -60,7 +60,7 @@
     {
       "external_id": "TASK-901",
       "title": "Every field of a program task",
-      "description": "A fixture with each field the adapter reads, `code` and **bold** included.\n\n**Source**: [tasks/TASK-901-every-field.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-901-every-field)\n\n## Task record\n\n- Status: in-progress\n- Priority: critical\n- Milestone: M017\n- Depends on: [TASK-902](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md) ([wiki](https://wiki.doku-lab.net/tasks/task-902-done)), [TASK-800](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-800-pre-program.md) ([wiki](https://wiki.doku-lab.net/tasks/task-800-pre-program)), TASK-999 (no document with this id)\n\n## Goal\n\nShip the example SDK so that a worker can build on it without reading this file.\n\n## Acceptance criteria\n\n- ☐ The example package builds from a clean clone",
+      "description": "A fixture with each field the adapter reads, `code` and **bold** included.\n\n**Source**: [tasks/TASK-901-every-field.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md) at main (commit unknown)\n\n## Task record\n\n- Status: in-progress\n- Priority: critical\n- Milestone: M017\n- Depends on: [TASK-902](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md), [TASK-800](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-800-pre-program.md), TASK-999 (no document with this id)\n\n## Goal\n\nShip the example SDK so that a worker can build on it without reading this file.\n\n## Acceptance criteria\n\n- ☐ The example package builds from a clean clone",
       "state": "Implementation",
       "priority": "urgent",
       "labels": [
@@ -93,14 +93,14 @@
         ],
         "authorization": "granted 2026-12-04: ADR-021",
         "source": "tasks/TASK-901-every-field.md @ main",
-        "content": "sha256:479b5eb8bd985a61/f0c8397b3a0895a0"
+        "content": "sha256:1e7c993214489c95/f0c8397b3a0895a0"
       },
       "project": "HOMEL"
     },
     {
       "external_id": "TASK-902",
       "title": "A completed program task",
-      "description": "Completed, stage done.\n\n**Source**: [tasks/TASK-902-done.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-902-done)\n\n## Task record\n\n- Status: completed\n- Priority: low",
+      "description": "Completed, stage done.\n\n**Source**: [tasks/TASK-902-done.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md) at main (commit unknown)\n\n## Task record\n\n- Status: completed\n- Priority: low",
       "state": "Done",
       "priority": "low",
       "labels": [
@@ -120,14 +120,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-902-done.md @ main",
-        "content": "sha256:ce828dbcf13c5084/809262b73c9e1f62"
+        "content": "sha256:9f2024d7e8ab193d/809262b73c9e1f62"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-903",
       "title": "A blocked program task",
-      "description": "Blocked during review.\n\n**Source**: [tasks/TASK-903-blocked.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-903-blocked.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-903-blocked)\n\n## Task record\n\n- Status: blocked\n- Priority: high\n- Milestone: M018\n- Depends on: [TASK-901](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md) ([wiki](https://wiki.doku-lab.net/tasks/task-901-every-field))",
+      "description": "Blocked during review.\n\n**Source**: [tasks/TASK-903-blocked.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-903-blocked.md) at main (commit unknown)\n\n## Task record\n\n- Status: blocked\n- Priority: high\n- Milestone: M018\n- Depends on: [TASK-901](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)",
       "state": "Blocked / Waiting for Approval",
       "priority": "high",
       "labels": [
@@ -155,14 +155,14 @@
         ],
         "authorization": "",
         "source": "tasks/TASK-903-blocked.md @ main",
-        "content": "sha256:d52c10ac974740e6/5ee512a48cb8839c"
+        "content": "sha256:b16ea4a4092ec082/5ee512a48cb8839c"
       },
       "project": "HOMEL"
     },
     {
       "external_id": "TASK-904",
       "title": "In progress, program work not started",
-      "description": "Status in-progress, program stage planned.\n\n**Source**: [tasks/TASK-904-not-started.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-904-not-started.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-904-not-started)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium\n- Milestone: M018\n\n## Goal\n\nRender the whole task into the work item; see [the decision](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-900-fixture.md#context) ([wiki](https://wiki.doku-lab.net/docs/decisions/adr-900-fixture)) and\n[an outside page](https://example.invalid/page).\n\n<script>alert(\"not markup\")</script> stays text.\n\n## Acceptance criteria\n\n- ☐ First criterion, open\n- ☑ Second criterion, met\n- ↳ ☐ a nested criterion\n- ↳ a nested note\n\n## Verification\n\n```bash\nmake plane-sync-check   # <b>not bold</b>\n```\n\n## Tests\n\n- **Test file**: tests/plane-sync.py; **Covers**: rendering; **Command**: `make plane-sync-check`; **Result**: pass\n\n## Completion summary\n\n_Not completed._",
+      "description": "Status in-progress, program stage planned.\n\n**Source**: [tasks/TASK-904-not-started.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-904-not-started.md) at main (commit unknown)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium\n- Milestone: M018\n\n## Goal\n\nRender the whole task into the work item; see [the decision](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-900-fixture.md#context) ([wiki](https://wiki.doku-lab.net/docs/decisions/adr-900-fixture)) and\n[an outside page](https://example.invalid/page).\n\n<script>alert(\"not markup\")</script> stays text.\n\n## Acceptance criteria\n\n- ☐ First criterion, open\n- ☑ Second criterion, met\n- ↳ ☐ a nested criterion\n- ↳ a nested note\n\n## Verification\n\n```bash\nmake plane-sync-check   # <b>not bold</b>\n```\n\n## Tests\n\n- **Test file**: tests/plane-sync.py; **Covers**: rendering; **Command**: `make plane-sync-check`; **Result**: pass\n\n## Completion summary\n\n_Not completed._",
       "state": "Ready",
       "priority": "medium",
       "labels": [
@@ -186,14 +186,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-904-not-started.md @ main",
-        "content": "sha256:271ea0726c39b01e/484b108f7abbf4f3"
+        "content": "sha256:41a24d1031d94f0b/484b108f7abbf4f3"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-905",
       "title": "A planned program task",
-      "description": "**Source**: [tasks/TASK-905-planned.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-905-planned.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-905-planned)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Milestone: M019",
+      "description": "**Source**: [tasks/TASK-905-planned.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-905-planned.md) at main (commit unknown)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Milestone: M019",
       "state": "Backlog",
       "priority": "medium",
       "labels": [
@@ -216,14 +216,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-905-planned.md @ main",
-        "content": "sha256:509d0051ec8983d2/1e802acafa645901"
+        "content": "sha256:54b1369cf4c7d00f/1e802acafa645901"
       },
       "project": "HOMEL"
     },
     {
       "external_id": "TASK-906",
       "title": "A cancelled program task",
-      "description": "Cancelled after implementation started.\n\n**Source**: [tasks/TASK-906-cancelled.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-906-cancelled.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-906-cancelled)\n\n## Task record\n\n- Status: cancelled\n- Priority: high\n- Milestone: M019\n- Depends on: [TASK-906](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-906-cancelled.md) ([wiki](https://wiki.doku-lab.net/tasks/task-906-cancelled))",
+      "description": "Cancelled after implementation started.\n\n**Source**: [tasks/TASK-906-cancelled.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-906-cancelled.md) at main (commit unknown)\n\n## Task record\n\n- Status: cancelled\n- Priority: high\n- Milestone: M019\n- Depends on: [TASK-906](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-906-cancelled.md)",
       "state": "Cancelled",
       "priority": "high",
       "labels": [
@@ -246,14 +246,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-906-cancelled.md @ main",
-        "content": "sha256:49bd7cf8a37c522f/f76cd02efebffac5"
+        "content": "sha256:19fddb17e130b369/f76cd02efebffac5"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-907",
       "title": "Planned, dependencies done, triaged",
-      "description": "Planned, dependencies done, triaged.\n\n**Source**: [tasks/TASK-907-ready.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-907-ready.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-907-ready)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Depends on: [TASK-902](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md) ([wiki](https://wiki.doku-lab.net/tasks/task-902-done))",
+      "description": "Planned, dependencies done, triaged.\n\n**Source**: [tasks/TASK-907-ready.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-907-ready.md) at main (commit unknown)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Depends on: [TASK-902](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-902-done.md)",
       "state": "Ready",
       "priority": "medium",
       "labels": [
@@ -276,14 +276,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-907-ready.md @ main",
-        "content": "sha256:830faaadfe922d77/e0ddc6103fe1d58f"
+        "content": "sha256:1f1407657c44f838/e0ddc6103fe1d58f"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-908",
       "title": "Waiting for its CI run",
-      "description": "Waiting for its CI run.\n\n**Source**: [tasks/TASK-908-ci.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-908-ci.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-908-ci)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium",
+      "description": "Waiting for its CI run.\n\n**Source**: [tasks/TASK-908-ci.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-908-ci.md) at main (commit unknown)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium",
       "state": "Waiting for CI",
       "priority": "medium",
       "labels": [
@@ -304,14 +304,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-908-ci.md @ main",
-        "content": "sha256:84589e76e81bb8bd/20fbe83c0daf8dde"
+        "content": "sha256:fb4856661d1173e3/20fbe83c0daf8dde"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-909",
       "title": "Being published",
-      "description": "Being published.\n\n**Source**: [tasks/TASK-909-publication.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-909-publication.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-909-publication)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium",
+      "description": "Being published.\n\n**Source**: [tasks/TASK-909-publication.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-909-publication.md) at main (commit unknown)\n\n## Task record\n\n- Status: in-progress\n- Priority: medium",
       "state": "Integration / Operational Verification",
       "priority": "medium",
       "labels": [
@@ -332,14 +332,14 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-909-publication.md @ main",
-        "content": "sha256:d0e6b34c1eefe3e2/863e38f50c31414c"
+        "content": "sha256:149f53ac781f9646/863e38f50c31414c"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-910",
       "title": "Planned, waiting on the operator",
-      "description": "Planned, waiting on the operator.\n\n**Source**: [tasks/TASK-910-waiting.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-910-waiting.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-910-waiting)\n\n## Task record\n\n- Status: planned\n- Priority: medium",
+      "description": "Planned, waiting on the operator.\n\n**Source**: [tasks/TASK-910-waiting.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-910-waiting.md) at main (commit unknown)\n\n## Task record\n\n- Status: planned\n- Priority: medium",
       "state": "Blocked / Waiting for Approval",
       "priority": "medium",
       "labels": [
@@ -362,14 +362,14 @@
         ],
         "authorization": "",
         "source": "tasks/TASK-910-waiting.md @ main",
-        "content": "sha256:a29b59d53d8606a8/0fa6594a7851e085"
+        "content": "sha256:916b03f0040f4078/0fa6594a7851e085"
       },
       "project": "IAC"
     },
     {
       "external_id": "TASK-911",
       "title": "Planned, a dependency still open",
-      "description": "Planned, a dependency still open.\n\n**Source**: [tasks/TASK-911-dependency-open.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-911-dependency-open.md) at main (commit unknown) · [wiki](https://wiki.doku-lab.net/tasks/task-911-dependency-open)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Depends on: [TASK-901](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md) ([wiki](https://wiki.doku-lab.net/tasks/task-901-every-field))",
+      "description": "Planned, a dependency still open.\n\n**Source**: [tasks/TASK-911-dependency-open.md](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-911-dependency-open.md) at main (commit unknown)\n\n## Task record\n\n- Status: planned\n- Priority: medium\n- Depends on: [TASK-901](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-901-every-field.md)",
       "state": "Backlog",
       "priority": "medium",
       "labels": [
@@ -392,7 +392,7 @@
         "blockers": [],
         "authorization": "",
         "source": "tasks/TASK-911-dependency-open.md @ main",
-        "content": "sha256:6d90dedb466eaf0c/aca70f677e339771"
+        "content": "sha256:e02470996cc8896b/aca70f677e339771"
       },
       "project": "IAC"
     }

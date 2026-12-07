@@ -199,6 +199,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-026 | proposed | [Guests route internal names to the internal DNS servers only; the VMs outside k3s list the internal pair alone](decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) | platform | Proposed: the VMs outside k3s list the internal DNS pair alone on their link (networkd drop-in); Alertmanager keeps a public entry last. Both DNS guests down: they resolve nothing. |
 | ADR-027 | accepted | [OpenProject Community Edition replaces Plane as the operational project-management system](decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | engineering-platform | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
 | ADR-028 | proposed | [Package and image publication credentials live in Phase and are used from the workstation](decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | ci | No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113). |
+| ADR-029 | proposed | [Git and Forgejo hold the documentation; Wiki.js is its one portal](decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | engineering-platform | Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal |
 
 ## External references
 
@@ -384,7 +385,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-proxmox-installation-media** [Proxmox installation media on the shared storage media](guides/proxmox-installation-media.md) (current) `guide, proxmox, storage, truenas` — The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
 - **GUIDE-tracing-a-failed-request** [Tracing a failed request](guides/tracing-a-failed-request.md) (current) `guide, observability, loki, logging, traefik, authentik` — From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
-- **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring` — How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.
+- **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring, forgejo` — How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup.
 
 ### Project reference
 
@@ -447,13 +448,13 @@ _No commit records. Generate with `harness history sync`._
 - **disposable-vm**: GUIDE-disposable-vm
 - **dns**: ADR-026, GUIDE-map-network, GUIDE-name-resolution-on-guests, REF-systemd-resolved-257-server-switching-and-routing-domains, TASK-022, TASK-042, TASK-091, TASK-099
 - **docker-compose**: TASK-036, TASK-043, TASK-045, TASK-046
-- **documentation**: INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, TASK-029, TASK-035, TASK-088, TASK-107, TASK-108, TASK-111
+- **documentation**: ADR-029, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, TASK-029, TASK-035, TASK-088, TASK-107, TASK-108, TASK-111
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: TASK-018, TASK-021
 - **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
-- **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-102, TASK-111
+- **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-102, TASK-111
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
 - **gitops**: ADR-005, TASK-024
@@ -527,6 +528,7 @@ _No commit records. Generate with `harness history sync`._
 - **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-migration, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082
 - **prometheus**: TASK-020
 - **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028, TASK-105, TASK-106
+- **publication**: ADR-029
 - **pve-core**: ADR-010, TASK-013, TASK-106
 - **pve-management**: ADR-009, ADR-010, GUIDE-handoff, INV-pve-management-bootstrap, M001, TASK-007, TASK-008, TASK-040
 - **rabbitmq**: ADR-023, ARCH-data-services
@@ -572,8 +574,8 @@ _No commit records. Generate with `harness history sync`._
 - **victoriametrics**: TASK-034, TASK-046
 - **vision**: DOC-project-overview
 - **vm**: REF-truenas-25-10-7-virtual-machine-api
-- **wiki**: ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
-- **wikijs**: TASK-111
+- **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
+- **wikijs**: ADR-029, TASK-111
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
@@ -586,7 +588,7 @@ _No commit records. Generate with `harness history sync`._
 - **ci**: ADR-028
 - **data-services**: ADR-023, ARCH-data-services
 - **database**: ADR-013, ADR-015
-- **engineering-platform**: ADR-027
+- **engineering-platform**: ADR-027, ADR-029
 - **execution**: ADR-008, ADR-014, ADR-025
 - **identity**: ADR-017
 - **infrastructure**: ADR-003

@@ -283,7 +283,7 @@ def test_renderer_on_real_records():
         assert "/.local/" not in d and ".local/" not in re.sub(r"`[^`]*`", "", "".join(re.findall(r"\]\(([^)]*)\)", d)))
         assert record["source"] == f"homelab-iac:{record['path']}@{COMMIT}"
     first = by_id["TASK-001"]["description"]
-    assert "[wiki](https://wiki.doku-lab.net/tasks/" in first
+    assert "wiki.doku-lab.net/tasks/" not in first, "task records are not pages of the portal (TASK-111): Forgejo's link only"
     # every record whose file has acceptance criteria with text keeps them (counted from the files, not pinned; a
     # template's empty `- [ ]` section is not rendered)
     def has_criteria(path):

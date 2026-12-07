@@ -24,7 +24,9 @@ You are the primary agent: you read the documentation path, pick the task, imple
   repository environment: run `.venv/bin/harness …` (the SessionStart hook does this).
 - `harness update` reports `.forgejo/workflows/harness-docs-validate.yml` and `harness-wiki-publish.yml` as
   conflicts on purpose (main-only gate, `homelab-iac` runner, vendored harness, job token only); keep those
-  adaptations. The Forgejo wiki is generated from the repository: edit the docs, never the wiki.
+  adaptations, and never take the template's publish step back. The documentation is published to the Wiki.js portal
+  from the repository (`scripts/wiki-export.py`, ADR-029); the Forgejo built-in wiki is no longer published: edit the
+  docs, never the portal.
 - Engineering orchestration (operator's mandate, 2026-12-04; supersedes the managed block's "3 concurrent" and
   "primary agent implements" for the lead session): the session started as `lead` in `~/homelab-iac` coordinates
   the program and delegates substantial independent work; at most **4 actively executing** delegated agents

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, openproject, program, migration]
 topics: [openproject, plane, migration, work-packages, mapping, verification]
 source_paths: [scripts/openproject-migrate.py, scripts/plane_content.py, scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/openproject-migrate.py, tests/fixtures/openproject]
@@ -41,8 +41,9 @@ comment are named in its text; the work package's own author is the migration's 
 
 ### What is not rendered
 
-The wiki export's publication rules apply (`scripts/wiki-export.py`, reused, not copied): a record that is not
-tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
+The wiki export's publication rules apply (`scripts/wiki-export.py` `eligible`, reused, not copied; the portal itself
+does not publish task records since TASK-111, so a description links the record on Forgejo, never a wiki page): a
+record that is not tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
 title, fields and a link to the source, and the description "Content withheld"; the plan lists it as UNSUPPORTED.
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
@@ -258,7 +259,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
 5. The same again. Expected: `applied: 0 work package(s) created; <N> in OpenProject` and no other line.
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
-   one with a closed milestone. Check the source link opens the file at the commit and the wiki link the page.
+   one with a closed milestone. Check the source link opens the file at the commit and a linked document's wiki link its page.
 8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
    Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
    relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
@@ -267,8 +268,16 @@ fields, labels and users are the instance's, shared with the real run; versions 
 ## The real run
 
 1. Preconditions: notifications are off for the migration account (My account → Notifications) and the
-   announcement of the freeze (below) is out. Commit any pending task records, then run `make plane-export` once:
-   that file is the final export, used by plan, apply and verify alike.
+   announcement of the freeze (below) is out. Commit any pending task records.
+   **Once, after TASK-111 reached `main`:** the descriptions plane-sync wrote before it carry Wiki.js links to the
+   task records, which are no longer pages; plane-sync now renders them without, so its plan shows one description
+   update per synced task and this migration's plan flags each as a description conflict. In this order:
+   (a) check that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled; (b) `make plane-sync-plan`:
+   one description update per synced task and nothing else (how to recognise that, expected drift included:
+   [wiki guide](wiki.md#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 3); (c) `make plane-sync-apply
+   PLANE_SYNC_APPROVED=yes` once; (d) `make plane-export` once: that file is the final export, used by plan, apply
+   and verify alike; (e) `make plane-sync-plan` shows `0 operation(s), 0 drift`.
+   Once that update is done, step 1 is only (d): `make plane-export` once, the final export.
 2. The order is: the export (step 1), then `make plane-sync-plan`, then `make openproject-migrate-plan`. plane-sync
    must show no difference (its last stderr line reads `plane-sync: dry-run (git): 0 operation(s), 0 drift, 0
    conflict(s), 0 failed, …, 0 stale label(s), …`). Decide every line in
