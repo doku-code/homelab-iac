@@ -142,6 +142,7 @@ prometheus.scrape "patroni" {
 }
 {% endif %}
 
+{% if not alloy_agent_workstation | bool %}
 loki.relabel "journal" {
   forward_to = []
 
@@ -194,6 +195,136 @@ loki.process "journal" {
     expression = "no action\\. I am"
   }
 }
+{% else %}
+// The workstation (TASK-120): an allow-list of its system journal, nothing of the desktop or of a command line. What and
+// why: alloy_agent_journal_units in the role's defaults. The entries come as JSON so that systemd's own lines can be
+// rebuilt from their fields; every line is rewritten below, and one still in that form is dropped.
+loki.relabel "journal" {
+  forward_to = []
+
+  // User units and every process of an account from uid 1000 up: the desktop, the terminals, the agents' sessions.
+  rule {
+    source_labels = ["__journal__systemd_user_unit"]
+    regex         = ".+"
+    action        = "drop"
+  }
+
+  rule {
+    source_labels = ["__journal__uid"]
+    regex         = "[1-9][0-9]{3,}"
+    action        = "drop"
+  }
+
+  // Their COMMAND= is the command line itself.
+  rule {
+    source_labels = ["__journal_syslog_identifier"]
+    regex         = {{ alloy_agent_journal_drop_identifiers | map('regex_escape') | join('|') | to_json }}
+    action        = "drop"
+  }
+
+  // The kernel's own messages, the system units listed, systemd's state changes; nothing else.
+  rule {
+    source_labels = ["__journal__transport", "__journal__systemd_unit"]
+    separator     = ";"
+    regex         = {{ ('kernel;.*|[^;]*;(' ~ ((alloy_agent_journal_units | map('regex_escape') | list) + alloy_agent_journal_unit_patterns + ['init[.]scope']) | join('|') ~ ')') | to_json }}
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+
+  rule {
+    source_labels = ["__journal_priority_keyword"]
+    target_label  = "level"
+  }
+}
+
+loki.source.journal "journal" {
+  max_age        = "12h"
+  format_as_json = true
+  relabel_rules  = loki.relabel.journal.rules
+  labels         = {job = "journal", instance = "{{ inventory_hostname }}"}
+  forward_to     = [loki.process.journal.receiver]
+}
+
+loki.process "journal" {
+  forward_to = [loki.process.redact.receiver]
+
+  stage.drop {
+    source = "level"
+    value  = "debug"
+  }
+
+  stage.json {
+    expressions = {
+      message     = "MESSAGE",
+      about       = "UNIT",
+      job_type    = "JOB_TYPE",
+      job_result  = "JOB_RESULT",
+      unit_result = "UNIT_RESULT",
+      exit_code   = "EXIT_CODE",
+      exit_status = "EXIT_STATUS",
+      cpu_nsec    = "CPU_USAGE_NSEC",
+    }
+  }
+
+  // Every line becomes its message; the kernel's audit records (AppArmor and the like: the paths and programs of the
+  // desktop) are dropped.
+  stage.drop {
+    source     = "message"
+    expression = "^audit: "
+  }
+
+  stage.output {
+    source = "message"
+  }
+
+  // systemd's state changes: the line is rebuilt from their fields and replaces the message, which holds the unit's
+  // description (for a systemd-run unit, its command line). No fields, or a login session's unit: dropped.
+  stage.match {
+    selector = "{unit=\"init.scope\"}"
+
+    stage.drop {
+      source     = "about"
+      expression = "^({{ alloy_agent_journal_systemd_skip }})?$"
+    }
+
+{% raw %}
+    stage.template {
+      source   = "rebuilt"
+      template = "{{ if and .about (or .job_type .unit_result .exit_code .cpu_nsec) }}unit={{ .about }}{{ with .job_type }} job={{ . }}{{ end }}{{ with .job_result }} result={{ . }}{{ end }}{{ with .unit_result }} unit_result={{ . }}{{ end }}{{ with .exit_code }} exit={{ . }}{{ end }}{{ with .exit_status }} status={{ . }}{{ end }}{{ with .cpu_nsec }} cpu_nsec={{ . }}{{ end }}{{ else }}-{{ end }}"
+    }
+{% endraw %}
+
+    stage.drop {
+      source     = "rebuilt"
+      expression = "^-$"
+    }
+
+    stage.output {
+      source = "rebuilt"
+    }
+  }
+
+  // Whatever happened above, systemd's message text never leaves: a line of it that is not the rebuilt form is dropped.
+  stage.match {
+    selector = "{unit=\"init.scope\"} !~ \"^unit=[^ ]+( (job|result|unit_result|exit|status|cpu_nsec)=[^ ]*)*$\""
+    action   = "drop"
+  }
+
+  // A line still in the journal's JSON form (a field missing, a stage skipped) holds _CMDLINE and every other field:
+  // dropped, never shipped. So is an empty line.
+  stage.drop {
+    expression = "\"_(CMDLINE|EXE|COMM|SYSTEMD_UNIT|TRANSPORT)\":"
+  }
+
+  stage.drop {
+    expression = "^\\s*$"
+  }
+}
+{% endif %}
 
 {{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/redaction.alloy') }}
 {% if alloy_agent_infrastructure | bool %}
