@@ -449,6 +449,37 @@ def test_jobs_fail_closed():
     assert again.exists()
 
 
+def function_text(path: Path, name: str) -> str:
+    text = path.read_text()
+    match = re.search(rf"^{name}\(\) \{{[^\n]*\}}\n", text, re.M) or re.search(rf"^{name}\(\) \{{.*?^\}}\n", text, re.S | re.M)
+    assert match, f"no function {name} in {path}"
+    return match.group(0)
+
+
+def test_drivers_neutralized():
+    """git status runs on candidate content as the lead: no filter, textconv or merge driver of any scope runs."""
+    w = World("drivers")
+    marker = w.base / "filter-ran"
+    evil = w.bin / "evil-filter"
+    evil.write_text(f"#!/bin/sh\ntouch '{marker}'\nexec cat\n")
+    evil.chmod(0o755)
+    (w.base / ".gitconfig").write_text(f"[filter \"evil\"]\n\tclean = {evil}\n\tsmudge = {evil}\n")
+    wt = w.worktree("candidate")
+    (wt / ".gitattributes").write_text("*.txt filter=evil\n")
+    (wt / "a.txt").write_text("content\n")
+    w.git("-c", "filter.evil.clean=cat", "-c", "filter.evil.smudge=cat", "add", ".", cwd=wt)
+    w.git("-c", "filter.evil.clean=cat", "-c", "filter.evil.smudge=cat", "commit", "-q", "-m", "candidate", cwd=wt)
+    later = time.time() + 5
+    os.utime(wt / "a.txt", (later, later))  # stat differs from the index: status has to read the content
+    assert not marker.exists()
+    w.run(check_rc=0)
+    assert not marker.exists(), "a filter driver of the lead's config ran on candidate content"
+    # the overrides are lead-integrate.sh's, copied: they cannot drift apart
+    for name in ("neutralize", "clean"):
+        assert function_text(ROOT / "scripts/lead-cleanup.sh", name) == function_text(
+            ROOT / "scripts/lead-integrate.sh", name), f"{name}() differs from lead-integrate.sh's: copy it again"
+
+
 def test_make_arguments_are_not_shell_text():
     """LEAD_CLEANUP_ARGS reaches the script as words; a command substitution in it (a branch name can hold one) never
     runs. --help comes first, so the script prints its usage and touches nothing."""

@@ -39,6 +39,7 @@ export LC_ALL=C
 die() { echo "lead-cleanup: $*" >&2; exit "${2:-2}"; }
 refuse() { echo "lead-cleanup: REFUSED: $*" >&2; exit 3; }
 show() { local s=${1//[[:cntrl:]]/?}; printf '%s' "$s"; }  # a path as printed: control characters as '?'
+clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
 
 part=worktrees apply=0 names=() keeps=()
 if [[ ${1:-} == workers || ${1:-} == worktrees ]]; then part=$1; shift; fi
@@ -61,6 +62,42 @@ repo=$(git_ rev-parse --show-toplevel 2>/dev/null) || refuse "run it in the lead
 [[ $(git_ -C "$repo" rev-parse --path-format=absolute --git-dir) == "$(git_ -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ]] \
   || refuse "run it in the lead's main checkout, not in a worktree"
 g() { git_ -C "$repo" "$@"; }
+# Drivers off for every git call: `git status` in an integration worktree reads candidate content as the lead, and a
+# .gitattributes there can name any filter, textconv or merge driver some scope configures (git-lfs in
+# /etc/gitconfig). The same overrides as lead-integrate.sh, copied verbatim (tests/lead-cleanup.py compares the two
+# functions): applied for the main checkout here and again for each worktree before its status.
+declare -A neutralized=()
+neutralize() {  # neutralize <git dir option...>: override every driver that git sees there and is not overridden yet
+  local record key value neutral=() config_count i
+  while IFS= read -r -d '' record; do
+    key=${record%%$'\n'*}
+    [[ -z ${neutralized[$key]:-} ]] || continue
+    case $key in
+      filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) value="" ;;
+      filter.*.required) value=false ;;
+      merge.*.driver) value="git merge-file %A %O %B" ;;
+      *) continue ;;
+    esac
+    neutralized[$key]=1
+    neutral+=("$key" "$value")
+  done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
+  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then
+    neutralized[core.attributesfile]=1
+    # And how a diff prints, for every diff whose output this script parses (each also pins these on its command
+    # line): no colour (an escape before "diff --git" or "+" hides the line from the parser), no rename or copy
+    # detection (a line copied into a new file would not show as added), the a/ and b/ prefixes.
+    neutral+=(core.attributesFile /dev/null color.ui never color.diff never diff.renames false diff.noprefix false
+              diff.mnemonicPrefix false diff.relative false)
+  fi
+  config_count=${GIT_CONFIG_COUNT:-0}
+  [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
+  for ((i = 0; i < ${#neutral[@]}; i += 2)); do
+    export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
+    config_count=$((config_count + 1))
+  done
+  export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+}
+neutralize -C "$repo"
 
 human() { if [[ $1 == - ]]; then printf -; elif [[ $1 =~ ^[0-9]+$ ]]; then numfmt --to=iec --suffix=B -- "$1"; else printf '?'; fi; }
 free_of() { df -B1 --output=avail -- "$1" 2>/dev/null | sed -n '2{s/[^0-9]//g;p}'; }
@@ -152,6 +189,7 @@ worktrees_part() {
     age=$(( (now - $(stat -c %Y -- "$path" 2>/dev/null || echo "$now")) / 86400 ))
     # dirty: any uncommitted, untracked or ignored entry, except a .venv link
     dirty=0
+    neutralize -C "$path"
     if st=$(git_ -C "$path" --no-optional-locks status --porcelain=v1 -z --untracked-files=normal --ignored=traditional 2>/dev/null | tr '\0' '\n' | head -c 1000000; exit "${PIPESTATUS[0]}"); then
       mapfile -t fields <<<"$st"
       entries=0
