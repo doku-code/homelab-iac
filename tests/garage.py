@@ -23,6 +23,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 TOKEN = "synthetic-admin-token"
 
 
@@ -366,7 +370,7 @@ def buckets():
     server.shutdown()
     source = (ROOT / "scripts/garage-buckets.py").read_text()
     refused = subprocess.run(["make", "--no-print-directory", "garage-buckets-apply"], cwd=ROOT, capture_output=True, text=True,
-                             env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"})
+                             env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "TMPDIR": os.environ["TMPDIR"]})
     assert refused.returncode != 0 and "GARAGE_APPLY_APPROVED=yes" in refused.stderr, "the Make target is gated too"
     used = set(re.findall(r'call\("([A-Za-z]+)"', source))
     assert used == {"GetClusterLayout", "GetClusterStatus", "ListBuckets", "ListKeys", "GetBucketInfo", "GetKeyInfo", "UpdateClusterLayout",

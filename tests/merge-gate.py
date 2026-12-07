@@ -7,6 +7,7 @@ leaves the machine, no unit is started and no account is switched.
 from __future__ import annotations
 
 import getpass
+import atexit
 import grp
 import hashlib
 import contextlib
@@ -3945,6 +3946,7 @@ def drop_root():
     if os.geteuid() != 0:
         return
     home = tempfile.mkdtemp(prefix="merge-gate-home.")
+    atexit.register(shutil.rmtree, home, True)  # nobody owns it from here on, and removes it when the run ends
     os.chown(home, 65534, 65534)
     os.setgroups([])
     os.setgid(65534)

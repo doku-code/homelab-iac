@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -189,11 +190,18 @@ def test_status_mapping():
 def test_worker_role_limits():
     cfg = config()
     worker = cfg["roles"]["worker"]["permissions"]
-    for permission in ("edit_work_packages", "delete_work_packages", "manage_members", "manage_public_queries",
-                       "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
+    # add_work_packages: 18.0.1 creates in any status of the type (live, 2026-12-07), so a worker that creates could
+    # approve its own work; it reports discovered work as a comment instead (TASK-094)
+    for permission in ("add_work_packages", "edit_work_packages", "delete_work_packages", "manage_members",
+                       "manage_public_queries", "save_queries", "manage_board_views", "manage_versions", "assign_versions"):
         assert permission in cfg["worker_forbidden_permissions"] and permission not in worker, permission
-    for permission in ("view_work_packages", "add_work_packages", "add_work_package_comments", "change_work_package_status"):
-        assert permission in worker, permission
+    # the exact set, as for the reader: a permission added to the role fails here whether the forbidden list names it
+    assert worker == ["view_project", "view_members", "view_work_packages", "add_work_package_comments",
+                      "edit_own_work_package_comments", "add_work_package_attachments", "change_work_package_status",
+                      "work_package_assigned", "view_work_package_watchers"], worker
+    catalogue = oc.permission_catalogue()
+    assert set(cfg["worker_forbidden_permissions"]) <= set(catalogue), "the forbidden list names 18.0.1's permissions"
+    assert not set(cfg["worker_forbidden_permissions"]) & set(worker)
     closed = {s["name"] for s in cfg["statuses"] if s["category"] == "closed"}
     assert all(step["to"] not in closed and step["assignee"] is True for step in cfg["workflows"]["worker"])
     assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == {("Implementation", "Review")}
@@ -434,6 +442,14 @@ def test_apply_and_idempotence():
     assert not any(op.href_id(m["_links"]["principal"]) == str(admin["id"]) for m in fake.memberships.values()), \
         "the administrator is a member of nothing"
     assert len(fake.memberships) == len(fake.projects) * len(config()["members"])
+    # the lead is a member of every project with its role: a relation to a work package it cannot see would be
+    # absent from what `make openproject-ready` reads (TASK-096 review round 1, finding 3)
+    lead_id = str(next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead"))
+    lead_role = str(next(r["id"] for r in fake.roles.values() if r["name"] == cfg["roles"]["lead"]["name"]))
+    for project in fake.projects.values():
+        assert any(op.href_id(m["_links"]["principal"]) == lead_id and op.href_id(m["_links"]["project"]) == str(project["id"])
+                   and lead_role in [op.href_id(r) for r in m["_links"]["roles"]] for m in fake.memberships.values()), project["identifier"]
+    assert "view_work_packages" in cfg["roles"]["lead"]["permissions"]
     global_queries = [q for q in fake.queries.values() if not q["_links"]["project"]["href"]]
     assert len(global_queries) == sum(1 for q in cfg["queries"] if q["scope"] == "global")
     assert len(fake.queries) == len(global_queries) + len(fake.projects)
@@ -454,12 +470,13 @@ def test_apply_and_idempotence():
     task_field = next(cid for cid, f in fake.custom_fields.items() if f["name"] == "Task identifier")
     assert {"href": f"/api/v3/queries/columns/customField{task_field}"} in ready["_links"]["columns"]
     # A grouped query does not show the hierarchy: 18.0.1 refuses both together (the fake too; the second live apply
-    # stopped at the first "Status by repository", 2026-12-07). An ungrouped one leaves the default alone.
+    # stopped at the first "Status by repository", 2026-12-07). An ungrouped one is sent without it.
     grouped = [q for q in fake.queries.values() if q["name"] == "Status by repository"]
     assert len(grouped) == len(fake.projects)
     assert all(q["_links"]["groupBy"] == {"href": "/api/v3/queries/group_bys/status"} and q["showHierarchies"] is False
                for q in grouped)
-    assert ready["_links"]["groupBy"] == {"href": None} and ready["showHierarchies"] is True
+    # an ungrouped one is created without the property; 18.0.1 stored it false (read live 2026-12-07, TASK-096)
+    assert ready["_links"]["groupBy"] == {"href": None} and ready["showHierarchies"] is False
     assert "manual     board dokulab-program" in out
     # second apply: nothing to do, nothing written
     writes = sum(1 for m, *_ in fake.log if m != "GET")
@@ -670,6 +687,25 @@ def test_permission_table():
     code = ops.main(["checks"], out=out, role_clients=role_clients(fake))
     text = out.getvalue()
     assert code == 0 and "FAIL" not in text and f"checks: {len(rows)} row(s), 0 unexpected" in text, text
+    # as observed on 18.0.1 (2026-12-07): the reader's comment answers 404; the worker's type change on its own work
+    # package is refused per attribute (422, through the form there), and so is a status its workflow does not allow
+    assert "ok   19 reader POST work_packages/{wp}/activities: 404 (expected 403 or 404)" in text, text
+    assert "ok   25 worker PATCH work_packages/{assigned} (type (its own)): 422 (expected 403 or 422)" in text, text
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422 (expected 422)" in text, text
+    # the worker: no relation, no watcher of another, no edit of the lead's comment; its upload succeeds on any work
+    # package it sees (add_work_package_attachments is project-wide); the fake refuses it the lead's attachment
+    for line in ("ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 403",
+                 "ok   30 worker POST work_packages/{other}/watchers (add the lead as watcher): 403",
+                 "ok   31 worker DELETE work_packages/{other}/watchers/{user_id:dokulab-lead} (remove the lead as watcher): 403",
+                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403",
+                 "ok   33 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
+                 "ok   34 worker DELETE attachments/{attachment} (delete the lead's attachment): 403"):
+        assert line in text, (line, text)
+    assert sorted(a["fileName"] for a in fake.attachments.values()) == ["permission-check-lead.txt",
+                                                                       "permission-check-worker.txt"]
+    lead_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
+    assert any(lead_id in watchers for watchers in fake.watchers.values()), "the lead still watches"
+    assert all(a["comment"]["raw"] != "edited by the worker" for a in fake.activities.values())
     assert_no_token(fake, text)
     # the expectations bite: a lead role that could delete, or a worker with edit rights, fails rows
     fake = seeded_fake()
@@ -680,7 +716,29 @@ def test_permission_table():
     fake.role_permissions[worker_role].add("edit_work_packages")
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
-    assert "FAIL 32 lead   DELETE" in out.getvalue() and "FAIL 22 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    text = out.getvalue()
+    assert "FAIL 43 lead   DELETE" in text and "FAIL 27 worker PATCH work_packages/{wp} (priority)" in text, text
+    assert "FAIL 25 worker PATCH work_packages/{assigned} (type (its own)): 200" in text, "the type row bites alone"
+    assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422" in text, "the workflow holds"
+    # the worker role as it was entered live, with add_work_packages: it creates, and in Done too (18.0.1 applies no
+    # workflow at creation, 2026-12-07); both creation rows fail, every other row holds
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    worker_role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Worker")
+    fake.role_permissions[worker_role].add("add_work_packages")
+    out = io.StringIO()
+    assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
+    fails = [line for line in out.getvalue().splitlines() if line.startswith("FAIL")]
+    done = next(s["id"] for s in fake.statuses.values() if s["name"] == "Done")
+    made = sorted(w["id"] for w in fake.work_packages.values() if w["subject"] == "worker check")
+    in_done = [w["id"] for w in fake.work_packages.values() if op.href_id(w["_links"]["status"]) == str(done)
+               and w["subject"] == "worker check"]
+    assert len(made) == 2 and len(in_done) == 1, "created, one in Done"
+    # each FAIL names what the creation left, for the administrator to delete
+    assert fails == [f"FAIL 23 worker POST projects/{{project}}/work_packages (create): 201, created "
+                     f"/api/v3/work_packages/{made[0]} (expected 403 or 422)",
+                     f"FAIL 24 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
+                     f"/api/v3/work_packages/{made[1]} (expected 403 or 422)"], fails
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -689,7 +747,7 @@ def test_permission_table():
     row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
     out = io.StringIO()
     assert openproject_checks.run(role_clients(fake), out, data) == 2
-    assert "FAIL 10 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert "FAIL 13 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
     assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()
@@ -725,32 +783,44 @@ def test_permission_table():
     assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
+def created_id(fake):
+    return next(wp["id"] for wp in fake.work_packages.values() if wp["subject"] == "gfm() text check")
+
+
 def test_text_check():
     """Round 5 decision C: the live check of gfm() against OpenProject's renderer. Offline the fake renders nothing, so
     this tests its requests (one work package in the scratch sandbox, one description per corpus entry, read back,
     nothing deleted), its refusal outside a scratch hierarchy and under an administrator token, and its verdict on
     canned HTML."""
     import openproject_text_check as tc
-    entries = tc.load()
+    corpus = tc.load()
+    entries = tc.expanded(corpus)
+    # review round 1: plane-01 to plane-14 are sent through gfm() and, as `<id>-as-plane`, through neutral()
+    assert len(entries) == len(corpus) + 14 and entries[1]["id"] == "plane-01-as-plane" and entries[1]["kind"] == "plane"
+    assert tc.sent(entries[1]) == opt.neutral(entries[0]["source"]) and tc.sent(entries[0]) == opt.gfm(entries[0]["source"])
+    assert [e for e in entries if e["kind"] == "quoted" and tc.sent(e) == opt.quoted(e["source"])][1:]
     fake = seeded_fake()
     assert run(fake, "apply", "--prefix", "scratch-")[0] == 0
     fake.log.clear()
     out = io.StringIO()
-    code = ops.main(["text-check", "--prefix", "scratch-"], out=out, role_clients=role_clients(fake))
-    text = out.getvalue()
-    adversarial = sum(e["kind"] == "adversarial" for e in entries)
-    assert code == 0 and f"text-check: {len(entries)} entr(ies), {adversarial} adversarial, 0 rendered" in text, text
+    (ROOT / ".local").mkdir(exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        _text_check_dump(tc, fake, entries, out, scratch)
+    finally:
+        shutil.rmtree(scratch)
     created = [wp for wp in fake.work_packages.values() if wp["subject"] == tc.SUBJECT]
-    assert len(created) == 1, "one work package per run"
+    assert len(created) == 2, "one work package per run (two runs wrote)"
     project = next(p for p in fake.projects.values() if op.href_id(created[0]["_links"]["project"]) == str(p["id"]))
     assert project["identifier"] == "scratch-dokulab-sandbox", project["identifier"]
-    assert created[0]["description"]["raw"] == opt.gfm(entries[-1]["source"]), "the last entry's gfm() stays"
+    assert created[0]["description"]["raw"] == tc.sent(entries[-1]), "the last entry's text stays"
     methods = [m for m, url, _ in fake.log if "/api/v3/" in url]
-    assert "DELETE" not in methods and methods.count("POST") == 1 and methods.count("PATCH") == len(entries), methods
-    assert all(re.search(r"/api/v3/(users/me|projects/scratch-|types|projects/\d+/work_packages|work_packages/\d+)", url)
+    assert "DELETE" not in methods and methods.count("POST") == 2 and methods.count("PATCH") == 2 * len(entries), methods
+    assert all(re.search(r"/api/v3(/users/me|/projects/scratch-|/types|/projects/\d+/work_packages|/work_packages/\d+|$)", url)
                for _, url, _ in fake.log), "only the scratch project and the work package it created"
     assert_documented(fake)
     assert all("notify=false" in url for m, url, _ in fake.log if m in ("POST", "PATCH")), "written with notify=false"
+    text = out.getvalue()
     assert text.count("\ninfo benign-") == sum(e["kind"] == "benign" for e in entries) and "description" not in text
     assert_no_token(fake, text)
     # refused: outside a scratch hierarchy, and under an administrator token; nothing written
@@ -767,12 +837,43 @@ def test_text_check():
     # the verdict on canned HTML: plain Markdown passes; a work package link, a mention, a macro, a spelled tag, an
     # event handler or a link gfm() did not keep fails
     source = "see #12 and https://x.example/a [doc](docs/a.md)"
-    good = ('<p>see #12 and <a href="https://x.example/a" rel="noopener noreferrer" target="_top">https://x.example/a</a> '
-            '<a href="docs/a.md">doc</a></p><pre><code>x</code></pre><ul><li><em>a</em></li></ul><table><thead><tr>'
-            '<th>a</th></tr></thead></table><h2>t</h2><blockquote><p>q<br></p></blockquote>')
+    rel = 'rel="noopener noreferrer nofollow" target="_top" class="op-uc-link"'
+    good = (f'<p class="op-uc-p">see #12 and <a href="https://x.example/a" {rel}>https://x.example/a</a> '
+            f'<a href="docs/a.md" {rel}>doc</a></p><pre lang="sh" class="highlight highlight-sh op-uc-code-block">'
+            '<span class="nv">x</span><span class="s2">y</span></pre><pre class="op-uc-code-block">z</pre>'
+            '<ul class="op-uc-list_task-list op-uc-list"><li class="op-uc-list--item"><input type="checkbox" '
+            'class="op-uc-list--task-checkbox" disabled><em>a</em></li></ul><figure class="op-uc-figure"><div '
+            'class="op-uc-figure--content"><table class="op-uc-table"><thead class="op-uc-table--head"><tr '
+            'class="op-uc-table--row"><th class="op-uc-table--cell op-uc-table--cell_head">a</th></tr></thead><tbody><tr '
+            'class="op-uc-table--row"><td class="op-uc-table--cell"><code class="op-uc-code">b</code></td></tr></tbody>'
+            '</table></div></figure><h2 id="op-frag-t" class="op-uc-h2">t<a href="#op-frag-t" rel="noopener noreferrer '
+            'nofollow" class="op-uc-link_permalink icon-link op-uc-link" aria-hidden="true"></a></h2><blockquote '
+            'class="op-uc-blockquote"><p class="op-uc-p">q<br></p></blockquote>')
     assert tc.verdict(source, good) == [], tc.verdict(source, good)
+    permalink = '<a href="#op-frag-t" rel="noopener noreferrer nofollow" class="op-uc-link_permalink icon-link op-uc-link" aria-hidden="true"></a>'
     bad = {
         '<p>see <a class="issue work_package preview-trigger" href="/work_packages/12">#12</a></p>': "with class",
+        # the decoration, exactly: an unknown class by its name, wrappers and permalinks only as observed
+        '<p class="op-uc-p op-uc-mention">x</p>': "with class 'op-uc-mention'",
+        '<p class="op-uc-p-x">x</p>': "with class 'op-uc-p-x'",
+        f'<a href="https://x.example/a" {rel.replace("nofollow", "")}>a</a>': "<a> rel",
+        f'<a href="https://x.example/a" {rel.replace("_top", "_blank")}>a</a>': "<a> target",
+        f'<h2 id="op-frag-t">t{permalink.replace("#op-frag-t", "#op-frag-u")}</h2>': "outside its heading",
+        f'<p>{permalink}</p>': "outside its heading",
+        f'<h2 id="op-frag-t">{permalink.replace("icon-link ", "")}</h2>': "permalink <a> with class",
+        f'<h2 id="op-frag-t">{permalink.replace(" aria-hidden", " data-x=1 aria-hidden")}</h2>': "with data-x",
+        '<h2 id="user-content-t">t</h2>': "<h2> id 'user-content-t'",
+        '<figure class="op-uc-figure"><div class="op-uc-figure--content"><p>x</p></div></figure>': "<div> other than",
+        '<figure class="op-uc-figure op-uc-x"><div class="op-uc-figure--content"><table class="op-uc-table"></table></div></figure>':
+            "<figure> other than",
+        '<div class="op-uc-figure--content"><table class="op-uc-table"></table></div>': "<div> other than",
+        '<table class="op-uc-table"></table>': "outside the figure wrapper",
+        '<p><span class="nv">x</span></p>': "<span> other than a highlighter token",
+        '<pre><span class="nv mention">x</span></pre>': "<span> other than a highlighter token",
+        '<pre><span class="nv" data-id="4">x</span></pre>': "<span> other than a highlighter token",
+        '<pre><span class="mention">x</span></pre>': "<span> other than a highlighter token",
+        '<pre lang="sh" class="highlight highlight-py op-uc-code-block">x</pre>': "with class 'highlight-py'",
+        '<pre class="highlight op-uc-code-block">x</pre>': "with class 'highlight'",
         '<p><a href="/work_packages/12">#12</a></p>': "not a target gfm() kept",
         '<p><mention class="mention" data-id="4" data-type="user">@x</mention></p>': "element <mention>",
         '<p><macro class="toc"></macro></p>': "element <macro>",
@@ -786,6 +887,19 @@ def test_text_check():
     for rendered, why in bad.items():
         problems = tc.verdict(source, rendered)
         assert any(why in problem for problem in problems), (rendered, problems)
+    # Plane text (kind plane, sent through neutral()): no link at all
+    assert tc.verdict(source, f'<p class="op-uc-p"><a href="https://x.example/a" {rel}>x</a></p>', kind="plane")
+    assert tc.verdict(source, '<p class="op-uc-p">https://x.example/a</p>', kind="plane") == []
+    # review round 1, minor 5: Plane text renders only paragraphs, line breaks and block quotes
+    quote = '<blockquote class="op-uc-blockquote"><p class="op-uc-p">a<br>b</p></blockquote>'
+    assert tc.verdict(source, quote, kind="quoted") == [] and tc.verdict(source, quote, kind="plane") == []
+    for element in ('<p class="op-uc-p"><em>x</em></p>', '<h1 class="op-uc-h1">x</h1>', '<p class="op-uc-p"><code class="op-uc-code">x</code></p>'):
+        assert any("in Plane text" in p for p in tc.verdict(source, element, kind="plane")), element
+    # minor 6: a kept target is allowed as often as gfm() kept it, not more
+    once = f'<p class="op-uc-p"><a href="https://x.example/a" {rel}>a</a></p>'
+    assert tc.verdict("see https://x.example/a", once) == []
+    assert any("not a target gfm() kept" in p for p in tc.verdict("see https://x.example/a", once + once))
+    assert tc.verdict("https://x.example/a and https://x.example/a", once + once) == []
     # a failing render is reported by id, never with the body; the exit code is 2
     lines = []
 
@@ -817,10 +931,373 @@ def test_text_check():
     assert tc.run(Canned(), config_scratch(), "scratch-", out, one) == 2
     assert "FAIL r5-1: <a> with class" in out.getvalue() and "macro" not in out.getvalue(), out.getvalue()
     assert ("POST", "projects/7/work_packages") in lines and ("PATCH", "work_packages/99") in lines
+    # review round 2, finding 3: a benign entry's `info` line prints the HTML redacted, like the dump
+    out = io.StringIO()
+    tc.run(Canned(), config_scratch(), "scratch-", out, [e for e in entries if e["kind"] == "benign"][:1])
+    info = [line for line in out.getvalue().splitlines() if line.startswith("info ")]
+    assert info and all(tc.REMOVED in line and ">#12<" not in line for line in info), out.getvalue()
+
+    # minor 8: a run that stops still writes what it has (complete false); the dump keeps no text of the instance
+    class Stopping(Canned):
+        def update(self, path, change, params=None):
+            if len([x for x in lines if x[0] == "PATCH"]) >= 2:
+                raise op.OpenProjectError("PATCH", path, 503)
+            return super().update(path, change, params)
+
+    lines.clear()
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        dump = scratch / "stopped.json"
+        try:
+            tc.run(Stopping(), config_scratch(), "scratch-", io.StringIO(), corpus[:5], dump=dump)
+            raise AssertionError("the run should stop")
+        except op.OpenProjectError:
+            pass
+        data = json.loads(dump.read_text(encoding="utf-8"))
+        assert data["complete"] is False and data["work_package"] == 99 and len(data["entries"]) == 2, data
+        assert "openproject_pinned" not in data, "no version unless the caller states one"
+        assert "subject" not in dump.read_text()
+
+        # review round 2, nit 7: a dump that cannot be written does not mask the run's own error
+        class Occupied(Stopping):
+            def update(self, path, change, params=None):
+                blocked.touch()
+                return super().update(path, change, params)
+
+        lines.clear()
+        blocked = scratch / "blocked.json"
+        answer = io.StringIO()
+        try:
+            tc.run(Occupied(), config_scratch(), "scratch-", answer, corpus[:5], dump=blocked)
+            raise AssertionError("the run should stop")
+        except op.OpenProjectError as error:
+            assert error.status == 503 and "dump not written" in answer.getvalue(), (error, answer.getvalue())
+    finally:
+        shutil.rmtree(scratch)
+    made = ('<p><a class="issue work_package op-uc-link" data-hover-card-url="/work_packages/12/hover_card" '
+            'aria-label="#12: a subject" href="/work_packages/12">#12 a subject</a> <a class="user-mention" '
+            'href="/users/4" title="User Jane Doe">Jane Doe</a> <a href="/versions/3" class="version op-uc-link">Release 1'
+            '</a> <mention class="mention" data-id="4" data-text="@jane">@jane</mention> <a href="https://x.example/a" '
+            f'{rel}>kept</a></p>')
+    clean = tc.redacted(made)
+    for secret in ("a subject", "Jane", "Release 1", "@jane", "hover_card"):
+        assert secret not in clean, (secret, clean)
+    assert ">kept</a>" in clean and 'href="/work_packages/12"' in clean and tc.verdict("x", clean) == tc.verdict("x", made)
+
+
+def _text_check_dump(tc, fake, entries, out, scratch):
+    """The text check's dump (minors 7 and 8): under .local/ only, never overwritten, the version as the caller
+    states it (API v3 shows coreVersion to administrators only), one record per entry sent."""
+    dump = scratch / "rendered.json"
+    code = ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump), "--openproject-version", "18.0.1"],
+                    out=out, role_clients=role_clients(fake))
+    text = out.getvalue()
+    judged = sum(e["kind"] != "benign" for e in entries)
+    assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial, plane or quoted, 0 rendered" in text, text
+    data = json.loads(dump.read_text(encoding="utf-8"))
+    assert data["openproject_pinned"] == "18.0.1" and data["work_package"] == created_id(fake) and data["complete"] is True
+    assert set(data) == {"openproject_pinned", "work_package", "complete", "entries"}
+    assert [r["id"] for r in data["entries"]] == [e["id"] for e in entries]
+    assert all(set(r) == {"id", "kind", "source", "gfm", "html", "problems"} for r in data["entries"])
+    assert all(r["gfm"] == tc.sent(e) for r, e in zip(data["entries"], entries))
+    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=io.StringIO(),
+                    role_clients=role_clients(fake)) == 1, "a dump is never overwritten"
+    outside = Path(tempfile.mkdtemp(dir=scratch.parent.parent / "tests"))
+    try:
+        answer = io.StringIO()
+        assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(outside / "x.json")], out=answer,
+                        role_clients=role_clients(fake)) == 1 and "under" in answer.getvalue() and not any(outside.iterdir())
+    finally:
+        shutil.rmtree(outside)
+    # without --openproject-version the field is absent: the lead (no administrator) is shown no coreVersion
+    second = scratch / "second.json"
+    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(second)], out=io.StringIO(),
+                    role_clients=role_clients(fake)) == 0
+    assert "openproject_pinned" not in json.loads(second.read_text(encoding="utf-8"))
+    assert "coreVersion" not in role_clients(seeded_fake())["lead"].get(op.API)
+    # the Make target passes the pinned image tag, quoted
+    makefile = (ROOT / "Makefile").read_text()
+    assert "--dump '$(OPENPROJECT_TEXT_DUMP)' --openproject-version '$(OPENPROJECT_PINNED_VERSION)'" in makefile
+    pinned = subprocess.run(["make", "--no-print-directory", "-s", "--eval",
+                             "pinned-version: ; @echo $(OPENPROJECT_PINNED_VERSION)", "pinned-version"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    tag = re.search(r'^image:\n(?:  .*\n)*?  tag: "([0-9.]+)-', (ROOT / "services/openproject/values.yaml").read_text(), re.M)
+    assert tag and pinned.stdout.strip() == tag.group(1) == "18.0.1", pinned
+
+
+def ready_world(prefix: str | None = None):
+    """A fake with the structure applied (the saved query "Dependency-ready work" included), a helper that adds a work
+    package as the migration writes one (task identifier, type, priority, status, target version) and one that adds a
+    blocking relation in either stored form."""
+    fake = seeded_fake()
+    argv = ("apply",) + (("--prefix", prefix) if prefix else ())
+    assert run(fake, *argv)[0] == 0
+    field = "customField" + str(next(c["id"] for c in fake.custom_fields.values() if c["name"] == "Task identifier"))
+    status = {s["name"]: s["id"] for s in fake.statuses.values()}
+    priority = {p["name"]: p["id"] for p in fake.priorities.values()}
+    project = next(p for p in fake.projects.values() if p["identifier"] == (prefix or "") + "homelab-iac")
+    task_type = next(t["id"] for t in fake.types.values() if t["name"] == "Task")
+    version = next(iter(fake.versions), None)
+    href = fake_openproject._href
+
+    def add(subject, state="Ready", prio="Normal", task=None, assignee=None):
+        wid = fake.new_id()
+        links = {"self": href("work_packages", wid), "project": href("projects", project["id"]),
+                 "type": href("types", task_type), "status": href("statuses", status[state]),
+                 "priority": href("priorities", priority[prio]), "observedInVersions": [],
+                 "targetVersions": [href("versions", version)] if version else []}
+        if assignee:
+            links["assignee"] = href("users", assignee)
+        fake.work_packages[wid] = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, "subject": subject,
+                                   field: task or f"TASK-{wid:03d}", "_links": links}
+        return wid
+
+    def blocks(blocker, blocked, form="blocks"):
+        """`blocks` from the blocker (how 18.0.1 reads every relation back) or `blocked` from the blocked one (the form
+        the migration posts, in case a server reads it back as posted)."""
+        rid = fake.new_id()
+        frm, to = (blocker, blocked) if form == "blocks" else (blocked, blocker)
+        fake.relations[rid] = {"_type": "Relation", "id": rid, "type": form, "reverseType": fake.REVERSE[form],
+                               "_links": {"self": href("relations", rid), "from": href("work_packages", frm),
+                                          "to": href("work_packages", to)}}
+    return fake, add, blocks
+
+
+def ready(fake, *argv):
+    out = io.StringIO()
+    fake.log.clear()
+    code = ops.main(["ready", *argv], out=out, role_clients=role_clients(fake))
+    return code, out.getvalue()
+
+
+def table(text):
+    """The candidate rows: (state, id) in printed order."""
+    return [(line.split()[0], int(line.split()[1])) for line in text.splitlines()
+            if line.startswith(("ready ", "blocked ", "undecided ")) and line.split()[1].isdigit()]
+
+
+def ready_scene():
+    fake, add, blocks = ready_world()
+    lone = add("no blocker", prio="High", task="TASK-201")
+    done = add("blocked by a closed one", task="TASK-202")
+    blocks(add("finished", state="Done"), done)
+    held = add("blocked by an open one", task="TASK-203")
+    open_blocker = add("in progress", state="Implementation")
+    blocks(open_blocker, held)
+    # the candidate on the blocking end of open work packages, in both forms: it blocks them, they do not block it
+    giver = add("blocks two open ones", task="TASK-205")
+    blocks(giver, add("waits for the giver", state="Backlog"))
+    blocks(giver, add("waits too", state="Implementation"), form="blocked")
+    add("assigned", assignee=next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker"))
+    add("not ready yet", state="Backlog")
+    hostile = add("\x1b[31mred\x1b[0m \u202eevil\nsecond line\r\x9b2J <b>#12</b> " + "long " * 20, prio="Low", task="TASK-204")
+    blocks(open_blocker, hostile, form="blocked")   # a `blocked` relation read back as posted, from the candidate
+    return fake, add, blocks, dict(lone=lone, done=done, held=held, giver=giver, hostile=hostile, open_blocker=open_blocker)
+
+
+def test_ready():
+    """TASK-096: the lead's ready-work selection reads the saved query "Dependency-ready work" and each candidate's
+    relations: ready when no blocker or every blocker closed (a candidate that blocks others stays ready), blocked by
+    an open one, undecided when its relations cannot be read or the result is not Ready and unassigned; the stored
+    query compared with structure.yaml; paged, bounded, read-only, as a non-administrator, the subject as plain
+    text; each blocker read once."""
+    import openproject_ready as rd
+    fake, add, blocks, wp = ready_scene()
+    code, text = ready(fake)
+    assert code == 0, text
+    rows = table(text)
+    assert rows == [("ready", wp["lone"]), ("ready", wp["done"]), ("blocked", wp["held"]), ("ready", wp["giver"]),
+                    ("blocked", wp["hostile"])], (rows, text)   # priority (High, Normal, Low), then id
+    lines = {line.split()[1]: line for line in text.splitlines() if line.split()[0] in ("ready", "blocked") and line.split()[1].isdigit()}
+    assert "TASK-201" in lines[str(wp["lone"])] and " Task " in lines[str(wp["lone"])] and " High " in lines[str(wp["lone"])]
+    assert f"blocked   #{wp['held']}: open blocker(s) #{wp['open_blocker']}" in text
+    assert f"blocked   #{wp['hostile']}: open blocker(s) #{wp['open_blocker']}" in text
+    # the subject is data: one line, no control or format character, nothing interpreted; cut in the table only
+    assert not any(ch in text for ch in ("\x1b", "\u202e", "\r", "\x9b")), repr(text)
+    assert "[31mred [0m evil second line 2J <b>#12</b> long" in lines[str(wp["hostile"])] and lines[str(wp["hostile"])].endswith("…")
+    assert rd.shown("a\nb\u202ec\x9b") == "a b c" and rd.shown("x" * 70, 60).endswith("…")
+    # compact and read-only: 18.0.1 embeds no relation ends, so the two blockers are read once each, although the open
+    # one blocks two candidates; the last line breaks the count down
+    assert text.strip().splitlines()[-1] == ("ready: 3 ready, 2 blocked, 0 undecided; 11 request(s) = 1 users/me + 1 "
+                                             "queries + 1 query pages + 1 statuses + 5 relations + 2 blockers"), text
+    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
+    assert {m for m, _, _ in fake.log} == {"GET"} and len(paths) == 11, paths
+    assert paths.count(f"/api/v3/work_packages/{wp['open_blocker']}") == 1
+    assert_documented(fake)
+    assert_no_token(fake, text)
+    # a server that embeds the ends (the specification's model): no blocker read
+    fake.embed_relations = True
+    code, text = ready(fake)
+    assert code == 0 and text.strip().splitlines()[-1].endswith("+ 5 relations + 0 blockers") and table(text) == rows, text
+    fake.embed_relations = False
+    # undecided: the first candidate's relations answer an error; never listed as ready; exit 1 naming it
+    fake.fail("GET", r"/api/v3/relations$", 403)
+    code, text = ready(fake)
+    assert code == 1 and f"undecided #{wp['lone']}: relations not read (403)" in text and "not read: #" in text, text
+    assert "ready: 2 ready, 2 blocked, 1 undecided;" in text, text
+    # a blocker that cannot be read leaves every candidate it blocks undecided (read once, the answer kept)
+    fake.fail("GET", rf"/api/v3/work_packages/{wp['open_blocker']}$", 404)
+    code, text = ready(fake)
+    assert code == 1 and table(text)[2] == ("undecided", wp["held"]) and table(text)[4] == ("undecided", wp["hostile"]), text
+    assert f"#{wp['open_blocker']} not read (404)" in text and "+ 2 blockers" in text, text
+
+
+def test_ready_query_checked():
+    """TASK-096 review round 1, major 1: the command does not trust the saved query. Each result is checked against
+    its own links (status Ready, no assignee); the stored filters, sort and showHierarchies are compared with
+    structure.yaml; a short page is reported."""
+    fake, add, blocks, wp = ready_scene()
+    query = next(q for q in fake.queries.values() if q["name"] == "Dependency-ready work")
+    # someone removes `assignee !*` in the interface: an assigned Ready work package comes back
+    query["filters"] = [f for f in query["filters"] if not f["_links"]["filter"]["href"].endswith("/assignee")]
+    assigned = next(w["id"] for w in fake.work_packages.values() if w["subject"] == "assigned")
+    code, text = ready(fake)
+    assert code == 1 and ("undecided", assigned) in table(text), text
+    assert f"undecided #{assigned}: the saved query's result is not Ready and unassigned (assigned): was the query edited?" in text
+    assert "not read: query filters" in text and "differ from structure.yaml" in text, text
+    # the status widened: a Backlog work package is no candidate either
+    query["filters"] = [f for f in query["filters"] if not f["_links"]["filter"]["href"].endswith("/status")]
+    code, text = ready(fake)
+    backlog = next(w["id"] for w in fake.work_packages.values() if w["subject"] == "not ready yet")
+    assert code == 1 and f"undecided #{backlog}: the saved query's result is not Ready and unassigned (status Backlog)" in text
+    assert all(state != "ready" or w not in (assigned, backlog) for state, w in table(text))
+    # the sort and the hierarchy view
+    fake2, *_ = ready_scene()
+    query = next(q for q in fake2.queries.values() if q["name"] == "Dependency-ready work")
+    query["showHierarchies"] = True
+    query["_links"]["sortBy"] = list(reversed(query["_links"]["sortBy"]))
+    code, text = ready(fake2)
+    assert code == 1 and "query shows hierarchies" in text and "query sort" in text, text
+    assert "ready: 3 ready, 2 blocked, 0 undecided;" in text, "the classification itself is unchanged"
+    # a server that answers fewer elements than asked while the total counts more: reported, exit 1
+    fake3, add3, _blocks3, _ = ready_scene()
+    fake3.max_page_size = 3
+    code, text = ready(fake3)
+    assert code == 1 and "not read: query: a page of 3 where 100 were asked, 3 of 5 read" in text, text
+    # the shared helper records it for its caller and still ends the collection as before
+    client = role_clients(fake3)["lead"]
+    elements = client.collection("statuses")
+    assert len(elements) == 3 and client.short_pages == ["statuses"], (len(elements), client.short_pages)
+
+
+def test_ready_refusals():
+    """TASK-096: an administrator token is refused before anything else is read, naming the lead's token; what the
+    instance contributes to an error line (a login) is printed as plain text; --json is a new file under .local/ with
+    the whole sanitized subject."""
+    fake, add, blocks, wp = ready_scene()
+    clients = role_clients(fake)
+    lead = next(u for u in fake.users.values() if u["login"] == "dokulab-lead")
+    lead.update(admin=True, login="dokulab-lead\x1b[2J\u202e")
+    out = io.StringIO()
+    fake.log.clear()
+    assert ops.main(["ready"], out=out, role_clients=clients) == 1, out.getvalue()
+    assert "OPENPROJECT_LEAD_TOKEN" in out.getvalue() and "MIGRATION" not in out.getvalue(), out.getvalue()
+    assert "\x1b" not in out.getvalue() and "\u202e" not in out.getvalue(), repr(out.getvalue())
+    assert [url.split(URL, 1)[1] for _, url, _ in fake.log] == ["/api/v3/users/me"]
+    lead.update(admin=False, login="dokulab-lead")
+    (ROOT / ".local").mkdir(exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        code, text = ready(fake, "--json", str(scratch / "ready.json"))
+        data = json.loads((scratch / "ready.json").read_text(encoding="utf-8"))
+        assert code == 0 and data["complete"] and [int(r["id"]) for r in data["rows"]] == [w for _, w in table(text)]
+        assert sum(data["requests"].values()) == 11 and data["rows"][2]["blockers"] == [str(wp["open_blocker"])]
+        subject = data["rows"][4]["subject"]
+        assert subject.endswith("long") and len(subject) > 60 and "\x1b" not in subject, subject   # whole, sanitized
+        assert ready(fake, "--json", str(scratch / "ready.json"))[0] == 1, "never overwritten"
+        code, text = ready(fake, "--json", str(ROOT / "tests" / "ready.json"))
+        assert code == 1 and "under" in text and not (ROOT / "tests" / "ready.json").exists()
+    finally:
+        shutil.rmtree(scratch)
+
+
+def test_ready_scale():
+    """TASK-096: the scratch hierarchy's size (117 work packages, 108 relations): one query read per page of 100, the
+    statuses once, one relations read per candidate, each distinct blocker once; and the classification the
+    relations imply."""
+    fake, add, blocks = ready_world("scratch-")
+    states = ["Ready"] * 60 + ["Backlog"] * 20 + ["Implementation"] * 17 + ["Done"] * 20
+    ids = [add(f"work {n}", state=state, task=f"TASK-{n:03d}") for n, state in enumerate(states, 1)]
+    for n in range(108):   # relation n: the work package at index 60 + n % 57 blocks the candidate at n % 60
+        blocks(ids[60 + n % 57], ids[n % 60], form="blocks" if n % 2 else "blocked")
+    assert len(fake.work_packages) == 117 and len(fake.relations) == 108
+    # implied: candidates 0-47 have two blockers, 48-59 one; a blocker is open below index 97 (Done from there): a
+    # candidate is blocked unless all its blockers have n % 57 >= 37, which leaves 20 ready; 57 distinct blockers
+    code, text = ready(fake, "--prefix", "scratch-")
+    summary = text.strip().splitlines()[-1]
+    assert code == 0 and summary == ("ready: 20 ready, 40 blocked, 0 undecided; 121 request(s) = 1 users/me + 1 queries "
+                                     "+ 1 query pages + 1 statuses + 60 relations + 57 blockers"), summary
+    assert "[scratch] Dependency-ready work: 60 candidate(s)" in text, text
+    # more than a page of candidates: the query is read page by page
+    for n in range(50):
+        add(f"more {n}")
+    code, text = ready(fake, "--prefix", "scratch-")
+    summary = text.strip().splitlines()[-1]
+    assert code == 0 and "110 candidate(s)" in text and summary == (
+        "ready: 70 ready, 40 blocked, 0 undecided; 172 request(s) = 1 users/me + 1 queries + 2 query pages + 1 statuses "
+        "+ 110 relations + 57 blockers"), summary
+    assert_documented(fake)
 
 
 def config_scratch():
     return oc.with_prefix(config(), "scratch-")
+
+
+RENDERED = Path(__file__).resolve().parent / "fixtures" / "openproject" / "rendered-18.0.1.json"
+# What OpenProject 18.0.1 rendered on 2026-12-07 of the gfm() of that day, which the check must keep failing: the
+# entry, and what each failure must name.
+RENDERED_DISAGREEMENTS = {
+    "r5-11": ("class 'issue work_package'", "aria-label", "link to '/work_packages/12'"),  # #12 linked inside an autolink
+    "r4-2": ("link to '%3Cx'",),                       # a destination gfm() meant as text
+    "r5-1": ("link to '/u%60'",),                      # a link with a backtick in its destination
+    "r5-2": ("link to '/u'",),                         # a link with a backtick in its title
+    "a-3": ("link to 'https://x.example/&!#35;12'",),  # OpenProject's own autolink of a bare URL left as text
+    "a-1": ("link to 'https://img.example/p.png'",),   # the same, inside an image gfm() left as text
+    # the lead's probe of 18:26Z (review round 1), the gfm() of commit 36581f0b, its HTML redacted()
+    "t-dest-1": ("link to '/work_packages/12'", "link to 'user#4'"),  # a title ending in \" : no link, #12 text
+    "t-dest-2": ("link to '/work_packages/12'",),                    # a table row split at | before links
+    "t-em-1": ("link to '/work_packages/12'",),                      # #12 after an emphasis _
+    "t-auto-4": ("link to 'mailto:a@-x.example'", "link to 'mailto:b@.x.example'", "link to 'mailto:c@_x.example'"),
+    "plane-18": ("link to 'mailto:a@-x.example'",),                  # neutral() text: @ before -
+}
+
+
+# entries whose corpus source changed after 18.0.1 rendered them: the source the fixture keeps
+RENDERED_SUPERSEDED = {
+    # review round 2, finding 4: two header columns dropped the second link's cell; the corpus entry has four now
+    "t-dest-2": '| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 "x|y") |',
+}
+PROBE_ENTRIES = ("t-dest-1", "t-dest-2", "t-em-1", "t-auto-4", "plane-18")
+
+
+def test_rendered_fixture():
+    """TASK-095: the check over what OpenProject 18.0.1 rendered on 2026-12-07 (the lead's dump of the scratch run,
+    one aria-label replaced): the decoration on every entry passes, and exactly the disagreements fail, each for its
+    reason. A regression test of the check: this HTML must keep failing whatever gfm() becomes."""
+    import openproject_text_check as tc
+    data = json.loads(RENDERED.read_text(encoding="utf-8"))
+    assert data["openproject"] == "18.0.1" and len(data["entries"]) == 53
+    corpus = {entry["id"]: entry for entry in tc.load()}
+    failing = {}
+    for entry in data["entries"]:
+        if entry["id"] in RENDERED_SUPERSEDED:   # the corpus entry changed since; the fixture keeps what rendered
+            assert corpus[entry["id"]]["source"] != entry["source"] and entry["source"] == RENDERED_SUPERSEDED[entry["id"]]
+        else:
+            assert corpus[entry["id"]]["source"] == entry["source"], f"{entry['id']}: the corpus entry is the one rendered"
+        problems = tc.verdict(entry["source"], entry["html"], kind=entry["kind"])
+        if problems:
+            failing[entry["id"]] = problems
+    assert set(failing) == set(RENDERED_DISAGREEMENTS), sorted(failing)
+    for entry_id, needles in RENDERED_DISAGREEMENTS.items():
+        for needle in needles:
+            assert any(needle in problem for problem in failing[entry_id]), (entry_id, needle, failing[entry_id])
+    assert "(subject of work package 12 on the instance, removed by the lead)" in RENDERED.read_text(), \
+        "no text of the instance in the fixture"
+    # the probe entries of review round 1 went through redacted(): no hover-card URL, no work package link's text
+    probes = [e for e in data["entries"] if e["id"] in PROBE_ENTRIES]
+    assert len(probes) == len(PROBE_ENTRIES) and all(tc.redacted(e["html"]) == e["html"] for e in probes)
+    assert all("hover_card" not in e["html"] and 'aria-label="#' not in e["html"] for e in probes)
+    assert sum(tc.REMOVED in e["html"] for e in probes) == 3, "t-dest-1, t-dest-2 and t-em-1 held work package links"
 
 
 def test_wiring():
@@ -829,6 +1306,8 @@ def test_wiring():
                    "openproject-structure-checklist"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert 'test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes' in makefile
+    assert re.search(r"^openproject-ready:\n\t\$\(DOKU_SECRETS\) run /openproject-lead -- \$\(OPENPROJECT_STRUCTURE\) ready", makefile, re.M)
+    assert "make openproject-ready" in (ROOT / "docs/guides/engineering-orchestration.md").read_text()
     assert re.search(r"^openproject-text-check:", makefile, re.M) and 'test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes' in makefile
     answer = subprocess.run(["make", "--no-print-directory", "openproject-text-check", "DOKU_SECRETS=/bin/false",
                              "OPENPROJECT_TEXT_CHECK_APPROVED=yes"], cwd=ROOT,
@@ -851,7 +1330,9 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_permission_table, test_text_check, test_wiring)
+             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_ready, test_ready_query_checked,
+             test_ready_refusals, test_ready_scale,
+             test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             FAKES.clear()

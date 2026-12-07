@@ -78,6 +78,7 @@ class Fake:
         self.relations: dict[int, dict] = {}
         self.activities: dict[int, dict] = {}
         self.attachments: dict[int, dict] = {}
+        self.watchers: dict[int, set] = {}  # work package id -> user ids
         self.conflicts: dict[int, int] = {}
         self.corrupt_uploads = False
         # what a person enters under Administration → Work packages → Workflows: (role id, type id) →
@@ -87,7 +88,15 @@ class Fake:
         self.write_readonly_attributes = False   # the administration setting `apiv3_write_readonly_attributes`
         # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
         # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
+        # 18.0.1 (read live 2026-12-07, the lead's token): every relation reads back as `blocks` from the blocker,
+        # `reverseType` `blocked`, whatever form created it.
         self.canonical_relations = True
+        # 18.0.1 (read live 2026-12-07): the relations collection carries no `_embedded.from`/`to`, although the
+        # specification's read model documents them; True answers with them, as a server that follows the model.
+        self.embed_relations = False
+        # A server that answers fewer elements than asked (a cap on pageSize) while `total` counts them all: None for
+        # none (not observed on 18.0.1; a fault the tools must report, not take for the whole collection).
+        self.max_page_size: int | None = None
         # 18.0.1 (2026-12-07, the lead's probe): the version filter is `targetVersion` (singular), `version` answers too;
         # `targetVersions` is 404. No tool filters by version.
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
@@ -229,7 +238,7 @@ class Fake:
         self.after_commit.append([method, re.compile(path_regex), status, times])
 
     def dispatch(self, method, path, query, body, headers):
-        if not path.startswith(API + "/"):
+        if not (path == API or path.startswith(API + "/")):
             return self.error(404, "NotFound")
         payload = None
         if body and headers.get("Content-Type") == "application/json":
@@ -246,7 +255,7 @@ class Fake:
         return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
 
     def collection(self, elements, query):
-        size = int(query.get("pageSize", 20))
+        size = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9)
         offset = int(query.get("offset", 1))
         page = elements[(offset - 1) * size: offset * size]
         return self.ok({"_type": "Collection", "total": len(elements), "count": len(page), "pageSize": size,
@@ -264,11 +273,15 @@ class Fake:
         parts = path.strip("/").split("/")
         flt = self.filters(query)
         head = parts[0]
+        if parts == [""] and method == "GET":   # the root
+            # coreVersion only for an administrator (the API's root representer; 18.0.1 showed the lead none)
+            root = {"_type": "Root", "instanceName": "OpenProject"}
+            return self.ok({**root, "coreVersion": "18.0.1"} if self.users[self.me]["admin"] else root)
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
         refused = self.denied(method, parts, payload)
         if refused:
-            return self.error(refused, "MissingPermission" if refused == 403 else "NotFound")
+            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"))
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
             store = getattr(self, head)
             return self.collection(list(store.values()), query)
@@ -444,9 +457,91 @@ class Fake:
                                             "project": links.get("project") or {"href": None},
                                             "sortBy": links.get("sortBy", []), "columns": self.known_columns(links.get("columns", [])),
                                             "groupBy": links.get("groupBy") or {"href": None}},
-                                 "showHierarchies": payload.get("showHierarchies", True)}
+                                 "showHierarchies": payload.get("showHierarchies", False)}   # 18.0.1, read live 2026-12-07: created without it, stored false
             return self.ok(self.queries[qid], 201)
+        if len(parts) == 2 and parts[1].isdigit() and method == "GET":
+            return self.view_query(int(parts[1]), query)
         raise KeyError(parts)
+
+    # -- a saved query's results (TASK-096) ---------------------------------------------------------------------
+    # GET /api/v3/queries/{id} (query.yml, 18.0.1): the query with `_embedded.results`, a WorkPackageCollection
+    # paged by `pageSize` and `offset`, a page number, 20 a page without a page size (read live 2026-12-07: the
+    # scratch query's 12 results came 20 a page, `pageSize=5&offset=2` gave the 6th to 10th). Without a `filters` parameter
+    # the persisted filters apply; the fake evaluates the filters and sort criteria the DokuLab queries use (status,
+    # assignee, priority, type, project; priority and id) and answers 400 to another, so that a test never passes on a
+    # filter it ignored. Visibility (query.yml's 404): a public query or one's own; results only of work packages in
+    # projects with view_work_packages.
+    QUERY_OPERATORS = {"=", "!", "*", "!*", "o", "c"}
+
+    REVERSE = {"blocks": "blocked", "blocked": "blocks", "precedes": "follows", "follows": "precedes",
+               "includes": "partof", "partof": "includes", "requires": "required", "required": "requires",
+               "duplicates": "duplicated", "duplicated": "duplicates", "relates": "relates"}
+
+    def view_query(self, qid: int, query: dict):
+        stored = self.queries.get(qid)
+        me = self.users[self.me]
+        if stored is None or not (me["admin"] or stored["public"] or _id(stored["_links"]["user"]) == str(self.me)):
+            return self.error(404, "NotFound")
+        items = [w for w in self.work_packages.values()
+                 if me["admin"] or self.may("view_work_packages", _id(w["_links"]["project"]))]
+        for item in stored.get("filters", []):
+            name = _id(item["_links"]["filter"])
+            operator = urllib.parse.unquote(_id(item["_links"]["operator"]) or "")
+            values = {_id(v) for v in item["_links"].get("values") or []} | {str(v) for v in item.get("values") or []}
+            link = {"status": "status", "assignee": "assignee", "priority": "priority", "type": "type",
+                    "project": "project"}.get(name)
+            if link is None or operator not in self.QUERY_OPERATORS:
+                return self.error(400, "InvalidQuery", f"the fake does not evaluate filter {name} {operator}")
+            def value(w, link=link):
+                return _id((w["_links"].get(link) or {}).get("href") if isinstance(w["_links"].get(link), dict) else None)
+            if operator == "=":
+                items = [w for w in items if value(w) in values]
+            elif operator == "!":
+                items = [w for w in items if value(w) not in values]
+            elif operator == "*":
+                items = [w for w in items if value(w)]
+            elif operator == "!*":
+                items = [w for w in items if not value(w)]
+            else:   # o / c: open / closed status
+                closed = operator == "c"
+                items = [w for w in items if self.statuses[int(value(w))]["isClosed"] == closed]
+        for href in reversed(stored["_links"].get("sortBy") or []):
+            attribute, direction = _id(href).rsplit("-", 1)
+            if attribute == "priority":
+                key = lambda w: self.priorities.get(int(_id(w["_links"].get("priority")) or 0), {}).get("position", 0)  # noqa: E731
+            elif attribute == "id":
+                key = lambda w: w["id"]  # noqa: E731
+            else:
+                return self.error(400, "InvalidQuery", f"the fake does not sort by {attribute}")
+            items = sorted(items, key=key, reverse=direction == "desc")
+        size, offset = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9), int(query.get("offset", 1))
+        page = [self.titled(w) for w in items[(offset - 1) * size: offset * size]]
+        results = {"_type": "WorkPackageCollection", "total": len(items), "count": len(page), "pageSize": size,
+                   "offset": offset, "_embedded": {"elements": page}}
+        columns = [dict(c, title=self.column_title(_id(c))) for c in stored["_links"].get("columns") or []]
+        return self.ok({**stored, "_links": {**stored["_links"], "columns": columns}, "_embedded": {"results": results}})
+
+    def column_title(self, name: str) -> str:
+        field = self.custom_fields.get(int(name[len("customField"):])) if name.startswith("customField") else None
+        return field["name"] if field else name
+
+    def titled(self, wp: dict) -> dict:
+        """A work package as a collection or an embedding shows it: its links carry the linked resource's title
+        (link.yml: `title`), here for the links the selection prints."""
+        stores = {"project": (self.projects, "name"), "type": (self.types, "name"), "priority": (self.priorities, "name"),
+                  "status": (self.statuses, "name"), "targetVersions": (self.versions, "name")}
+        links = dict(wp["_links"])
+        for name, (store, attribute) in stores.items():
+            def title(link):
+                ident = _id(link)
+                found = store.get(int(ident)) if ident and ident.isdigit() else None
+                return dict(link, title=found[attribute]) if found else link
+            value = links.get(name)
+            if isinstance(value, list):
+                links[name] = [title(v) for v in value]
+            elif isinstance(value, dict) and value.get("href"):
+                links[name] = title(value)
+        return {**wp, "_links": links}
 
     # -- work packages (TASK-095) -------------------------------------------------------------------------------
     def wp_repr(self, wp):
@@ -499,12 +594,12 @@ class Fake:
                     return "PropertyConstraintViolation"
         if self.closed_version(links, current):
             return "PropertyConstraintViolation"
-        if "status" in links and not user["admin"]:
+        # The role's workflow holds a change of an existing work package only. At creation 18.0.1 takes any status
+        # (live permission checks, 2026-12-07: the worker created a Task in Done; its form validated Done and Ready
+        # while the schema listed only Backlog as allowed).
+        if "status" in links and not user["admin"] and current is not None:
             target = int(_id(links["status"]))
-            if current is None:
-                start = next((sid for sid, st in self.statuses.items() if st["isDefault"]), None)
-            else:
-                start = int(_id(current["_links"]["status"]))
+            start = int(_id(current["_links"]["status"]))
             if target != start:
                 project = str(_id(links.get("project")) or payload.get("_project") or _id((current or {})["_links"]["project"]))
                 type_id = int(_id(links.get("type") or (current or {}).get("_links", {}).get("type")))
@@ -512,7 +607,7 @@ class Fake:
                 assignee = current is not None and _id((current["_links"].get("assignee") or {})) == str(self.me)
                 if not any(frm == start and to == target and (assignee or not own)
                            for rid in roles for frm, to, own in self.workflows.get((rid, type_id), set())):
-                    return "PropertyConstraintViolation"   # the status is not reachable from the default for this role
+                    return "PropertyConstraintViolation"   # no transition of this role ("no valid transition exists")
         return None
 
     def roles_in(self, project) -> list[int]:
@@ -553,6 +648,22 @@ class Fake:
             ok = self.may("manage_public_queries", project) if project else \
                 any(self.may("manage_public_queries", p) for p in self.projects)
             return None if ok else 403
+        if head == "activities" and n == 2 and method == "PATCH":
+            # the specification says "edit journals"; the role permissions are edit_work_package_comments (anyone's)
+            # and edit_own_work_package_comments (the author's own)
+            activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
+            if activity is None:
+                return None
+            project = _id(self.work_packages[activity["_wp"]]["_links"]["project"])
+            own = _id(activity["_links"]["user"]) == str(self.me) and self.may("edit_own_work_package_comments", project)
+            return None if own else need("edit_work_package_comments", project)
+        if head == "attachments" and n == 2 and method == "DELETE":
+            # the specification: edit permission for the container (not read live on 18.0.1: whether
+            # add_work_package_attachments also deletes is unknown; the permission row accepts both answers)
+            attachment = self.attachments.get(int(parts[1])) if parts[1].isdigit() else None
+            if attachment is None:
+                return None
+            return need("edit_work_packages", _id(self.work_packages[attachment["_wp"]]["_links"]["project"]))
         if head == "work_packages" and n == 1 and method == "POST":
             return need("add_work_packages", _id((payload.get("_links") or {}).get("project")) or payload.get("_project"))
         if head == "work_packages" and n >= 2 and parts[1].isdigit():
@@ -569,7 +680,10 @@ class Fake:
                 other = [k for k in payload if k not in ("lockVersion", "_links")] + \
                     [k for k in links if k not in ("status", "targetVersions")]
                 if other and not self.may("edit_work_packages", project):
-                    return 403
+                    # a role that may change the status reaches the update and is refused per attribute, 422 (the
+                    # worker's form, 2026-12-07: "Type was attempted to be written but is not writable"); one that
+                    # may change nothing is refused as a whole
+                    return 422 if self.may("change_work_package_status", project) else 403
                 # assign_versions for the target versions: the permission's name; that it governs `targetVersions`
                 # on 18.0.1 is not read live
                 if "targetVersions" in links and not (self.may("assign_versions", project) or self.may("edit_work_packages", project)):
@@ -577,6 +691,17 @@ class Fake:
                 if "status" in links and not (self.may("change_work_package_status", project)
                                               or self.may("edit_work_packages", project)):
                     return 403
+            if n == 3 and method == "POST" and parts[2] == "activities":
+                # 18.0.1 (live permission checks, 2026-12-07): the reader's comment answers 404, not 403
+                return None if self.may("add_work_package_comments", project) else 404
+            if n == 3 and method == "POST" and parts[2] == "watchers":
+                # the specification (18.0.1, work_package_watchers.yml): view work package for oneself, add work
+                # package watchers for another user
+                if _id(payload.get("user")) == str(self.me):
+                    return None
+                return need("add_work_package_watchers", project)
+            if n == 4 and method == "DELETE" and parts[2] == "watchers":
+                return need("delete_work_package_watchers", project)  # the specification: delete work package watchers
             if n == 3 and method == "POST":
                 return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
                              "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
@@ -679,6 +804,18 @@ class Fake:
                     items = [r for r in items if any(str(_id(r["_links"][e])) in values for e in ends)]
                 elif name == "type":
                     items = [r for r in items if r["type"] in values]
+                else:   # 18.0.1 (read live 2026-12-07): a filter it does not know is refused, not ignored
+                    return self.error(400, "InvalidQuery")
+            if not self.users[self.me]["admin"]:   # relations between work packages one may see
+                items = [r for r in items if all(self.may("view_work_packages", _id(self.work_packages[int(_id(r["_links"][e]))]["_links"]["project"]))
+                                                 for e in ("from", "to") if int(_id(r["_links"][e])) in self.work_packages)]
+            # relation_read_model.yml (18.0.1) documents `_embedded.from` and `_embedded.to`, the two work packages; that
+            # the collection embeds them is the specification's model, not read live (2026-12-07). `embed_relations`
+            # False answers without them, as a server that does not.
+            if self.embed_relations:
+                items = [{**r, "_embedded": {e: self.titled(self.work_packages[int(_id(r["_links"][e]))])
+                                             for e in ("from", "to") if int(_id(r["_links"][e])) in self.work_packages}}
+                         for r in items]
             return self.collection(items, query)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
             wid = int(parts[1])
@@ -689,7 +826,7 @@ class Fake:
                     kind = {"blocked": "blocks", "follows": "precedes", "duplicated": "duplicates",
                             "partof": "includes", "requires": "required"}[kind]
                     frm, to = to, frm
-                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind,
+                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind, "reverseType": self.REVERSE.get(kind),
                                        "_links": {"self": _href("relations", rid), "from": frm, "to": to}}
                 return self.ok(self.relations[rid], 201)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
@@ -716,6 +853,22 @@ class Fake:
                                          "_links": {"self": _href("attachments", aid),
                                                     "downloadLocation": {"href": f"{API}/attachments/{aid}/content"}}}
                 return self.ok({k: v for k, v in self.attachments[aid].items() if k != "_content"}, 201)
+        if head == "work_packages" and len(parts) == 3 and parts[2] == "watchers" and method == "POST":
+            user = self.users[int(_id(payload["user"]))]
+            watchers = self.watchers.setdefault(int(parts[1]), set())
+            known = user["id"] in watchers
+            watchers.add(user["id"])
+            return self.ok(self.user_repr(user), 200 if known else 201)
+        if head == "work_packages" and len(parts) == 4 and parts[2] == "watchers" and method == "DELETE":
+            self.watchers.setdefault(int(parts[1]), set()).discard(int(parts[3]))
+            return 204, {}, b""
+        if head == "activities" and len(parts) == 2 and method == "PATCH":
+            activity = self.activities[int(parts[1])]
+            activity["comment"] = payload["comment"]
+            return self.ok(activity)
+        if head == "attachments" and len(parts) == 2 and method == "DELETE":
+            del self.attachments[int(parts[1])]
+            return 204, {}, b""
         if head == "attachments" and len(parts) == 3 and parts[2] == "content" and method == "GET":
             return 200, {"Content-Type": "application/octet-stream"}, self.attachments[int(parts[1])]["_content"]
         raise KeyError(parts)

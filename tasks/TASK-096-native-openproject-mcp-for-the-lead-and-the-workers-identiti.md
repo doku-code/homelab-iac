@@ -3,7 +3,7 @@ id: TASK-096
 title: 'Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages'
 summary: The MCP endpoint verified and configured for Claude Code, separate lead, worker and read-only identities with negative-access tests, and the acknowledgement and reconciliation mechanism adapted
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -29,12 +29,14 @@ verification_commands: []
 evidence:
 - '2026-12-05: M026 adds to this task the audit of OpenProject authentication and MCP: human sign-in, the lead identity, worker permissions, MCP transport and authentication independent of any interactive redirect, API v3 authentication, project access, work package operations and negative-access tests'
 - '2026-12-07 read without credentials: the deployed 18.0.1 answers POST /mcp with 401 and ''WWW-Authenticate: Bearer … scope="mcp"'', and publishes OAuth metadata (scopes api_v3, scim_v2, mcp, bcf_v2_1; grants authorization_code, client_credentials, refresh_token; no dynamic registration): a native endpoint exists (reference document, section ''Native MCP endpoint''). Not verified: tools, what the Community edition serves, which credential it accepts'
+- '2026-12-07 18:50Z, read with the three role accounts'' API tokens (read-only: initialize, the lists and five read-only tool calls each; nothing written; logs .local/reviews/openproject-mcp/): the Community edition''s native MCP endpoint serves 25 tools (openproject_mcp 1.0.0, protocol 2025-06-18) and accepts the account''s ordinary API token as bearer: no OAuth application, no new identity. current_user returns the token''s own account for lead, worker and reader. All three read 18 projects and 126 work packages; search_users lists 4 users for each role (login and e-mail only in the lead''s view) although API v3''s user list answers 403 for the lead. Nine tools write (create and update work package, comment, relations, time entries); none deletes a work package or administers. Not verified: any writing tool per role, whether creation through MCP applies the workflow, an OAuth client. Next: the permission rows through MCP after the worker-role correction is applied live; the Claude Code configuration (claude mcp add, token from the environment, never in a committed file). Reference: the ''Native MCP endpoint'' section'
+- '2026-12-07 19:36Z (the lead''s ready-work selection reads OpenProject, on the scratch hierarchy): make openproject-ready (scripts/openproject_ready.py, branch head e20c9cd9) finds the saved query ''Dependency-ready work'', checks its stored filters and sort against structure.yaml and each result''s own status and assignee, reads each candidate''s relations and each blocker once, and never lists as ready what it could not read. Run live, read-only, as the lead''s service account on OpenProject 18.0.1 with the scratch prefix: 19:22Z 12 candidates, 12 ready, 0 blocked, 0 undecided, 24 requests; after the review''s fixes 19:36Z the same result in 20 requests (1 users/me, 1 queries, 1 query page, 1 statuses, 12 relations, 4 blockers), exit 0, JSON written. Cross-check against Git: the 12 tasks have no dependency or only completed ones. Independent review (medium): the direction logic is correct; merge after two majors (results not checked to be Ready and unassigned; a direction mutation survived the tests), both fixed with three mutations shown to fail. Read live for the review: relations read back as blocks from the blocker to the blocked work package whatever form created them, with no embedded ends; a ready candidate that itself blocks two open work packages stays ready; a work package with three open blockers shows them; an unknown relations filter answers 400 InvalidQuery; pageSize and offset page the query''s results. Not verified live: a server-capped page size, the stored query after an edit in the web interface, a blocked candidate inside the query''s own results (none of the 12 has an open blocker). Still open for this criterion: the selection on the real hierarchy after cutover (TASK-097). Logs: .local/reviews/openproject-ready/. Also read live with the three role accounts'' ordinary API tokens (18:44Z): the native MCP endpoint, 25 tools, each acting as the token''s own account (the reference has the section); the permission rows through MCP are in work.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: "worker sessions task-092-openproject (MCP permission rows) and task-070-backups (ready-work selection), claude-opus-5-5, medium; reviewer review-096-ready-work (opus, medium), retired"
+  workspace: "/srv/agent-work/task-092-openproject, /srv/agent-work/task-070-backups"
+  branch: "task/task-096-mcp-checks, task/task-096-ready-work"
   pr: ''
   ci: none
   artifacts: []

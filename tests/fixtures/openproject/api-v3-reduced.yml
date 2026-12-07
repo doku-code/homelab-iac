@@ -2,6 +2,10 @@
 source: opf/openproject tag v18.0.1, docs/api/apiv3/openapi-spec.yml and paths/*.yml
 openapi_spec_sha256: 64cd610a2ccae9b474eee2ba7bd068fc85d4330d5db602862616fe7b0fdd95e9
 paths:
+  /api/v3:
+    get:
+      operationId: get_root
+      summary: View root
   /api/v3/users/{id}:
     delete:
       operationId: delete_user
@@ -105,6 +109,16 @@ paths:
     post:
       operationId: create_query
       summary: Create query
+  /api/v3/queries/{id}:
+    delete:
+      operationId: delete_query
+      summary: Delete query
+    get:
+      operationId: get_query
+      summary: View query
+    patch:
+      operationId: update_query
+      summary: Edit Query
   /api/v3/queries/form:
     post:
       operationId: validate_query_create_form
@@ -170,3 +184,21 @@ paths:
     get:
       operationId: get_attachment
       summary: View attachment
+  /api/v3/activities/{id}:
+    get:
+      operationId: get_activity
+      summary: Get an activity
+    patch:
+      operationId: update_activity
+      summary: Update activity
+  /api/v3/work_packages/{id}/watchers:
+    get:
+      operationId: list_watchers
+      summary: List watchers
+    post:
+      operationId: add_watcher
+      summary: Add watcher
+  /api/v3/work_packages/{id}/watchers/{user_id}:
+    delete:
+      operationId: remove_watcher
+      summary: Remove watcher
