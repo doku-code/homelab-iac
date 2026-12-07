@@ -17,7 +17,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # TASK-105 — Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk
 
-> **ID:** TASK-105 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [448b2f786354](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/448b2f786354a524f72ac5ec6bdf1e898d47d551/tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) · `tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md)
+> **ID:** TASK-105 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [da095193cb5c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/da095193cb5c1f1ad1d896dc23dd1ad7f44daf7a/tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) · `tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md)
 >
 > **Related:** [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa) · [Proxmox hosts](/docs/guides/proxmox-hosts)
 
@@ -63,10 +63,13 @@ and came back clean after `zpool clear` and a scrub; `pve-core` froze at 20:12Z 
       inventory identical before and after; S3 self-test 14 of 14.
 - [x] The roots that own guests on the two nodes name the live datastore; plans of vaultwarden, phase, ci-runner,
       storage and deploy-runner show no change.
-- [ ] After this change is on `main`: plans of k3s, postgresql, dns and edge show no change; the three TrueNAS plans
-      match the report's expectations; NetBox synchronized; `make netbox-docs` leaves the inventory page unchanged.
-- [ ] Operator: the final TrueNAS configuration export is in the external recovery copy; decision on the old Garage
-      copy on `backup-pool` (640 KiB) and on the unused eUSB module.
+- [x] With this change on `main` (3d1e123ce0): plans of k3s, postgresql, dns, edge, vaultwarden and deploy-runner show
+      no change; the three TrueNAS plans show no change beyond the open TASK-066 items.
+- [ ] NetBox synchronized and `make netbox-docs` leaves the inventory page unchanged (the sync had been failing since
+      2026-12-05 on a never-applied root; fixed in the change that carries this line).
+- [x] The old Garage copy on `backup-pool` is deleted (operator, 2026-12-07).
+- [ ] Operator: the final TrueNAS configuration export is in the external recovery copy; what becomes of the unused
+      eUSB module.
 
 ## Verification
 
@@ -92,6 +95,9 @@ scripts/secrets.py run /truenas -- make truenas-storage-plan
 | TrueNAS boot | `BootCurrent` = the entry whose partition is the Intel SSD's EFI partition, twice; `boot-pool` one disk ONLINE | EFI variables read through the API | 2026-12-07 |
 | Garage | 4 buckets, 0 objects, 8 keys before and after; plan "Garage matches"; self-test 14/14 | lead, read live | 2026-12-06 |
 | Plans, five roots | "No changes" | `make <root>-plan` | 2026-12-07 |
+| Plans after the merge: k3s, postgresql, dns, edge, vaultwarden, deploy-runner | "No changes" | `make <root>-plan`, main 3d1e123ce0 | 2026-12-07 |
+| TrueNAS plans after the merge | storage and apps: no change; VM: only the serial and display items of TASK-066 | `make truenas-storage-plan truenas-plan truenas-vms-plan` | 2026-12-07 |
+| CI on 3d1e123ce0 | Validate, Documentation validation, Wiki publication: success | Forgejo Actions | 2026-12-07 |
 | Plans, k3s and postgresql on the previous `main` | proposed `datastore_id -> local-lvm` for four VMs: not applied, plan files deleted | the reason for this change | 2026-12-07 |
 
 ## Completion summary

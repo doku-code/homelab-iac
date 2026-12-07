@@ -9,13 +9,13 @@ tags:
 - runner
 - forgejo
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [92350bcdae72](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/92350bcdae7232ac6136dce113e6c31cbf978eaa/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [707d33122173](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/707d33122173f8de8ee5fff159725c7490acb337/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr)
 
@@ -124,6 +124,10 @@ minutes.
    scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
    ssh debian@192.168.0.34 'systemctl is-active forgejo-runner ci-runner-prune.timer prometheus-node-exporter; grep -E "capacity|timeout|valid_volumes|cgroup" /etc/forgejo-runner/config.yml; systemctl show ci-jobs.slice -p MemoryMax'
    ```
+
+   In the change that follows this first apply, remove `unapplied: true` from the `ci-runner-pool` entry of
+   `iac_roots` in `services/netbox/inventory.yaml` (then `scripts/netbox-sync.py doku-config`): until then the NetBox
+   sync skips the root and does not see VM 304, and once the root has a state the sync refuses the mark.
 
    The plan shows `Plan: 1 to add, 0 to change, 0 to destroy` (`module.runner["ci-runner-02"].proxmox_virtual_environment_vm.this`,
    VM 304, 4 cores, 5120 MiB, 48 GB on `local-lvm`), then the preflight's `fits` line, then the plan's checksum; a

@@ -8,13 +8,13 @@ tags:
 - service
 - homepage
 editor: markdown
-date: '2026-12-04T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Adding a service
 
-> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-04 · **Source:** Homelab/homelab-iac · commit [d8bf4e6f0504](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d8bf4e6f0504d9c46f2cd16db3e996eaa8179e11/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
+> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [707d33122173](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/707d33122173f8de8ee5fff159725c7490acb337/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
 >
 > **Related:** [TASK-062 — Service integration contract: Homepage, catalog and platform integration for every deployed service](/tasks/task-062-service-integration-contract-homepage-catalog-and-platform-i) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)
 
@@ -52,7 +52,12 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       `services/data-services-exceptions.yaml` (reason and task), and its row in the
       [data-service inventory](/docs/architecture/data-services). `tests/data-services.py` fails otherwise; a new
       chart adds its data-service toggles to `CHART_TOGGLES` (or an empty list).
-- [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`).
+- [ ] **NetBox**: the guest or the service registered (ADR-016, `make netbox-plan`). A new OpenTofu root goes under
+      `iac_roots` in `services/netbox/inventory.yaml` with `unapplied: true` while it has never been applied: the
+      sync skips a marked root (one line on stderr) instead of stopping at its missing state, and refuses the mark
+      once a `terraform.tfstate` exists. Remove the mark in the change that follows the first apply. An unmarked
+      root without a state stops every sync, on purpose: a state missing on the wrong machine must not read as "no
+      machines".
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
 - [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless".
 - [ ] **Documentation**: a guide in `docs/guides/` and the architecture or catalog entry
