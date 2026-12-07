@@ -203,6 +203,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, query = url.path, urllib.parse.parse_qs(url.query)
         api = f"/api/v1/repos/doku-automation/{REPOSITORY}"
         git_prefix = f"/doku-automation/{REPOSITORY}.git/"
+        if state.get("deny") and (path.startswith(git_prefix) if state["deny"] == "git" else path.startswith(api)):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="fake"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if path.startswith(git_prefix):
             target = (state["bare"] / path.removeprefix(git_prefix)).resolve()
             if state["bare"] in target.parents and target.is_file():
@@ -417,6 +423,15 @@ def uploader_cases():
                 code, output = upload(approved=True)
                 assert code == 1 and needle in output, (needle, output)
             state["zips"][101] = original
+            # Forgejo asks for credentials (401 with a Basic challenge), on git and on the API: the run fails and
+            # nothing answers the challenge (no credential helper, no askpass, no urllib auth handler).
+            for denied, needle in (("git", "git clone"), ("api", "HTTP 401")):
+                state["requests"].clear()
+                state["deny"] = denied
+                code, output = upload(approved=True)
+                assert code == 1 and needle in output, (denied, output)
+                assert state["requests"] and all(auth is None for _, auth in state["requests"]), state["requests"]
+            del state["deny"]
             # A default branch other than main (a renamed or unprotected one): refused.
             state["default"] = "develop"
             code, output = upload()
