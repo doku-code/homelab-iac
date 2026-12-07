@@ -44,7 +44,9 @@ WORKFLOW_DIR = ".forgejo/workflows"
 # Run in this order: the workflows a push to main triggers that validate the commit.
 GATED = ("validate.yml", "harness-docs-validate.yml")
 # Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
-# allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON). A listed workflow with other
+# allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON; a tuple while a reviewed change
+# of the trigger list is on its way: main's parser judges a candidate's workflows, so the new pin lands one change
+# before the list it pins, and the old one leaves with that change). A listed workflow with other
 # triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
 NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
@@ -505,7 +507,8 @@ def check_workflow_set(root: Path) -> None:
                 raise PlanError(f"{path.name}: runs on {', '.join(other)} but is neither gated nor listed in NOT_GATED "
                                 "(an unlisted workflow may only have workflow_dispatch)")
         elif "on_sha256" in rule:
-            if _on_digest(data) != rule["on_sha256"]:
+            pins = rule["on_sha256"]
+            if _on_digest(data) not in ((pins,) if isinstance(pins, str) else tuple(pins)):
                 raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
         elif not set(_triggers(data)) <= set(rule["triggers"]):
             raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
