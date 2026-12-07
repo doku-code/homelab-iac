@@ -733,6 +733,11 @@ class Admin:
             token = ""
             cause = str(error) if isinstance(error, (web.WebError, Refused, Stop)) else f"{type(error).__name__}"
             raise Stop(f"{cause}; {self.revoke_new(s, login, known)}") from None
+        except BaseException:   # KeyboardInterrupt, SystemExit: no further request, only the warning
+            token = ""
+            self.r.line("token", login, f"INTERRUPTED: a {TOKEN_NAME} token of {login} may exist: run apply again "
+                        f"(it revokes older {TOKEN_NAME} tokens)")
+            raise
         finally:
             token = ""
         for tid in old:

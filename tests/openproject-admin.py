@@ -400,6 +400,27 @@ code, out, err = r("apply")
 check(code == 1 and "still invited after its first password" in err and len(r.fake.outbox) == 1 and not r.fake.signed_in[1:],
       f"a first password that does not activate the account stops before the second ({code}; {err.strip()}; {len(r.fake.outbox)})")
 
+# interrupted between generate and the end of the store: a warning, the interrupt goes on, no further request
+for interrupt in (KeyboardInterrupt, SystemExit):
+    fake = fw.Fake(CONFIG)
+    store = Store(fake)
+    seen = {}
+
+    def put(path, var, value, fake=fake, interrupt=interrupt):
+        seen["log"] = len(fake.log)
+        raise interrupt()
+    store.put = put
+    out = io.StringIO()
+    env = {"OPENPROJECT_URL": URL, "OPENPROJECT_ADMIN_PASSWORD": fw.SENTINEL_PASSWORD, "OPENPROJECT_ADMIN_APPROVED": "yes"}
+    try:
+        adm.main(["apply"], transport=fake, store=store, environ=env, out=out, err=io.StringIO())
+        check(False, f"{interrupt.__name__} is re-raised")
+    except interrupt:
+        pass
+    check(f"INTERRUPTED: a {adm.TOKEN_NAME} token of admin may exist: run apply again" in out.getvalue()
+          and len(fake.log) == seen.get("log") and "SENTINEL" not in out.getvalue(),
+          f"{interrupt.__name__} during the store: the warning, no further request ({len(fake.log)} vs {seen.get('log')})")
+
 # the form editor's item id goes into a path: digits only
 r = Run()
 r.fake.fail("PUT", r"^/forms/\d+/attributes/\d+/move$")
