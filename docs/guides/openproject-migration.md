@@ -272,11 +272,12 @@ fields, labels and users are the instance's, shared with the real run; versions 
    **Once, after TASK-111 reached `main`:** the descriptions plane-sync wrote before it carry Wiki.js links to the
    task records, which are no longer pages; plane-sync now renders them without, so its plan shows one description
    update per synced task and this migration's plan flags each as a description conflict. In this order:
-   `make plane-sync-plan` (one description update per synced task and nothing else; how to recognise that:
-   [wiki guide](wiki.md#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 3), `make plane-sync-apply
-   PLANE_SYNC_APPROVED=yes` once, then the final export below, then `make plane-sync-plan` shows 0
-   operations. Check first that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled.
-   Then run `make plane-export` once: that file is the final export, used by plan, apply and verify alike.
+   (a) check that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled; (b) `make plane-sync-plan`:
+   one description update per synced task and nothing else (how to recognise that, expected drift included:
+   [wiki guide](wiki.md#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 3); (c) `make plane-sync-apply
+   PLANE_SYNC_APPROVED=yes` once; (d) `make plane-export` once: that file is the final export, used by plan, apply
+   and verify alike; (e) `make plane-sync-plan` shows `0 operation(s), 0 drift`.
+   Once that update is done, step 1 is only (d): `make plane-export` once, the final export.
 2. The order is: the export (step 1), then `make plane-sync-plan`, then `make openproject-migrate-plan`. plane-sync
    must show no difference (its last stderr line reads `plane-sync: dry-run (git): 0 operation(s), 0 drift, 0
    conflict(s), 0 failed, …, 0 stale label(s), …`). Decide every line in

@@ -945,10 +945,12 @@ def live_order():
     assert guide.find("1. **Export.**") < guide.find("2. **Freshness check, right after the merge.**") < guide.find("3. **Plane descriptions.**")
     assert "AutomationJobFailing" in guide
     migration = (ROOT / "docs/guides/openproject-migration.md").read_text().split("## The real run", 1)[1]
-    steps = ["`f/plane/reconcile_every_15min` is still disabled", "`make plane-sync-plan`", "`make plane-sync-apply",
-             "Then run `make plane-export` once", "2. The order is"]
+    steps = ["(a) check that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled", "(b) `make plane-sync-plan`",
+             "(c) `make plane-sync-apply", "(d) `make plane-export` once: that file is the final export",
+             "(e) `make plane-sync-plan` shows `0 operation(s), 0 drift`", "2. The order is"]
     places = [migration.find(step) for step in steps]
-    assert -1 not in places and places[1] < places[2] < places[3] < places[4] and places[0] < places[3], list(zip(steps, places))
+    assert -1 not in places and places == sorted(places), list(zip(steps, places))
+    assert migration.split("2. The order is", 1)[0].count("make plane-export") == 2, "the export is named only in (d) and in the line for later runs"
 
 
 def main():
