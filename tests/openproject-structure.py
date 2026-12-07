@@ -89,8 +89,14 @@ def config():
     return oc.load()
 
 
+FAKES: list = []   # every fake of the running test: main() requires each one's `ignored` empty afterwards
+# The tests that provoke a dropped link or column on purpose and assert it themselves.
+EXPECTS_DROPS = {"test_apply_and_idempotence", "test_permission_table"}
+
+
 def seeded_fake():
     fake = fake_openproject.Fake(token=TOKEN)
+    FAKES.append(fake)
     fake.seed_standard()
     fake.seed_structure(config())
     return fake
@@ -224,6 +230,19 @@ def test_worker_role_limits():
 
 
 # -- the client ----------------------------------------------------------------------------------------------------
+def test_dropped_links():
+    """The answer check: a list link is held as a set of ids; a sent null href is held when the answer's key is
+    absent or null (18.0.1 answers a global query's project as {"href": null})."""
+    null = {"_links": {"project": {"href": None}}}
+    assert op.dropped_links(null, {"_links": {}}) == [] and op.dropped_links(null, null) == []
+    assert op.dropped_links(null, {"_links": {"project": {"href": "/api/v3/projects/3"}}}) == ["project"]
+    sent = {"_links": {"columns": [{"href": "/api/v3/queries/columns/id"}, {"href": "/api/v3/queries/columns/subject"}]}}
+    assert op.dropped_links(sent, {"_links": {"columns": list(reversed(sent["_links"]["columns"]))}}) == []
+    assert op.dropped_links(sent, {"_links": {"columns": sent["_links"]["columns"][:1]}}) == ["columns"]
+    assert op.dropped_links({"_links": {"type": {"href": "/api/v3/types/1"}}}, {"_links": {"type": {"href": "/api/v3/types/1/"}}}) == []
+    assert op.dropped_values({"subject": "a", "customField1": "TASK-001"}, {"subject": "a"}, ["subject", "customField1"]) == ["customField1"]
+
+
 def test_client():
     fake = fake_openproject.Fake(token=TOKEN)
     for i in range(7):
@@ -460,6 +479,26 @@ def test_apply_and_idempotence():
     assert "board      homelab-iac/Status board: present" in run(fake, "plan")[1]
     assert_documented(fake)
     assert_no_token(fake, out, out2, out3)
+    assert fake.ignored == [], fake.ignored
+    assert all({"href": f"/api/v3/queries/columns/{ops.VERSION_COLUMN}"} in q["_links"]["columns"] for q in fake.queries.values())
+    # the column as the first branch had it: 18.0.1 stores `version` as `targetVersions`, the answer lacks the column
+    # sent, and the first query created stops apply (review round 1, the blocker)
+    fake = seeded_fake()
+    saved = ops.COLUMNS
+    ops.COLUMNS = tuple("version" if c == ops.VERSION_COLUMN else c for c in saved)
+    try:
+        code, out = run(fake, "apply")
+    finally:
+        ops.COLUMNS = saved
+    assert code == 1 and len(fake.queries) == 1, out[-500:]
+    assert {"href": "/api/v3/queries/columns/targetVersions"} in next(iter(fake.queries.values()))["_links"]["columns"]
+    assert out.strip().splitlines()[-1].startswith("error: POST /api/v3/queries") and \
+        f"sent, not in OpenProject's answer (the server ignored them): columns" in out, out[-500:]
+    # a column the server does not know at all (the fake drops it; whether 18.0.1 drops or refuses is not read)
+    fake = seeded_fake()
+    fake.column_names.discard(ops.VERSION_COLUMN)
+    code, out = run(fake, "apply")
+    assert code == 1 and len(fake.queries) == 1 and "columns" in out.strip().splitlines()[-1], out[-500:]
 
 
 def test_foreign_objects():
@@ -621,7 +660,7 @@ def test_permission_table():
     assert {r["role"] for r in rows} == set(openproject_checks.ROLES)
     lead = [r for r in rows if r["role"] == "lead"]
     assert any(r["method"] == "DELETE" and r["expect"] == [403] for r in lead), "the lead may not delete"
-    for why in ("edit", "assign", "comment", "relate", "set version", "Backlog → Ready", "Review → Done",
+    for why in ("edit", "assign", "comment", "relate", "set target version", "Backlog → Ready", "Review → Done",
                 "add a member", "edit the project", "create an account"):
         assert any(r.get("why") == why for r in lead), why
     fake = seeded_fake()
@@ -642,6 +681,16 @@ def test_permission_table():
     out = io.StringIO()
     assert ops.main(["checks"], out=out, role_clients=role_clients(fake)) == 2
     assert "FAIL 32 lead   DELETE" in out.getvalue() and "FAIL 22 worker PATCH work_packages/{wp} (priority)" in out.getvalue(), out.getvalue()
+    # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    data = openproject_checks.load()
+    row = next(r for r in data["rows"] if r.get("why") == "set target version")
+    row["body"] = row["body"].replace('"targetVersions": [{"href": "{version}"}]', '"version": {"href": "{version}"}')
+    out = io.StringIO()
+    assert openproject_checks.run(role_clients(fake), out, data) == 2
+    assert "FAIL 10 lead   PATCH work_packages/{wp} (set target version): 200, ignored version (expected 200)" in out.getvalue(), out.getvalue()
+    assert [name for *_, name in fake.ignored] == ["version"]
     # an administrator holding a role: the checks refuse it, the plan blocks it
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -799,13 +848,17 @@ def test_wiring():
 
 
 def main():
-    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
+    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
              test_checklist, test_permission_table, test_text_check, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            FAKES.clear()
             test()
+            if test.__name__ not in EXPECTS_DROPS:
+                dropped = [x for f in FAKES for x in f.ignored]
+                assert not dropped, f"{test.__name__}: OpenProject would have ignored {dropped[:3]}"
     print("PASS: openproject-structure (structure file against the registry and every task record; status, priority and "
           "role mapping; the API client: pagination, bounded retries, lock conflicts, one-line errors, no token; plan "
           "and apply against the fake: administration gate, creation, idempotence, foreign objects, 5xx refused, "

@@ -125,6 +125,13 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
         except op.OpenProjectError as error:
             answer, status = None, error.status
         good = status in row["expect"]
+        # a write that succeeds holds what it sent: 18.0.1 answers 200 to a link it does not know and drops it
+        # (`version`, 2026-12-07), so a 2xx alone does not prove the row
+        dropped = op.dropped_links(body, answer) if good and status and status < 300 and isinstance(body, dict) \
+            and isinstance(answer, dict) else []
+        if dropped:
+            good = False
+            status = f"{status}, ignored {', '.join(dropped)}"
         if good and row.get("save") and isinstance(answer, dict):
             ctx.saved[row["save"]] = str(answer.get("id"))
         if good and row.get("status") and isinstance(answer, dict):

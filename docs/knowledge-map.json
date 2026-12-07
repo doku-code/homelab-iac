@@ -6440,6 +6440,7 @@
         "Commands",
         "The scratch run first",
         "The real run",
+        "Rerun on the scratch hierarchy after the target-version fix",
         "The cutover freeze",
         "Not verified against a live instance"
       ],

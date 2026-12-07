@@ -1,7 +1,8 @@
 # The permission and transition table (docs/guides/openproject-structure.md "Permission checks"): every row runs
 # under a NON-administrator account holding one DokuLab role (an administrator bypasses roles and workflows, so its
 # answers prove nothing). `scripts/openproject-structure.py checks` runs the rows in order with the lead's, the
-# worker's and the reader's tokens and compares each status code; the tests run the same rows against the fake. The
+# worker's and the reader's tokens and compares each status code, and for a write that succeeds that its answer holds
+# every link sent (18.0.1 drops an unknown one with 200); the tests run the same rows against the fake. The
 # guide's table is generated from this file.
 #
 # Placeholders: {project} the project below, {wp} {other} … ids saved by an earlier row (`save`), {lv} the
@@ -30,8 +31,8 @@ rows:
      body: '{"comment": {"raw": "lead check"}}'}
   - {role: lead, method: POST, path: "work_packages/{wp}/relations", expect: [201], why: relate,
      body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{other}"}}}'}
-  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: set version,
-     body: '{"lockVersion": {lv}, "_links": {"version": {"href": "{version}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: set target version,
+     body: '{"lockVersion": {lv}, "_links": {"targetVersions": [{"href": "{version}"}]}}'}
   # the lead cannot administer
   - {role: lead, method: POST, path: memberships, expect: [403, 422], why: add a member,
      body: '{"_links": {"project": {"href": "/api/v3/projects/{project}"}, "principal": {"href": "{user:dokulab-reader}"}, "roles": [{"href": "{role:DokuLab Lead}"}]}}'}

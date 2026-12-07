@@ -166,6 +166,40 @@ def href_id(link: dict | str | None) -> str | None:
     return str(href).rstrip("/").rsplit("/", 1)[-1]
 
 
+# A work package's versions on 18.0.1: `targetVersions`, a list link (schema type `[]Version`, "Target versions"),
+# beside `observedInVersions`; there is no single `version` (read live 2026-12-07, docs/guides/openproject-migration.md).
+TARGET_VERSIONS = "targetVersions"
+
+
+def dropped_links(sent: dict | None, answer: dict | None) -> list[str]:
+    """The `_links` names a payload set that the server's answer does not hold as sent. OpenProject 18.0.1 ignores a
+    link name it does not know, with 200 and no error (seen live 2026-12-07: `_links.version` on a work package,
+    whose field is `targetVersions`), so a write is checked against its answer, never taken for done. A list link
+    (labels, targetVersions, columns) is held when every id sent is in the answer's list. A link sent with a null href
+    (a global query's project) is held when the answer's key is absent or its href null (18.0.1 answers a global
+    query's project as `{"href": null}`, read 2026-12-07)."""
+    held = (answer or {}).get("_links") or {}
+    out = []
+    for name, link in ((sent or {}).get("_links") or {}).items():
+        if isinstance(link, dict) and href_id(link) is None:
+            if href_id(held.get(name)) is not None:
+                out.append(name)
+        elif name not in held:
+            out.append(name)
+        elif isinstance(link, list):
+            have = held[name]
+            if not isinstance(have, list) or not {href_id(x) for x in link} <= {href_id(x) for x in have}:
+                out.append(name)
+        elif href_id(link) != href_id(held[name]):
+            out.append(name)
+    return out
+
+
+def dropped_values(sent: dict | None, answer: dict | None, names) -> list[str]:
+    """The properties among `names` a payload set that the answer does not hold with the same value."""
+    return [n for n in names if n in (sent or {}) and (answer or {}).get(n) != sent[n]]
+
+
 class Client:
     def __init__(self, base_url: str | None = None, *, token_env: str, transport: Transport | None = None, token: str | None = None,
                  timeout: float = TIMEOUT, retries: int = RETRIES, sleep: Callable[[float], None] = time.sleep):
