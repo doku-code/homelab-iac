@@ -310,6 +310,8 @@ NETBOX_HTTP = {
     "scripts/pbs-alert-check.py": "urllib for Alertmanager only; NetBox leases through the doku-netbox CLI",
     "scripts/windmill-admin.py": "urllib for Windmill's API only; hands the NetBox token to a Windmill variable",
     "scripts/proxmox_read.py": "names netbox-sync.py in its documentation only",
+    "scripts/sdk-release-upload.py": "urllib for Forgejo's API, a release artifact and the package index only; "
+                                     "doku-netbox-sdk is one of the repositories it uploads for",
 }
 SCANNED = ("scripts", "services", "windmill", "ansible/roles", "ansible/playbooks", "terraform", "modules", "stacks")
 SCANNED_FILES = ("*.py", "*.sh", "*.j2", "*.yml", "*.yaml", "*.mk")  # and the root Makefile
