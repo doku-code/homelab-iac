@@ -512,6 +512,7 @@ def with_prefix(config: dict, prefix: str | None) -> dict:
         spec["name"] = tag + spec["name"]
     for query in out["queries"]:
         query["name"] = tag + query["name"]
+    out.pop("operator_account", None)   # the operator's account is the real hierarchy's: no scratch memberships
     return out
 
 
@@ -558,6 +559,8 @@ def operator_account_problems(data: dict, logins: set) -> list[str]:
         out.append("operator_account: its login is not in users or members (openproject-admin would set its password)")
     if account["role"] != "operator":
         out.append("operator_account: role is operator (its own role; the cycle finds the operator as its only holder)")
+    if "operator" in (data.get("users") or {}):
+        out.append("users: the key operator is the operator's account (the plan puts it there when the address is set)")
     return out
 
 
@@ -578,8 +581,3 @@ def operator_spec(config: dict, environ) -> tuple[dict | None, str | None]:
         spec[key] = value
     return spec, None
 
-
-def operator_values(environ) -> list[str]:
-    """The personal values set in the environment: what no output may carry (callers and tests check it)."""
-    return [v.strip() for v in (environ.get(OPERATOR_EMAIL_ENV), *(environ.get(n) for n in OPERATOR_NAME_ENV.values()))
-            if v and v.strip()]

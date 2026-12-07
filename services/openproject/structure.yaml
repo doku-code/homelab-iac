@@ -187,14 +187,15 @@ roles:
   # global. Its own role, not the lead's: the lead's cycle recognizes a role account as the only holder of its role,
   # and finds the operator as the holder of this one (a second holder of the lead's role would make both unknown). Not
   # an administrator: the instance administrator (`admin`) stays the administrative path. An assignment or a comment
-  # by the operator is not an authorization for a privileged or destructive operation (ADR-021).
+  # by the operator is not an authorization for a privileged or destructive operation (ADR-021). Without
+  # edit_work_package_comments (review round 1): an edited comment keeps its author, and the cycle trusts a
+  # `dokulab-cycle:` line by its author, so a second human credential must not be able to rewrite the lead's lines.
   operator:
     name: DokuLab Operator
     permissions: [view_project, search_project, view_members, view_project_attributes, view_project_activity,
                   manage_versions, view_work_packages, add_work_packages, edit_work_packages, move_work_packages,
                   copy_work_packages, export_work_packages, add_work_package_comments, edit_own_work_package_comments,
-                  edit_work_package_comments, add_work_package_attachments, manage_work_package_relations,
-                  manage_subtasks, assign_versions, change_work_package_status, work_package_assigned,
+                  add_work_package_attachments, manage_work_package_relations, manage_subtasks, assign_versions, change_work_package_status, work_package_assigned,
                   view_work_package_watchers, add_work_package_watchers, delete_work_package_watchers, save_queries,
                   manage_public_queries, show_board_views, manage_board_views]
 # What the worker role must never hold: the statement of intent (openproject_config.py refuses a worker role holding

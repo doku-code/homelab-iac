@@ -316,6 +316,8 @@ class Fake:
             shown = self.user_repr(user)
             if not self.users[self.me]["admin"]:   # user_model.yml: `admin` has the condition "admin"
                 shown.pop("admin")
+                if user["id"] != self.me:   # `email`: shown to an administrator and to the account itself
+                    shown.pop("email", None)
             return self.ok(shown)
         if head == "users":
             if method == "GET" and not self.users[self.me]["admin"]:
@@ -331,7 +333,7 @@ class Fake:
                     return self.error(422, "PropertyConstraintViolation")
                 uid = self.new_id()
                 self.users[uid] = {"id": uid, "login": payload["login"], "name": f"{payload['firstName']} {payload['lastName']}",
-                                   "admin": False, "status": payload.get("status", "invited")}
+                                   "admin": False, "status": payload.get("status", "invited"), "email": payload.get("email")}
                 return self.ok(self.user_repr(self.users[uid]), 201)
         if head == "memberships":
             if method == "GET":
@@ -534,8 +536,11 @@ class Fake:
         return out, assigned
 
     def user_repr(self, user):
-        return {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
-                "admin": user["admin"], "status": user["status"], "_links": {"self": _href("users", user["id"])}}
+        shown = {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
+                 "admin": user["admin"], "status": user["status"], "_links": {"self": _href("users", user["id"])}}
+        if user.get("email"):
+            shown["email"] = user["email"]
+        return shown
 
     def route_projects(self, method, parts, query, payload, flt):
         if len(parts) == 1:
