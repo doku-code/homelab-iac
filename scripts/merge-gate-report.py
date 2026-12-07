@@ -9,9 +9,12 @@ integration ends, passing, failing or interrupted, with the units it ran:
   merge-gate-report.py --units UNITS.tsv --stamps DIR --sha SHA --tree TREE --base BASE --result pass|fail
                        --exit N --started US --finished US [--log PATH] [--no-push]
 
-UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end_us  output-file  [memory-peak]` (the
-output already stripped of control characters; the memory peak as systemd-run printed it after the unit ended, such as
-`1.2G`, empty when it printed none). Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
+UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end_us  output-file  [memory-peak
+[cpu-time  usage]]` (the output already stripped of control characters; the memory peak and the CPU time as systemd-run
+printed them after the unit ended, such as `1.2G` and `1min 2.345s`, empty when it printed none; usage: the lead's last
+reading of the unit's cgroup while it ran, `key=value` words: usage_usec, throttled_usec, nr_periods, nr_throttled,
+pids_peak, memory_peak, cpu_max, and the budget the gate inside derives, cpus, jobs, test_jobs, source; TASK-118).
+Lines of 7 or 8 fields (reports before TASK-118) are read as before. Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
 prints the summary's warning lines, and pushes `homelab_merge_gate_*{job="merge-gate",instance,result}` (no commit,
 run or branch label) with job_metrics.py's push, the repository's one (JOB_METRICS_URL=off: none).
 
@@ -20,7 +23,11 @@ A hand run of the gate: `scripts/merge-gate.sh . HEAD | tee gate.out`, then
 
 The report never changes a result: lead-integrate.sh ignores its exit status. What it reads from a unit's output is
 evidence, not a trusted measurement (a step can print gate-shaped lines); its own timings of the units and the exit
-codes are the lead's.
+codes are the lead's, and so are the resource figures (TASK-118): the CPU time and the memory peak from the service
+manager's summary (complete, for the whole unit), the throttling, the process peak and the budget from the lead's
+readings of the unit's cgroup (the kernel's counters; the last reading misses at most the sampling interval before the
+unit ended). A unit held back by its CPU quota in more than THROTTLE_WARN_PERCENT of its periods gets a warning: then
+the budget, not the candidate, set the pace.
 """
 from __future__ import annotations
 
@@ -40,6 +47,15 @@ SCHEMA = 1
 # passing run.
 WARN_PERCENT, WARN_SECONDS = 20.0, 30.0
 MAX_STEPS, MAX_TEXT = 500, 300
+# A unit throttled by its CPU quota in more than this share of its scheduling periods (cpu.stat nr_throttled /
+# nr_periods): the budget is the bottleneck (TASK-118). throttled_usec itself is summed over the CPUs the unit's
+# processes waited on, so it can exceed the run's wall time: it is reported, the warning uses the periods.
+THROTTLE_WARN_PERCENT = 25.0
+TIMESPAN = re.compile(r"([0-9]+(?:\.[0-9]+)?)(y|month|w|d|h|min|ms|us|s)")
+TIMESPAN_SECONDS = {"y": 31557600, "month": 2629800, "w": 604800, "d": 86400, "h": 3600, "min": 60, "s": 1,
+                    "ms": 1e-3, "us": 1e-6}
+USAGE_KEYS = {"usage_usec", "throttled_usec", "nr_periods", "nr_throttled", "pids_peak", "memory_peak", "cpus", "jobs",
+              "test_jobs"}
 
 # ok and cancel: the label is everything up to the last " (" (labels have parentheses, the details none); skip: up
 # to the first (a skip reason has parentheses, the skipped steps' labels none).
@@ -55,6 +71,7 @@ TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s job
 SKIPPED_CASE = re.compile(r"^merge-gate: skipped-case (\d+) \| ")
 SKIPPED_MORE = re.compile(r"^merge-gate: skipped-more (\d+) ([1-9]\d{0,5})$")  # beyond the first 50 named
 PEAK = re.compile(r"([0-9]+(?:\.[0-9]+)?)([BKMGTPE]?)")
+BUDGET = re.compile(r"^merge-gate: budget cpus=(\d+) jobs=(\d+) test_jobs=(\d+) source=(\S{1,200})$")
 RESULT = re.compile(r"^merge-gate: (PASS|CHECKS-PASS|CHECKS-FAIL|MAPS-STALE) ")
 
 
@@ -70,7 +87,7 @@ def split_label(label: str) -> tuple[str, str]:
 def parse_output(lines) -> dict:
     """Steps, tools, timing and the result word from one unit's (or one hand run's) output."""
     out = {"steps": [], "tools": {}, "tools_verified": False, "timing": None, "result_line": None, "sha": None,
-           "tree": None}
+           "tree": None, "budget": None}
     by_index: dict[int, dict] = {}
     seen: dict[int, int] = {}
     cases: dict[int, int] = {}
@@ -103,6 +120,10 @@ def parse_output(lines) -> dict:
                              # memory.events of the gate's cgroup: None when the gate could not read them
                              "memory_high_events": int(m.group(5)) if m.group(5) else None,
                              "memory_max_events": int(m.group(6)) if m.group(6) else None}
+        elif m := BUDGET.match(line):
+            # What the gate printed (evidence; the lead's own figure is the unit's "budget"): the first line only.
+            out["budget"] = out["budget"] or {"cpus": int(m.group(1)), "jobs": int(m.group(2)),
+                                              "test_jobs": int(m.group(3)), "source": text(m.group(4))}
         elif m := SKIPPED_CASE.match(line):
             cases[int(m.group(1))] = cases.get(int(m.group(1)), 0) + 1
         elif m := SKIPPED_MORE.match(line):
@@ -142,6 +163,50 @@ def peak_bytes(value: str) -> int | None:
     if not m:
         return None
     return int(float(m.group(1)) * 1024 ** "BKMGTPE".index(m.group(2) or "B"))
+
+
+def timespan_seconds(value: str) -> float | None:
+    """systemd's format_timespan (`1min 2.345s`, `345ms`, `1h 2min`) as seconds; None when absent or malformed."""
+    words = (value or "").split()
+    if not words or len(words) > 8:
+        return None
+    total = 0.0
+    for word in words:
+        m = TIMESPAN.fullmatch(word)
+        if not m:
+            return None
+        total += float(m.group(1)) * TIMESPAN_SECONDS[m.group(2)]
+    return round(total, 6)
+
+
+def usage_figures(words: str) -> dict:
+    """The lead's cgroup reading of a unit (key=value words) as the report's figures; absent keys are None."""
+    raw = {}
+    for word in (words or "").split()[:20]:
+        key, _, value = word.partition("=")
+        if key in USAGE_KEYS and value.isdigit() and len(value) <= 20:
+            raw[key] = int(value)
+        elif key in ("cpu_max", "source") and value and len(value) <= 200:
+            raw[key] = text(value)
+    periods, throttled = raw.get("nr_periods"), raw.get("nr_throttled")
+    share = round(throttled / periods * 100, 1) if periods and throttled is not None else None
+    budget = ({k: raw[k] for k in ("cpus", "jobs", "test_jobs") if k in raw} | ({"source": raw["source"]} if "source" in raw else {}))
+    return {"cpu_seconds_sampled": round(raw["usage_usec"] / 1e6, 1) if "usage_usec" in raw else None,
+            "throttled_seconds": round(raw["throttled_usec"] / 1e6, 1) if "throttled_usec" in raw else None,
+            "throttled_periods": throttled, "periods": periods, "throttled_percent": share,
+            "pids_peak": raw.get("pids_peak"), "memory_peak_sampled_bytes": raw.get("memory_peak"),
+            "cpu_max": raw.get("cpu_max"), "budget": budget or None}
+
+
+def budget_warnings(units: list[dict]) -> list[str]:
+    warnings = []
+    for unit in units:
+        share = unit.get("throttled_percent")
+        if share is not None and share > THROTTLE_WARN_PERCENT:
+            warnings.append(f"unit {unit['label']} ({unit['mode']}) was held back by its CPU quota in {share:.0f} % of its "
+                            f"periods ({unit.get('throttled_seconds') or 0:.0f} CPU-seconds throttled; cpu.max "
+                            f"{unit.get('cpu_max') or '?'}): the budget set the pace, not the candidate")
+    return warnings
 
 
 def unit_result(mode: str, exit_code: int) -> str:
@@ -239,6 +304,26 @@ def compare(report: dict, previous: dict | None) -> dict | None:
             "note": "" if previous.get("jobs") == report.get("jobs") else "the previous run used another number of jobs"}
 
 
+def resources_line(report: dict) -> str:
+    """The steps units' figures in one line (the lead's: the manager's CPU time, the kernel's counters)."""
+    units = [u for u in report.get("units", []) if u.get("mode") == "steps"]
+    if not units or all(u.get("cpu_seconds") is None and u.get("pids_peak") is None for u in units):
+        return "not reported"
+    cpu = [u["cpu_seconds"] for u in units if u.get("cpu_seconds") is not None]
+    throttled = [u["throttled_seconds"] for u in units if u.get("throttled_seconds") is not None]
+    shares = [u["throttled_percent"] for u in units if u.get("throttled_percent") is not None]
+    pids = [u["pids_peak"] for u in units if u.get("pids_peak") is not None]
+    budget = next((u["budget"] for u in reversed(units) if u.get("budget")), None)
+    parts = [f"CPU {sum(cpu):.0f}s" if cpu else "CPU not reported",
+             (f"throttled {sum(throttled):.0f} CPU-s, at most {max(shares):.0f} % of the periods" if throttled and shares
+              else "throttling not read"),
+             f"process peak {max(pids)}" if pids else "process peak not read"]
+    if budget:
+        parts.append(f"budget cpus={budget.get('cpus', '?')} jobs={budget.get('jobs', '?')} "
+                     f"test_jobs={budget.get('test_jobs', '?')}")
+    return ", ".join(parts)
+
+
 def memory_line(report: dict) -> str:
     timing = (main_unit(report) or {}).get("timing") or {}
     high, cap = timing.get("memory_high_events"), timing.get("memory_max_events")
@@ -264,17 +349,29 @@ def markdown(report: dict) -> str:
              "- memory peak of the steps unit: " + (f"{report['memory_peak_bytes'] / 2 ** 30:.2f} GiB (systemd)"
                                                     if report.get("memory_peak_bytes") is not None else
                                                     "not reported (systemd-run prints it from systemd 256 on)"),
-             "- memory.events of the steps unit: " + memory_line(report), ""]
+             "- memory.events of the steps unit: " + memory_line(report),
+             "- resources of the steps units (the lead's): " + resources_line(report), ""]
     comparison = report.get("comparison")
-    for warning in (comparison or {}).get("warnings", []):
+    for warning in (comparison or {}).get("warnings", []) + report.get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")
-    lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs | Memory peak |",
-              "|---|---|---|---|---|---|---|---|"]
+
+    def figure(value, form="{}") -> str:
+        return "-" if value is None else form.format(value)
+
+    lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs | Memory peak | CPU s | "
+              "Throttled CPU-s (periods) | Process peak | Budget cpus/jobs/test_jobs |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for unit in report["units"]:
         timing = unit.get("timing") or {}
+        budget = unit.get("budget") or {}
         lines.append(f"| {cell(unit['label'])} | {unit['mode']} | {unit['attempt']} | {unit['result']} | "
                      f"{unit['seconds']:.0f} | {timing.get('wall_seconds', '-')} / {timing.get('summed_seconds', '-')} | "
-                     f"{timing.get('jobs', '-')} | {cell(unit.get('memory_peak') or '-')} |")
+                     f"{timing.get('jobs', '-')} | {cell(unit.get('memory_peak') or '-')} | "
+                     f"{figure(unit.get('cpu_seconds'), '{:.0f}')} | "
+                     f"{figure(unit.get('throttled_seconds'), '{:.0f}')} ({figure(unit.get('throttled_percent'), '{:.0f} %')}) | "
+                     f"{figure(unit.get('pids_peak'))} | "
+                     + (f"{budget.get('cpus', '-')}/{budget.get('jobs', '-')}/{budget.get('test_jobs', '-')}" if budget else "-")
+                     + " |")
     steps = sorted(((s, u["label"]) for u in report["units"] for s in u["steps"] if s["result"] != "skipped"),
                    key=lambda pair: -pair[0]["seconds"])[:10]
     lines += ["", "## Slowest ten steps", "", "| Seconds | Result | Unit | Step |", "|---|---|---|---|"]
@@ -323,10 +420,11 @@ def read_units(path: Path) -> list[dict]:
     units = []
     for line in path.read_text().splitlines():
         fields = line.split("\t")
-        if len(fields) not in (7, 8):
+        if len(fields) not in (7, 8, 10):
             continue
         label, mode, attempt, exit_code, start, end, output = fields[:7]
-        peak = fields[7] if len(fields) == 8 else ""
+        peak = fields[7] if len(fields) >= 8 else ""
+        cpu_time, usage = (fields[8], fields[9]) if len(fields) == 10 else ("", "")
         try:
             lines = Path(output).read_text(errors="replace").splitlines()
         except OSError:
@@ -337,7 +435,8 @@ def read_units(path: Path) -> list[dict]:
                       "start": int(start) / 1e6, "end": int(end) / 1e6, "steps": parsed["steps"],
                       "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
                       "result_line": parsed["result_line"], "memory_peak": text(peak) or None,
-                      "memory_peak_bytes": peak_bytes(peak)})
+                      "memory_peak_bytes": peak_bytes(peak), "cpu_seconds": timespan_seconds(cpu_time),
+                      **usage_figures(usage), "budget_printed": parsed["budget"]})
     return units
 
 
@@ -357,8 +456,15 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log) -
             "memory_peak_bytes": max((u["memory_peak_bytes"] for u in units if u.get("mode") == "steps"
                                       and u.get("memory_peak_bytes") is not None), default=None),
             "totals": totals(units),
-            "trust": "steps, tools and timing lines come from the units' output (evidence); unit times and exit codes "
-                     "are the lead's"}
+            # The lead's (TASK-118): the steps units' CPU time (the manager's), their throttling and process peak
+            # (the kernel's counters, last reading), and a warning per unit its CPU quota held back.
+            "cpu_seconds": round(sum(u["cpu_seconds"] for u in units if u.get("mode") == "steps"
+                                     and u.get("cpu_seconds") is not None), 1)
+            if any(u.get("cpu_seconds") is not None for u in units if u.get("mode") == "steps") else None,
+            "pids_peak": max((u["pids_peak"] for u in units if u.get("pids_peak") is not None), default=None),
+            "warnings": budget_warnings(units),
+            "trust": "steps, tools and timing lines come from the units' output (evidence); unit times, exit codes and "
+                     "the resource figures are the lead's (systemd-run's summary, the unit's cgroup read while it ran)"}
 
 
 def write(report: dict, directory: Path, push: bool) -> int:
@@ -371,7 +477,7 @@ def write(report: dict, directory: Path, push: bool) -> int:
         os.replace(tmp, stem.with_name(stem.name + suffix))
     print(f"merge-gate-report: {stem}.json and .md: {report['result']}, gate {report['gate_seconds']:.0f}s, "
           f"{report['totals']['steps_ok']} steps ok")
-    for warning in (report["comparison"] or {}).get("warnings", []):
+    for warning in (report["comparison"] or {}).get("warnings", []) + report.get("warnings", []):
         print(f"merge-gate-report: WARNING {warning}")
     if push:
         try:
@@ -414,7 +520,9 @@ def main(argv=None) -> int:
         unit = {"label": "local", "mode": "local", "attempt": 1, "exit": 0 if result == "pass" else 1,
                 "result": result, "seconds": wall, "start": now - wall, "end": now, "steps": parsed["steps"],
                 "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
-                "result_line": parsed["result_line"], "memory_peak": None, "memory_peak_bytes": None}
+                "result_line": parsed["result_line"], "memory_peak": None, "memory_peak_bytes": None,
+                # A hand run has no lead: its budget is the one the gate printed.
+                "budget": parsed["budget"], "budget_printed": parsed["budget"]}
         report = build([unit], parsed["sha"] or "unknown", parsed["tree"] or "unknown", "none", result,
                        unit["exit"], now - wall, now, str(args.gate_output))
         return write(report, args.out, not args.no_push)

@@ -34,6 +34,8 @@ import yaml
 from jinja2 import Environment
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
 PLAYBOOK = ROOT / "ansible/playbooks/configure-ci-runner.yml"
 ROLE = ROOT / "ansible/roles/forgejo_runner"
 CI_BASE_NAME = "git.doku-lab.net/doku-code/ci-base"
@@ -582,7 +584,7 @@ def executed_checks(play):
             FORGEJO.public.discard("repos/Homelab/cem")
             FORGEJO.public.add("orgs/doku-platform")
             FORGEJO.status = None
-        jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(refusals), (os.cpu_count() or 2) // 2)))
+        jobs = budget.jobs(len(refusals))
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
             results = list(pool.map(lambda refusal: subprocess.run(**refusal[2]), refusals))
         for (label, task, _), refused in zip(refusals, results):

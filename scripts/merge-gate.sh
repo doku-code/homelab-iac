@@ -34,7 +34,10 @@
 #                                default: the candidate's own copy (local use only)
 #   MERGE_GATE_TMPDIR            parent of the work directory; MERGE_GATE_TAIL lines of output on failure (40);
 #   MERGE_GATE_KEEP=1            keep the work directory after a pass (always kept after a failure)
-#   MERGE_GATE_JOBS              concurrent steps at most (default 4, fewer on fewer cores; 1: every step alone, as before)
+#   MERGE_GATE_JOBS              concurrent steps at most (default 4, fewer on fewer CPUs granted; 1: every step alone)
+#   MERGE_GATE_CGROUP_ROOT       where the cgroup files are read (default /sys/fs/cgroup; the offline tests' fake tree)
+#   TEST_JOBS                    inherited: caps the CPUs (a gate inside a step of another gate); always exported to the
+#                                steps as the workers per step (TASK-118, the budget line below)
 #   MERGE_GATE_STOP_GRACE        seconds between TERM and KILL for steps stopped after a failure (10)
 #
 # Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
@@ -42,7 +45,8 @@
 #   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> cases_skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
 #   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
 #   Before it, per step in the plan's order: "ok N/M <label> (<s>s)", "skip N/M <label> (<reason>)", "cancel N/M ...",
-#   and "merge-gate: timing steps=<wall>s summed=<s>s jobs=<n> concurrent=<n> memory_high=<n> memory_max=<n>"
+#   "merge-gate: budget cpus=<n> jobs=<n> test_jobs=<n> source=<processors|cpu.max_of_<cgroup>|TEST_JOBS_handed_down>"
+#   after the jobs line, and "merge-gate: timing steps=<wall>s summed=<s>s jobs=<n> concurrent=<n> memory_high=<n> memory_max=<n>"
 #   (the last two: the high and max counters of the gate's cgroup's memory.events, or "memory_events=unavailable";
 #   scripts/merge-gate-report.py reads them).
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
@@ -70,17 +74,25 @@ base_ref=${MERGE_GATE_BASE:-}
 steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
 [[ -f $steps_parser ]] || die "$steps_parser missing: the gate needs its own step parser beside it"
 harness_dir=${MERGE_GATE_HARNESS:-}
-# Concurrent steps at most (TASK-112): 4 by default, not more than the cores. The unit's MemoryMax and TasksMax hold for
-# all steps together, and the gate shares its machine with the lead and the workers: with 6 steps at once the whole
-# machine reached 7.9 of 9 GB (review of TASK-112), so the default stays at 4 until the reports' memory peaks say more.
-if [[ -n ${MERGE_GATE_JOBS:-} ]]; then
-  jobs=$MERGE_GATE_JOBS
-  [[ $jobs =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
-else
-  cores=$(nproc 2>/dev/null || echo 1)
-  [[ $cores =~ ^[1-9][0-9]*$ ]] || cores=1
-  jobs=$(( cores < 4 ? cores : 4 ))
-fi
+# Concurrent steps at most (TASK-112): 4 by default, not more than the CPUs granted. The unit's MemoryMax and TasksMax
+# hold for all steps together, and the gate shares its machine with the lead and the workers: with 6 steps at once the
+# whole machine reached 7.9 of 9 GB (review of TASK-112), so the default stays at 4 until the reports' memory peaks say
+# more.
+# One bound for the parallelism nested inside the gate (TASK-118): the parser's --cpu-budget derives the CPUs the
+# gate may use (its processors, lowered by the tightest cpu.max of its cgroup and the parents it sees: the unit's
+# CPUQuota=, a CI container's limit; an inherited TEST_JOBS caps it, for a gate run inside a step of another gate),
+# the concurrent steps (MERGE_GATE_JOBS by hand, else at most 4 and never more than the CPUs) and the workers each
+# step's own pool may start: TEST_JOBS = CPUs / jobs, at least 1, exported to every step. jobs x TEST_JOBS stays within
+# the CPUs (by hand above the CPUs: TEST_JOBS 1). Each step gets its own copy: nothing a step does changes another's.
+[[ -z ${MERGE_GATE_JOBS:-} || $MERGE_GATE_JOBS =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
+[[ -z ${TEST_JOBS:-} || $TEST_JOBS =~ ^[1-9][0-9]{0,3}$ ]] || die "TEST_JOBS must be a number from 1 to 9999"
+budget_line=$("$plan_python" -I -B "$steps_parser" --cpu-budget \
+                --cgroup-root "${MERGE_GATE_CGROUP_ROOT:-/sys/fs/cgroup}" ${MERGE_GATE_JOBS:+--jobs "$MERGE_GATE_JOBS"} \
+                ${TEST_JOBS:+--cap "$TEST_JOBS"}) || die "the parser could not derive the CPU budget"
+[[ $budget_line =~ ^cpus=([0-9]+)\ jobs=([0-9]+)\ test_jobs=([0-9]+)\ source=([^[:space:]]+)$ ]] \
+  || die "unexpected CPU budget from the parser: $budget_line"
+cpus=${BASH_REMATCH[1]} jobs=${BASH_REMATCH[2]} budget_source=${BASH_REMATCH[4]}
+export TEST_JOBS=${BASH_REMATCH[3]}
 [[ ${MERGE_GATE_STOP_GRACE:-10} =~ ^[0-9]{1,3}$ ]] || die "MERGE_GATE_STOP_GRACE must be a number of seconds from 0 to 999"
 # The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
 # (Only for the gate's own commands: the steps get the environment CI gives them.)
@@ -254,6 +266,7 @@ if (( jobs > 1 )); then
   launcher=(setsid -w)
 fi
 echo "merge-gate: jobs $jobs (concurrent steps: ${#concurrent[@]}; MERGE_GATE_JOBS sets it, 1 runs every step alone)"
+echo "merge-gate: budget cpus=$cpus jobs=$jobs test_jobs=$TEST_JOBS source=$budget_source"
 
 # Every tool a skipped step stands for must be there before anything runs.
 missing=0

@@ -33,6 +33,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
@@ -1693,7 +1695,7 @@ def main():
             selected.append(test)
     # Each test builds its own world in a temporary directory: they run side by side, each in a process of its own
     # (they patch modules with mock), forked from this module as loaded.
-    jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(selected), (os.cpu_count() or 2) // 2)))
+    jobs = budget.jobs(len(selected))
     if jobs <= 1:
         results = [run_test(test) for test in selected]
     else:
