@@ -8,13 +8,13 @@ tags:
 - map
 - operations
 editor: markdown
-date: '2026-11-25T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-11-25T00:00:00.000Z'
 ---
 
 # Operations
 
-> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [cac40ea26dbf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cac40ea26dbf7d46af5b638be101379021abfdc7/docs/hubs/operations.md) · `docs/hubs/operations.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
+> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [149daf8db494](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/149daf8db494db6d3c0896d10ced248d1cf1d14e/docs/hubs/operations.md) · `docs/hubs/operations.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
 >
 > **Related:** [Current handoff and next steps](/docs/handoff)
 
@@ -53,6 +53,7 @@ The commands in use and the current state are in the [handoff](/docs/handoff) ("
 
 ## Investigations
 
-[New cluster inventory](/docs/investigations/new-proxmox-cluster-inventory),
+[New cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) (snapshot of 2026-11-16, four nodes;
+five since 2026-11-24, `pve-compute` .14 joined),
 [legacy inventory](/docs/investigations/legacy-inventory),
 [bootstrap of pve-management](/docs/investigations/pve-management-bootstrap).

@@ -16,14 +16,15 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [741a09510739](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/741a09510739f0603197e61644d4f9054ef84dad/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [0e10c41851c0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0e10c41851c0eb5b21c219a1c98079f23509c989/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests)
 
 The rules are `services/observability/alerts.yml`, evaluated every minute by vmalert on `infra-observability-01`
 (outside k3s, [ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k));
 Alertmanager (`ansible/roles/observability/templates/alertmanager.yml.j2`) sends everything to one Discord channel,
-one message per alert name and severity (`group_by`), a critical one again every hour. `tests/observability.py`
+one message per alert name and severity (`group_by`), a critical one again every hour, the CI regression warnings
+once a day ([CI runners](/docs/guides/ci-runners)). `tests/observability.py`
 checks each rule's shape, that every series a rule reads is collected, and the inhibitions. This page covers the
 rules added after the outage of 2026-12-07; the others are described with their service
 ([PostgreSQL backups](/docs/guides/postgresql-backups), [Plane](/docs/guides/plane), [wiki](/docs/guides/wiki),
@@ -227,7 +228,10 @@ fires for each source.
   `infra-observability-01`) probes `https://192.168.0.45:6443/readyz` and each server's `:6443/readyz` every 15 s
   (module `k3s_api`, 200 or 401 is an answer).
 - Rules and inhibitions: `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (restarts vmalert and
-  Alertmanager; pending `for` timers start again).
+  Alertmanager; pending `for` timers start again). The new rules file is first checked by the pinned vmalert's dry run
+  (`validate:` on the task "Copy the alert rules"): vmalert does not start with a file it cannot load, and then no
+  alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
+  the deployed file and the running vmalert stay as they were, and no restart happens.
 
 ## Safe delivery test
 

@@ -23,10 +23,10 @@ editor: markdown
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 17 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 11 |
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 19 |
-| [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 25 |
+| [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 26 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retiring Plane, and how the agents of the program are coordinated. | 17 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 34 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 25 |
-| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 13 |
-| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 19 |
+| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 14 |
+| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 20 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 30 |

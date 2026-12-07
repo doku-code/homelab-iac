@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [fb6bf2a9c43d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fb6bf2a9c43d6cee0a9dde5e604c67bbf3cf1307/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [1308f65833e8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1308f65833e8c3c98260ee302e907ffc988c82be/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -91,6 +91,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-115 | [k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) | in-progress | M027 | 2026-12-07 |
 | TASK-116 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) | in-progress | M027 | 2026-12-07 |
 | TASK-117 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) | in-progress | M027 | 2026-12-07 |
+| TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones

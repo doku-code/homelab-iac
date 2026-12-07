@@ -15,12 +15,13 @@ dateCreated: '2026-12-06T00:00:00.000Z'
 
 # Proxmox hosts
 
-> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [da095193cb5c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/da095193cb5c1f1ad1d896dc23dd1ad7f44daf7a/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
+> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [149daf8db494](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/149daf8db494db6d3c0896d10ced248d1cf1d14e/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
 >
 > **Related:** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Adding a service](/docs/guides/adding-a-service)
 
 What an operator needs when placing a guest on a node of `doku-lab`. The hardware and its audit are in the
-[cluster inventory](/docs/investigations/new-proxmox-cluster-inventory); NetBox owns the physical devices.
+[cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) (a snapshot of 2026-11-16 with four nodes;
+since 2026-11-24 the cluster has five: `pve-compute` .14 joined); NetBox owns the physical devices.
 
 ## Which storage a new guest uses on each node
 

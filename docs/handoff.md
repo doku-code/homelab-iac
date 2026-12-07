@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [b38abc8f408d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b38abc8f408d9f426f34b7706bddfec6f0d9ec95/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [149daf8db494](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/149daf8db494db6d3c0896d10ced248d1cf1d14e/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -28,7 +28,7 @@ Build the new homelab incrementally with the infrastructure we have: deploy, mig
 hardware, repeat. Deliver working infrastructure in small, tested, reviewable steps; reuse existing
 modules, roles and Compose files; no abstraction before it is needed. **Deliberately postponed** until
 the rebuild has matured: remote OpenTofu state and locking, automated or off-site backups, a disaster
-recovery design, PKI, advanced secret lifecycle. Use what exists (local state, Infisical today, TrueNAS
+recovery design, PKI, advanced secret lifecycle. Use what exists (local state, Phase today, TrueNAS
 and PBS when a migration needs a copy). Target stack and roadmap: [project overview](/docs/project-overview)
 (k3s first, external NVMe-backed storage, TrueNAS for backups only). Basic safety stays: plan before apply, operator approval for mutations, no
 secrets or state in Git, never destroy a workload before its replacement works.
@@ -43,13 +43,15 @@ secrets or state in Git, never destroy a workload before its replacement works.
 | `pve-core` **192.168.0.11** disks (since 2026-12-06) | Lenovo ThinkStation P350 Tiny. Boot disk Samsung PM981a 256 GB (VG `pve`: root 40 GiB, swap 8 GiB, thin pool `data` 168 GiB = `local-lvm`, no guest volume). Service disk Samsung 970 EVO 1 TB (whole-disk PV, VG `vg_core_vms`, thin pool `data` 907 GiB) = storage `core-vms` (lvmthin, images and rootdir, `nodes pve-core`): every volume of VM 311, 361, 370 and CT 306, 373, cloud-init drives included. The Kingston NV1 (SNVS1000G) 1 TB that was its only disk is out of the machine, not reused yet. GRUB waits for a key without a keyboard on this firmware: `/etc/default/grub.d/headless.cfg` (countdown style, 5 s), placed by hand ([Proxmox host guide](/docs/guides/proxmox-hosts#headless-boot-on-pve-core)). Which storage a new guest uses: [same guide](/docs/guides/proxmox-hosts#which-storage-a-new-guest-uses-on-each-node) |
 | NetBox follows the cluster | A user timer on the workstation (`netbox-autosync.timer`, every 15 minutes, `make netbox-autosync-install`) reads the cluster and the hosts' own hardware and switch port and writes what changed (also whether a guest starts with its host), with the rules of `netbox-apply` (never deletes). A guest that is gone is flagged `Not on Proxmox`; removing a record stays `make netbox-prune`. Log: `journalctl --user -u netbox-autosync`. A successful run pushes its time to VictoriaMetrics (`AutomationJobStale`, job `netbox-autosync`, after 30 minutes without one). A root that was never applied is marked `unapplied: true` under `iac_roots` ([checklist](/docs/guides/adding-a-service)) |
 | Legacy services | On the old host and TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Vaultwarden, Caddy (CT204, only `git`, `cloud` and the public tunnel). The validation runner moved on 2026-11-24 to `ci-runner-01` (VM 303, 192.168.0.33, on `pve-compute` since 2026-11-24, root `terraform/stacks/ci-runner`, TASK-033; CT301 still exists with its runner service stopped and disabled); Vaultwarden moved to k3s on 2026-11-24 (TASK-032; the operator signed in, the old container CT206 was deleted the same day); **since 2026-11-24 the old host holds only CT301 and the stopped originals of VM 501 and 502**: the operator removed the other stopped guests (Caddy CT204, print server CT203, Garage CT209, tfstate CT300, desktop VMs, templates) before reinstalling the host to join `doku-lab`; NetBox still lists them for review. **Deleted from the old host on 2026-11-21 on the operator's word, after their replacements ran: AdGuard (CT200), Homepage (CT201), Wiki.js (CT202), Windmill (CT210), Infisical (VM 207), monitoring (VM 208), the Stage A k3s VMs (303 to 305).** Their Terraform roots (`deb13-monitoring`, `pve-lab-k3s`, `pve-core-windmill`) describe guests that no longer exist: never apply them |
-| Runners | By trust ([ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general), proposed; [guide](/docs/guides/ci-runners)): today `ci-runner-01` (pve-compute) serves every repository. Once TASK-078 is deployed: the pool runner `ci-runner-02` (VM 304, node chosen by `make ci-runner-pool-preflight`, `terraform/stacks/ci-runner-pool`) takes every public registration (homelab-iac, doku-automation, doku-platform: fork pull requests) with the general label `validation` beside the older labels, no host path, no credential; `ci-runner-01` becomes the trusted runner (the private repositories cem, forgejo-custom-theme, oss-archive) and holds the publication process `publish` (`homelab-publish`, the socket), **off by default**, started by the lead for a dispatch (`make ci-runner-configure CI_RUNNER_PUBLISH=enabled`); the runners are scraped by the observability VM, they push nothing. `deploy-runner-01` runs the gated deployments. Adding a repository: one entry in `ci_runner_connections` (`ansible/playbooks/configure-ci-runner.yml`: `public`, the runners it lands on) and one UUID/token pair per runner in the store (`/forgejo-runner/connections`, `/forgejo-runner/<runner>`) |
+| Runners | By trust ([ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general), proposed; [guide](/docs/guides/ci-runners)): today `ci-runner-01` (pve-compute) serves every repository: TASK-078 is merged (2026-12-05) but blocked on the operator's decisions (egress filter, node), so `ci-runner-02` does not exist yet. Once TASK-078 is deployed: the pool runner `ci-runner-02` (VM 304, node chosen by `make ci-runner-pool-preflight`, `terraform/stacks/ci-runner-pool`) takes every public registration (homelab-iac, doku-automation, doku-platform: fork pull requests) with the general label `validation` beside the older labels, no host path, no credential; `ci-runner-01` becomes the trusted runner (the private repositories cem, forgejo-custom-theme, oss-archive) and holds the publication process `publish` (`homelab-publish`, the socket), **off by default**, started by the lead for a dispatch (`make ci-runner-configure CI_RUNNER_PUBLISH=enabled`); the runners are scraped by the observability VM, they push nothing. `deploy-runner-01` runs the gated deployments. Adding a repository: one entry in `ci_runner_connections` (`ansible/playbooks/configure-ci-runner.yml`: `public`, the runners it lands on) and one UUID/token pair per runner in the store (`/forgejo-runner/connections`, `/forgejo-runner/<runner>`) |
 | `home-assistant-01` VM 390, 192.168.0.91 on `pve-management` (TASK-040, 2026-11-30) | Home Assistant OS, 2 vCPU, 4 GiB, 64 GiB, outside k3s; <https://homeassistant.doku-lab.net>, and <http://homeassistant.home.arpa> straight to the VM. Owner account done. Matter first (2026-12-02): the official Matter Server app is installed and running; the six Govee bulbs go in by native Matter from the Home Assistant iPhone app, Home Assistant is the only controller (no Apple Home, 2026-12-03), nothing Govee-specific deployed. Lighting from Git since 2026-12-03 (`services/home-assistant/packages`, `make home-assistant-config`): looks per room, welcome home, nobody home, evening, movie. A Core restart hung the VM's kernel once (io_uring, reset needed: guide). The API token at `/home-assistant`, the last bulbs and backups are the operator's steps; WLED once its controller is built: [guide](/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest). No backup exists yet |
 | Moved from the old host, 2026-11-21 | The two Tailscale routers are the same containers on doku-lab: CT306 `ts-router-01` on `pve-core`, CT307 `ts-router-02` on `pve-management`, same addresses and Tailscale identities; their copies on the old host were deleted. No root defines them yet, and the legacy root `pve-tailscale-routers` describes where they used to be: never apply it. Two stopped Windows VMs (old 400 and 401) were copied to `pve-core` as VM 700 and 701 and stay off; the originals were deleted from the old host on 2026-11-24 on the operator's word. Two more stopped desktop VMs, 501 and 502, were copied to `pve-core` on 2026-11-24 with the same VMIDs (`vzdump` to `qmrestore`, both `exit 0`) and stay off; their originals remain on the old host until the operator says otherwise. NetBox: tunnel `tailscale-lan` with both routers, `make netbox-discover-tailscale` |
 | Switch | QNAP QSW-M3216R-8S8T at 192.168.0.3. Alloy on `infra-observability-01` reads its port counters over SNMPv3 every 15 s (`services/observability/infrastructure.alloy` and `snmp.yml`; sign-in in the secret store, path `/switch`, written to `/etc/alloy-snmp/auth.yml` by `make observability-agents`); Grafana dashboard "Switch", alert group `network` (TASK-031). The switch only has the classic interface table: no port names, no address table |
 
-Two hosts are named `pve-lab` and `pve-lab.doku-lab.net` resolves to the old side's proxy (.24): **always
-use IPs**. The new nodes have no DNS records.
+One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` (.14) on 2026-11-24. **Always use
+IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN resolver has not been read since then
+(before, the name went to the old side's proxy, .24, and the new nodes had no records); the lead reads it
+(`dig +short pve-lab.doku-lab.net @192.168.0.20`) before relying on a node's name.
 
 ## Working from mgmt-control-01
 
@@ -67,7 +69,7 @@ use IPs**. The new nodes have no DNS records.
   changing what a map shows (an application, a Make target, a DNS answer, a task's status) or `make wiki-check`
   fails. Never edit wiki pages by hand.
 - Tools for `ubuntu` (interactive shells, via mise): Node, Python, Go, uv, Terraform, kubectl, Helm,
-  Infisical CLI, Claude Code, Codex; plus OpenTofu, SOPS, age, Docker, Git, `.venv` with Ansible and the
+  Infisical CLI, Phase CLI (`phase`), Claude Code, Codex; plus OpenTofu, SOPS, age, Docker, Git, `.venv` with Ansible and the
   harness. Zed, Obsidian, Sublime Merge in the GNOME app grid. The PVE root CA is trusted system-wide.
 - OpenTofu state for `terraform/stacks/pve-management-control` lives **only here**, beside the code
   (`terraform.tfstate`, `terraform.tfvars`, 0600, git-ignored); handed over 2026-11-16, plan from here: no
@@ -77,8 +79,8 @@ use IPs**. The new nodes have no DNS records.
   are archived, inactive, in `.local/legacy-state-archive-2026-11-16.tar` here (0600). To work on one root
   (M010), extract only that root's files into the checkout and stop using the Mac copy; Make refuses any
   legacy root whose endpoint is a new-cluster address.
-- Proxmox credentials: `infisical login` once (domain `https://secrets.doku-lab.net`), then prefix Make
-  targets with `scripts/secrets.py run /pve-management --` and pass `MGMT_INPUT_SOURCE=env`.
+- Proxmox credentials: from the secret store, Phase since 2026-11-18 (`.local/secret-store`, the Phase CLI
+  against `https://phase.doku-lab.net`; Infisical before), so prefix Make targets with `scripts/secrets.py run /pve-management --` and pass `MGMT_INPUT_SOURCE=env`.
   The token's role is granted on `/vms` (every VM in the cluster, not only VM 100), `/storage/local`,
   `/storage/local-lvm`, `/nodes/pve-management`, `/nodes/pve-core` (added 2026-11-17 for VM 302) and vmbr0, plus
   `/storage/lab-vms` (2026-11-25); a role on `/storage/core-vms` (pve-core's guest storage since 2026-12-06) is not recorded.
@@ -90,7 +92,8 @@ use IPs**. The new nodes have no DNS records.
 These need the operator at the keyboard (logins, tokens); do them once, in this order:
 
 1. `claude`: log in when prompted (Codex is installed but not used).
-2. `infisical login` (choose the self-hosted domain above). Done 2026-11-17.
+2. Secret-store login: `infisical login` done 2026-11-17; since 2026-11-18 the store is Phase
+   (`scripts/secrets.py`, `.local/secret-store`), reached through the Phase CLI at `https://phase.doku-lab.net`.
 3. Prove state continuity with your own session (done 2026-11-17: No changes):
    `scripts/secrets.py run /pve-management -- make mgmt-plan MGMT_INPUT_SOURCE=env MGMT_ALLOCATION_REVIEWED=yes`
    must report **No changes**.
@@ -104,13 +107,13 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 - **M002 completed**: cluster formed by the operator, audited read-only.
 - **M003 completed** 2026-11-17 ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner),
   [TASK-014](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-014-bootstrap-deployment-runner-vm.md)): `deploy-runner-01`, VM 302, 192.168.0.32 on
-  `pve-core` (6 vCPU / 8 GiB), Forgejo runner 10, label `homelab-deploy`; state on this workstation only, secrets
-  in Infisical `dev:/deploy-runner`. Deploy flow: Forgejo → Actions → Deploy (root, `plan`) →
+  `pve-compute` since 2026-11-24, `pve-core` before (6 vCPU / 8 GiB), Forgejo runner 10, label `homelab-deploy`; state on this workstation only, secrets
+  in the secret store at `/deploy-runner` (Phase; Infisical `dev:/deploy-runner` until 2026-11-18). Deploy flow: Forgejo → Actions → Deploy (root, `plan`) →
   `make deploy-runner-review DEPLOY_ROOT=<root>` → `make deploy-runner-approve …` → Deploy (`apply`, SHA256)
   ([runbook](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/deploy-runner/README.md)). `main` is protected in Forgejo (push/merge only `doku-code`, no force-push, 2026-11-17).
 - **M004 completed** 2026-11-17 ([TASK-015](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-015-k3s-cluster-on-doku-lab-first-server-on-pve-lab.md)):
-  k3s `k3s-server-01`, VM 310, 192.168.0.40 on `pve-lab`, embedded etcd, Traefik + ServiceLB; `kubectl` works
-  here (`~/.kube/config`, context `doku-lab`); token in Infisical `dev:/k3s`; state on this workstation only.
+  k3s `k3s-server-01`, VM 310, 192.168.0.40, on `pve-compute` since 2026-11-24 (`pve-lab` before), embedded etcd, Traefik + ServiceLB; `kubectl` works
+  here (`~/.kube/config`, context `doku-lab`); token in the secret store at `/k3s`; state on this workstation only.
   Rebuild a node: `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>` → apply → `k3s-cluster-hostkeys` →
   configure (commands in TASK-015). Add servers as tfvars entries in `terraform/stacks/k3s`.
   **Three servers since 2026-11-18** ([TASK-021](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-021-k3s-servers-on-pve-core-and-pve-lab-three-etcd-members.md)):
@@ -140,7 +143,10 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   Patroni with automatic failover. **Applications connect to `192.168.0.60:5432` with `sslmode=require`**,
   from the k3s nodes only. New application database: add the name to `ansible/vars/postgresql-apps.yml`,
   store `PG_APP_<NAME>_PASSWORD` in the secret store path `/postgresql`, run `make postgresql-configure`.
-  State of the cluster: `make postgresql-status`. No database backups yet (M012).
+  State of the cluster: `make postgresql-status`. Backups since 2026-12-07 (TASK-070, in progress;
+  [guide](/docs/guides/postgresql-backups)): pgBackRest with WAL archiving into the Garage bucket `doku-pg-backup`, a daily
+  timer, the first full backup and a restore drill on a fresh disposable VM passed. Still open: a restore to a chosen
+  point in time, the key-recovery run from the recovery bundle, and the bundle's copy outside the homelab.
 - **M008 in progress** ([TASK-019](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)):
   Phase Console v2.79.0 runs at `https://phase.doku-lab.net/` (LAN only), **since 2026-12-02 on its own VM**
   `mgmt-secrets-01` (VM 308, `192.168.0.38`, `pve-compute` until the network port of `pve-management` is repaired;
@@ -152,8 +158,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   word). Minimum password length 10, rewritten at the frontend's start (review it at every Console upgrade). **Phase is the active
   secret store** since 2026-11-18 (`.local/secret-store`; 42 keys migrated and verified):
   `scripts/secrets.py run /path… -- command`, `set /path`, `recovery-export`. Open: the operator opens the
-  recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) is shut down
-  since 2026-11-18, not deleted.
+  recovery bundle once and keeps a copy outside the homelab. Infisical (VM 207, old host) was shut down
+  on 2026-11-18 and deleted on 2026-11-21 (Legacy services above).
 - **Observability deployed** 2026-11-17 ([TASK-020](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md)):
   Grafana at `https://grafana.doku-lab.net/` (LAN only; `admin` with `GRAFANA_ADMIN_PASSWORD` from
   store path `/monitoring`), dashboard "Homelab overview". VictoriaMetrics (since 2026-11-24, [TASK-034](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-034-victoriametrics-replaces-prometheus-vmalert-evaluates-the-ru.md); 90 days), vmalert and Loki on `infra-observability-01` since 2026-12-02 (see the edge paragraph); Alloy in the

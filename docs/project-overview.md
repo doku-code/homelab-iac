@@ -9,13 +9,13 @@ tags:
 - rebuild
 - status
 editor: markdown
-date: '2026-11-18T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # homelab-iac — project vision and overview
 
-> **ID:** DOC-project-overview · **Type:** overview · **Status:** current · **Updated:** 2026-11-18 · **Source:** Homelab/homelab-iac · commit [623f86071be0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/623f86071be05697c08e1a1407ffc2e6b65ce1d2/docs/project-overview.md) · `docs/project-overview.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/project-overview.md)
+> **ID:** DOC-project-overview · **Type:** overview · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [859936557b86](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/859936557b862ee9196fb0886ecc07b92c21d089/docs/project-overview.md) · `docs/project-overview.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/project-overview.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M002 — New Proxmox cluster (four nodes)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M002-proxmox-compute-capacity.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -110,7 +110,8 @@ Progress: [dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/ma
 
 - New cluster `doku-lab`, quorate with four nodes: `pve-management` (.10), `pve-core` (.11), `pve-infra`
   (.12, fresh install) and the new `pve-lab` (.16); only VM 100 exists
-  ([inventory](/docs/investigations/new-proxmox-cluster-inventory)).
+  ([inventory](/docs/investigations/new-proxmox-cluster-inventory)). Five nodes since 2026-11-24, when the old host
+  joined as `pve-compute` (.14).
 - `mgmt-control-01` (VM 100, 192.168.0.39) is a genuine Ubuntu Desktop, configured by Ansible, and holds the
   OpenTofu state: the operator works from it ([handoff](/docs/handoff)).
 - The **old environment** is the old `pve-lab` at **192.168.0.14** (Ryzen 9 9950X3D), outside the new cluster,

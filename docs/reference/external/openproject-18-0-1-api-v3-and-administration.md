@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [e20c9cd99106](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e20c9cd99106f2f78dfbb1de13925ec752f8227f/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9f4c3fff4d08](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9f4c3fff4d08165930962cc0eb99aa770b974cd5/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -171,6 +171,41 @@ status and this identifier.
   - statuses: New (default), In specification, …, Closed, On hold, Rejected;
   - demo labels: Website, Marketing, Speakers, Security, UX.
 - **No API creates API tokens.** A token is created in the user's own account page.
+- **Notifications, preferences and activities (the lead's cycle, TASK-096).** Read live on 2026-12-07 as the lead,
+  read-only:
+  - `GET /notifications`: elements with `id`, `reason`, `readIAN`, `createdAt` and the links `activity`, `actor`,
+    `project`, `resource` and `readIAN`. The filter `readIAN = f` works.
+  - `GET /my_preferences`: `notifications` holds one global entry (`_links.project.href` null). Its flags are `watched`,
+    `assignee`, `responsible`, `mentioned`, `shared` and the `workPackage*` events; the specification's example says
+    `involved` instead of the first two.
+  - `GET /work_packages/{id}/activities`: elements with `id`, `version`, `comment`, `details`, `internal`, `createdAt`
+    and the links `user` and `workPackage`.
+
+  From the specification (notifications.yml, notification.yml, notification_read.yml, my_preferences.yml):
+  - the filters are `id`, `project`, `readIAN`, `reason`, `resourceId` and `resourceType`; sorting is by `id`,
+    `reason` or `readIAN`;
+  - `POST /notifications/{id}/read_ian` answers 204;
+  - another user's notification answers 404;
+  - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
+  - `PATCH /my_preferences` takes the properties to change.
+
+  Read live at 20:15Z as the lead:
+  - a saved query's result elements carry `lockVersion`;
+  - `GET memberships` gives every principal and role a link title;
+  - a comment does not change a work package's `lockVersion`: a lead comment left it at 85, while the activities went
+    from 1 to 2 and the new one (`version` 2) was by users/me.
+
+  From OpenProject's documentation, not read on this instance: consecutive changes by one author within the journal
+  aggregation window (five minutes by default) become one activity, and notifications are created only after the
+  window.
+
+  Not read live:
+  - whether that PATCH replaces or merges the `notifications` list (the tool sends the whole list and reads it back);
+  - the wording of an activity's `details` (the cycle shows those that start with Status, Priority or Assignee);
+  - the reason OpenProject picks when several apply;
+  - this instance's aggregation window.
+
+  The lead cannot read other accounts' logins (user_model.yml).
 
 ## Verification
 
@@ -205,7 +240,7 @@ calls, each as the lead, the worker and the reader service account (TASK-096; no
 | Effective identity | `current_user` returns the token's own account (`dokulab-lead`, `dokulab-worker`, `dokulab-reader`): a tool acts as the account whose token is sent |
 | Tools (25) | read-only by their own annotation: `current_user`, `search_projects`, `search_programs`, `search_portfolios`, `search_work_packages`, `get_work_package_form`, `list_work_package_comments`, `list_work_package_relations`, `list_statuses`, `list_types`, `search_versions`, `search_users`, `search_labels`, `search_custom_fields`, `search_custom_field_items`, `search_time_entries`; writing: `create_work_package`, `update_work_package`, `create_work_package_comment` (with an `internal` argument), `create_work_package_relation`, `update_work_package_relation`, `delete_work_package_relation`, `create_time_entry`, `update_time_entry`, `delete_time_entry` |
 | Resources | `current_user`, `status_list`, `type_list`; templates `work_package`, `project`, `version`, `status`, `type`, `user`, `label`, `custom_field`; no prompt |
-| What each role reads | all three: 18 projects, 126 work packages, 56 versions, 26 statuses (the real and the scratch hierarchy). `search_users`: 4 users for each; the lead's items carry `login` and `email`, the worker's and the reader's only `id`, `name` and `avatar` |
+| What each role reads | all three: 18 projects, 126 work packages, 56 versions, 26 statuses (the real and the scratch hierarchy). `search_users`: 4 users for each; only the first item's keys were logged: the lead's first item carries `login` and `email`, the worker's and the reader's first item only `id`, `name` and `avatar`; the other items' keys were not read |
 | A difference with API v3 | `GET /api/v3/users` answers `403` for the lead, while `search_users` lists users for every role: the MCP tool has its own visibility rule |
 
 Not verified: any writing tool (which role may create, update, comment, relate; whether a refusal is an MCP error or a
@@ -217,3 +252,23 @@ Consequences for the design (TASK-096): the three existing service accounts and 
 no new application or identity is needed for MCP. No tool deletes a work package, changes a role, a member or a
 project. The worker's token reaches the same writing tools as the lead's, so what a worker may do is decided by its
 role alone: the permission rows must be run through MCP as well as through API v3 before a worker gets the endpoint.
+
+### The tools in the v18.0.1 source (read 2026-12-07)
+
+Read in the tag's source (`lib/api/mcp.rb`, `app/services/mcp_tools/*.rb`, `modules/costs/app/services/mcp_tools/*.rb`,
+`spec/requests/mcp/**`, `app/contracts/work_packages/create_note_contract.rb`), not in a live call:
+
+| Question | The source |
+|---|---|
+| How a tool refuses | A service's refusal (`Failure(message)`) becomes an ordinary tool result `{"error": "<message>"}` (structured content and its JSON as text), `isError` false (`McpTools::Base#handle_request`); the specs read `structuredContent.error` ("The given work package could not be found.", a contract's message). `isError: true` comes from arguments outside a tool's input schema (an unknown relation type). A failure of the request itself is a JSON-RPC error (`API::Mcp::ErrorRepresenter`: `-32600`, `-32603` for 5xx) |
+| Arguments | `create_work_package {data}` and `update_work_package {id, data}`: `data` is an API v3 work package payload (`_links.project`, `type`, `status`, …; `lockVersion` required on update), parsed by API v3's `ParseParamsService` and written by the same `WorkPackages::CreateService`/`UpdateService` as API v3, so the same contracts apply (no workflow at creation is expected through MCP either). `create_work_package_comment {work_package_id, comment, internal}`; the relation tools take `from_work_package_id`, `to_work_package_id`, `type` (enum), `description`, `lag`, or `id`; a work package id may be numeric or the display id |
+| Visibility | Every work package argument is looked up with `WorkPackage.visible(current_user)`: one the account cannot see answers "could not be found", never another error |
+| Internal comments | `WorkPackages::CreateNoteContract` refuses `internal: true` without the Enterprise feature `internal_comments`, without the project's setting and without `add_internal_comments` |
+| Paging | Search tools take `page` (from 1); 40 items per page (100 for users), answers `{items, total}`; `search_work_packages` answers a condensed item unless `level_of_detail: full` |
+| Users | `search_users` lists `User.visible`: in the specs an account with no global permission to see users and no shared project finds only itself (live, each role listed four users: they share projects); each item is API v3's user representer, whose `login` and `email` depend on the caller's permissions |
+| Response format | The administration setting "full" (default) answers both structured content and text; "structured only" and "content only" drop one |
+
+So a refusal by the service behind a tool is an ordinary result `{"error": "<message>"}`; `isError` means arguments
+outside the tool's schema and a JSON-RPC error a protocol or server failure, neither a permission decision. The
+permission checks count only the first, and a JSON-RPC code once one is read live as a refusal; everything else
+fails the row (scripts/openproject_mcp.py, services/openproject/mcp-18.0.1.yaml, TASK-096 review round 1).

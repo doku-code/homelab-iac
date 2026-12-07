@@ -8,13 +8,13 @@ tags:
 - platform
 - rebuild
 editor: markdown
-date: '2026-12-06T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # Target homelab platform architecture
 
-> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [8d4919fd839e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d4919fd839ed5596df85b2a3fb90f2d59ce4ca8/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
+> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [149daf8db494](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/149daf8db494db6d3c0896d10ced248d1cf1d14e/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -101,7 +101,8 @@ physical devices and for everything a person validated, the Proxmox API for what
 
 ### Hosts
 
-Verified facts: [INV-new-proxmox-cluster-inventory](/docs/investigations/new-proxmox-cluster-inventory).
+Verified facts: [INV-new-proxmox-cluster-inventory](/docs/investigations/new-proxmox-cluster-inventory) (a snapshot of
+2026-11-16 with four nodes; since 2026-11-24 the cluster has five: `pve-compute` .14 joined, as the table shows).
 
 | Host | Now | Target |
 |------|-----|--------|
@@ -113,7 +114,9 @@ Verified facts: [INV-new-proxmox-cluster-inventory](/docs/investigations/new-pro
 | `pve-k8s-01/02` | Legacy | Reclaimed after migration |
 | TrueNAS SCALE | Serves Forgejo and datasets | Backup destination; current apps stay until replaced |
 
-Two hosts are named `pve-lab`: always use the IP. Four votes give quorum 3 (one node may fail); one
+One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` on 2026-11-24; always use the IP, the
+node names' DNS answers are not recorded (the [handoff](/docs/handoff) says what to read). Five nodes, five votes,
+quorum 3 (the lead read `pvecm status` on 2026-12-07: 5 of 5), so two nodes may fail; one
 corosync link and one SSD per node mean no physical HA is claimed (M011).
 
 ### Repository layout

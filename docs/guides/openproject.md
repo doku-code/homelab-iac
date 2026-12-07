@@ -17,7 +17,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject Community Edition
 
-> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [579fe81a30c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/579fe81a30c637d6a7cff492a6822f330b253b7b/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
+> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [393bc02828a6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/393bc02828a6bdb7400744a3fbf0da8d01989724/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
 >
 > **Related:** [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar) · [Garage](/docs/guides/garage) · [Plane Community Edition on k3s](/docs/guides/plane)
 
@@ -78,11 +78,11 @@ is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit i
   keeps.
 - **No mail is sent**: no SMTP server is configured, so there are no invitations, no lost-password mails and no mail
   notifications (in-app notifications only). Every account is created with a password by an administrator.
-- The operator's personal account: `admin` creates it in *Administration → Users*, makes it an administrator, and sets
-  its first password on the user's authentication settings (a long random value, handed over out of band, with a
-  password change required at the first sign-in); the operator then signs in and chooses their own. The exact labels
-  of OpenProject 18's form are not verified here. Agents get their own non-administrator users the same way, with only
-  the projects they need.
+- The operator's personal account is code (TASK-097): `openproject-structure apply` creates it invited, **not an
+  administrator**, with the role DokuLab Operator in DokuLab's projects; its address comes from the secret store, never
+  from Git. The operator sets its password once, signed in as `admin`, and chooses their own at the first sign-in:
+  [The operator's account](/docs/guides/openproject-structure#the-operators-account). `admin` stays the administrative path.
+  Agents get their own non-administrator users from `structure.yaml`, with only the projects they need.
 - API tokens (also for `/mcp`) are created by each user under *My account → Access tokens*: OpenProject has no
   non-interactive way to create one. Store them in Phase under `/openproject`, never in Git.
 
