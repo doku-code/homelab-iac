@@ -449,6 +449,18 @@ def test_jobs_fail_closed():
     assert again.exists()
 
 
+def test_make_arguments_are_not_shell_text():
+    """LEAD_CLEANUP_ARGS reaches the script as words; a command substitution in it (a branch name can hold one) never
+    runs. --help comes first, so the script prints its usage and touches nothing."""
+    marker = TMP / "make-marker"
+    for target in ("lead-cleanup", "lead-cleanup-apply"):
+        done = subprocess.run(["make", "-s", "-C", str(ROOT), target, "LEAD_CLEANUP_APPROVED=yes",
+                               f"LEAD_CLEANUP_ARGS=--help $(touch {marker}) `touch {marker}`;touch {marker} ';touch {marker};'"],
+                              text=True, capture_output=True, env={**os.environ, "MAKEFLAGS": ""})
+        assert done.returncode == 0 and "Remove the lead's finished by-products" in done.stdout, (done.stdout, done.stderr)
+        assert not marker.exists(), f"{target}: the arguments ran as shell text"
+
+
 def test_usage():
     w = World("usage")
     assert w.run("--keep", "x").returncode == 2

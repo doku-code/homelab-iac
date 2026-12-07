@@ -636,7 +636,8 @@ candidate has landed** and **when the disk alert fires**. What it does:
   read it refuses too.
 - **Worktrees** directly under `.local/integrate/`: removed with `git worktree remove`, never `--force`, only
   when clean and not locked, and only when its HEAD is contained in `main` or the lead names it
-  (`LEAD_CLEANUP_ARGS="--name <dir>"`). Clean means no uncommitted, untracked or ignored entry except a `.venv`
+  (`--name <dir>`; a name that came from a worker, such as a branch name, goes to `scripts/lead-cleanup.sh --name
+  '<name>'` directly, quoted, not through `LEAD_CLEANUP_ARGS`, which Make splits into words). Clean means no uncommitted, untracked or ignored entry except a `.venv`
   link; the link goes first, never its target. A commit git cannot read counts as not merged. A directory
   already gone is pruned.
 - **Branches** `cand/*`, `integrate/*`, `review/*`, `gate/*` and `worker/*`: `git branch -d` only, only when
