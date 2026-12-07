@@ -1,5 +1,5 @@
 summary: "Wiki: is the published documentation the current main?"
-description: "Read-only and without credentials: compares the commit the last wiki export recorded (.wiki-export.json on the branch wiki of homelab-iac) with main's newest change to what the export reads (scripts/wiki-export.py --freshness). A scheduled run pushes homelab_job_*{job=\"wiki-publication\"} and homelab_wiki_export_pages to VictoriaMetrics; the alerts are AutomationJobStale, AutomationJobFailing and WikiPagesNotPulled (docs/guides/wiki.md)."
+description: "Read-only and without credentials: compares the commit the last wiki export recorded (.wiki-export.json on the branch wiki of homelab-iac) with main's newest change to what the export reads (the code is this script, pushed from a reviewed commit by scripts/windmill-admin.py push; nothing is downloaded at run time). A scheduled run pushes homelab_job_*{job=\"wiki-publication\"} and homelab_wiki_export_pages to VictoriaMetrics; the alerts are AutomationJobStale, AutomationJobFailing and WikiPagesNotPulled (docs/guides/wiki.md)."
 kind: script
 concurrent_limit: 1
 concurrency_time_window_s: 60

@@ -426,6 +426,12 @@ def test_apply_and_idempotence():
     assert ready["filters"][0]["_links"]["values"] == [{"href": f"/api/v3/statuses/{ready_id}"}]
     recent = next(q for q in fake.queries.values() if q["name"] == "Recently completed")
     assert recent["filters"][1]["values"] == ["14"]
+    # Operator ids percent-encoded in their links, as the API's own are: 18.0.1 refuses a raw `>` (the fake too; the
+    # first live apply stopped at this query, 2026-12-07).
+    assert recent["filters"][1]["_links"]["operator"] == {"href": "/api/v3/queries/operators/%3Et-"}
+    assert ready["filters"][0]["_links"]["operator"] == {"href": "/api/v3/queries/operators/%3D"}
+    operators = {f["_links"]["operator"]["href"].rsplit("/", 1)[-1] for q in fake.queries.values() for f in q["filters"]}
+    assert operators == {"%3D", "o", "%21%2A", "%2A", "%3Et-"}, operators
     task_field = next(cid for cid, f in fake.custom_fields.items() if f["name"] == "Task identifier")
     assert {"href": f"/api/v3/queries/columns/customField{task_field}"} in ready["_links"]["columns"]
     assert "manual     board dokulab-program" in out

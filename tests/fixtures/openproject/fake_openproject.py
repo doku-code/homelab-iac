@@ -370,6 +370,13 @@ class Fake:
             if parts[2] in self.filter_names or re.fullmatch(r"customField\d+", parts[2]):
                 return self.ok({"_type": "QueryFilter", "id": parts[2]})
             return self.error(404, "NotFound")
+        if method == "POST" and (len(parts) == 1 or parts[1:] == ["form"]):
+            # 18.0.1, seen live: an operator link whose id holds a raw `<` or `>` is no operator link (422), on the
+            # form and on the create alike; the API's own links carry the id percent-encoded.
+            for item in payload.get("filters", []):
+                href = str(item["_links"].get("operator", {}).get("href", ""))
+                if re.search(r"[<>]", href.rsplit("/", 1)[-1]):
+                    return self.error(422, "ResourceTypeMismatch")
         if len(parts) == 2 and parts[1] == "form" and method == "POST":
             errors = {}
             for item in payload.get("filters", []):

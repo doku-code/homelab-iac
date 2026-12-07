@@ -30,7 +30,10 @@ import re
 
 FORGEJO = "https://git.doku-lab.net/Homelab/homelab-iac"
 NOT_RENDERED = "Content not rendered: the harness content scan flagged this task file"
-WIKI_TREES = ("docs/", "milestones/", "tasks/", "history/")  # scripts/wiki-export.py TREES (docs/archive/ excluded)
+# The pages scripts/wiki-export.py publishes: its TREES, without docs/archive/ and its EXCLUDED_FILES (tests/wiki.py
+# checks both). Task records, milestones and history records are not pages since TASK-111: their link is Forgejo's.
+WIKI_TREES = ("docs/",)
+WIKI_EXCLUDED = ("docs/knowledge-map.md", "docs/dashboard.md")
 
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _FENCE = re.compile(r"^\s*(```|~~~)")
@@ -69,7 +72,8 @@ def page_path(source: str) -> str:
 
 
 def wiki_url(wiki: str | None, path: str) -> str | None:
-    if not wiki or not path.endswith(".md") or not path.startswith(WIKI_TREES) or path.startswith("docs/archive/"):
+    if (not wiki or not path.endswith(".md") or not path.startswith(WIKI_TREES) or path.startswith("docs/archive/")
+            or path in WIKI_EXCLUDED):
         return None
     return f"{wiki.rstrip('/')}/{page_path(path)}"
 

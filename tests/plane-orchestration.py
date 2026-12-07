@@ -1670,16 +1670,42 @@ def test_windmill():
 LOOPBACK: set[str] = set()
 
 
+def run_test(test):
+    """(name, error text or None) of one test run in this process."""
+    import traceback
+    try:
+        test()
+        return test.__name__, None
+    except BaseException:  # noqa: BLE001 - reported by main, which fails
+        return test.__name__, traceback.format_exc()
+
+
 def main():
     tests = (test_adapter, test_reconcile, test_descriptions, test_hold_and_notice, test_source_commit, test_export, test_projects_and_members, test_project_conflict, test_missing_project, test_foreign_project_everywhere,
                  test_fake_windmill_hook, test_migration_plan, test_migration, test_migration_relation_loss, test_events, test_queue, test_board,
              test_cycle, test_agent_worker, test_windmill)
+    selected = []
     for test in tests:
         if test.__name__ in LOOPBACK and os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":
             print(f"SKIPPED {test.__name__}: no loopback in the merge gate's steps unit (CI runs it)")
             continue
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
-            test()
+            selected.append(test)
+    # Each test builds its own world in a temporary directory: they run side by side, each in a process of its own
+    # (they patch modules with mock), forked from this module as loaded.
+    jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(selected), (os.cpu_count() or 2) // 2)))
+    if jobs <= 1:
+        results = [run_test(test) for test in selected]
+    else:
+        import concurrent.futures
+        import multiprocessing
+        with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
+            results = list(pool.map(run_test, selected))
+    failed = [(name, error) for name, error in results if error]
+    for name, error in failed:
+        print(f"--- {name} ---\n{error}", file=sys.stderr)
+    if failed:
+        sys.exit(f"plane-orchestration: {len(failed)} test(s) failed: {', '.join(name for name, _ in failed)}")
     print("PASS: plane-orchestration (adapter, reconcile under git and plane ownership, projects created with their members, "
           "the migration into the repository projects, compare-and-set events, queue and replay, unbacked done refused, "
           "board drift, the Plane-first cycle and the queue, agent-worker --task, Windmill script, schedule and publishing)")

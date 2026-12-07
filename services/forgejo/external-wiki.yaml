@@ -1,0 +1,40 @@
+# The Wiki tab of each repository (TASK-111, ADR-029), applied by scripts/forgejo-external-wiki.py through
+# Forgejo's API (PATCH /api/v1/repos/{owner}/{repo}: has_wiki, external_wiki.external_wiki_url).
+#
+# wiki: external  the tab opens `url` (has_wiki true with an external URL: Forgejo no longer serves the built-in wiki
+#                 in the tab); the URL is the repository's page of the Wiki.js portal. The link discloses nothing:
+#                 the portal answers on the LAN only (services/wiki/access.yaml), and the repository's README is
+#                 sufficient by itself (installation, usage, links to its own docs/ on Forgejo; tests/forgejo-external-wiki.py).
+# wiki: off       no Wiki tab at all (has_wiki false). The six SDK and configuration repositories, for now (lead's
+#                 decision, review of TASK-111): their built-in wikis are empty, and a tab pointing public readers at
+#                 a LAN-only portal waits until TASK-110 has made their READMEs sufficient and the operator has
+#                 decided; the portal still publishes them (repositories/<name>).
+# wiki: builtin   the built-in wiki (has_wiki true, no external URL). Not used: Wiki.js is the one portal.
+#
+# The tool switches a repository away from its built-in wiki only while every page that wiki holds was written by
+# one of `generators` (the inventory of item 1 of TASK-111: a page anyone else wrote is listed for reconciliation and
+# the repository is left alone). It never deletes a page or a wiki. tests/forgejo-external-wiki.py checks this file
+# against the registry (docs/architecture/dokulab-program.md) and the export (scripts/wiki-export.py).
+forgejo: https://git.doku-lab.net
+portal: https://wiki.doku-lab.net
+# Authors of generated built-in wiki pages: the harness's publication (TASK-035) and Forgejo's own commit when the
+# harness created the first page through the API (2026-11-17).
+generators:
+  - harness-wiki@users.noreply.local
+  - forgejo-actions@noreply.git.doku-lab.net
+repositories:
+  - repository: Homelab/homelab-iac
+    wiki: external
+    url: https://wiki.doku-lab.net/
+  - repository: doku-automation/doku-secrets-sdk
+    wiki: "off"
+  - repository: doku-automation/doku-netbox-sdk
+    wiki: "off"
+  - repository: doku-platform/renovate-config
+    wiki: "off"
+  - repository: doku-automation/doku-tofu-modules
+    wiki: "off"
+  - repository: doku-automation/doku-ansible-collection
+    wiki: "off"
+  - repository: doku-automation/doku-plane-sdk
+    wiki: "off"

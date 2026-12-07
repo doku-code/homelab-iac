@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-07
 tags: [map, home]
 nav_order: 0
 related: [DOC-project-overview, ARCH-platform, GUIDE-handoff]
@@ -22,8 +22,8 @@ configures them, k3s runs the applications and Argo CD keeps them equal to Git; 
 
 **Proxmox → k3s → storage outside k3s → PostgreSQL + Patroni → Phase → Argo CD + Windmill → applications.**
 
-This repository is the source of the documentation: the wikis are generated from `docs/`, `milestones/` and
-`tasks/`. Where things stand today and what comes next: [handoff](handoff.md). Why the platform looks like this:
+This repository is the source of the documentation: the Wiki.js portal is generated from `docs/`; task records and
+milestones are read here, in Git. Where things stand today and what comes next: [handoff](handoff.md). Why the platform looks like this:
 [project overview](project-overview.md) and [platform architecture](architecture/platform.md).
 
 ## Maps

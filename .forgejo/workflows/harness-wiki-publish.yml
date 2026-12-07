@@ -1,15 +1,21 @@
-# Agent harness wiki publication (harness v0.1.0 template, adapted for homelab-iac; operator decision
-# 2026-11-17). Publishes docs/, milestones/, tasks/ and history/ as pages to the repository wiki
-# (Homelab/homelab-iac.wiki.git). Since TASK-035 the pages are still the harness's, and scripts/forgejo-wiki.py
-# puts our navigation around them: Home is docs/home.md, the sidebar lists the maps of docs/hubs.
+# Documentation publication (harness v0.1.0 template "Wiki publication", adapted for homelab-iac; operator decision
+# 2026-11-17; one exporter since TASK-111, ADR-029). Publishes the documentation as the page tree the Wiki.js portal
+# pulls (scripts/wiki-export.py, branch `wiki` of this repository). It no longer publishes the Forgejo built-in wiki
+# (Homelab/homelab-iac.wiki.git): Wiki.js is the one portal, the repository's Wiki tab links to it
+# (scripts/forgejo-external-wiki.py).
 # Deliberately diverges from the upstream template:
+#   - no `harness docs publish-wiki` step: the harness's publication would push to the built-in wiki and, when its
+#     clone fails, switch the built-in wiki back on through the API (harness/wiki.py bootstrap_wiki), undoing the
+#     external Wiki tab. harness.yaml's `wiki.token_env` names a variable no workflow sets, so a template step taken
+#     back by mistake gets no token: it cannot push or switch anything and fails visibly (tests/wiki.py checks both);
 #   - same main-only activation gate and `homelab-iac` runner (CT301) as validate.yml, no pull_request trigger;
-#   - the harness is installed from the copy vendored in tools/agent-harness (no other repository fetched);
-#   - only the job's own short-lived token is used (no long-lived WIKI_TOKEN secret on CT301); it is passed to
-#     git through the environment by the harness, never in a URL or on the command line;
-#   - no Proxmox or deployment credentials (CT301 never gets them, ADR-008).
-# The wiki pages are generated: edit the repository, never the wiki. `harness update` reports this file as
-# locally modified; keep these adaptations when merging.
+#   - the harness is installed from the copy vendored in tools/agent-harness (no other repository fetched), for the
+#     document checks only;
+#   - only the job's own short-lived token is used (no long-lived secret on CT301), handed by the exporter to its one
+#     `git push` through the environment, never in a URL or on the command line;
+#   - no Proxmox, deployment or Wiki.js credentials (CT301 never gets them, ADR-008).
+# The pages are generated: edit the repository, never the wiki. `harness update` reports this file as locally
+# modified; keep these adaptations when merging, and never take the template's publish step back.
 name: Wiki publication
 
 on:
@@ -17,16 +23,13 @@ on:
     branches: [main]
     paths:
       - "README.md"
+      - "docs/**"
+      - "tasks/**"
+      - "milestones/**"
+      - "history/**"
       - "AGENTS.md"
       - "scripts/wiki-export.py"
-      - "scripts/forgejo-wiki.py"
       - "scripts/docs-maps.py"
-      - "docs/**"
-      - "milestones/**"
-      - "tasks/**"
-      - "history/**"
-      - "harness.yaml"
-      - "tools/agent-harness/**"
       - ".forgejo/workflows/harness-wiki-publish.yml"
   workflow_dispatch:
 
@@ -61,16 +64,7 @@ jobs:
           /tmp/harness-venv/bin/harness check --no-content-scan
           /tmp/harness-venv/bin/python scripts/docs-maps.py --check
 
-      - name: Export and publish wiki pages
-        env:
-          HARNESS_WIKI_TOKEN: ${{ forgejo.token }}
-          HARNESS_WIKI_REMOTE: ${{ forgejo.server_url }}/${{ forgejo.repository }}.wiki.git
-        run: |
-          set -euo pipefail
-          /tmp/harness-venv/bin/harness docs index >/dev/null
-          /tmp/harness-venv/bin/python scripts/forgejo-wiki.py --publish
-
-      # The same documentation as the page tree the Wiki.js instance pulls (services/wiki, TASK-029): pushed to
+      # The documentation as the page tree the Wiki.js instance pulls (services/wiki, TASK-029, TASK-111): pushed to
       # the branch `wiki` of this repository with the job's own token, sent as a header from the environment.
       - name: Export and publish the Wiki.js page tree
         env:

@@ -2597,23 +2597,35 @@ WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
 	$(VENV)/bin/python tests/wiki.py
+	$(VENV)/bin/python tests/forgejo-external-wiki.py
 
 # The documentation maps (docs/home.md, docs/hubs; TASK-035): their tables and diagrams are written from the
 # files of the repository, nothing is read from a machine. Run docs-maps after changing what a map shows (an
 # application, a Make target, a DNS answer, a decision, a task) and commit the result; `make wiki-check` fails
 # when a map no longer says what the repository says. `make netbox-docs` runs it after the inventory page.
-# forgejo-wiki writes the Forgejo wiki's pages into FORGEJO_WIKI_DIR to look at them; CI publishes them on every
-# change of main (.forgejo/workflows/harness-wiki-publish.yml).
-FORGEJO_WIKI_DIR ?= .local/forgejo-wiki
-.PHONY: docs-maps docs-maps-check forgejo-wiki
+# The maps reach readers through the Wiki.js export (scripts/wiki-export.py); the Forgejo built-in wiki is no longer
+# published (ADR-029).
+.PHONY: docs-maps docs-maps-check
 docs-maps:
 	$(VENV)/bin/python scripts/docs-maps.py
 
 docs-maps-check:
 	$(VENV)/bin/python scripts/docs-maps.py --check
 
-forgejo-wiki:
-	$(VENV)/bin/python scripts/forgejo-wiki.py --out $(FORGEJO_WIKI_DIR)
+# The Wiki tab of each repository (TASK-111, ADR-029): services/forgejo/external-wiki.yaml through Forgejo's API.
+# plan reads (anonymously when no token is set) and prints the differences, exit 2 when something would change;
+# apply needs a token with administration of the repositories in FORGEJO_TOKEN (environment only, never printed),
+# never deletes, refuses a repository whose built-in wiki holds a page nobody generated, and reads each change back.
+#   make forgejo-external-wiki-plan
+#   FORGEJO_TOKEN=... make forgejo-external-wiki-apply FORGEJO_EXTERNAL_WIKI_APPROVED=yes
+.PHONY: forgejo-external-wiki-plan forgejo-external-wiki-apply
+forgejo-external-wiki-plan:
+	@$(VENV)/bin/python scripts/forgejo-external-wiki.py plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+forgejo-external-wiki-apply:
+	@test "$(FORGEJO_EXTERNAL_WIKI_APPROVED)" = yes || (echo "Read 'make forgejo-external-wiki-plan' first, then approve with FORGEJO_EXTERNAL_WIKI_APPROVED=yes" >&2; exit 1)
+	@test -n "$${FORGEJO_TOKEN:-}" || { echo "Set FORGEJO_TOKEN in the environment (a token with administration of the listed repositories)" >&2; exit 1; }
+	FORGEJO_EXTERNAL_WIKI_APPROVED=yes $(VENV)/bin/python scripts/forgejo-external-wiki.py apply
 
 # program-board lists the open tasks that carry a program block (owner repository, stage, agent, branch, pull
 # request, CI, blockers, authorization): the lead session's view of delegated work

@@ -46,14 +46,15 @@ GATED = ("validate.yml", "harness-docs-validate.yml")
 # Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
 # allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON; a tuple while a reviewed change
 # of the trigger list is on its way: main's parser judges a candidate's workflows, so the new pin lands one change
-# before the list it pins, and the old one leaves with that change). A listed workflow with other
+# before the list it pins; the candidate's parser in turn plans the base's workflows, so the old pin stays in the
+# change of the list and leaves in a later one). A listed workflow with other
 # triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
 NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
                    "triggers": ("workflow_dispatch",)},
-    "harness-wiki-publish.yml": {"reason": "publishes the generated wiki to Forgejo: publication, not a check",
-                                 # The second: TASK-111's list (what scripts/wiki-export.py reads, no path of the
-                                 # removed scripts/forgejo-wiki.py), reviewed with that change.
+    "harness-wiki-publish.yml": {"reason": "publishes the documentation to the Wiki.js page tree (branch wiki): publication, not a check",
+                                 # The first is the list before TASK-111: it stays while a base that still has
+                                 # it may be read (the parser of a candidate also plans the base's workflows).
                                  "on_sha256": ("63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5",
                                                "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195")},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
@@ -303,8 +304,8 @@ CONCURRENT_REVIEWED = {
         "tofu fmt, init, validate and test with TF_DATA_DIR in its own mktemp",
     ("validate.yml", "Check the hash-pinned DokuLab packages", "bb8020d8ec442d60d64c7756aa74b2f1e60ad15efba0f5e1eef7be529bbe3722"):
         "reads the installed versions of the controller venv",
-    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "d46f8b946c4621002716fcadee6eb70a5b12816a7cb95c56db54c9cf0d0da35f"):
-        "tests/wiki.py and an export into its own mktemp",
+    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "6f7d0c7ceb14985917239faa34e2f3a8a83bf79576e7e25c9fe125ff2abc81b5"):
+        "tests/wiki.py, tests/forgejo-external-wiki.py (a fake Forgejo in the process, no listener) and an export into its own mktemp",
     ("validate.yml", "Parse configuration and check script syntax", "f337964301be9cf2ebb34c9ad55d7bdc87bc97b32599792c27e6a1ff8cd3d2ea"):
         "scripts/check-quality.py parses files and writes nothing",
 }
