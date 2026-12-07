@@ -1346,23 +1346,39 @@ def check_gate_signals(tmp: Path):
 
 # Seams for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
 # before it. No switch of the gate's is involved: what the gate does with `wait` is what it does with bash's own.
-# 5.2 at its worst: `wait -n` hands out no child at all (it skips every child that ended while the shell ran a
-# foreground command); `wait <pid>` is bash's own. What this cannot prove: how 5.2 itself keeps a reaped child's status
-# for `wait <pid>`, reads /proc or times `read -t`; only a run under 5.2 does (CI's image, or python:3.13-bookworm:
-# a fresh clone mounted read-only, copied to a root-owned /workspace, a venv with pyyaml, then this file).
-WAIT_52 ='if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"'
+# Every seam answers `wait -n` with 127, as bash 5.2 at its worst (it hands out no child that ended while the shell
+# ran a foreground command): the gate does not call it (checked in the text). What no seam proves: how 5.2 itself
+# keeps a reaped child's status for `wait <pid>`, reads /proc, times `read -t` or ends at a failed $(<file); only a
+# run under 5.2 does (CI's image, or python:3.13-bookworm: a fresh clone mounted read-only, copied to a root-owned
+# /workspace, a venv with pyyaml, a first process that reaps nothing, then this file).
 # A `wait <pid>` that collects the child and then complains as bash does for a pid it does not know (control
 # characters in it): the gate must fail with the step's number and the text cleaned.
 WAIT_NOT_A_CHILD = ('if [ "${1-}" = -n ]; then return 127; fi; '
                     'if [ $# = 1 ] && [ -e "$WAIT_BREAK" ]; then builtin wait "$1"; '
                     'printf "bash: wait: pid %s is not a child of this shell\\033[2J\\a\\n" "$1" >&2; return 127; fi; '
                     'builtin wait "$@"')
+# What bash itself writes at `wait <pid>` for a child ended by a signal it does not handle: its job notice, on the same
+# stderr as wait's complaints, with the child's own status (above 128). It is no lost status.
+WAIT_NOTICE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+               'if [ $# = 1 ] && [ $rc -gt 128 ]; then '
+               'printf "merge-gate.sh: line 9: %s Killed   ( exec step )\\n" "$1" >&2; fi; return $rc')
 TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
-# Steps that end in the same instant (SYNC_AT, nanoseconds since the epoch); "oom" kills its own process group as the
-# kernel's OOM killer would (exit 137, never sent by the gate).
+# Steps that end in the same instant: each says it started, then waits for the file the test creates once all three
+# run (no clock: a loaded runner only delays it); "oom" kills its own process group as the kernel's OOM killer would
+# (exit 137, never sent by the gate).
 together-%-check:
-\t@while [ "$$(date +%s%N)" -lt "$(SYNC_AT)" ]; do sleep 0.01; done; \\
+\t@echo "$*" >> "$(MARKS)/together"; while [ ! -e "$(MARKS)/go" ]; do sleep 0.01; done; \\
 \t  if [ "$*" = oom ]; then kill -KILL 0; fi
+"""
+# A step whose leader runs under a command name with a newline in it (the name is the candidate's to choose): the
+# gate reads /proc/<pid>/stat of its steps and of every process when it watches stopped groups.
+NEWLINE_STEP = """\
+      - name: newline
+        run: |
+          p="$MARKS/sl$(printf '\\nx')"
+          printf '#!/bin/sh\\nsleep 0.5\\n' > "$p"
+          chmod +x "$p"
+          exec "$p"
 """
 TOGETHER_STEPS = "\n".join(f"      - name: together-{n}\n        run: make together-{n}-check" for n in ("a", "oom", "b"))
 
@@ -1371,7 +1387,7 @@ def check_gate_collect(tmp: Path):
     """TASK-112, bash 5.2: the gate never depends on which child `wait -n` hands out. Steps that end in the same instant
     are each recorded with their own exit status; a step that failed on its own (137, not sent by the gate) is a FAIL
     and the first failure, never "cancelled" by a later one; fail-fast still holds; a `wait` that loses a status fails
-    the gate with the step's number and clean text. Run with bash's own `wait` and with a 5.2-like `wait -n`."""
+    the gate with the step's number and clean text. Run with bash's own `wait` and with one that writes bash's notice for a killed child beside its status."""
     env = toy_env(tmp)
     marks = tmp / "marks"
     marks.mkdir()
@@ -1387,13 +1403,24 @@ def check_gate_collect(tmp: Path):
     # the gate reads a file that may be gone (/proc/<pid>/stat) with `read`, and $(<...) only for its own plan.
     assert all("$plan/sha" in line for line in gate.read_text().splitlines() if "$(<" in line and not line.lstrip().startswith("#")), \
         "the gate reads no file that may be missing with $(<file)"
-    for name, function in (("bash", None), ("5.2-like wait -n", WAIT_52)):
-        run_env = dict(env, MERGE_GATE_JOBS="4", SYNC_AT=str(time.time_ns() + 3_000_000_000))
+    # Twice: with bash's own wait, and with one that also writes bash's notice for a killed child where wait's
+    # complaints go (bash 5.3 does at times, 2026-12-07): the step keeps its own 137, nothing is "lost".
+    for name, function in (("bash", None), ("a signal notice from wait", WAIT_NOTICE)):
+        run_env = dict(env, MERGE_GATE_JOBS="4")
         if function:
             run_env["BASH_FUNC_wait%%"] = f"() {{ {function}; }}"
-        result = run(["bash", str(gate), ".", "HEAD"], repo, run_env, check=False)
-        out = result.stdout + result.stderr
-        assert result.returncode == 1, (name, out)
+        for mark in ("together", "go"):
+            with contextlib.suppress(FileNotFoundError):
+                (marks / mark).unlink()
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=run_env)
+        deadline = time.monotonic() + 120
+        while sorted((marks / "together").read_text().split() if (marks / "together").exists() else []) != ["a", "b", "oom"]:
+            assert time.monotonic() < deadline and gate_process.poll() is None, "the three steps never ran together"
+            time.sleep(0.05)
+        (marks / "go").write_text("")
+        out, _ = gate_process.communicate(timeout=120)
+        assert gate_process.returncode == 1, (name, out)
         # a and b end 0 in the same instant, or a few milliseconds after oom: then the gate's TERM for oom's failure
         # may reach them first, and "cancel ... stopped" is right. Either way each has a result of its own.
         for step in ("4/9 validate\\.yml: together-a", "6/9 validate\\.yml: together-b"):
@@ -1408,7 +1435,8 @@ def check_gate_collect(tmp: Path):
     # A `wait <pid>` that says the step is not its child: the gate fails, naming the step, the text without control
     # characters.
     (tmp / "break").write_text("")
-    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", SYNC_AT="0", WAIT_BREAK=str(tmp / "break"),
+    (marks / "go").write_text("")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", WAIT_BREAK=str(tmp / "break"),
                                                                **{"BASH_FUNC_wait%%": f"() {{ {WAIT_NOT_A_CHILD}; }}"}), check=False)
     out = result.stdout + result.stderr
     found = re.search(r"^merge-gate: FAIL: lost the exit status of step (\d+): wait says '(.*)'$", out, re.M)
@@ -1420,6 +1448,19 @@ def check_gate_collect(tmp: Path):
     kept = list(tmp.glob("merge-gate.*"))
     assert len(kept) == 1 and not [e for e in kept[0].iterdir() if e.name.startswith(("wait", "nap"))], \
         sorted(e.name for e in kept[0].iterdir())
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+    # A step under a command name with a newline: collected like any other (the whole stat file is read, the fields
+    # counted from after the name), also beside a failure, when the gate reads every process's entry.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=NEWLINE_STEP + concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    commit_all(repo, env, "toy: a step under a command name with a newline, then a stubborn check beside a failing one")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="1"), check=False)
+    out = result.stdout + result.stderr
+    assert re.search(r"^merge-gate: ok    4/9 validate\.yml: newline ", out, re.M), out
+    assert result.returncode == 1 and re.search(r"^merge-gate: FAIL step 6/9 validate\.yml: fail \(exit 2, ", out, re.M), out
+    assert "unbound variable" not in out and "lost" not in out, out
     for kept in tmp.glob("merge-gate.*"):
         shutil.rmtree(kept)
 
