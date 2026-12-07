@@ -53,10 +53,7 @@ NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
                    "triggers": ("workflow_dispatch",)},
     "harness-wiki-publish.yml": {"reason": "publishes the documentation to the Wiki.js page tree (branch wiki): publication, not a check",
-                                 # The first is the list before TASK-111: it stays while a base that still has
-                                 # it may be read (the parser of a candidate also plans the base's workflows).
-                                 "on_sha256": ("63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5",
-                                               "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195")},
+                                 "on_sha256": "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195"},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
 }
@@ -266,6 +263,17 @@ SKIPS = {
      "0dfe51cf37a62db6d13488991a98672cfa9e6609e2cce4a1d7dbaf60f4f0a26b"): (
         "apt-get on the CI container; the workstation has the packages", ("git", "python3")),
 }
+# A reviewed new text of a skipped step on its way (the two-step rule of the trigger pins): (workflow, step name, new
+# sha256) -> its key in SKIPS, the same skip under either text. Main's parser judges a candidate's workflows, so the new
+# digest lands here one change before the workflows; the candidate's parser also plans the base's, so the old key
+# stays. A later change puts the new digest in SKIPS and empties this.
+SKIPS_NEXT = {
+    # The checkout action pinned by commit, its tag in a comment (Renovate, pull request 4).
+    ("validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
+        ("validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
+    ("harness-docs-validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
+        ("harness-docs-validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
+}
 # workflow -> [(CI machine path, replacement)]: applied to every step of that workflow that the gate runs.
 SUBSTITUTIONS = {
     "validate.yml": [("/opt/controller-python/bin/python3", '"$MERGE_GATE_CONTROLLER_PYTHON"')],
@@ -335,6 +343,14 @@ TOOLS = {
 
 class PlanError(Exception):
     pass
+
+
+class PinError(PlanError):
+    """A NOT_GATED workflow whose `on:` matches none of its pins."""
+
+    def __init__(self, workflow: str, digest: str):
+        super().__init__(f"{workflow}: its triggers changed (on: sha256 {digest}); review NOT_GATED")
+        self.workflow = workflow
 
 
 class StrictLoader(yaml.SafeLoader):
@@ -513,7 +529,7 @@ def check_workflow_set(root: Path) -> None:
         elif "on_sha256" in rule:
             pins = rule["on_sha256"]
             if _on_digest(data) not in ((pins,) if isinstance(pins, str) else tuple(pins)):
-                raise PlanError(f"{path.name}: its triggers changed (on: sha256 {_on_digest(data)}); review NOT_GATED")
+                raise PinError(path.name, _on_digest(data))
         elif not set(_triggers(data)) <= set(rule["triggers"]):
             raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
 
@@ -542,7 +558,7 @@ def plan(root: Path) -> list[dict]:
                     raise PlanError(f"{here}: unsupported keys {sorted(extra)}")
                 digest = step_digest(step)
                 entry = {"workflow": workflow, "job": job_id, "name": name, "digest": digest}
-                skip = SKIPS.get((workflow, name, digest))
+                skip = SKIPS.get(SKIPS_NEXT.get((workflow, name, digest), (workflow, name, digest)))
                 if skip:
                     entry.update(action="skip", reason=skip[0], requires=list(skip[1]))
                 elif any(k[:2] == (workflow, name) for k in SKIPS):
@@ -959,7 +975,15 @@ def main() -> int:
     try:
         steps = plan(args.root)
         if args.base_root:
-            removed, changed, moved, added = compare(plan(args.base_root), steps)
+            try:
+                base_steps = plan(args.base_root)
+            except PinError as error:
+                # The base's list has no pin here: this parser dropped the old pin in the change of the list.
+                raise PlanError(f"the base's {error}: this parser no longer pins the base's trigger list. Keep both "
+                                f"pins of {error.workflow} in the change of the list (the base still has the old one) "
+                                "and drop the old pin in a later change (the two-step rule of the engineering "
+                                "orchestration guide)") from error
+            removed, changed, moved, added = compare(base_steps, steps)
             for name in changed:
                 print(f"merge-gate-steps: !!! CHANGED RUN STEP (same name, other body): {name}")
             for name in moved:
