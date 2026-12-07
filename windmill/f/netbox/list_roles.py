@@ -67,7 +67,7 @@ def main():
                     "role": role["slug"],
                     "name": role["name"],
                     "opentofu_root": rules["opentofu_root"],
-                    "ansible_group": rules["ansible_group"],
+                    "ansible_group": rules.get("ansible_group"),  # none: a role no playbook configures (home-assistant)
                     "vmid_range": rules["vmid_range"],
                     "proxmox_hosts": rules["proxmox_hosts"],
                     "minimum": rules["minimum"],

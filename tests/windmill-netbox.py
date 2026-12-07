@@ -40,7 +40,7 @@ DATA = {
         {"id": 2, "name": "site", "roles": [], "data": {"network": {"gateway": "192.0.2.1", "dns_servers": ["192.0.2.53"]}}},
         {"id": 3, "name": "dns", "roles": [DNS], "data": {"provisioning": {
             "vmid_range": [320, 321], "proxmox_hosts": ["pve-infra"], "minimum": {"cores": 1},
-            "opentofu_root": "terraform/stacks/dns", "ansible_group": "dns"}}},
+            "opentofu_root": "terraform/stacks/dns"}}},  # no ansible_group: a role no playbook configures
     ],
     "ipam/ip-ranges": [  # NetBox's order is not address order
         {"id": 2, "role": K3S, "start_address": "192.0.2.50/24", "end_address": "192.0.2.59/24"},
@@ -302,7 +302,7 @@ def list_roles():
     result, pip, requests = run("list_roles")
     install_command(pip)
     assert result == [
-        {"role": "dns", "name": "DNS", "opentofu_root": "terraform/stacks/dns", "ansible_group": "dns", "vmid_range": [320, 321],
+        {"role": "dns", "name": "DNS", "opentofu_root": "terraform/stacks/dns", "ansible_group": None, "vmid_range": [320, 321],
          "proxmox_hosts": ["pve-infra"], "minimum": {"cores": 1}, "address_range": "192.0.2.60/24 - 192.0.2.61/24"},
         {"role": "k3s-server", "name": "k3s server", "opentofu_root": "terraform/stacks/k3s", "ansible_group": "k3s_servers",
          "vmid_range": [310, 315], "proxmox_hosts": ["pve-core"], "minimum": {"cores": 2, "memory_mb": 4096},
