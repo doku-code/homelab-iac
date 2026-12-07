@@ -4965,6 +4965,8 @@
       "applies_to": [],
       "source_paths": [
         "ansible/playbooks/configure-ci-runner.yml",
+        "scripts/ci-collector.py",
+        "services/forgejo/ci-collector",
         "ansible/roles/forgejo_runner",
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
@@ -5006,7 +5008,8 @@
         "An SDK release",
         "Rebuild a runner",
         "Add capacity",
-        "Clean-up and limits"
+        "Clean-up and limits",
+        "CI metrics (TASK-112)"
       ],
       "relations": {
         "related": [
@@ -5015,10 +5018,13 @@
           "ADR-008",
           "ADR-014",
           "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
-          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric"
         ],
         "source_paths": [
           "ansible/playbooks/configure-ci-runner.yml",
+          "scripts/ci-collector.py",
+          "services/forgejo/ci-collector",
           "ansible/roles/forgejo_runner",
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
@@ -6434,6 +6440,7 @@
         "Commands",
         "The scratch run first",
         "The real run",
+        "Rerun on the scratch hierarchy after the target-version fix",
         "The cutover freeze",
         "Not verified against a live instance"
       ],
@@ -10737,6 +10744,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
           "field": "related_milestones"
         },
@@ -11263,6 +11274,10 @@
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
+        },
+        {
+          "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+          "field": "related"
         }
       ]
     },
@@ -11304,7 +11319,72 @@
         "Verification"
       ],
       "relations": {},
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+      "title": "Forgejo Actions 17: runs, jobs and tasks for CI metrics",
+      "summary": "The Actions endpoints the CI collector reads (runs, a run, its jobs, tasks), read live 2026-12-07; jobs carry no times, their tasks do",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md",
+      "tags": [
+        "reference",
+        "external",
+        "forgejo",
+        "ci",
+        "observability"
+      ],
+      "component": null,
+      "technology": "Forgejo Actions REST API (api/v1)",
+      "priority": null,
+      "milestone": null,
+      "source": "two anonymous live reads by the lead on git.doku-lab.net (2026-12-07 17:07Z and 17:12Z); the two Forgejo Actions references beside this one",
+      "version": "Forgejo 17.0.1+gitea-1.22.0",
+      "headings": [
+        "Forgejo Actions 17: runs, jobs and tasks for CI metrics",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+          "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr"
+        ],
+        "related_tasks": [
+          "TASK-112"
+        ],
+        "related_milestones": [
+          "M024"
+        ],
+        "related_implementations": [
+          "scripts/ci-collector.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -20157,6 +20237,10 @@
         {
           "from": "M027",
           "field": "related_tasks"
+        },
+        {
+          "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+          "field": "related_tasks"
         }
       ]
     },
@@ -20440,6 +20524,7 @@
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -20871,6 +20956,7 @@
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "TASK-014",
       "TASK-033",
@@ -21030,6 +21116,7 @@
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
@@ -21061,6 +21148,7 @@
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "TASK-014",
       "TASK-102",
       "TASK-111"
@@ -21368,6 +21456,7 @@
       "GUIDE-name-resolution-on-guests",
       "GUIDE-tracing-a-failed-request",
       "M026",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "TASK-020",
       "TASK-031",
       "TASK-034",
@@ -21647,6 +21736,7 @@
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
+      "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",

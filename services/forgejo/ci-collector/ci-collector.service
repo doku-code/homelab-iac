@@ -1,0 +1,16 @@
+# CI metrics from Forgejo Actions to VictoriaMetrics (scripts/ci-collector.py, TASK-112). Installed for the operator's
+# user on the workstation by `make ci-collector-install`, in the pattern of services/netbox/autosync/. Read-only and
+# anonymous for the public repositories; a private one needs CI_COLLECTOR_TOKEN (read-only) in the optional
+# environment file below, which only the operator writes. The collector pushes its own last-run time:
+# CiCollectorNotRunning (services/observability/alerts.yml) fires when it stops.
+[Unit]
+Description=Read the Forgejo Actions runs and push CI metrics to VictoriaMetrics
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@
+EnvironmentFile=-@REPOSITORY@/.local/ci-collector.env
+ExecStart=@REPOSITORY@/.venv/bin/python scripts/ci-collector.py
+# 8 repositories x at most 75 requests (repositories.yaml, runs_per_pass) at 0.5 s: 300 s.
+TimeoutStartSec=10min

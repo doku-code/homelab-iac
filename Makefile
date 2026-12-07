@@ -831,7 +831,8 @@ ci-base-digest:
 	@scripts/ci-base-digest.sh "$(CI_BASE_VERSION)"
 
 # ─────────────────────────────────────────────
-# SDK releases (TASK-113): the upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
+# SDK releases (TASK-113), and the engineering toolkit's (doku-platform/doku-engineering, TASK-110; SDK=doku-engineering):
+# the repository table is the uploader's REPOSITORIES. The upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
 # without any credential and leaves the files as the run's artifact; this target checks them against `git archive` of
 # the tag (scripts/sdk_release_check.py: the SDK's code is only read) and uploads them with hash-locked twine.
 # Without the approval it is a plan (everything but the upload, anonymous reads only, no credential needed):
@@ -843,7 +844,7 @@ SDK_UPLOAD_VENV := .local/sdk-upload-venv
 
 .PHONY: sdk-release-upload
 sdk-release-upload:
-	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-plane-sdk" >&2; exit 1;; esac
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk|doku-engineering) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk or doku-engineering" >&2; exit 1;; esac
 	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
 	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
 	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \
@@ -856,6 +857,35 @@ sdk-release-upload:
 	fi
 	@SDK_RELEASE_UPLOAD_APPROVED="$(SDK_RELEASE_UPLOAD_APPROVED)" python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
 	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
+
+# ─────────────────────────────────────────────
+# CI metrics (TASK-112): scripts/ci-collector.py reads the Forgejo Actions runs of the repositories in
+# services/forgejo/ci-collector/repositories.yaml (GET only, anonymous for public ones) and the merge gate's reports
+# in .local/merge-gate, and pushes queue time, duration, conclusion and the runners' queues to VictoriaMetrics
+# (dashboard "CI", alert CiCollectorNotRunning). A user timer runs it every 5 minutes on the workstation.
+#   make ci-collector                  one collection now (CI_COLLECTOR_METRICS_URL=off: no push, state unchanged)
+#   make ci-collector-baseline         median and p90 of the last 20 successful runs; warnings only, never fails
+#   make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes
+# ─────────────────────────────────────────────
+.PHONY: ci-collector ci-collector-baseline ci-collector-install
+
+ci-collector:
+	@$(VENV)/bin/python scripts/ci-collector.py
+
+ci-collector-baseline:
+	@$(VENV)/bin/python scripts/ci-collector.py --baseline
+
+# Installs and starts the timer for this user (units in services/forgejo/ci-collector/), and lets it run without an
+# open session. `systemctl --user list-timers ci-collector.timer`; log: `journalctl --user -u ci-collector`.
+ci-collector-install:
+	@test "$(CI_COLLECTOR_INSTALL_APPROVED)" = yes || (echo "Approve the timer that pushes CI metrics every 5 minutes with CI_COLLECTOR_INSTALL_APPROVED=yes" >&2; exit 1)
+	@test ! -e .local/ci-collector.env || test "$$(stat -c %a .local/ci-collector.env)" = 600 || (echo ".local/ci-collector.env holds a token: chmod 600 it first" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/forgejo/ci-collector/ci-collector.service > "$(HOME)/.config/systemd/user/ci-collector.service"
+	@install -m 0644 services/forgejo/ci-collector/ci-collector.timer "$(HOME)/.config/systemd/user/ci-collector.timer"
+	@sudo loginctl enable-linger "$(USER)"
+	@systemctl --user daemon-reload && systemctl --user enable --now ci-collector.timer
+	@systemctl --user list-timers ci-collector.timer --no-pager | sed -n 1,2p
 
 # ─────────────────────────────────────────────
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more

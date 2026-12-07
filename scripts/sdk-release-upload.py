@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Upload a DokuLab SDK release from the workstation, after checking it against the tagged source (TASK-113).
+"""Upload a DokuLab package release from the workstation, after checking it against the tagged source (TASK-113).
+
+The packages released this way, and where (REPOSITORIES): the three SDKs, whose repository and registry are both
+doku-automation's, and the engineering toolkit doku-engineering (TASK-110), whose repository is
+doku-platform/doku-engineering and whose registry is doku-automation's, the one index every consumer reads.
 
 No runner and no Forgejo secret holds the package upload credential: the lead runs this under
 `scripts/secrets.py run /forgejo-packages -- make sdk-release-upload SDK=<repository> TAG=vX.Y.Z SDK_RELEASE_UPLOAD_APPROVED=yes`.
@@ -25,6 +29,7 @@ never printed: twine's output is shown with both values replaced.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import html.parser
 import importlib.util
@@ -42,9 +47,23 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNER = "doku-automation"
-# Repository -> distribution. Only these three are released this way.
-SDKS = {"doku-secrets-sdk": "doku-secrets", "doku-netbox-sdk": "doku-netbox", "doku-plane-sdk": "doku-plane"}
+REGISTRY = "doku-automation"  # the package registry every consumer installs from (requirements-doku.txt)
+
+
+@dataclasses.dataclass(frozen=True)
+class Repository:
+    owner: str  # the Forgejo owner of the repository: its tag, its release run and its artifact are read there
+    distribution: str
+    registry: str  # the Forgejo owner whose package registry receives the upload
+
+
+# Only these are released this way; anything else is refused before any read.
+REPOSITORIES = {
+    "doku-secrets-sdk": Repository("doku-automation", "doku-secrets", REGISTRY),
+    "doku-netbox-sdk": Repository("doku-automation", "doku-netbox", REGISTRY),
+    "doku-plane-sdk": Repository("doku-automation", "doku-plane", REGISTRY),
+    "doku-engineering": Repository("doku-platform", "doku-engineering", REGISTRY),
+}
 WORKFLOW = "release.yml"
 ARTIFACT = "dist"
 CREDENTIAL = ("PACKAGE_UPLOAD_USER", "PACKAGE_UPLOAD_TOKEN")
@@ -138,9 +157,9 @@ class Links(html.parser.HTMLParser):
             self.links.extend(value for key, value in attrs if key == "href" and value)
 
 
-def registry_files(base: str, distribution: str) -> dict[str, tuple[str, str]]:
+def registry_files(base: str, registry: str, distribution: str) -> dict[str, tuple[str, str]]:
     """{file name: (absolute URL, sha256 from the link)} of the package on the simple page; {} when absent."""
-    page_url = f"{base}/api/packages/{OWNER}/pypi/simple/{distribution}/"
+    page_url = f"{base}/api/packages/{registry}/pypi/simple/{distribution}/"
     page = get(page_url, missing_ok=True)
     if page is None:
         return {}
@@ -162,9 +181,9 @@ def of_version(files: dict, distribution: str, version: str) -> dict:
     return {name: value for name, value in files.items() if pattern.fullmatch(name)}
 
 
-def resolve(base: str, repository: str, tag: str, work: Path) -> tuple[str, bytes, dict]:
+def resolve(base: str, owner: str, repository: str, tag: str, work: Path) -> tuple[str, bytes, dict]:
     """The tag's commit (on the default branch), its tree as a tar, and the release run."""
-    api = f"{base}/api/v1/repos/{OWNER}/{repository}"
+    api = f"{base}/api/v1/repos/{owner}/{repository}"
     default = get_json(api).get("default_branch") or ""
     if default != "main":
         raise Stop(f"{repository}: the default branch is {default!r}, not main (the protected branch a release comes from)")
@@ -175,7 +194,7 @@ def resolve(base: str, repository: str, tag: str, work: Path) -> tuple[str, byte
     if not (re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{40}", head)):
         raise Stop(f"{repository}: tag {tag} or branch {default} not found")
     clone = work / "source.git"
-    git("clone", "--quiet", "--bare", "--no-local", f"{base}/{OWNER}/{repository}.git", str(clone), cwd=work)
+    git("clone", "--quiet", "--bare", "--no-local", f"{base}/{owner}/{repository}.git", str(clone), cwd=work)
     local_tag = git("rev-parse", "--verify", "--end-of-options", f"refs/tags/{tag}^{{commit}}", cwd=clone).decode().strip()
     local_head = git("rev-parse", "--verify", "--end-of-options", f"refs/heads/{default}", cwd=clone).decode().strip()
     if (local_tag, local_head) != (commit, head):
@@ -196,8 +215,8 @@ def resolve(base: str, repository: str, tag: str, work: Path) -> tuple[str, byte
     return commit, tree, run
 
 
-def fetch_artifact(base: str, repository: str, run: dict, distribution: str, version: str) -> dict[str, bytes]:
-    api = f"{base}/api/v1/repos/{OWNER}/{repository}/actions"
+def fetch_artifact(base: str, owner: str, repository: str, run: dict, distribution: str, version: str) -> dict[str, bytes]:
+    api = f"{base}/api/v1/repos/{owner}/{repository}/actions"
     module = distribution.replace("-", "_")
     expected = {f"{module}-{version}-py3-none-any.whl", f"{module}-{version}.tar.gz"}
     artifacts = [a for a in get_json(f"{api}/runs/{int(run['id'])}/artifacts?name={ARTIFACT}") if a.get("name") == ARTIFACT]
@@ -226,7 +245,7 @@ def fetch_artifact(base: str, repository: str, run: dict, distribution: str, ver
     return dist
 
 
-def upload(base: str, twine: Path, files: dict[str, bytes], secrets: tuple[str, str], work: Path) -> None:
+def upload(base: str, registry: str, twine: Path, files: dict[str, bytes], secrets: tuple[str, str], work: Path) -> None:
     directory = work / "upload"
     directory.mkdir()
     for name, data in files.items():
@@ -235,7 +254,7 @@ def upload(base: str, twine: Path, files: dict[str, bytes], secrets: tuple[str, 
                    "TWINE_USERNAME": secrets[0], "TWINE_PASSWORD": secrets[1], "TWINE_NON_INTERACTIVE": "1",
                    "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring", "NO_COLOR": "1"}
     result = subprocess.run([str(twine), "upload", "--non-interactive", "--disable-progress-bar", "--repository-url",
-                             f"{base}/api/packages/{OWNER}/pypi", *sorted(str(directory / n) for n in files)],
+                             f"{base}/api/packages/{registry}/pypi", *sorted(str(directory / n) for n in files)],
                             env=environment, capture_output=True, text=True, check=False)
     output = redact(result.stdout + result.stderr, secrets)
     print(output.rstrip())
@@ -251,8 +270,8 @@ def redact(text: str, secrets: tuple[str, ...]) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
-    if args.repository not in SDKS:
-        raise Stop(f"SDK is one of {', '.join(SDKS)}")
+    if args.repository not in REPOSITORIES:
+        raise Stop(f"{args.repository!r} is not released this way: SDK is one of {', '.join(REPOSITORIES)}")
     if not check.TAG.fullmatch(args.tag):
         raise Stop(f"TAG {args.tag!r} is not vMAJOR.MINOR.PATCH")
     secrets = ("", "")
@@ -265,14 +284,15 @@ def run(args: argparse.Namespace) -> int:
                        "scripts/secrets.py run /forgejo-packages -- make sdk-release-upload …)")
         if args.twine is None or not args.twine.is_file():
             raise Stop("--twine: the hash-locked twine (make sdk-release-upload installs it)")
-    distribution, version = SDKS[args.repository], args.tag[1:]
+    release, version = REPOSITORIES[args.repository], args.tag[1:]
+    distribution, registry = release.distribution, release.registry
     base = base_url(args.upload)
     with tempfile.TemporaryDirectory(prefix="sdk-release-") as directory:
         work = Path(directory)
-        commit, tree, release_run = resolve(base, args.repository, args.tag, work)
-        print(f"{args.repository} {args.tag}: commit {commit} on the default branch; "
+        commit, tree, release_run = resolve(base, release.owner, args.repository, args.tag, work)
+        print(f"{release.owner}/{args.repository} {args.tag}: commit {commit} on the default branch; "
               f"run {release_run['id']} ({release_run.get('html_url', '')}) succeeded")
-        dist = fetch_artifact(base, args.repository, release_run, distribution, version)
+        dist = fetch_artifact(base, release.owner, args.repository, release_run, distribution, version)
         try:
             hashes = check.check(dist, check.Source.from_tar(tree), distribution, args.tag)
         except check.Refused as error:
@@ -280,15 +300,15 @@ def run(args: argparse.Namespace) -> int:
         for name, digest in sorted(hashes.items()):
             print(f"{digest}  {name}")
         print(f"{distribution} {version}: both files equal to the tagged source")
-        present = of_version(registry_files(base, distribution), distribution, version)
+        present = of_version(registry_files(base, registry, distribution), distribution, version)
         if present:
             raise Stop(f"the registry already holds {distribution} {version}: {sorted(present)} (a version is never uploaded twice)")
         if not args.upload:
-            print(f"plan: would upload {', '.join(sorted(hashes))} to {base}/api/packages/{OWNER}/pypi "
+            print(f"plan: would upload {', '.join(sorted(hashes))} to {base}/api/packages/{registry}/pypi "
                   "(run again with SDK_RELEASE_UPLOAD_APPROVED=yes under /forgejo-packages)")
             return 0
-        upload(base, args.twine, dist, secrets, work)
-        stored = of_version(registry_files(base, distribution), distribution, version)
+        upload(base, registry, args.twine, dist, secrets, work)
+        stored = of_version(registry_files(base, registry, distribution), distribution, version)
         if set(stored) != set(hashes):
             raise Stop(f"read back: the registry lists {sorted(stored)}, expected {sorted(hashes)}")
         for name, (url, listed) in sorted(stored.items()):

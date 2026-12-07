@@ -433,11 +433,14 @@ directory, prints its sha and tree, verifies its tools, and runs **every** `run:
 compares it with the base's. The parser refuses step conditions, expressions, unknown actions, workflow `defaults:`,
 a plan in which nothing ran, and `ran + skipped != total` (the counts are workflow steps; the gate's own step is not
 among them). Every other workflow is listed in `NOT_GATED` with the triggers it may have (`workflow_dispatch` only;
-the wiki publication's exact `on:` by sha256: to change that list, a first change adds the new pin beside the old one in the parser, because main's parser judges the candidate's workflows; the change of the list follows and keeps both pins, because the candidate's parser also plans main's workflows; a later change drops the old pin; a candidate that changes the list and drops the old pin at once is refused, its parser no longer pinning the base's list, with a message to keep both, `tests/merge-gate.py` `check_parser`); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
+the wiki publication's exact `on:` by sha256: to change that list, a first change adds the new pin beside the old one in the parser, because main's parser judges the candidate's workflows; the change of the list follows and keeps both pins, because a local run with `MERGE_GATE_BASE` plans main's workflows with the candidate's parser; a later change drops the old pin; there, and in `tests/merge-gate.py` `check_parser`, a candidate that changes the list and drops the old pin at once is refused, its parser no longer pinning the base's list, with a message to keep both. An integration never applies that refusal: `lead-integrate.sh` plans both trees with main's parser, which judges the list against its own pins); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
 `schedule`, `workflow_run`, `create`, `release`, `issue_comment`, `pull_request_target` or any other trigger is
 refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its name and the
 sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the trusted table is
-reviewed. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
+reviewed. A reviewed new text of a skipped step (a pinned action, say) follows the two-step rule of the trigger
+pins: `SKIPS_NEXT` maps its new digest to the `SKIPS` key it stands for one change before the workflows change (main's parser
+plans the candidate in an integration; the old key stays for local runs with `MERGE_GATE_BASE`), and a later
+change moves the digest into `SKIPS`. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
 ends the gate:
 
 ```text
