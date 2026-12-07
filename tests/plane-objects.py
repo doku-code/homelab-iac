@@ -32,6 +32,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 SCRIPT = [sys.executable, str(ROOT / "scripts/plane-objects.py")]
 CONFIG = yaml.safe_load((ROOT / "services/plane/object-store.yaml").read_text())
 CRONJOB = yaml.safe_load((ROOT / "services/plane/mirror/cronjob.yaml").read_text())

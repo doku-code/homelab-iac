@@ -23,6 +23,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 TOKEN = "synthetic-admin-token"
 
 
