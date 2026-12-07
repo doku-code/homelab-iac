@@ -385,6 +385,9 @@ owns ending the freeze.
 
 ## Not verified against a live instance
 
+- Observed, no longer modelled (live permission checks, 2026-12-07): a work package is created in any status of its
+  type, the role's workflow not applied; the migration's transitions serve later corrections only, and the fake
+  creates in any status.
 - The run against OpenProject 18.0.1 itself: every request was checked only against the fake and the reduced
   specification (`tests/fixtures/openproject/api-v3-reduced.yml`). Read live (2026-12-07): the work package schema
   of a Task, its `_links` and the form, which settled `targetVersions`; the fake answers that shape and drops an
@@ -402,9 +405,7 @@ owns ending the freeze.
   of the hierarchy is accepted (the migration creates one wherever a task depends on a task of another project).
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
-  - a non-administrator creates a work package only in a status its role's workflow reaches from the default,
-    closed statuses included (DokuLab Migration has every transition for that reason);
-  - whether an administrator bypasses workflows at creation (the migration never runs as one);
+  - whether an administrator bypasses workflows (the migration never runs as one);
   - filtering the work package collection on the "Task identifier" custom field (`customFieldN` with `=` and `*`);
   - the collection's default filter (open statuses only unless a status filter is given; the tools send `status *`);
   - the refusal (422) to set a closed or locked version as a target version: 18.0.1 lists only open versions as

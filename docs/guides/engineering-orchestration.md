@@ -137,7 +137,8 @@ network calls to homelab services, no credentials), and the report format (chang
 results, open points). It names the commit convention: Conventional Commits, no co-author trailer. Every brief
 includes the [worker rules](agent-worker-rules.md) (or links them): read the assignment with
 `scripts/plane-task.py mine`, report with `scripts/plane-task.py report …`, check `inbox` and `ack` messages,
-and a discovery never pulls the worker off its assignment. Record `agent`, `workspace`, `branch` and `stage` in
+and a discovery never pulls the worker off its assignment (in OpenProject a worker reports it as a
+`Discovered work: …` comment line on its work package and the lead creates it: [worker rules](agent-worker-rules.md)). Record `agent`, `workspace`, `branch` and `stage` in
 the task before `start` (the broker's policy reads `program.agent`). Assign only an item the board lists as Ready.
 
 - `start <slug> <brief> --task TASK-x` launches `claude --bg --name <slug> --permission-mode auto` as the worker
