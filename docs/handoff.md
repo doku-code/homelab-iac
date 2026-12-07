@@ -43,8 +43,10 @@ secrets or state in Git, never destroy a workload before its replacement works.
 | Moved from the old host, 2026-11-21 | The two Tailscale routers are the same containers on doku-lab: CT306 `ts-router-01` on `pve-core`, CT307 `ts-router-02` on `pve-management`, same addresses and Tailscale identities; their copies on the old host were deleted. No root defines them yet, and the legacy root `pve-tailscale-routers` describes where they used to be: never apply it. Two stopped Windows VMs (old 400 and 401) were copied to `pve-core` as VM 700 and 701 and stay off; the originals were deleted from the old host on 2026-11-24 on the operator's word. Two more stopped desktop VMs, 501 and 502, were copied to `pve-core` on 2026-11-24 with the same VMIDs (`vzdump` to `qmrestore`, both `exit 0`) and stay off; their originals remain on the old host until the operator says otherwise. NetBox: tunnel `tailscale-lan` with both routers, `make netbox-discover-tailscale` |
 | Switch | QNAP QSW-M3216R-8S8T at 192.168.0.3. Alloy on `infra-observability-01` reads its port counters over SNMPv3 every 15 s (`services/observability/infrastructure.alloy` and `snmp.yml`; sign-in in the secret store, path `/switch`, written to `/etc/alloy-snmp/auth.yml` by `make observability-agents`); Grafana dashboard "Switch", alert group `network` (TASK-031). The switch only has the classic interface table: no port names, no address table |
 
-Two hosts are named `pve-lab` and `pve-lab.doku-lab.net` resolves to the old side's proxy (.24): **always
-use IPs**. The new nodes have no DNS records.
+One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` (.14) on 2026-11-24. **Always use
+IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN resolver has not been read since then
+(before, the name went to the old side's proxy, .24, and the new nodes had no records); the lead reads it
+(`dig +short pve-lab.doku-lab.net @192.168.0.20`) before relying on a node's name.
 
 ## Working from mgmt-control-01
 

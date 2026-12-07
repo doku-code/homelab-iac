@@ -16,7 +16,8 @@ related: [INV-new-proxmox-cluster-inventory, GUIDE-handoff, REF-bpg-proxmox-0-11
 # Proxmox hosts
 
 What an operator needs when placing a guest on a node of `doku-lab`. The hardware and its audit are in the
-[cluster inventory](../investigations/new-proxmox-cluster-inventory.md); NetBox owns the physical devices.
+[cluster inventory](../investigations/new-proxmox-cluster-inventory.md) (a snapshot of 2026-11-16 with four nodes;
+since 2026-11-24 the cluster has five: `pve-compute` .14 joined); NetBox owns the physical devices.
 
 ## Which storage a new guest uses on each node
 

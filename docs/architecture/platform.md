@@ -114,7 +114,9 @@ Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmo
 | `pve-k8s-01/02` | Legacy | Reclaimed after migration |
 | TrueNAS SCALE | Serves Forgejo and datasets | Backup destination; current apps stay until replaced |
 
-Two hosts are named `pve-lab`: always use the IP. Five nodes since 2026-11-24: with one vote each, quorum is 3 (`pvecm status` shows the live votes); one
+One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` on 2026-11-24; always use the IP, the
+node names' DNS answers are not recorded (the [handoff](../handoff.md) says what to read). Five nodes, five votes,
+quorum 3 (the lead read `pvecm status` on 2026-12-07: 5 of 5), so two nodes may fail; one
 corosync link and one SSD per node mean no physical HA is claimed (M011).
 
 ### Repository layout
