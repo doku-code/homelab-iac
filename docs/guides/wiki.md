@@ -120,6 +120,14 @@ branch keeps its history. A force push, or a wiki pointed at another branch, mak
 as it stands and apply nothing; the import that follows never deletes, so orphans would remain. The export never
 forces.
 
+Seen once (2026-12-07, Wiki.js 3.5.0, cause not established in its source): the export removed a page together with
+every page of the directory of the same name (`tasks.md` and `tasks/*.md`); the pull deleted 146 of the 147 pages and
+left `tasks`, which the tree held both as a page and as a folder. A later pull changes nothing, since the branch no
+longer differs, and `make wiki-status` reports one page more than the export. The lead removed that one page as the
+wiki's administrator, by its id, after reading it back (`GET`, then `DELETE /_api/sites/<site>/pages/<id>`): the
+wiki then held the export's page count again. When a directory and its index page leave the export together, check
+the count after the pull.
+
 Live check (the lead): after the first export of TASK-088 is pulled, `make wiki-status` must report the same number
 of pages as the export. The old home page `README.md` becomes the portal; the repository README moves to
 `repositories/homelab-iac`. Then delete or rename a document on `main` and check that its old path answers "page not

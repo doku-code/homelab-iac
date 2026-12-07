@@ -194,6 +194,11 @@ def repository_config():
     assert sorted(legacy_rule["matchFileNames"]) == sorted(legacy), "every legacy Terraform root is left alone"
     # The shared module pins the provider exactly and is used by legacy roots too: Renovate leaves it, and the
     # provider of every OpenTofu root that uses it (it moves with the module, TASK-057).
+    # The vendored agent harness changes in its own upstream repository only (pull request 4 of 2026-12-07 pinned
+    # its PyYAML and pytest here): no manager touches it.
+    (harness,) = [r for r in disabled if r.get("matchFileNames") == ["tools/agent-harness/**"]]
+    assert set(harness) == {"description", "matchFileNames", "enabled"}, "every manager and every package"
+    assert (ROOT / "tools/agent-harness/pyproject.toml").is_file()
     (module,) = [r for r in disabled if r.get("matchFileNames") == ["terraform/modules/**"]]
     assert rules.index(module) > rules.index(registry), "the module rule wins over the registry rule"
     # The local copy or the released doku-tofu-modules (both pin bpg/proxmox exactly).
