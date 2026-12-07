@@ -13,11 +13,10 @@
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
 #   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore and the shared installation media. It was
 #                SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
-# Left alone on the NAS until the operator's go (moved to fast-pool on 2026-12-06 by snapshot and local
-# replication, the sources kept): backup-pool/garage{,/data,/meta}, and apps-pool with everything on it
-# (apps/forgejo, apps/plex, apps/nextcloud, apps/qbit-vpn, vms/pbs-os, the old ix-apps, pbs_os). apps-pool is not
-# named under `pools`, so the plan neither reads it nor fails once it is gone. PLANNED, not done: apps-pool (Intel
-# SSD 180 GB) is retired and its SSD becomes a mirror of boot-pool; nothing in this file changes for that.
+# Left alone on the NAS until the operator's word: backup-pool/garage{,/data,/meta}, the old copy of Garage's
+# datasets (640 KiB), moved to fast-pool on 2026-12-06 by snapshot and local replication. apps-pool, the previous
+# home of the apps and of the PBS system disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the
+# boot pool since 2026-12-07); a pool not named under `pools` is never read, so its absence changes nothing here.
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
 # (16K, 64K, 1M). Datasets are created parents first; a parent that is neither here nor on TrueNAS is refused.

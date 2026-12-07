@@ -141,13 +141,12 @@ class FakeTrueNAS:
 
 
 def today():
-    """The NAS's pools as on 2026-12-06 with none of this file's objects yet (a rebuild), reduced to what matters
-    here: apps-pool still exists with what the file no longer manages, fast-pool holds the apps' own datasets."""
+    """The NAS's pools as since 2026-12-07 (apps-pool destroyed; boot-pool is not in pool.query) with none of this
+    file's objects yet (a rebuild), reduced to what matters here: fast-pool holds the apps' own datasets."""
     return FakeTrueNAS(
-        ["fastpool", "tank", "apps-pool", "backup-pool", "fast-pool"],
-        [dataset("backup-pool"), dataset("fast-pool", size=928 * GiB), dataset("apps-pool", used=27 * GiB),
-         dataset("apps-pool/pbs_os"), dataset("apps-pool/apps", used=20 * GiB), dataset("apps-pool/apps/forgejo"),
-         dataset("apps-pool/ix-apps"), dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
+        ["fastpool", "tank", "backup-pool", "fast-pool"],
+        [dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
+         dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
@@ -155,19 +154,21 @@ def today():
 
 def live():
     """The NAS after the move of 2026-12-06: every object of the file in place with its properties (replicated
-    with them), Garage's directories owned by its user, and the kept sources: backup-pool/garage and apps-pool."""
+    with them), Garage's directories owned by its user, and the kept old copy backup-pool/garage."""
     nas = today()
     assert run(storage.cmd_apply, nas, storage.load())[0] == 0
-    for name in ("backup-pool/garage", "backup-pool/garage/data", "backup-pool/garage/meta", "apps-pool/vms", "apps-pool/vms/pbs-os"):
-        nas.datasets[name] = dataset(name, "VOLUME" if name.endswith("pbs-os") else "FILESYSTEM")
+    for name in ("backup-pool/garage", "backup-pool/garage/data", "backup-pool/garage/meta"):
+        nas.datasets[name] = dataset(name)
     return nas
 
 
-def retired(nas):
-    """apps-pool gone (planned: its SSD becomes a mirror of boot-pool): the pool and everything on it disappear."""
-    nas.pools.remove("apps-pool")
-    for name in [n for n in nas.datasets if n.split("/")[0] == "apps-pool"]:
-        del nas.datasets[name]
+def with_old_pool(nas):
+    """The NAS of 2026-12-06 before apps-pool was destroyed: a pool the file does not name, holding the sources of
+    the move. The plan must not read it either way."""
+    nas.pools.append("apps-pool")
+    for name in ("apps-pool", "apps-pool/apps", "apps-pool/apps/forgejo", "apps-pool/vms"):
+        nas.datasets[name] = dataset(name)
+    nas.datasets["apps-pool/vms/pbs-os"] = dataset("apps-pool/vms/pbs-os", "VOLUME")
     return nas
 
 
@@ -263,8 +264,8 @@ def main():
     assert meta["quota"] == 10 * GiB and meta["recordsize"] <= 32 * 1024, "small records for the metadata database"
     os_disk = entry(document, "fast-pool/vms/pbs-os")
     assert os_disk["type"] == "volume" and os_disk["volsize"] == 32 * GiB
-    assert document["pools"] == ["backup-pool", "fast-pool"], "apps-pool is not managed: neither its presence nor its retirement matters"
-    assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "the kept sources are left alone"
+    assert document["pools"] == ["backup-pool", "fast-pool"], "a pool the file does not name is never read"
+    assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "the kept old copy is left alone"
 
     def promised(pool):
         return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
@@ -281,7 +282,7 @@ def main():
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and not nas.writes(), out
     assert "backup-pool/pbs-datastore: create volume, volsize 500.0 GiB, volblocksize 64K, sparse False, compression LZ4" in out, out
-    assert "apps-pool" not in out, "a pool not named under pools is not read"
+    assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
     assert "backup-pool: the file reserves or caps 600.0 GiB of 899.0 GiB (67 %)" in out, out
@@ -304,16 +305,16 @@ def main():
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
 
-    # The NAS as it is since the move of 2026-12-06: the plan is clean and names the kept sources it leaves alone;
-    # after apps-pool's retirement (planned) it is still clean, and nothing is ever written for either.
+    # The NAS as it is since 2026-12-07: the plan is clean and names the kept old copy it leaves alone; with
+    # apps-pool still there (2026-12-06, before it was destroyed) it was clean too, and nothing is written for either.
     nas_live = live()
     mark = len(nas_live.writes())
     code, out = run(storage.cmd_plan, nas_live, document)
     assert code == 0 and "to change" not in out and "create" not in out, out
     assert "backup-pool/garage: on TrueNAS, not in the file (left alone, with 2 below it)" in out, out
     assert "apps-pool" not in out and "REFUSED" not in out, out
-    code, out = run(storage.cmd_plan, retired(nas_live), document)
-    assert code == 0 and "REFUSED" not in out and "to change" not in out, out
+    code, out = run(storage.cmd_plan, with_old_pool(nas_live), document)
+    assert code == 0 and "REFUSED" not in out and "to change" not in out and "apps-pool" not in out, out
     assert len(nas_live.writes()) == mark, "plans write nothing"
 
     # Idempotent: a second plan is empty, a second apply writes nothing.
