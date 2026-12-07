@@ -1,6 +1,7 @@
 """Offline parsing and validation-workflow guards; no infrastructure calls."""
 
 from pathlib import Path
+import re
 import subprocess
 
 import yaml
@@ -29,6 +30,37 @@ def _plain(loader, _suffix, node):
 BlueprintLoader.add_multi_constructor("!", _plain)
 
 
+# Temporary files of the tests (TASK-112): /tmp on the workstation is a small memory-backed filesystem shared by every
+# session, and leftover test directories filled it on 2026-12-07. A test that creates temporary files without a
+# context manager calls tests/fixtures/scratch.py's install() (one directory for the run, removed when it ends), or
+# is listed here with the reason its files are removed anyway. tests/tempdirs.py runs some of them and checks.
+KEEPS_TEMPORARY = re.compile(r"\bmkdtemp\(|\bmkstemp\(|delete=False")
+TEMPORARY_CLEANED_OTHERWISE = {
+    "tests/truenas-storage.py": "its one NamedTemporaryFile is unlinked in a finally",
+    "tests/pbs.py": "its one mkdtemp is removed by atexit",
+    "tests/merge-gate.py": "only as root: the home of the account the cases run as, removed by atexit",
+    "tests/ci-runner.py": "its mkdtemp is inside a TemporaryDirectory's context",
+}
+
+
+def temporary_files(relative: str, text: str) -> None:
+    """A test's mkdtemp, mkstemp or delete=False is removed at the end of its run; a script's or a recipe's
+    mktemp has its trap."""
+    if relative.startswith("tests/") and relative.endswith(".py") and relative != "tests/fixtures/scratch.py":
+        if KEEPS_TEMPORARY.search(text) and "scratch.install(" not in text:
+            assert relative in TEMPORARY_CLEANED_OTHERWISE, (
+                f"{relative}: creates temporary files without a context manager: call scratch.install() "
+                "(tests/fixtures/scratch.py) or remove them yourself and list the file in TEMPORARY_CLEANED_OTHERWISE")
+    if relative.endswith((".sh", "Makefile", ".mk")) or relative == "harness.yaml":
+        logical = re.sub(r"\\\n", " ", text).splitlines()
+        for line in logical:
+            code = line.split(" #", 1)[0] if relative.endswith(".sh") else line
+            if re.search(r"\$\(+\s*mktemp\b", code) and "trap " not in text:
+                raise AssertionError(f"{relative}: mktemp without a trap that removes it")
+            if (relative.endswith(("Makefile", ".mk")) or relative == "harness.yaml") and re.search(r"\$\$?\(\s*mktemp\b", code):
+                assert "trap " in code, f"{relative}: a recipe's or command's mktemp needs its trap on the same line: {code.strip()[:120]}"
+
+
 def main():
     paths = subprocess.check_output(
         ["git", "ls-files", "-z"], cwd=ROOT
@@ -36,6 +68,8 @@ def main():
     counts = {"yaml": 0, "python": 0, "shell": 0}
     for relative in filter(None, paths):
         path = ROOT / relative
+        if relative.endswith((".py", ".sh", "Makefile", ".mk")) or relative == "harness.yaml":
+            temporary_files(relative, path.read_text())
         if path.suffix in (".yml", ".yaml"):
             if relative.startswith(TEMPLATE_DIRS):
                 continue
