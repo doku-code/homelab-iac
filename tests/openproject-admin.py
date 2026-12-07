@@ -454,6 +454,32 @@ code, out, err = r("plan")
 check(not lines(out, "DIFFERENT") and all(f"role       {spec['name']}: ok" in out for spec in CONFIG["roles"].values()),
       f"public permissions checked on the role form are not compared ({lines(out, 'role ')[:2]})")
 
+# interrupted between the revocation of the older tokens and generate: the state, the interrupt goes on, no request
+r = Run()
+r.fake.structure_apply()
+r("apply")
+r.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")] = "not-a-token"
+seen = {}
+
+
+def interrupting(method, url, headers, body, timeout, fake=r.fake):
+    if "/revoke_api_key" in url:
+        seen["log"] = len(fake.log)
+        raise KeyboardInterrupt()
+    return fake(method, url, headers, body, timeout)
+
+
+out = io.StringIO()
+env = {"OPENPROJECT_URL": URL, "OPENPROJECT_ADMIN_PASSWORD": fw.SENTINEL_PASSWORD, "OPENPROJECT_ADMIN_APPROVED": "yes"}
+try:
+    adm.main(["apply"], transport=interrupting, store=r.store, environ=env, out=out, err=io.StringIO())
+    check(False, "KeyboardInterrupt during the older tokens' revocation is re-raised")
+except KeyboardInterrupt:
+    pass
+check("INTERRUPTED: older homelab-iac tokens of dokulab-lead may be revoked, no new one was made: run apply again"
+      in out.getvalue() and len(r.fake.log) == seen.get("log"),
+      f"an interrupt during the older tokens' revocation: the state line, no further request ({out.getvalue()[-200:]})")
+
 # the form editor's item id goes into a path: digits only
 r = Run()
 r.fake.fail("PUT", r"^/forms/\d+/attributes/\d+/move$")

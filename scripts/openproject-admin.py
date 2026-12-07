@@ -723,19 +723,25 @@ class Admin:
             raise Held(f"the store did not say {path} is empty (absent by the control read only) and {len(old)} older "
                        f"{TOKEN_NAME!r} token(s) of {login} exist: none revoked, nothing minted; check {path} in the "
                        "store, then run again")
-        for tid in old:
-            self.revoke(s, login, tid)
-        if old:
-            before_rows = self.token_list(s, login, {t for t, _ in before_rows} - set(old))
-            if {tid for tid, _ in before_rows} & set(old):
-                raise Stop(f"token {login}: older {TOKEN_NAME!r} tokens still listed after their revocation")
+        try:
             for tid in old:
-                self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked (read back)")
-        dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
-                       headers={"Accept": web.TURBO}, secret=True)
-        form = dialog.form(f"token {login}: new token dialog", "/my/access_tokens/generate_api_key", "POST")
-        form.require(f"token {login}: new token form", "/my/access_tokens/generate_api_key",
-                     ["token_api[token_name]", "token_api[expiry]"], ["token_api[expires_on_date]"])
+                self.revoke(s, login, tid)
+            if old:
+                before_rows = self.token_list(s, login, {t for t, _ in before_rows} - set(old))
+                if {tid for tid, _ in before_rows} & set(old):
+                    raise Stop(f"token {login}: older {TOKEN_NAME!r} tokens still listed after their revocation")
+                for tid in old:
+                    self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked (read back)")
+            dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
+                           headers={"Accept": web.TURBO}, secret=True)
+            form = dialog.form(f"token {login}: new token dialog", "/my/access_tokens/generate_api_key", "POST")
+            form.require(f"token {login}: new token form", "/my/access_tokens/generate_api_key",
+                         ["token_api[token_name]", "token_api[expiry]"], ["token_api[expires_on_date]"])
+        except (KeyboardInterrupt, SystemExit):   # no further request, only the state
+            if old:
+                self.r.line("token", login, f"INTERRUPTED: older {TOKEN_NAME} tokens of {login} may be revoked, no new "
+                            "one was made: run apply again")
+            raise
         known = {tid for tid, _ in before_rows}
         token, after_rows, shown_token = "", [], False
         by_hand = f"revoke the {TOKEN_NAME!r} token of {login} by hand (My account → Access tokens)"
