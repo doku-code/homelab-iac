@@ -296,6 +296,10 @@ jobs:
       - name: Test the CI collector against a stand-in Forgejo API offline
         run: .venv/bin/python tests/ci-collector.py
 
+      # Offline: the tests' temporary directories are removed on success, failure, a signal and in forked children.
+      - name: Test that the tests leave no temporary files
+        run: .venv/bin/python tests/tempdirs.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline
