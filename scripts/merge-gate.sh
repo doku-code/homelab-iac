@@ -376,7 +376,17 @@ on_signal() {  # INT or TERM to the gate: stop every running step (its process g
 reap() {  # wait for one running step and record its result
   local pid="" rc=0 i
   wait -n -p pid || rc=$?
-  [[ -n $pid ]] || fail "lost track of a running step (wait exit $rc)"
+  if [[ -z ${pid:-} ]]; then
+    # No child left for bash (127; -p leaves the name unset) while a step is still counted: bash before 5.3 reaps
+    # two children that end together (a step killed by the watchdog, and the watchdog) and hands only one of them
+    # to wait -n. The other is no job any more, but its exit status is kept for wait <pid>, which cannot block here.
+    (( rc == 127 )) || fail "lost track of a running step (wait exit $rc)"
+    for pid in "${!pid_index[@]}" $watchdog; do break; done
+    [[ -n ${pid:-} ]] || fail "lost track of a running step (wait exit 127, none recorded)"
+    rc=0
+    wait "$pid" 2>"$work/wait.err" || rc=$?
+    [[ ! -s $work/wait.err ]] || fail "lost track of a running step: $(head -n 1 "$work/wait.err")"
+  fi
   if [[ $pid == "$watchdog" ]]; then watchdog=""; return 0; fi
   [[ -n ${pid_index[$pid]+set} ]] || return 0  # no step of ours
   i=${pid_index[$pid]}
