@@ -180,6 +180,10 @@ def test_worktrees_and_branches():
     w.git("worktree", "add", "-q", str(w.base / "elsewhere"), "cand/held")
     w.git("branch", "cand/open", w.git("rev-parse", "HEAD", cwd=unmerged))
     w.git("branch", "task/other")  # not a candidate prefix: never listed
+    # a tag of the same name makes a branch name ambiguous (git's short form is then heads/cand/...)
+    w.git("branch", "cand/amb")
+    w.git("tag", "cand/amb")
+    w.git("tag", "cand/held")
 
     before = w.listing()
     refs = w.git("for-each-ref")
@@ -201,6 +205,7 @@ def test_worktrees_and_branches():
     lost_row = line_of(out, "/integrate/lost ")
     assert "merged=unknown" in lost_row and "kept" in lost_row, lost_row
     assert "would delete (-d)" in line_of(out, "branch cand/done ")
+    assert "would delete (-d)" in line_of(out, "branch cand/amb ")
     assert "kept: checked out in" in line_of(out, "branch cand/held ")
     assert "kept: not contained in main" in line_of(out, "branch cand/open ")
     assert "branch task/other" not in out
@@ -219,8 +224,9 @@ def test_worktrees_and_branches():
     listed = w.git("worktree", "list", "--porcelain")
     assert "/integrate/gone" not in listed, "the gone directory was not pruned"
     assert str(gone_elsewhere) in listed, "a missing worktree outside .local/integrate was pruned"
-    branches = w.git("branch", "--format=%(refname:short)").split("\n")
+    branches = w.git("branch", "--format=%(refname:lstrip=2)").split("\n")
     assert "cand/done" not in branches and "cand/held" in branches and "cand/open" in branches, branches
+    assert "cand/amb" not in branches and "cand/amb" in w.git("tag"), branches
     assert "task/other" in branches and "main" in branches
     assert "task/merged-here" not in branches and "task/open-here" in branches, branches
     assert not w.sudo_log.exists(), "part 1 used sudo"
@@ -233,7 +239,7 @@ def test_worktrees_and_branches():
     # a named branch that is not merged: -d only, refused
     w.run("--name", "cand/open", check_rc=1)
     w.run("--apply", "--name", "cand/open", check_rc=1)
-    assert "cand/open" in w.git("branch", "--format=%(refname:short)")
+    assert "cand/open" in w.git("branch", "--format=%(refname:lstrip=2)")
 
 
 class HeldLock:

@@ -269,7 +269,8 @@ worktrees_part() {
     fi
     if [[ $action == kept:* && -n ${named[$name]:-} ]]; then action="REFUSED (named): ${action#kept: }"; named_refused=1; fi
     row "branch $name" "$st" - "$action"
-  done < <(g for-each-ref --format='%(refname:short)%09%(objectname)%09%(committerdate:unix)' \
+  # lstrip=2, not :short, which gives heads/cand/x when a tag or remote ref has the same name
+  done < <(g for-each-ref --format='%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)' \
              refs/heads/cand/ refs/heads/integrate/ refs/heads/review/ refs/heads/gate/ refs/heads/worker/)
   # the branch of a removed worktree outside those prefixes: -d, merged only, never main
   for ((i = 0; i < ${#wt_path[@]}; i++)); do
