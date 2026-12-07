@@ -149,22 +149,16 @@ goes through `POST /api/v3/queries/form` first; a validation error stops that qu
 query's answer must hold every column, sort and grouping sent; one missing stops apply with an `error:` line naming
 the query (18.0.1 drops an unknown work package link without an error; the same is assumed possible here).
 
-No query filters, sorts or groups by version. Every query shows a version column, named `version` in one constant
-(`VERSION_COLUMN` in `scripts/openproject-structure.py`): an assumption, since a work package's versions are
-`targetVersions` on 18.0.1. The read-only requests that settle it (lead's token, nothing written; the form validates
-and saves nothing):
+No query filters, sorts or groups by version. Every query shows the target versions column, `targetVersions`, held
+in one constant (`VERSION_COLUMN` in `scripts/openproject-structure.py`). Read live on 18.0.1 (2026-12-07, the
+lead's token, nothing written):
 
-1. `GET /api/v3/queries/columns/version` and `GET /api/v3/queries/columns/targetVersions`: which one answers 200.
-2. `GET /api/v3/queries/filters/version` and `GET /api/v3/queries/filters/targetVersions` (a single filter; the
-   collection `GET /api/v3/queries/filters` answers 404 on 18.0.1).
-3. `GET /api/v3/queries/<id>` of one scratch query the structure apply created: does `_links.columns` hold the
-   version column it was sent?
-4. `POST /api/v3/queries/form` with `{"name": "probe", "_links": {"columns": [{"href": "/api/v3/queries/columns/targetVersions"}]}}`:
-   the answer's `_embedded.schema.columns._links.allowedValues` lists every column id, and `sortBy` and `groupBy` theirs.
-
-If the column is `targetVersions`, change the constant (and the fake's `column_names`); the existing queries keep
-their columns, since the plan compares a query's name, author and visibility only: set their columns by hand or
-delete them before applying.
+- the column `GET /api/v3/queries/columns/targetVersions` answers 200, `…/columns/version` 404; a query created with
+  the column `version` is stored with `targetVersions` (the scratch queries the first structure apply made hold it,
+  so none needs a change);
+- the filter is `targetVersion` (singular, 200); `version` also answers 200, `targetVersions` 404; a single filter
+  is read at `/api/v3/queries/filters/<id>`, the collection answers 404;
+- the allowed columns, `sortBy` and `groupBy` for versions are `targetVersions` and `observedInVersions`.
 
 ## Boards
 
@@ -557,8 +551,8 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered.
   The administration tool activates the account by setting its password (live checklist step 6).
 - The saved query body: columns as `_links.columns`, the operator href `>t-`, label values as `/api/v3/labels/<id>`,
-  `groupBy`. The form endpoint is the check. The version column's id (`version` or `targetVersions`; section
-  Queries lists the requests that settle it), and whether 18.0.1 drops an unknown column or refuses it.
+  `groupBy`. The form endpoint is the check. Whether 18.0.1 drops a truly unknown column or refuses it (422): the
+  fake drops it; the version column itself is settled (section Queries).
 - That a permission row's answer holds every link it sent (the checks fail a 2xx that dropped one).
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.

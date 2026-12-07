@@ -462,13 +462,24 @@ def test_apply_and_idempotence():
     assert_no_token(fake, out, out2, out3)
     assert fake.ignored == [], fake.ignored
     assert all({"href": f"/api/v3/queries/columns/{ops.VERSION_COLUMN}"} in q["_links"]["columns"] for q in fake.queries.values())
-    # a server that does not know the version column (unverified on 18.0.1): the first query created stops apply
+    # the column as the first branch had it: 18.0.1 stores `version` as `targetVersions`, the answer lacks the column
+    # sent, and the first query created stops apply (review round 1, the blocker)
+    fake = seeded_fake()
+    saved = ops.COLUMNS
+    ops.COLUMNS = tuple("version" if c == ops.VERSION_COLUMN else c for c in saved)
+    try:
+        code, out = run(fake, "apply")
+    finally:
+        ops.COLUMNS = saved
+    assert code == 1 and len(fake.queries) == 1, out[-500:]
+    assert {"href": "/api/v3/queries/columns/targetVersions"} in next(iter(fake.queries.values()))["_links"]["columns"]
+    assert out.strip().splitlines()[-1].startswith("error: POST /api/v3/queries") and \
+        f"sent, not in OpenProject's answer (the server ignored them): columns" in out, out[-500:]
+    # a column the server does not know at all (the fake drops it; whether 18.0.1 drops or refuses is not read)
     fake = seeded_fake()
     fake.column_names.discard(ops.VERSION_COLUMN)
     code, out = run(fake, "apply")
-    assert code == 1 and len(fake.queries) == 1, out[-500:]
-    assert out.strip().splitlines()[-1].startswith("error: POST /api/v3/queries") and \
-        f"sent, not in OpenProject's answer (the server ignored them): columns" in out, out[-500:]
+    assert code == 1 and len(fake.queries) == 1 and "columns" in out.strip().splitlines()[-1], out[-500:]
 
 
 def test_foreign_objects():

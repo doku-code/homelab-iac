@@ -46,12 +46,12 @@ import openproject_text_check  # noqa: E402
 ROUNDS = 6
 CHECKLIST_SECTION = {"types": "checklist section C", "roles": "checklist section E",
                      "priorities": "seeded by OpenProject: restore the standard priorities"}
-# The query column that shows a work package's versions. An assumption, not read on 18.0.1: the work package attribute
-# is `targetVersions` there (a list, read live 2026-12-07) and `version` no longer exists on a work package, but the
-# query column id was not read (GET /api/v3/queries/columns/version and …/targetVersions, guide "Unverified on
-# 18.0.1"). No saved query filters, sorts or groups by version: this column is the tool's only use of the name.
-# A created query whose answer lacks a column sent stops apply (run_action), so a wrong name fails loudly.
-VERSION_COLUMN = "version"
+# The query column that shows a work package's target versions. Read live on 18.0.1 (2026-12-07, the lead's probe):
+# `queries/columns/targetVersions` answers 200, `queries/columns/version` 404; a query created with `version` is stored
+# with `targetVersions` (an alias, translated on create), so the answer would lack the column sent and stop apply;
+# the allowed columns, sortBy and groupBy for versions are `targetVersions` and `observedInVersions`. No saved query
+# filters, sorts or groups by version: this column is the tool's only use of the name.
+VERSION_COLUMN = "targetVersions"
 COLUMNS = ("id", "subject", "type", "status", "priority", "assignee", "project", VERSION_COLUMN, "updatedAt")
 
 

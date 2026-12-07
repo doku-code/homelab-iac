@@ -88,12 +88,16 @@ class Fake:
         # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
         # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
         self.canonical_relations = True
+        # 18.0.1 (2026-12-07, the lead's probe): the version filter is `targetVersion` (singular), `version` answers too;
+        # `targetVersions` is 404. No tool filters by version.
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
-                             "version", "id", "subject"}
-        # The query column ids the fake keeps; another column is dropped from a created query without an error, the
-        # way 18.0.1 treats an unknown work package link (whether it does so for a column is not read live). `version`
-        # here is the tools' assumption (openproject-structure.py VERSION_COLUMN), not a fact of 18.0.1.
-        self.column_names = {"id", "subject", "type", "status", "priority", "assignee", "project", "version", "updatedAt"}
+                             "version", "targetVersion", "id", "subject"}
+        # The query column ids the fake keeps (read live 2026-12-07: `targetVersions` 200, `version` 404). A query
+        # created with `version` is stored with `targetVersions` on 18.0.1 (COLUMN_ALIASES). Another column is
+        # dropped without an error: an assumption of the fake, whether 18.0.1 drops or refuses (422) a truly unknown
+        # column is not read.
+        self.column_names = {"id", "subject", "type", "status", "priority", "assignee", "project", "targetVersions",
+                             "observedInVersions", "updatedAt"}
         # What OpenProject 18.0.1 does with a work package link it does not know (`_links.version`): it answers 200 or
         # 201 without it and without an error. The fake does the same and keeps a record here, (method, path, name),
         # so that a test can require it empty: a tool that writes a name the server ignores fails offline.
@@ -448,11 +452,15 @@ class Fake:
     def wp_repr(self, wp):
         return wp
 
+    COLUMN_ALIASES = {"version": "targetVersions"}   # 18.0.1, observed 2026-12-07
+
     def known_columns(self, columns: list) -> list:
         kept = []
         for link in columns:
             name = _id(link)
-            if name in self.column_names or re.fullmatch(r"customField\d+", name or ""):
+            if name in self.COLUMN_ALIASES:
+                kept.append({"href": f"/api/v3/queries/columns/{self.COLUMN_ALIASES[name]}"})
+            elif name in self.column_names or re.fullmatch(r"customField\d+", name or ""):
                 kept.append(link)
             else:
                 self.ignored.append(("POST", "queries", f"column {name}"))
