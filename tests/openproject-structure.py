@@ -1016,6 +1016,149 @@ def _text_check_dump(tc, fake, entries, out, scratch):
     assert tag and pinned.stdout.strip() == tag.group(1) == "18.0.1", pinned
 
 
+def ready_world(prefix: str | None = None):
+    """A fake with the structure applied (the saved query "Dependency-ready work" included) and a helper that adds a
+    work package as the migration writes one (task identifier, type, priority, status, target version)."""
+    fake = seeded_fake()
+    argv = ("apply",) + (("--prefix", prefix) if prefix else ())
+    assert run(fake, *argv)[0] == 0
+    field = "customField" + str(next(c["id"] for c in fake.custom_fields.values() if c["name"] == "Task identifier"))
+    status = {s["name"]: s["id"] for s in fake.statuses.values()}
+    priority = {p["name"]: p["id"] for p in fake.priorities.values()}
+    project = next(p for p in fake.projects.values() if p["identifier"] == (prefix or "") + "homelab-iac")
+    task_type = next(t["id"] for t in fake.types.values() if t["name"] == "Task")
+    version = next(iter(fake.versions), None)
+
+    def add(subject, state="Ready", prio="Normal", task=None, assignee=None):
+        wid = fake.new_id()
+        links = {"self": fake_openproject._href("work_packages", wid), "project": fake_openproject._href("projects", project["id"]),
+                 "type": fake_openproject._href("types", task_type), "status": fake_openproject._href("statuses", status[state]),
+                 "priority": fake_openproject._href("priorities", priority[prio]), "observedInVersions": [],
+                 "targetVersions": [fake_openproject._href("versions", version)] if version else []}
+        if assignee:
+            links["assignee"] = fake_openproject._href("users", assignee)
+        fake.work_packages[wid] = {"_type": "WorkPackage", "id": wid, "lockVersion": 0, "subject": subject,
+                                   field: task or f"TASK-{wid:03d}", "_links": links}
+        return wid
+
+    def blocks(blocker, blocked):   # stored as the fake stores a posted `blocked`: `blocks`, from the blocker
+        rid = fake.new_id()
+        fake.relations[rid] = {"_type": "Relation", "id": rid, "type": "blocks",
+                               "_links": {"self": fake_openproject._href("relations", rid),
+                                          "from": fake_openproject._href("work_packages", blocker),
+                                          "to": fake_openproject._href("work_packages", blocked)}}
+    return fake, add, blocks
+
+
+def ready(fake, *argv):
+    out = io.StringIO()
+    fake.log.clear()
+    code = ops.main(["ready", *argv], out=out, role_clients=role_clients(fake))
+    return code, out.getvalue()
+
+
+def test_ready():
+    """TASK-096: the lead's ready-work selection reads the saved query "Dependency-ready work" and each candidate's
+    relations: ready when no blocker or every blocker closed, blocked by an open one, undecided when its relations
+    cannot be read; paged, bounded, read-only, as a non-administrator, the subject as plain text."""
+    import openproject_ready as rd
+    fake, add, blocks = ready_world()
+    lone = add("no blocker", prio="High", task="TASK-201")
+    done = add("blocked by a closed one", task="TASK-202")
+    blocks(add("finished", state="Done"), done)
+    held = add("blocked by an open one", task="TASK-203")
+    open_blocker = add("in progress", state="Implementation")
+    blocks(open_blocker, held)
+    add("assigned", assignee=next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker"))
+    add("not ready yet", state="Backlog")
+    hostile = add("\x1b[31mred\x1b[0m \u202eevil\nsecond line\r\x9b2J <b>#12</b>", prio="Low", task="TASK-204")
+    # a `blocked` relation read back as posted (from the candidate): the other form OpenProject may answer
+    rid = fake.new_id()
+    fake.relations[rid] = {"_type": "Relation", "id": rid, "type": "blocked",
+                           "_links": {"self": fake_openproject._href("relations", rid),
+                                      "from": fake_openproject._href("work_packages", hostile),
+                                      "to": fake_openproject._href("work_packages", open_blocker)}}
+    code, text = ready(fake)
+    assert code == 0, text
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith(("ready ", "blocked ", "undecided ")) and line.split()[1].isdigit()]
+    order = [int(line.split()[1]) for line in rows]
+    assert order == [lone, done, held, hostile], (order, text)   # priority (High, Normal, Low), then id
+    assert rows[0].startswith("ready") and "TASK-201" in rows[0] and "Task" in rows[0] and "High" in rows[0]
+    assert rows[1].startswith("ready") and rows[2].startswith("blocked") and rows[3].startswith("blocked"), text
+    assert f"blocked   #{held}: open blocker(s) #{open_blocker}" in text and f"#{hostile}: open blocker(s) #{open_blocker}" in text
+    assert "ready: 2 ready, 2 blocked, 0 undecided;" in text, text
+    # the subject is data: one line, no control or format character, nothing interpreted
+    assert not any(ch in text for ch in ("\x1b", "\u202e", "\r", "\x9b")), repr(text)
+    assert rows[3].endswith("[31mred [0m evil second line 2J <b>#12</b>"), rows[3]   # shown, not interpreted
+    assert rd.shown("a\nb\u202ec\x9b") == "a b c" and rd.shown("x" * 70, 60).endswith("…")
+    # read-only and compact: users/me, the global queries, the query (one page), the statuses, one relations read
+    # per candidate; every path documented
+    methods = [m for m, _, _ in fake.log]
+    assert set(methods) == {"GET"}, methods
+    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
+    assert paths.count("/api/v3/relations") == 4 and len(paths) == 1 + 1 + 1 + 1 + 4, paths
+    assert f"{len(paths)} request(s)" in text
+    assert_documented(fake)
+    assert_no_token(fake, text)
+    # undecided: the first candidate's relations answer an error; never listed as ready; exit 1 naming it
+    fake.fail("GET", r"/api/v3/relations$", 403)
+    code, text = ready(fake)
+    assert code == 1 and f"undecided #{lone}: relations not read (403)" in text and "not read: #" in text, text
+    assert "ready: 1 ready, 2 blocked, 1 undecided;" in text, text
+    # a blocker the relation does not embed is read once; its status decides
+    fake.embed_relations = False
+    code, text = ready(fake)
+    assert code == 0 and "ready: 2 ready, 2 blocked, 0 undecided;" in text, text
+    assert sum(f"/work_packages/" in url for _, url, _ in fake.log) == 3, "the three blockers, read because not embedded"
+    fake.embed_relations = True
+    # an administrator token is refused before anything else is read
+    clients = role_clients(fake)
+    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = True
+    out = io.StringIO()
+    fake.log.clear()
+    assert ops.main(["ready"], out=out, role_clients=clients) == 1 and "non-administrator" in out.getvalue(), out.getvalue()
+    assert [url.split(URL, 1)[1] for _, url, _ in fake.log] == ["/api/v3/users/me"]
+    next(u for u in fake.users.values() if u["login"] == "dokulab-lead")["admin"] = False
+    # --json: a new file under .local/ only
+    (ROOT / ".local").mkdir(exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        code, text = ready(fake, "--json", str(scratch / "ready.json"))
+        data = json.loads((scratch / "ready.json").read_text(encoding="utf-8"))
+        assert code == 0 and data["complete"] and [r["id"] for r in data["rows"]] == [str(i) for i in order]
+        assert data["requests"] == 8 and data["rows"][2]["blockers"] == [str(open_blocker)]
+        assert ready(fake, "--json", str(scratch / "ready.json"))[0] == 1, "never overwritten"
+        code, text = ready(fake, "--json", str(ROOT / "tests" / "ready.json"))
+        assert code == 1 and "under" in text and not (ROOT / "tests" / "ready.json").exists()
+    finally:
+        shutil.rmtree(scratch)
+
+
+def test_ready_scale():
+    """TASK-096: the request count on the scratch hierarchy's size (117 work packages, 108 relations): one query read
+    per page of 100, the statuses once, one relations read per candidate; nothing in proportion to the database."""
+    fake, add, blocks = ready_world("scratch-")
+    states = ["Ready"] * 60 + ["Backlog"] * 20 + ["Implementation"] * 17 + ["Done"] * 20
+    ids = [add(f"work {n}", state=state, task=f"TASK-{n:03d}") for n, state in enumerate(states, 1)]
+    for n in range(108):   # 108 relations: each of the 57 not Ready blocks a Ready one, some blocks between Ready ones
+        blocks(ids[60 + n % 57], ids[n % 60])
+    assert len(fake.work_packages) == 117 and len(fake.relations) == 108
+    code, text = ready(fake, "--prefix", "scratch-")
+    summary = text.strip().splitlines()[-1]
+    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
+    assert code == 0 and paths.count("/api/v3/relations") == 60 and len(paths) == 1 + 1 + 1 + 1 + 60, (summary, paths)
+    assert summary.endswith("64 request(s)") and "[scratch] Dependency-ready work: 60 candidate(s)" in text, text
+    # more than a page of candidates: the query is read page by page
+    for n in range(50):
+        add(f"more {n}")
+    code, text = ready(fake, "--prefix", "scratch-")
+    paths = [url.split(URL, 1)[1].split("?", 1)[0] for _, url, _ in fake.log]
+    assert code == 0 and paths.count("/api/v3/queries/" + paths[2].rsplit("/", 1)[-1]) == 2 and "110 candidate(s)" in text, paths[:5]
+    assert text.strip().splitlines()[-1].endswith(f"{1 + 1 + 2 + 1 + 110} request(s)")
+    assert_documented(fake)
+
+
 def config_scratch():
     return oc.with_prefix(config(), "scratch-")
 
@@ -1083,6 +1226,8 @@ def test_wiring():
                    "openproject-structure-checklist"):
         assert re.search(rf"^{target}:", makefile, re.M), target
     assert 'test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes' in makefile
+    assert re.search(r"^openproject-ready:\n\t\$\(DOKU_SECRETS\) run /openproject-lead -- \$\(OPENPROJECT_STRUCTURE\) ready", makefile, re.M)
+    assert "make openproject-ready" in (ROOT / "docs/guides/engineering-orchestration.md").read_text()
     assert re.search(r"^openproject-text-check:", makefile, re.M) and 'test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes' in makefile
     answer = subprocess.run(["make", "--no-print-directory", "openproject-text-check", "DOKU_SECRETS=/bin/false",
                              "OPENPROJECT_TEXT_CHECK_APPROVED=yes"], cwd=ROOT,
@@ -1105,7 +1250,8 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_wiring)
+             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_ready, test_ready_scale,
+             test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             FAKES.clear()

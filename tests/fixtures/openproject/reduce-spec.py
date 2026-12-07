@@ -17,7 +17,7 @@ PATHS = [
     "/api/v3", "/api/v3/users/{id}", "/api/v3/users", "/api/v3/statuses", "/api/v3/types", "/api/v3/roles", "/api/v3/priorities",
     "/api/v3/projects", "/api/v3/projects/{id}", "/api/v3/projects/{id}/types", "/api/v3/projects/{id}/versions",
     "/api/v3/projects/{id}/work_packages", "/api/v3/memberships", "/api/v3/labels", "/api/v3/versions",
-    "/api/v3/versions/{id}", "/api/v3/queries", "/api/v3/queries/form", "/api/v3/queries/filters/{id}",
+    "/api/v3/versions/{id}", "/api/v3/queries", "/api/v3/queries/{id}", "/api/v3/queries/form", "/api/v3/queries/filters/{id}",
     "/api/v3/grids", "/api/v3/work_packages", "/api/v3/work_packages/{id}", "/api/v3/work_packages/schemas/{identifier}",
     "/api/v3/relations", "/api/v3/work_packages/{id}/relations", "/api/v3/work_packages/{id}/activities",
     "/api/v3/work_packages/{id}/attachments", "/api/v3/attachments/{id}", "/api/v3/activities/{id}",
