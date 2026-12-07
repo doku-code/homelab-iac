@@ -6,7 +6,7 @@ type: overview
 status: current
 importance: 5
 created: 2026-11-12
-updated: 2026-11-18
+updated: 2026-12-07
 tags: [overview, vision, rebuild, status]
 aliases: [PROJECT_VISION]
 related: [ARCH-platform, GUIDE-handoff, ADR-001, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M001, M002, M003]
@@ -106,7 +106,8 @@ Progress: [dashboard](dashboard.md).
 
 - New cluster `doku-lab`, quorate with four nodes: `pve-management` (.10), `pve-core` (.11), `pve-infra`
   (.12, fresh install) and the new `pve-lab` (.16); only VM 100 exists
-  ([inventory](investigations/new-proxmox-cluster-inventory.md)).
+  ([inventory](investigations/new-proxmox-cluster-inventory.md)). Five nodes since 2026-11-24, when the old host
+  joined as `pve-compute` (.14).
 - `mgmt-control-01` (VM 100, 192.168.0.39) is a genuine Ubuntu Desktop, configured by Ansible, and holds the
   OpenTofu state: the operator works from it ([handoff](handoff.md)).
 - The **old environment** is the old `pve-lab` at **192.168.0.14** (Ryzen 9 9950X3D), outside the new cluster,

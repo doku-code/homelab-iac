@@ -72,11 +72,11 @@ is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit i
   keeps.
 - **No mail is sent**: no SMTP server is configured, so there are no invitations, no lost-password mails and no mail
   notifications (in-app notifications only). Every account is created with a password by an administrator.
-- The operator's personal account: `admin` creates it in *Administration → Users*, makes it an administrator, and sets
-  its first password on the user's authentication settings (a long random value, handed over out of band, with a
-  password change required at the first sign-in); the operator then signs in and chooses their own. The exact labels
-  of OpenProject 18's form are not verified here. Agents get their own non-administrator users the same way, with only
-  the projects they need.
+- The operator's personal account is code (TASK-097): `openproject-structure apply` creates it invited, **not an
+  administrator**, with the role DokuLab Operator in DokuLab's projects; its address comes from the secret store, never
+  from Git. The operator sets its password once, signed in as `admin`, and chooses their own at the first sign-in:
+  [The operator's account](openproject-structure.md#the-operators-account). `admin` stays the administrative path.
+  Agents get their own non-administrator users from `structure.yaml`, with only the projects they need.
 - API tokens (also for `/mcp`) are created by each user under *My account → Access tokens*: OpenProject has no
   non-interactive way to create one. Store them in Phase under `/openproject`, never in Git.
 

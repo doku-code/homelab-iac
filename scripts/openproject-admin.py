@@ -992,7 +992,10 @@ class Admin:
             if not found:
                 self.r.wait("account", login, "make openproject-structure-apply creates it")
                 continue
-            if found[0].get("admin"):
+            if "admin" not in found[0]:   # fail closed: an answer without the flag is not taken for "no"
+                raise Refused(f"account {login}: the answer does not show `admin`: whether it is an administrator "
+                              "is not known")
+            if found[0]["admin"]:
                 raise Refused(f"account {login} is an administrator: a DokuLab account never is; remove the "
                               "administrator flag by hand, then run again")
             users[key] = found[0]
@@ -1062,8 +1065,8 @@ class Admin:
         forced = form.shown(f"account {login}: edit form", f"/users/{uid}/edit", "user[force_password_change]")
         if forced == "1" or not current or current[0].get("status") != "active":
             raise Stop(f"account {login}: read back not active, or a password change is still forced")
-        if current[0].get("admin"):
-            raise Refused(f"account {login} is an administrator")
+        if current[0].get("admin", True):   # a missing flag is refused as one set
+            raise Refused(f"account {login} is an administrator, or the answer does not show `admin`")
         account = self.new_session()
         try:
             self.sign_in(account, login, password, f"account {login}")

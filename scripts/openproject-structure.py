@@ -8,6 +8,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py checks           # the permission table, as the lead, worker and reader (non-administrators)
     openproject-structure.py text-check --prefix scratch- [--dump .local/FILE] [--openproject-version V]   # as the lead
     openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
+    openproject-structure.py cycle|ack|assign|release|notifications ...       # the lead's cycle (openproject_cycle.py)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -25,13 +26,15 @@ matches the key but not the rest is **foreign**: reported, never adopted, and ap
 Idempotent: a second apply reports nothing to do.
 
 Exit codes: 0 done (plan: no blocking problem; apply: everything written), 1 refused or failed (a blocking problem,
-an API error), 2 configuration error. The token is read by scripts/openproject_api.py from the environment and
+an API error), 2 configuration error; the lead's commands (ready and the cycle) 3 when OpenProject does not answer
+(nothing written by the command), 4 when one stopped after a write (openproject_cycle.WRITTEN). The token is read by scripts/openproject_api.py from the environment and
 never printed; output holds identifiers, names and counts only.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -42,6 +45,7 @@ import openproject_checklist  # noqa: E402
 import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_text as opt  # noqa: E402
+import openproject_cycle  # noqa: E402
 import openproject_ready  # noqa: E402
 import openproject_text_check  # noqa: E402
 
@@ -217,11 +221,13 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     for login in logins:
         found = client.collection("users", [{"login": {"operator": "=", "values": [login]}}])
         found = [u for u in found if u.get("login") == login]
-        members = {lg for logins in config["members"].values() for lg in logins}
-        if found and found[0].get("admin") and login in members:
+        # every login the file names, a member or not: none of them may be an administrator, and an answer that does
+        # not show the flag is not taken for "no"
+        if found and ("admin" not in found[0] or found[0]["admin"]):
             users[login] = found[0]
             plan.block("user", login, "is an administrator: a role holder never is (an administrator bypasses the "
-                       "role's permissions and workflow); use a non-administrator account")
+                       "role's permissions and workflow); use a non-administrator account" if found[0].get("admin") else
+                       "the answer does not show `admin` (an administrator's token shows it): whether it is an administrator is not known")
         elif found:
             users[login] = found[0]
             plan.add("user", login, "ok")
@@ -236,6 +242,44 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     return users
 
 
+# -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
+def plan_operator(client, config, plan: Plan, environ) -> dict:
+    """The configuration with the operator's account in `users` and its login in `members` when its address is set
+    (create it, invited, not an administrator, no password), with its login in `members` only when the account
+    exists already (its memberships stay checked), unchanged otherwise. Its address and names are never printed: the
+    plan says that the address is set."""
+    account = config.get("operator_account")
+    if not account:
+        return config
+    login, role = account["login"], account["role"]
+    spec, problem = oc.operator_spec(config, environ)
+    if problem:
+        plan.block("operator", login, problem)
+        return config
+    members = {**config["members"], role: [*config["members"].get(role, []), login]}
+    found = [u for u in client.collection("users", [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
+    if spec:
+        if found and not operators_account(found[0], spec):
+            plan.block("operator", login, "an account with this login exists and is not the operator's (the address is "
+                       "not shown)")
+            return config
+        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is set (the address and names are not shown)"
+                 + ("; the existing account's address and status match" if found else ""))
+        return {**config, "users": {**config["users"], "operator": spec}, "members": members}
+    if found:
+        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is not set: the existing account's memberships are checked; "
+                 "its identity (address and status) is not compared in this run")
+        return {**config, "members": members}
+    plan.add("operator", login, f"not planned: {oc.OPERATOR_EMAIL_ENV} is not set (guide \"The operator's account\")")
+    return config
+
+
+def operators_account(user: dict, spec: dict) -> bool:
+    """The existing account is the operator's: its e-mail is the address (case-insensitive; an administrator caller
+    reads it, and it is never printed) and it is invited or active (not locked, not merely registered)."""
+    return str(user.get("email") or "").strip().lower() == spec["email"].lower() and user.get("status") in ("invited", "active")
+
+
 def check_principals(client, ident: str, memberships: list[dict], plan: Plan, seen: dict):
     """Every member of a project, configured or not: an administrator, or a group (whose users this does not
     read), is blocking. A membership's principal is a link to /api/v3/users/{id}, /groups/{id} or
@@ -247,7 +291,9 @@ def check_principals(client, ident: str, memberships: list[dict], plan: Plan, se
             if pid not in seen:
                 seen[pid] = client.get(f"users/{pid}") or {}
             user = seen[pid]
-            if user.get("admin"):
+            if "admin" not in user:
+                plan.block("member", f"{ident}/{user.get('login') or pid}", "the answer does not show `admin` (an administrator's token shows it): whether it is an administrator is not known")
+            elif user["admin"]:
                 plan.block("member", f"{ident}/{user.get('login') or pid}", "is an administrator: no administrator holds "
                            "a role in a DokuLab project (it bypasses the role's permissions and workflow); remove the "
                            "membership in Project settings → Members")
@@ -268,7 +314,16 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
             continue
         existing = client.collection("memberships", [{"project": {"operator": "=", "values": [str(project["id"])]}}])
         check_principals(client, ident, existing, plan, principals)
-        by_principal = {op.href_id(m["_links"].get("principal")): m for m in existing}
+        by_principal: dict = {}
+        for m in existing:
+            by_principal.setdefault(op.href_id(m["_links"].get("principal")), []).append(m)
+        logins_by_id = {str(u["id"]): login for login, u in users.items()}
+        for pid, held_by in by_principal.items():
+            if len(held_by) > 1:   # which one would count is not known: neither is taken for the member's roles
+                plan.block("member", f"{ident}/{logins_by_id.get(str(pid)) or f'principal {pid}'}",
+                           f"holds {len(held_by)} memberships in this project ("
+                           + ", ".join(f"#{m.get('id')}" for m in held_by) + "): one is expected; read them in "
+                           "Project settings → Members before changing anything")
         for role_key, logins in config["members"].items():
             role_name = config["roles"][role_key]["name"]
             role_id = roles.get(role_name)
@@ -278,13 +333,17 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
                 if not user or role_id is None:
                     plan.wait("member", name, f"user {login}" if not user else f"role {role_name}")
                     continue
-                membership = by_principal.get(str(user["id"]))
+                held_by = by_principal.get(str(user["id"])) or []
+                if len(held_by) > 1:
+                    continue      # blocked above
+                membership = held_by[0] if held_by else None
                 if membership:
                     held = {op.href_id(r) for r in membership["_links"].get("roles") or []}
-                    if str(role_id) in held:
+                    if held == {str(role_id)}:
                         plan.add("member", name, f"ok ({role_name})")
-                    else:
-                        plan.block("member", name, f"differs: holds other roles than {role_name} (changed by hand?)")
+                    else:   # an extra role (Project admin added by hand) widens it as much as a wrong one
+                        plan.block("member", name, f"differs: its roles are not exactly {role_name} ({len(held)} role(s); "
+                                   "changed by hand?): Project settings → Members")
                     continue
                 plan.create("member", name, "POST", "memberships", {"_links": {
                     "project": {"href": f"{op.API}/projects/{project['id']}"},
@@ -457,7 +516,7 @@ def plan_boards(client, config, plan: Plan, projects: dict):
                                "(guide \"Boards\")")
 
 
-def make_plan(client: op.Client, config: dict, root: Path) -> Plan:
+def make_plan(client: op.Client, config: dict, root: Path, environ=None) -> Plan:
     plan = Plan()
     problems = oc.record_problems(config, oc.task_records(root))
     for problem in problems:
@@ -468,8 +527,9 @@ def make_plan(client: op.Client, config: dict, root: Path) -> Plan:
     fields: dict = {}
     for key, project in projects.items():
         verify_project_seed(client, config, plan, project, seeded, fields)
-    users = plan_users(client, config, plan)
-    plan_memberships(client, config, plan, projects, users, seeded["roles"])
+    with_operator = plan_operator(client, config, plan, os.environ if environ is None else environ)
+    users = plan_users(client, with_operator, plan)
+    plan_memberships(client, with_operator, plan, projects, users, seeded["roles"])
     labels = plan_labels(client, config, plan)
     versions = plan_versions(client, config, plan, projects, root)
     plan_queries(client, config, plan, projects, me, seeded, labels, fields)
@@ -496,11 +556,11 @@ def run_action(client: op.Client, action: dict):
                                              f"ignored them): {', '.join(dropped)}")
 
 
-def apply(client: op.Client, config: dict, root: Path, out) -> int:
+def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int:
     done = 0
     uncertain: str | None = None  # the action whose POST failed uncertainly in the last round
     for _ in range(ROUNDS):
-        plan = make_plan(client, config, root)
+        plan = make_plan(client, config, root, environ)
         if plan.blocking:
             for line in plan.lines:
                 print(line, file=out)
@@ -532,9 +592,10 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
 
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
-         role_clients: dict | None = None) -> int:
+         role_clients: dict | None = None, role_endpoints: dict | None = None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready"),
+    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
+                                                          "ack", "assign", "release", "notifications"),
                         default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan), the selection under .local/ (ready)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
@@ -543,6 +604,13 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
                                                   "verdict to this new file under .local/ (the evidence; a new version's fixture)")
     parser.add_argument("--openproject-version", help="text-check only: the OpenProject version the dump names (the pinned "
                                                       "image tag; API v3 shows coreVersion to administrators only)")
+    parser.add_argument("--ids", help="ack: the notification ids to mark read, separated by spaces")
+    parser.add_argument("--wp", type=int, help="assign, release: the work package id")
+    parser.add_argument("--session", help="assign, release: the worker session's slug")
+    parser.add_argument("--repo", help="assign: the repository, when the work package's project is not one repository's")
+    parser.add_argument("--branch", help="assign: the branch (default task/<task identifier>)")
+    parser.add_argument("--status", help="release: the status the work package takes (a structure.yaml status)")
+    parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan)")
     args = parser.parse_args(argv)
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
@@ -555,14 +623,39 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     if args.command == "checks":
         try:
             clients = role_clients or {role: op.from_environment(env) for role, env in openproject_checks.TOKEN_ENV.items()}
-            return openproject_checks.run(clients, out)
+            return openproject_checks.run(clients, out, endpoints=role_endpoints)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
             return 1
-    if args.command == "ready":
+    if args.command in ("ready", "cycle", "ack", "assign", "release", "notifications"):
+        cy = openproject_cycle
         try:
             lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
-            return openproject_ready.run(lead, config, out, json_path=args.json)
+            if args.command == "ready":
+                return openproject_ready.run(lead, config, out, json_path=args.json)
+            if args.command == "cycle":
+                return cy.cycle(lead, config, out, prefix=args.prefix)
+            if args.command == "ack":
+                return cy.ack(lead, config, args.ids, out, prefix=args.prefix)
+            if args.command == "notifications":
+                return cy.notifications(lead, config, out, apply=args.apply)
+            if args.wp is None or not args.session:
+                raise cy.Refused("WP and SESSION are required")
+            if args.command == "assign":
+                return cy.assign(lead, config, args.wp, args.session, out, repo=args.repo, branch=args.branch,
+                                 prefix=args.prefix)
+            if not args.status:
+                raise cy.Refused("STATUS is required (the status the work package takes, e.g. Ready)")
+            return cy.release(lead, config, args.wp, args.session, args.status, out, prefix=args.prefix)
+        except cy.Written as error:
+            # stopped after a write: what is written and the next command, one line
+            print(f"written: {openproject_ready.shown(error)}", file=out)
+            return cy.WRITTEN
+        except op.Unreachable as error:
+            # one line and a distinct code: the sessions keep their assignments (guide "When OpenProject does not answer")
+            print(f"unreachable: {openproject_ready.shown(error)}; nothing more done, run it again when OpenProject "
+                  "answers", file=out)
+            return openproject_cycle.UNREACHABLE
         except (op.OpenProjectError, op.NoToken, openproject_ready.Refused) as error:
             print(f"error: {openproject_ready.shown(error)}", file=out)   # an error identifier or login is the instance's
             return 1
@@ -578,8 +671,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
         op.identity(client, admin=True)
         if args.command == "apply":
-            return apply(client, config, root, out)
-        plan = make_plan(client, config, root)
+            return apply(client, config, root, out, environ)
+        plan = make_plan(client, config, root, environ)
     except (op.OpenProjectError, op.NoToken, oc.MappingError) as error:
         print(f"error: {error}", file=out)
         return 1

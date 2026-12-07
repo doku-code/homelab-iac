@@ -714,6 +714,10 @@
           "field": "related"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        },
+        {
           "from": "M001",
           "field": "related_decisions"
         },
@@ -2558,6 +2562,10 @@
           "field": "related"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -3223,6 +3231,10 @@
           "field": "related"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        },
+        {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related"
         }
@@ -3445,6 +3457,10 @@
         },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        },
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related"
         }
       ]
@@ -5048,6 +5064,10 @@
           "field": "related"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        },
+        {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related"
         }
@@ -5160,6 +5180,8 @@
         "scripts/plane-board.py",
         "scripts/plane-task.py",
         "scripts/plane_broker.py",
+        "scripts/openproject_ready.py",
+        "scripts/openproject_cycle.py",
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
@@ -5190,6 +5212,7 @@
         "Limits",
         "Workspaces",
         "Program backlog",
+        "The cycle on OpenProject",
         "Assigning work",
         "Message loop",
         "Integrating a change",
@@ -5221,6 +5244,8 @@
           "scripts/plane-board.py",
           "scripts/plane-task.py",
           "scripts/plane_broker.py",
+          "scripts/openproject_ready.py",
+          "scripts/openproject_cycle.py",
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
@@ -6495,6 +6520,9 @@
         "scripts/openproject_web.py",
         "tests/openproject-admin.py",
         "scripts/openproject_api.py",
+        "scripts/openproject_mcp.py",
+        "scripts/openproject_checks.py",
+        "services/openproject/permission-checks.yaml",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
         "tests/openproject-structure.py",
@@ -6523,11 +6551,13 @@
         "Statuses",
         "Types, priorities, labels, custom fields, versions",
         "Roles and what Community Edition can express",
+        "The operator's account",
         "Queries",
         "Boards",
         "Live checklist (the lead)",
         "Permission checks with each role's token",
         "Transition checks",
+        "MCP",
         "Administration",
         "Administration checklist",
         "Not verified against a live instance"
@@ -6551,6 +6581,9 @@
           "scripts/openproject_web.py",
           "tests/openproject-admin.py",
           "scripts/openproject_api.py",
+          "scripts/openproject_mcp.py",
+          "scripts/openproject_checks.py",
+          "services/openproject/permission-checks.yaml",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
           "tests/openproject-structure.py",
@@ -7810,6 +7843,10 @@
         {
           "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
           "field": "related"
+        },
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
         }
       ]
     },
@@ -8667,6 +8704,95 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "title": "Remote validation capacity for merge candidates and its trust model",
+      "summary": "Can the merge gate's heavy steps run on the Forgejo runners or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "merge-gate",
+        "runner-pool",
+        "trust"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/lead-integrate.sh",
+        "scripts/merge-gate.sh",
+        "scripts/merge-gate-steps.py",
+        ".githooks/pre-push",
+        ".forgejo/workflows",
+        "ansible/playbooks/configure-ci-runner.yml",
+        "ansible/roles/forgejo_runner",
+        "terraform/stacks/ci-runner-pool",
+        "services/ci-images/base/Dockerfile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/remote-validation-capacity-for-merge-candidates-and-its-trus.md",
+      "tags": [
+        "investigation",
+        "ci",
+        "merge-gate",
+        "runners",
+        "security",
+        "performance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Remote validation capacity for merge candidates and its trust model",
+        "Question",
+        "Method",
+        "Findings",
+        "1. Today's model",
+        "2. Capacity",
+        "3. Forgejo behaviour that decides the options",
+        "4. Options",
+        "5. Operations",
+        "Inferences",
+        "Recommendation",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "M024",
+          "ADR-025",
+          "ADR-028",
+          "ADR-008",
+          "ADR-021",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
+          "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric"
+        ],
+        "related_tasks": [
+          "TASK-118",
+          "TASK-112",
+          "TASK-113",
+          "TASK-064",
+          "TASK-080"
+        ],
+        "source_paths": [
+          "scripts/lead-integrate.sh",
+          "scripts/merge-gate.sh",
+          "scripts/merge-gate-steps.py",
+          ".githooks/pre-push",
+          ".forgejo/workflows",
+          "ansible/playbooks/configure-ci-runner.yml",
+          "ansible/roles/forgejo_runner",
+          "terraform/stacks/ci-runner-pool",
+          "services/ci-images/base/Dockerfile"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -10740,6 +10866,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        },
+        {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
           "field": "related_milestones"
         },
@@ -10777,6 +10907,10 @@
         },
         {
           "from": "TASK-090",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-118",
           "field": "milestone"
         }
       ]
@@ -11209,7 +11343,12 @@
           "TASK-064"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -11382,6 +11521,10 @@
       "backrefs": [
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        },
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related"
         }
       ]
@@ -11787,7 +11930,8 @@
         "Known limitations",
         "Verification",
         "Native MCP endpoint (read without credentials on 2026-12-07)",
-        "Read with the role accounts' API tokens on 2026-12-07 (read-only calls)"
+        "Read with the role accounts' API tokens on 2026-12-07 (read-only calls)",
+        "The tools in the v18.0.1 source (read 2026-12-07)"
       ],
       "relations": {
         "related": [
@@ -11803,7 +11947,8 @@
           "scripts/openproject_checklist.py",
           "scripts/openproject-migrate.py",
           "services/openproject/permissions-18.0.1.yaml",
-          "tests/fixtures/openproject/fake_openproject.py"
+          "tests/fixtures/openproject/fake_openproject.py",
+          "scripts/openproject_mcp.py"
         ]
       },
       "backrefs": [
@@ -17037,6 +17182,10 @@
           "field": "related"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related_tasks"
+        },
+        {
           "from": "M016",
           "field": "related_tasks"
         },
@@ -18206,6 +18355,10 @@
         },
         {
           "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related_tasks"
         },
         {
@@ -20236,12 +20389,20 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         },
         {
           "from": "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-118",
+          "field": "depends_on"
         }
       ]
     },
@@ -20299,6 +20460,10 @@
         },
         {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related_tasks"
         },
         {
@@ -20517,6 +20682,57 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-118",
+      "title": "Merge-gate execution budget on the workstation, redundant validation and remote validation capacity",
+      "summary": "The gate and the workers' local runs get an enforced CPU and memory budget, the gate's stacked parallelism and repeated work are audited and removed without weakening a check, heavy validation moves to runner capacity with evidence bound to the candidate, and the gate report gains CPU time, process peak and repeated work",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md",
+      "tags": [
+        "ci",
+        "performance",
+        "merge-gate",
+        "workstation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Merge-gate execution budget on the workstation, redundant validation and remote validation capacity",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-112"
+        ],
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -20628,7 +20844,8 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
-      "INV-pve-management-bootstrap"
+      "INV-pve-management-bootstrap",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
     ],
     "known-issue": [
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
@@ -20792,7 +21009,8 @@
       "TASK-114",
       "TASK-115",
       "TASK-116",
-      "TASK-117"
+      "TASK-117",
+      "TASK-118"
     ]
   },
   "by_tag": {
@@ -20954,6 +21172,7 @@
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -20964,7 +21183,8 @@
       "TASK-090",
       "TASK-107",
       "TASK-112",
-      "TASK-113"
+      "TASK-113",
+      "TASK-118"
     ],
     "cilium": [
       "ADR-019",
@@ -21301,7 +21521,8 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
-      "INV-pve-management-bootstrap"
+      "INV-pve-management-bootstrap",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
     ],
     "ipam": [
       "ADR-016",
@@ -21400,7 +21621,9 @@
       "TASK-036"
     ],
     "merge-gate": [
-      "TASK-090"
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "TASK-090",
+      "TASK-118"
     ],
     "migration": [
       "ADR-001",
@@ -21547,8 +21770,10 @@
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "TASK-028",
-      "TASK-112"
+      "TASK-112",
+      "TASK-118"
     ],
     "pgbackrest": [
       "ARCH-backup-and-recovery",
@@ -21812,7 +22037,8 @@
       "TASK-033"
     ],
     "runners": [
-      "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
+      "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
     ],
     "s3": [
       "ADR-023",
@@ -21843,6 +22069,7 @@
       "ADR-008",
       "ADR-025",
       "ADR-028",
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
@@ -21982,7 +22209,8 @@
       "ADR-009",
       "GUIDE-handoff",
       "TASK-028",
-      "TASK-048"
+      "TASK-048",
+      "TASK-118"
     ]
   },
   "broken_references": []

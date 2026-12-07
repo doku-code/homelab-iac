@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
 related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-openproject, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
@@ -144,7 +144,8 @@ uses it.
 
 ## Registry
 
-Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`). A release
+Actual state; update with each release and adoption. Forgejo host: the project's Forgejo (`origin`). `Homelab/homelab-iac`
+is also push-mirrored to a public GitHub repository ([handoff](../handoff.md)), so what reaches its `main` is published twice. A release
 names its tag and the tag's full commit (`vX.Y.Z (commit <40-character hash>)`): the wiki export publishes a public repository's
 documentation at that tag only while the tag still points at that commit.
 
@@ -157,8 +158,9 @@ documentation at that tag only while the tag still points at that commit.
 | `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable) | Git tags | v1.2.0 (commit 15582e400df366af5116ab06013421ba67064988) | homelab-iac, each pinned by commit: `deploy-runner` (the applied runner VM) and `disposable-vm` at v1.2.0, `ci-runner-pool` at v1.1.0 (TASK-109) | public | TASK-057, TASK-109 |
 | `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.1.0 (commit 3fc773407d39bd6799d66d8cc60d88a4d6efa019; archive pinned by checksum) | homelab-iac (`ansible/requirements-doku.yml`: twelve playbooks use its roles) | public | TASK-060 |
 | `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | 0.3.0 published (tag v0.3.0, commit 0ce9d769e79fccb4d632541a0c7f3cbf095b77a0); 0.2.0 was never tagged or published | homelab-iac (`scripts/plane_api.py` and the Plane tooling; the timer is off) | public, **being retired: OpenProject replaces Plane (M025); no new consumer; TASK-098** | TASK-056, TASK-098 |
+| `doku-platform/doku-engineering` | shared engineering toolkit (release notes, release check, convention checks, templates) | none yet | 0.1.0 reviewed, not tagged | none yet | public; no Plane project (Plane is being retired: OpenProject project only) | TASK-110 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created (not to be created to fill this row: audit of 2026-12-07) | TASK-059 |
-| container image `ci-base` (built from `services/ci-images/base` of homelab-iac; package of the user `doku-code`, no repository of its own) | the image every CI job runs in | OCI image | 1.0.0, built by hand on 2026-09-20, referenced by tag (audit A2-03) | both runners' labels | rebuilt and pinned by digest with TASK-113 | TASK-113 |
+| container image `ci-base` (built from `services/ci-images/base` of homelab-iac; package of the user `doku-code`, no repository of its own) | the image every CI job runs in | OCI image | 1.0.0, built by hand on 2026-09-20; every label references it by digest (`ansible/playbooks/configure-ci-runner.yml` `ci_runner_ci_base_image`, TASK-113, audit A2-03) | both runners' labels | pinned by digest; the next version comes from a new publication (TASK-113) | TASK-113 |
 
 ### Maturity, reconciled on 2026-12-07
 
@@ -177,8 +179,8 @@ A stage is named only when its evidence exists; "open" names what is missing. Mi
 | OpenTofu modules v1.2.0 | `doku-automation/doku-tofu-modules` | TASK-057, TASK-058 (M018, M019) | I R M P A V | `deploy-runner` (applied, plan without changes), `disposable-vm` (`lab-disp-01`), each pinned by commit; `ci-runner-pool` at v1.1.0, root not applied | D: `terraform/modules/headless-vm` is still the source of the legacy root `pve-lab-k3s`; whether the `k3s` root should use the module is not assessed |
 | Collection `doku.infra` v0.1.0 | `doku-automation/doku-ansible-collection` | TASK-060 (M018) | I R M P A | `ansible/requirements.yml` pins the release archive; eleven playbooks use `headless_baseline`, two `nfs_server`, one `guest_base` | V: no run since adoption is recorded per playbook; D: local roles that repeat a collection role are not audited |
 | Renovate presets v1.1.0 | `doku-platform/renovate-config` | TASK-054 (M017) | I R M P A V | `renovate.json` extends `#v1.1.0`; the CronJob opened four pull requests on 2026-12-07 | the collection still extends v1.0.0, `doku-tofu-modules` is unpinned; the repository has no changelog and no CI; the four pull requests are unreviewed |
-| CI image `ci-base` 1.0.0 | built from `services/ci-images/base` | TASK-113 | I P A V | every CI job runs in it | pinned by tag, not by digest; rebuilt by workflow not yet (the operator revokes the old package token first) |
-| Shared engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` (on Forgejo since 2026-12-07) | TASK-110 | none | none | 0.1.0 reviewed in three rounds (release notes, the one release check, convention checks, templates), not tagged or published yet; no consumer has adopted it. Known duplicate it removes: `sdk_release_check.py` in four copies with three contents |
+| CI image `ci-base` 1.0.0 | built from `services/ci-images/base` | TASK-113 | I P A V | every CI job runs in it | pinned by digest in the runner configuration; rebuilt by workflow not yet (the operator revokes the old package token first) |
+| Shared engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` (on Forgejo since 2026-12-07, public) | TASK-110 | none | none | 0.1.0 reviewed in three rounds (release notes, the one release check, convention checks, templates), not tagged or published yet; no consumer has adopted it. Known duplicate it removes: `sdk_release_check.py` in four copies with three contents |
 | Release pages and notes | every repository | TASK-110 | modules and collection: I P | their release pages carry the changelog entry | the three Python SDKs have five tags and **no release page**; generated by the toolkit's command, applied without touching tags or artifacts |
 | Repository presentation | every repository | TASK-108, TASK-110 | partial | topics on all seven repositories and the description of this one set on 2026-12-07 | no `SECURITY.md` and no pull request template anywhere; READMEs not yet corrected against the audit (part 3); quick starts not run in clean environments |
 | Documentation publication to Wiki.js, Forgejo external wiki | this repository | TASK-111 | I R | none yet | M in the merge gate; the live sequence, the rendered pages and the External Wiki links (none set on Forgejo today) |

@@ -79,6 +79,9 @@
     - {name: alertmanager, uid: 65534}
     - {name: loki, uid: 10001}
 
+# vmalert does not start with a rules file it cannot load, and then no alert of any group is evaluated: the new file is
+# checked by the pinned vmalert's dry run (expressions, templates parsed, unknown fields refused) before it replaces
+# the deployed one. A failure stops the play here: the running vmalert and its rules stay as they were.
 - name: Copy the alert rules
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../services/observability/alerts.yml"
@@ -86,6 +89,7 @@
     owner: root
     group: root
     mode: "0644"
+    validate: "docker run --rm --network none -v %s:/etc/vmalert/alerts.yml:ro {{ observability_images['vmalert'] }} -rule=/etc/vmalert/alerts.yml -dryRun"
   notify: Restart vmalert
 
 # Loki's ruler reads the rules of its single tenant ("fake" while auth_enabled is false) from rules/fake.

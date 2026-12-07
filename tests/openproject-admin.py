@@ -444,6 +444,19 @@ check(code == 0 and "add_work_packages" not in r.fake.role_named("DokuLab Worker
       and updated and all("DokuLab Worker" in x for x in updated)
       and all(set(r.fake.role_named(name)[1]["permissions"]) == held for name, held in others.items()),
       f"apply --correct roles removes it and touches no other role ({code}; {err.strip()}; {updated})")
+# TASK-096: the live worker role still holds edit_own_work_package_comments, which the file no longer gives it: the
+# plan names it, apply --correct roles removes it and reads the role back without it
+r = Run()
+r.finish()
+r.fake.role_named("DokuLab Worker")[1]["permissions"].add("edit_own_work_package_comments")
+code, out, err = r("plan")
+check(code == 1 and any("DokuLab Worker" in x and "extra edit_own_work_package_comments; missing -" in x
+                        for x in lines(out, "DIFFERENT")),
+      f"plan: the worker's edit_own_work_package_comments is an extra permission ({lines(out, 'DokuLab Worker')})")
+code, out, err = r("apply", "--correct", "roles")
+check(code == 0 and "edit_own_work_package_comments" not in r.fake.role_named("DokuLab Worker")[1]["permissions"]
+      and any("DokuLab Worker: updated (read back)" in x for x in lines(out, "role")),
+      f"apply --correct roles removes it ({code}; {err.strip()}; {lines(out, 'DokuLab Worker')})")
 different("custom-fields", lambda f: next(x for x in f.fields.values() if x["name"] == "Task identifier")
           .update(regexp="^T-[0-9]+$"), "field")
 
@@ -532,6 +545,15 @@ next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")["admin"
 code, out, err = r("apply")
 check(code == 1 and "refused: account dokulab-worker is an administrator" in err, f"an administrator account is refused ({err.strip()})")
 check(not any(t["user"] != 1 for t in r.fake.tokens.values()), "no account token is minted while one account is an administrator")
+# an answer that does not show the administrator flag is refused, not taken for "no" (fail closed)
+r = Run()
+r("apply")
+r.fake.structure_apply()
+next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")["admin"] = None
+code, out, err = r("apply")
+check(code == 1 and "refused: account dokulab-worker: the answer does not show `admin`" in err,
+      f"a missing administrator flag is refused ({err.strip()})")
+check(not any(t["user"] != 1 for t in r.fake.tokens.values()), "no account token is minted while one flag is not shown")
 
 r = Run()
 r.fake.users[1]["force"] = True

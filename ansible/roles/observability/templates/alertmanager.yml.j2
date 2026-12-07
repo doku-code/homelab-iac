@@ -10,6 +10,10 @@ route:
     - matchers: ['severity="critical"']
       receiver: discord
       repeat_interval: 1h
+    # The CI regression warnings (TASK-112) last days and change slowly: once a day, not every 4 hours.
+    - matchers: ['alertname=~"CiGateStepSlower|CiWorkflowSlower|CiQueueSlower"']
+      receiver: discord
+      repeat_interval: 24h
 # One cause, one alert (outage of 2026-12-07). Alerts of one name already go out as one message (group_by); these
 # rules keep the consequences of a cause that is already alerting out of the channel while it lasts. They stay
 # visible in Alertmanager (inhibited) and come back if they outlast the cause. docs/guides/alerts.md.

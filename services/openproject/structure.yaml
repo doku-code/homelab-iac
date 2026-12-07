@@ -29,6 +29,7 @@ projects:
     doku-ansible-collection: {identifier: doku-ansible-collection, name: doku-ansible-collection, forgejo: doku-automation/doku-ansible-collection}
     renovate-config: {identifier: renovate-config, name: renovate-config, forgejo: doku-platform/renovate-config}
     dokulab-sandbox: {identifier: dokulab-sandbox, name: dokulab-sandbox, forgejo: doku-platform/dokulab-sandbox}
+    doku-engineering: {identifier: doku-engineering, name: doku-engineering, forgejo: doku-platform/doku-engineering}
   domains: {}
 
 # Every spelling of `program.repo` found in tasks/, mapped explicitly: to a repository key above, or to `parent`
@@ -44,6 +45,7 @@ repository_spellings:
   doku-automation/doku-tofu-modules: doku-tofu-modules
   doku-automation/doku-ansible-collection: doku-ansible-collection
   doku-platform/dokulab-sandbox: dokulab-sandbox
+  doku-platform/doku-engineering: doku-engineering
   doku-automation/doku-plane-sdk + Homelab/homelab-iac: parent
   Homelab/homelab-iac + doku-platform/renovate-config: parent
   forgejo (doku-automation, doku-platform) + homelab-iac: parent
@@ -163,11 +165,13 @@ roles:
   # not applied (the worker created one in Done; its form validated Done and Ready while listing only Backlog as
   # allowed). Status is the orchestration's approval signal, so a worker that creates could approve its own work.
   # It reports discovered work as one comment line per item on its assigned work package; the lead creates it.
+  # No edit_own_work_package_comments (the lead's decision, TASK-096): an edited comment keeps its activity id, so a
+  # comment the lead's cycle already passed would never be shown again; a worker corrects with a new comment.
   worker:
     name: DokuLab Worker
     permissions: [view_project, view_members, view_work_packages, add_work_package_comments,
-                  edit_own_work_package_comments, add_work_package_attachments, change_work_package_status,
-                  work_package_assigned, view_work_package_watchers]
+                  add_work_package_attachments, change_work_package_status, work_package_assigned,
+                  view_work_package_watchers]
   # reader: read only.
   reader:
     name: DokuLab Reader
@@ -180,11 +184,28 @@ roles:
     name: DokuLab Migration
     permissions: [view_project, view_work_packages, add_work_packages, edit_work_packages, add_work_package_comments,
                   add_work_package_attachments, manage_work_package_relations, assign_versions, manage_versions]
+  # operator (TASK-097): the operator's personal account, a person who owns the program: what the lead may do in the
+  # hierarchy (create, edit, prioritize, assign, comment, relations, versions, close), the same list, and nothing
+  # global. Its own role, not the lead's: the lead's cycle recognizes a role account as the only holder of its role,
+  # and finds the operator as the holder of this one (a second holder of the lead's role would make both unknown). Not
+  # an administrator: the instance administrator (`admin`) stays the administrative path. An assignment or a comment
+  # by the operator is not an authorization for a privileged or destructive operation (ADR-021). Without
+  # edit_work_package_comments (review round 1): an edited comment keeps its author, and the cycle trusts a
+  # `dokulab-cycle:` line by its author, so a second human credential must not be able to rewrite the lead's lines.
+  operator:
+    name: DokuLab Operator
+    permissions: [view_project, search_project, view_members, view_project_attributes, view_project_activity,
+                  manage_versions, view_work_packages, add_work_packages, edit_work_packages, move_work_packages,
+                  copy_work_packages, export_work_packages, add_work_package_comments, edit_own_work_package_comments,
+                  add_work_package_attachments, manage_work_package_relations, manage_subtasks, assign_versions, change_work_package_status, work_package_assigned,
+                  view_work_package_watchers, add_work_package_watchers, delete_work_package_watchers, save_queries,
+                  manage_public_queries, show_board_views, manage_board_views]
 # What the worker role must never hold: the statement of intent (openproject_config.py refuses a worker role holding
 # one). The tests assert the worker's exact permission set, so a permission added above, listed here or not, fails.
 worker_forbidden_permissions: [add_work_packages, edit_work_packages, delete_work_packages, move_work_packages, copy_work_packages,
   manage_members, manage_versions, assign_versions, manage_public_queries, save_queries, manage_board_views,
-  manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_project, manage_types,
+  manage_work_package_relations, manage_subtasks, edit_work_package_comments, edit_own_work_package_comments,
+  edit_project, manage_types,
   manage_categories, share_work_packages, import_work_packages, select_project_modules, add_subprojects,
   # watchers: a worker could remove the lead as watcher (no notifications); project copies, archiving, attributes,
   # phases and variants; internal comments; repository, news and forums
@@ -204,6 +225,7 @@ workflows:
   # form already lists only Backlog as allowed, which suggests today's behaviour is a defect). The migration never
   # changes a work package's status, and its verify step reads every status back.
   migration: all
+  operator: all   # TASK-097: as the lead's
   worker:
     - {from: Implementation, to: Review, assignee: true}
   reader: []
@@ -254,6 +276,37 @@ users:
   worker: {login: dokulab-worker, first_name: DokuLab, last_name: Worker, email: dokulab-worker@agents.invalid}
   reader: {login: dokulab-reader, first_name: DokuLab, last_name: Reader, email: dokulab-reader@agents.invalid}
   migration: {login: dokulab-migration, first_name: DokuLab, last_name: Migration, email: dokulab-migration@agents.invalid}
+# The lead's own notification settings (TASK-096; docs/guides/engineering-orchestration.md "The cycle on OpenProject"):
+# the global entry (`_links.project.href` null) of GET/PATCH /api/v3/my_preferences, written with the lead's token by
+# `make openproject-notifications-apply`; no other account's settings. Global and not per project: the lead is a
+# member of the hierarchy only (and of its scratch copy), a project entry overrides the global one for its project and
+# would have to follow every new subproject. OpenProject never notifies an account of its own changes, so these are
+# the comments, status changes (processed), priority changes and creations of the others. The names are those 18.0.1
+# showed the lead (2026-12-07): `assignee` and `responsible` where the specification's example says `involved`.
+lead_notifications:
+  watched: true
+  assignee: true
+  responsible: true
+  mentioned: true
+  shared: true
+  workPackageCreated: true
+  workPackageCommented: true
+  workPackageProcessed: true
+  workPackagePrioritized: true
+  workPackageScheduled: false
+# The operator's personal OpenProject account(s), by user id (the profile URL /users/<id>): the cycle marks their
+# comments as the operator's. The lead cannot read logins (API v3 user_model.yml: login is shown to oneself and to
+# administrators only); a role account is recognized by its role in the memberships. Empty: every author that is
+# neither the lead nor holds exactly one DokuLab role is flagged unknown.
+operator_user_ids: []
+# The operator's personal account (TASK-097; guide "The operator's account"). Only its login is here: its e-mail
+# address and names come from the environment (OPENPROJECT_OPERATOR_EMAIL, optional OPENPROJECT_OPERATOR_FIRST_NAME
+# and OPENPROJECT_OPERATOR_LAST_NAME, from the secret store), never from Git, and are never printed. With the address
+# set, the plan creates the account (invited, not an administrator, no password) and its memberships with `role` in
+# the parent and every subproject; without it, the account is not planned (an existing one keeps its memberships
+# checked). Not in `users`: openproject-admin sets a password and mints a token for each of those; this account's
+# password is the operator's own, set by nothing in this repository.
+operator_account: {login: operator, role: operator}
 # Memberships in the parent and every subproject: role key → logins.
 members:
   lead: [dokulab-lead]
