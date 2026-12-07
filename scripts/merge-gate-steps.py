@@ -46,8 +46,9 @@ GATED = ("validate.yml", "harness-docs-validate.yml")
 # Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
 # allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON; a tuple while a reviewed change
 # of the trigger list is on its way: main's parser judges a candidate's workflows, so the new pin lands one change
-# before the list it pins; the candidate's parser in turn plans the base's workflows, so the old pin stays in the
-# change of the list and leaves in a later one). A listed workflow with other
+# before the list it pins; the old pin stays in the change of the list and leaves in a later one, because a local run
+# with MERGE_GATE_BASE (and tests/merge-gate.py) plans the base's workflows with the candidate's parser. An integration
+# never does: lead-integrate.sh plans both with main's parser). A listed workflow with other
 # triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
 NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
@@ -265,8 +266,9 @@ SKIPS = {
 }
 # A reviewed new text of a skipped step on its way (the two-step rule of the trigger pins): (workflow, step name, new
 # sha256) -> its key in SKIPS, the same skip under either text. Main's parser judges a candidate's workflows, so the new
-# digest lands here one change before the workflows; the candidate's parser also plans the base's, so the old key
-# stays. A later change puts the new digest in SKIPS and empties this.
+# digest lands here one change before the workflows; the old key stays for a local run with MERGE_GATE_BASE (and the
+# test), which plans the base's workflows with the candidate's parser (an integration plans both with main's). A
+# later change puts the new digest in SKIPS and empties this.
 SKIPS_NEXT = {
     # The checkout action pinned by commit, its tag in a comment (Renovate, pull request 4).
     ("validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
@@ -978,7 +980,9 @@ def main() -> int:
             try:
                 base_steps = plan(args.base_root)
             except PinError as error:
-                # The base's list has no pin here: this parser dropped the old pin in the change of the list.
+                # The base's list has no pin here: this parser dropped the old pin in the change of the list. Only
+                # where the candidate's parser plans the base: a local run with MERGE_GATE_BASE and the test (an
+                # integration plans both with main's parser, which pins its own list).
                 raise PlanError(f"the base's {error}: this parser no longer pins the base's trigger list. Keep both "
                                 f"pins of {error.workflow} in the change of the list (the base still has the old one) "
                                 "and drop the old pin in a later change (the two-step rule of the engineering "
