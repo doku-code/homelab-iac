@@ -8,201 +8,346 @@ permissions:
   archive_project:
     module: project
     label: Archive project
+    line: config/initializers/permissions.rb:52
   view_project:
     module: project
     label: View projects
+    public: true
+    line: config/initializers/permissions.rb:120
   search_project:
     module: project
     label: Search project
+    public: true
+    line: config/initializers/permissions.rb:128
   edit_project:
     module: project
     label: Edit project
+    line: config/initializers/permissions.rb:133
   select_project_modules:
     module: project
     label: Select project modules
+    line: config/initializers/permissions.rb:154
   view_project_attributes:
     module: project
     label: View project attributes
+    dependencies:
+    - view_project
+    line: config/initializers/permissions.rb:161
   export_projects:
     module: project
     label: Export projects
+    dependencies:
+    - view_project
+    line: config/initializers/permissions.rb:166
   edit_project_attributes:
     module: project
     label: Edit project attributes
+    dependencies:
+    - view_project_attributes
+    line: config/initializers/permissions.rb:173
   select_project_custom_fields:
     module: project
     label: Select project attributes
+    line: config/initializers/permissions.rb:182
   view_project_phases:
     module: project
     label: View project phases
+    dependencies:
+    - view_project
+    line: config/initializers/permissions.rb:189
   edit_project_phases:
     module: project
     label: Edit project phases
+    dependencies:
+    - view_project_phases
+    line: config/initializers/permissions.rb:196
   select_project_phases:
     module: project
     label: Select project phases
+    dependencies:
+    - edit_project_phases
+    line: config/initializers/permissions.rb:203
   manage_members:
     module: project
     label: Manage members
+    dependencies:
+    - view_members
+    line: config/initializers/permissions.rb:211
   invite_members_by_email:
     module: project
     label: Invite members by email
+    dependencies:
+    - manage_members
+    line: config/initializers/permissions.rb:221
   view_members:
     module: project
     label: View members
+    line: config/initializers/permissions.rb:227
   manage_versions:
     module: project
     label: Manage versions
+    line: config/initializers/permissions.rb:235
   add_subprojects:
     module: project
     label: Create subprojects
+    line: config/initializers/permissions.rb:243
   copy_projects:
     module: project
     label: Duplicate projects
+    line: config/initializers/permissions.rb:249
   view_work_packages:
     module: work_package_tracking
     label: View work packages
+    line: config/initializers/permissions.rb:296
   add_work_packages:
     module: work_package_tracking
     label: Add work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:314
   edit_work_packages:
     module: work_package_tracking
     label: Edit work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:323
   move_work_packages:
     module: work_package_tracking
     label: Move work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:332
   copy_work_packages:
     module: work_package_tracking
     label: Duplicate work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:339
   add_work_package_comments:
     module: work_package_tracking
     label: Add comments
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:349
   edit_own_work_package_comments:
     module: work_package_tracking
     label: Edit own comments
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:359
   edit_work_package_comments:
     module: work_package_tracking
     label: Moderate comments
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:367
   view_internal_comments:
     module: work_package_tracking
     label: View internal comments
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:375
   add_internal_comments:
     module: work_package_tracking
     label: Write internal comments
+    dependencies:
+    - view_project
+    - view_internal_comments
+    line: config/initializers/permissions.rb:382
   edit_own_internal_comments:
     module: work_package_tracking
     label: Edit own internal comments
+    dependencies:
+    - view_project
+    - view_internal_comments
+    line: config/initializers/permissions.rb:389
   edit_others_internal_comments:
     module: work_package_tracking
     label: Moderate internal comments
+    dependencies:
+    - view_project
+    - view_internal_comments
+    line: config/initializers/permissions.rb:396
   add_work_package_attachments:
     module: work_package_tracking
     label: Add attachments
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:404
   manage_categories:
     module: work_package_tracking
     label: Manage work package categories
+    line: config/initializers/permissions.rb:411
   manage_types:
     module: work_package_tracking
     label: Select types
+    line: config/initializers/permissions.rb:419
   manage_project_variants:
     module: work_package_tracking
     label: Manage type variants
+    line: config/initializers/permissions.rb:430
   export_work_packages:
     module: work_package_tracking
     label: Export work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:458
   import_work_packages:
     module: work_package_tracking
     label: Import work packages
+    dependencies:
+    - add_work_packages
+    line: config/initializers/permissions.rb:465
   delete_work_packages:
     module: work_package_tracking
     label: Delete work packages
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:473
   manage_work_package_relations:
     module: work_package_tracking
     label: Manage work package relations
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:482
   manage_subtasks:
     module: work_package_tracking
     label: Manage work package hierarchies
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:489
   manage_public_queries:
     module: work_package_tracking
     label: Manage public views
+    line: config/initializers/permissions.rb:497
   save_queries:
     module: work_package_tracking
     label: Save views
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:502
   view_work_package_watchers:
     module: work_package_tracking
     label: View watchers list
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:509
   add_work_package_watchers:
     module: work_package_tracking
     label: Add watchers
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:514
   delete_work_package_watchers:
     module: work_package_tracking
     label: Delete watchers
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:519
   share_work_packages:
     module: work_package_tracking
     label: Share work packages
+    dependencies:
+    - edit_work_packages
+    - view_shared_work_packages
+    line: config/initializers/permissions.rb:524
   view_shared_work_packages:
     module: work_package_tracking
     label: View work package shares
+    line: config/initializers/permissions.rb:532
   assign_versions:
     module: work_package_tracking
     label: Assign versions
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:538
   change_work_package_status:
     module: work_package_tracking
     label: Change work package status
+    dependencies:
+    - view_work_packages
+    line: config/initializers/permissions.rb:544
   work_package_assigned:
     module: work_package_tracking
     label: Become assignee/responsible
+    line: config/initializers/permissions.rb:552
   view_news:
     module: news
     label: View news
+    public: true
+    line: config/initializers/permissions.rb:563
   manage_news:
     module: news
     label: Manage news
+    line: config/initializers/permissions.rb:568
   comment_news:
     module: news
     label: Comment news
+    line: config/initializers/permissions.rb:576
   browse_repository:
     module: repository
     label: Read-only access to repository (browse and checkout)
+    line: config/initializers/permissions.rb:582
   commit_access:
     module: repository
     label: Read/write access to repository (commit)
+    line: config/initializers/permissions.rb:586
   manage_repository:
     module: repository
     label: Manage repository
+    line: config/initializers/permissions.rb:590
   view_changesets:
     module: repository
     label: View repository revisions in OpenProject
+    line: config/initializers/permissions.rb:598
   view_commit_author_statistics:
     module: repository
     label: View commit author statistics
+    line: config/initializers/permissions.rb:602
   manage_forums:
     module: forums
     label: Manage forums
+    line: config/initializers/permissions.rb:608
   view_messages:
     module: forums
     label: View messages
+    public: true
+    line: config/initializers/permissions.rb:613
   add_messages:
     module: forums
     label: Post messages
+    line: config/initializers/permissions.rb:619
   edit_messages:
     module: forums
     label: Edit messages
+    line: config/initializers/permissions.rb:623
   edit_own_messages:
     module: forums
     label: Edit own messages
+    line: config/initializers/permissions.rb:628
   delete_messages:
     module: forums
     label: Delete messages
+    line: config/initializers/permissions.rb:633
   delete_own_messages:
     module: forums
     label: Delete own messages
+    line: config/initializers/permissions.rb:638
   view_project_activity:
     module: activity
     label: View project activity
+    public: true
+    line: config/initializers/permissions.rb:645
   show_board_views:
     module: board_view
     label: View boards
+    dependencies:
+    - view_work_packages
+    line: modules/boards/lib/open_project/boards/engine.rb:43
   manage_board_views:
     module: board_view
     label: Manage boards
+    dependencies:
+    - manage_public_queries
+    - save_queries
+    line: modules/boards/lib/open_project/boards/engine.rb:49

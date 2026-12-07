@@ -172,6 +172,12 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
             catalogue = permission_catalogue()
             out += [f"role {key}: {p} is not a project permission of OpenProject 18.0.1 ({PERMISSIONS_PATH.name})"
                     for p in perms if p not in catalogue]
+            # Roles::BaseContract#check_permission_prerequisites: a dependency is validated on save, never added;
+            # public permissions are added to every project role on save, hidden ones are exempt
+            exempt = public_permissions() | {n for n, e in catalogue.items() if e.get("hidden")}
+            out += [f"role {key}: {p} needs {d} (OpenProject refuses to save the role without it)"
+                    for p in perms if p in catalogue for d in catalogue[p].get("dependencies", [])
+                    if d not in perms and d not in exempt]
             if role["name"].lower() in {b.lower() for b in BUILTIN_ROLES}:
                 out.append(f"role {key}: {role['name']!r} is the name of a role OpenProject seeds")
     forbidden = data["worker_forbidden_permissions"]
@@ -493,8 +499,16 @@ _CATALOGUE: dict | None = None
 
 
 def permission_catalogue() -> dict[str, dict]:
-    """{permission: {module, label}} of OpenProject 18.0.1's project permissions."""
+    """{permission: {module, label, public?, hidden?, dependencies?, line}} of OpenProject 18.0.1's project
+    permissions."""
     global _CATALOGUE
     if _CATALOGUE is None:
         _CATALOGUE = yaml.safe_load(PERMISSIONS_PATH.read_text(encoding="utf-8"))["permissions"]
     return _CATALOGUE
+
+
+def public_permissions() -> set[str]:
+    """The public project permissions of 18.0.1 (`public: true`): granted to anybody; the role form has no check box
+    for them (Roles::BaseContract#assignable_permissions) and saving a project role adds every one of them
+    (Roles::SetAttributesService). They stay in structure.yaml as the statement of what a role can do."""
+    return {name for name, entry in permission_catalogue().items() if entry.get("public")}

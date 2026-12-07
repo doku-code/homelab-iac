@@ -2739,14 +2739,14 @@ wiki-status:
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
 # through API v3 (projects, users, memberships, versions, labels, saved queries). The token is the lead's
 # administrator API token, OPENPROJECT_ADMIN_TOKEN in the secret store at /openproject; never an argument. Statuses,
-# types, roles, workflows and custom fields are entered by a person in the administration interface from
-# `make openproject-structure-checklist`; the plan verifies what the API can read and refuses to go on while it differs. Never deletes; a foreign object
-# with one of our names is reported and stops apply.
+# types, roles, workflows and custom fields are entered by `make openproject-admin-apply` below (the human-readable
+# statement and fallback: `make openproject-structure-checklist`); the plan verifies what the API can read and refuses
+# to go on while it differs. Never deletes; a foreign object with one of our names is reported and stops apply.
 # ─────────────────────────────────────────────
 
 OPENPROJECT_URL ?= https://openproject.doku-lab.net
 OPENPROJECT_STRUCTURE_REPORT := .local/openproject/structure-plan.json
-OPENPROJECT_STRUCTURE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
+OPENPROJECT_STRUCTURE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
 
 .PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply openproject-structure-checklist
 
@@ -2769,6 +2769,38 @@ openproject-structure-apply:
 	@test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes || (echo "Writing the structure to OpenProject needs OPENPROJECT_STRUCTURE_APPROVED=yes (look at openproject-structure-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) apply $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
+# The administration checklist as a tool (TASK-094, docs/guides/openproject-structure.md "Administration"): signs in to
+# the web interface of OpenProject 18.0.1 as the instance administrator (OPENPROJECT_ADMIN_PASSWORD at /openproject,
+# OPENPROJECT_ADMIN_LOGIN if not "admin") and submits the administration forms as a browser does; API v3 for reading,
+# boards, memberships and the demonstration projects. Plan reads only (exit 0 nothing to do, 2 changes, 1 problem or
+# DIFFERENT); apply writes what is missing, reads back each write, and stores the API tokens it mints through
+# scripts/secrets.py set. OPENPROJECT_ADMIN_CORRECT="roles workflows": correct those DIFFERENT classes (guide table).
+# OPENPROJECT_DEBUG_DIR=.local/openproject/debug: keep a failed page's HTML, every value blanked (mode 600).
+OPENPROJECT_ADMIN = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-admin.py
+OPENPROJECT_ADMIN_FLAGS = $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
+  $(foreach c,$(OPENPROJECT_ADMIN_CORRECT),--correct $(c)) $(if $(OPENPROJECT_DEBUG_DIR),--debug-dir $(OPENPROJECT_DEBUG_DIR))
+
+.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply
+
+openproject-admin-check:
+	$(VENV)/bin/python tests/openproject-admin.py
+
+openproject-admin-plan:
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) plan $(OPENPROJECT_ADMIN_FLAGS)
+
+openproject-admin-apply:
+	@test "$(OPENPROJECT_ADMIN_APPROVED)" = yes || (echo "Changing OpenProject's administration needs OPENPROJECT_ADMIN_APPROVED=yes (look at openproject-admin-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_ADMIN_APPROVED=$(OPENPROJECT_ADMIN_APPROVED) $(OPENPROJECT_ADMIN) apply $(OPENPROJECT_ADMIN_FLAGS)
+
+# The seeded demonstration projects (docs/guides/openproject.md, live checklist step 6): demo-project and
+# your-scrum-project, by exact identifier, once every DokuLab project exists; anything else is reported and kept.
+openproject-admin-demo-plan:
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) demo-plan
+
+openproject-admin-demo-apply:
+	@test "$(OPENPROJECT_DEMO_REMOVAL_APPROVED)" = yes || (echo "Deleting the demonstration projects needs OPENPROJECT_DEMO_REMOVAL_APPROVED=yes (look at openproject-admin-demo-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_DEMO_REMOVAL_APPROVED=$(OPENPROJECT_DEMO_REMOVAL_APPROVED) $(OPENPROJECT_ADMIN) demo-apply
+
 # The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
 # OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
@@ -2779,7 +2811,7 @@ OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-exp
 OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
 OPENPROJECT_MIGRATE_FLAGS ?=
-OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
+OPENPROJECT_MIGRATE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
 # The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
 OPENPROJECT_NO_PLANE_EXPORT ?=
 # OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
@@ -2990,7 +3022,6 @@ plane-objects-mirror-files:
 
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
-OPENPROJECT_URL := https://openproject.doku-lab.net
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
 # and /postgresql (the database role's password).
 OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \
