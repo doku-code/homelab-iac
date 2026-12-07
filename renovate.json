@@ -98,7 +98,7 @@
       "groupName": "bpg/proxmox provider"
     },
     {
-      "description": "OpenTofu roots that use terraform/modules/headless-vm, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
+      "description": "OpenTofu roots that use the headless-vm module of doku-tofu-modules, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
       "matchFileNames": [
         "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",

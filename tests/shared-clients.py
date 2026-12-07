@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""TASK-109 (audit A1-05): the scripts' one Proxmox read client (scripts/proxmox_read.py) and one job-metrics push
+(scripts/job_metrics.py), offline against loopback HTTP servers.
+
+The callers keep their own tests (tests/netbox.py, disposable-vm.py, mgmt-control.py, pbs.py, media-audit.py,
+ci-runner.py, plane-broker.py); this file covers the shared modules, the two callers that wrap the reader's errors, and
+that VictoriaMetrics' address has one definition. tests/collection-adoption.py stops new copies from appearing.
+"""
+import ast
+import importlib.util
+import json
+import os
+import re
+import ssl
+import sys
+import threading
+import urllib.error
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import job_metrics  # noqa: E402
+import proxmox_read  # noqa: E402
+
+TOKEN = "automation@pve!read=00000000-0000-0000-0000-000000000000"  # noqa: S105 - a test value
+
+
+class Server:
+    """Loopback HTTP: records every request, answers `{"data": ...}` for GET and 204 for POST; /missing is a 404."""
+
+    def __init__(self, post_status=204):
+        self.seen = []
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _answer(self, status, payload=None):
+                body = b"" if payload is None else json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):  # noqa: N802
+                server.seen.append(("GET", self.path, dict(self.headers), b""))
+                if self.path.startswith("/api2/json/missing"):
+                    return self._answer(404, {"errors": "no such path"})
+                parts = urllib.parse.urlsplit(self.path)
+                self._answer(200, {"data": {"path": parts.path, "query": dict(urllib.parse.parse_qsl(parts.query))}})
+
+            def do_POST(self):  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                server.seen.append(("POST", self.path, dict(self.headers), body))
+                self._answer(post_status)
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.http.server_address[1]}"
+
+    def __enter__(self):
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.http.shutdown()
+        self.http.server_close()
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def reader():
+    source = (ROOT / "scripts/proxmox_read.py").read_text()
+    assert source.count("urllib.request.Request(") == 1 and 'method="GET"' in source and not re.search(r'method="(?!GET)', source)
+    with Server() as server:
+        client = proxmox_read.ProxmoxReader(server.url + "/", TOKEN)
+        assert client.get("/nodes") == {"path": "/api2/json/nodes", "query": {}}
+        # A query parameter may be called `path` (pve-discover asks /access/permissions?path=...).
+        assert client.get("/access/permissions", path="/vms")["query"] == {"path": "/vms"}
+        try:
+            client.get("/missing")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("an HTTP error propagates")
+        methods = {method for method, _, _, _ in server.seen}
+        assert methods == {"GET"}
+        assert all(headers["Authorization"] == f"PVEAPIToken={TOKEN}" for _, _, headers, _ in server.seen)
+    assert TOKEN not in repr(client) and client.timeout == 20
+    assert client.context.verify_mode == ssl.CERT_REQUIRED and client.context.check_hostname, "TLS verified by default"
+    own = ssl.create_default_context()
+    assert proxmox_read.ProxmoxReader("https://192.0.2.1:8006", TOKEN, context=own, timeout=30).context is own
+
+
+def callers():
+    """The two callers that turn the reader's HTTP errors into their own, as before."""
+    with Server() as server:
+        with mock.patch.dict(os.environ, {"NETBOX_SYNC_TOKEN": "x"}):
+            sync = load("netbox_sync_shared", "scripts/netbox-sync.py")
+        proxmox = sync.Proxmox({"endpoint": server.url, "insecure": True}, TOKEN)
+        assert proxmox.reader.timeout == 30 and proxmox.context.verify_mode == ssl.CERT_NONE, "the old host's self-signed certificate"
+        assert proxmox.get("/version")["path"] == "/api2/json/version"
+        try:
+            proxmox.get("/missing")
+        except RuntimeError as error:
+            assert str(error) == f'GET {server.url}/api2/json/missing: HTTP 404 {{"errors": "no such path"}}', error
+        else:
+            raise AssertionError("netbox-sync: an HTTP error is a RuntimeError")
+        try:
+            proxmox.get("/missing?type=vm")
+        except RuntimeError as error:  # the message names the path without its query string, as before
+            assert str(error).startswith(f"GET {server.url}/api2/json/missing: HTTP 404"), error
+        else:
+            raise AssertionError("netbox-sync: an HTTP error is a RuntimeError")
+        verified = sync.Proxmox({"endpoint": server.url, "ca": "keys/pve-management-root-ca.crt"}, TOKEN)
+        assert verified.context.verify_mode == ssl.CERT_REQUIRED
+
+        pbs = load("pbs_proxmox_shared", "scripts/pbs-proxmox.py")
+        api = pbs.Api(server.url, TOKEN)
+        assert api.get("/cluster/backup", type="vm")["query"] == {"type": "vm"}
+        try:
+            api.get("/missing")
+        except pbs.Failure as error:
+            assert str(error) == "GET /missing: HTTP 404 Not Found", error
+        else:
+            raise AssertionError("pbs-proxmox: an HTTP error is a Failure")
+        assert {method for method, _, _, _ in server.seen} == {"GET"}
+
+
+def metrics():
+    assert job_metrics.IMPORT_URL == job_metrics.VICTORIAMETRICS_URL + "/api/v1/import/prometheus"
+    with mock.patch.dict(os.environ, {}, clear=True):
+        assert job_metrics.url_from("JOB_METRICS_URL") == job_metrics.IMPORT_URL
+    with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}):
+        assert job_metrics.url_from("JOB_METRICS_URL") is None
+    with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "http://127.0.0.1:9/x"}):
+        assert job_metrics.url_from("JOB_METRICS_URL") == "http://127.0.0.1:9/x"
+    with Server() as server:
+        job_metrics.push('homelab_job_last_success_timestamp_seconds{job="j",instance="i"} 1\n', server.url + "/api/v1/import/prometheus")
+        ((method, path, headers, body),) = server.seen
+        assert (method, path, headers["Content-Type"]) == ("POST", "/api/v1/import/prometheus", "text/plain")
+        assert body == b'homelab_job_last_success_timestamp_seconds{job="j",instance="i"} 1\n'
+    with Server(post_status=500) as server:
+        try:
+            job_metrics.push("x 1\n", server.url)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("a refused push is an OSError")
+
+    # The workstation helper as a unit runs it: its own directory on the path, the shared push underneath.
+    with Server() as server:
+        pusher = load("job_success_metric_shared", "scripts/job-success-metric.py")
+        with mock.patch.dict(os.environ, {"JOB_METRICS_URL": server.url + "/p"}):
+            pusher.main(["netbox-autosync", "mgmt-control-01"])
+        assert server.seen[0][1] == "/p" and server.seen[0][3].startswith(b'homelab_job_last_success_timestamp_seconds{job="netbox-autosync"')
+    with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}), mock.patch.object(job_metrics, "push") as push:
+        pusher.main(["a", "b"])
+        push.assert_not_called()
+
+
+def one_address():
+    """VictoriaMetrics' address is written once in scripts/; Windmill's two scripts carry a copy that must equal it."""
+    literal = job_metrics.VICTORIAMETRICS_URL.removeprefix("http://")
+    holders = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if literal in p.read_text())
+    assert holders == ["job_metrics.py"], holders
+    for script in ("windmill/f/plane/reconcile.py", "windmill/f/wiki/freshness.py"):
+        tree = ast.parse((ROOT / script).read_text())
+        (value,) = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                    and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["METRICS_URL"]]
+        assert value == job_metrics.IMPORT_URL, script
+    assert "job_metrics.VICTORIAMETRICS_URL" in (ROOT / "scripts/disposable-vm.py").read_text()
+    assert load("plane_broker_shared", "scripts/plane_broker.py").METRICS_URL == job_metrics.IMPORT_URL
+
+
+def main():
+    reader()
+    callers()
+    metrics()
+    one_address()
+    print("PASS: one GET-only Proxmox client and one job-metrics push for the scripts, VictoriaMetrics' address defined once")
+
+
+if __name__ == "__main__":
+    main()

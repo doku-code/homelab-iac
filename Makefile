@@ -3202,6 +3202,7 @@ WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py
 # Offline: renders the pinned chart with our values (needs the chart download) and checks the scripts of windmill/.
 windmill-k3s-check:
 	$(VENV)/bin/python tests/windmill-k3s.py
+	$(VENV)/bin/python tests/windmill-netbox.py
 
 # Writes the database connection string (environment only, never printed), then hands Windmill to Argo CD.
 #   scripts/secrets.py run /postgresql -- make windmill-deploy WINDMILL_DEPLOY_APPROVED=yes

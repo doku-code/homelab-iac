@@ -239,9 +239,10 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/edge, the edge proxy role, its routes against the DNS answers and Make guards offline
         run: make edge-check
 
-      # Offline only: mocked provider, rendered templates; synthetic keys.
-      - name: Validate OpenTofu root terraform/stacks/phase, the secret store's role, its Compose project and Make guards offline
-        run: make phase-vm-check
+      # Offline only: mocked provider, rendered templates; synthetic keys. phase-check adds the store wrapper's tests
+      # (fake stores; its end-to-end part SKIPPED without age).
+      - name: Validate OpenTofu root terraform/stacks/phase, the secret store's role and wrapper, its Compose project and Make guards offline
+        run: make phase-check
 
       # Offline only: mocked provider and playbook syntax; the role's templates are checked on the workstation with the charts.
       - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
@@ -278,6 +279,22 @@ jobs:
           set -euo pipefail
           DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet
           .venv/bin/python tests/windmill.py
+
+      # Offline: a loopback fake NetBox and the doku-netbox the controller environment installed from the pins.
+      - name: Test Windmill's NetBox scripts on doku-netbox offline
+        run: .venv/bin/python tests/windmill-netbox.py
+
+      # Offline: loopback HTTP servers only; no Proxmox, no VictoriaMetrics.
+      - name: Test the scripts' shared Proxmox read client and job-metrics push offline
+        run: .venv/bin/python tests/shared-clients.py
+
+      # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
+      # out (the merge gate's steps unit).
+      - name: Test NetBox's reconciliation and units and Windmill's scripts offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/netbox.py
+          .venv/bin/python tests/windmill-k3s.py
 
       - name: Test runner configuration offline
         run: .venv/bin/python tests/runner-connections.py

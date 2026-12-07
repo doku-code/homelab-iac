@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from chart_render import ChartUnavailable, template
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/netbox"
@@ -41,10 +42,9 @@ def chart():
     application = yaml.safe_load((ROOT / "services/argocd/apps/netbox.yaml").read_text())
     source = application["spec"]["sources"][0]
     assert re.fullmatch(r"\d+\.\d+\.\d+", source["targetRevision"]) and source["helm"]["releaseName"] == "netbox"
-    result = subprocess.run(["helm", "template", "netbox", f"oci://{source['repoURL']}/{source['chart']}", "--version", source["targetRevision"],
-                             "--namespace", "netbox", "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    rendered = template(["netbox", f"oci://{source['repoURL']}/{source['chart']}", "--version", source["targetRevision"],
+                         "--namespace", "netbox", "-f", str(DIR / "values.yaml")])
+    docs = [d for d in yaml.safe_load_all(rendered) if d]
     kinds = [d["kind"] for d in docs]
     assert "Secret" not in kinds, "every credential comes from the Secret made by `make netbox-deploy`"
     assert "StatefulSet" not in kinds, "no bundled PostgreSQL or Valkey"
@@ -1342,7 +1342,10 @@ def test_descriptions_fit_netbox():
 
 
 def main():
-    chart()
+    try:
+        chart()
+    except ChartUnavailable as reason:  # the reconciliation, guards and units below need no chart
+        print(f"SKIPPED: the chart rendering ({reason}); run tests/netbox.py where helm and the chart download are")
     access()
     sso_pipeline()
     make_guards()
