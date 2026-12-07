@@ -14,7 +14,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # TASK-109 — SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired
 
-> **ID:** TASK-109 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [6a5860d21254](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6a5860d21254f9204401f19af5cce280b3a37c7d/tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) · `tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md)
+> **ID:** TASK-109 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [87cb803c15a6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/87cb803c15a6a8ce26ceb218e0710a1bec38f6b1/tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) · `tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md)
 >
 > **Related:** [TASK-107 — Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject](/tasks/task-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt)
 
