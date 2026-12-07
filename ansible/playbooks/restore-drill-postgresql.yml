@@ -114,6 +114,15 @@
         state: present
         install_recommends: false
 
+    # become_user: postgres from the unprivileged SSH account: Ansible hands its temporary files over with setfacl.
+    # The members get acl from the cluster role; a fresh disposable VM has none (first live drill, 2026-12-07:
+    # "chmod: invalid mode: 'A+user:postgres:rx:allow'", nothing restored).
+    - name: Install what Ansible needs to act as postgres
+      ansible.builtin.apt:
+        name: acl
+        state: present
+        install_recommends: false
+
     - name: Resolve Garage's S3 name without DNS
       ansible.builtin.lineinfile:
         path: /etc/hosts
@@ -252,6 +261,9 @@
           register: drill_stop
           changed_when: drill_stop.rc == 0
           failed_when: false
+          # failed_when covers pg_ctl's answer, not a task that cannot start (becoming postgres failed on the first
+          # live drill): the key and the passphrase are removed below in any case, and the last task then says so.
+          ignore_errors: true
 
         - name: Remove the restored data, the key and the passphrase from the VM
           ansible.builtin.file:
@@ -272,5 +284,9 @@
 
         - name: Require that nothing of the drill is left but its logs
           ansible.builtin.assert:
-            that: drill_left.results | map(attribute='stat.exists') | select | list | length == 0
-            fail_msg: The drill's data or secrets are still on {{ inventory_hostname }}; remove the VM (make disposable-vm-down).
+            that:
+              - drill_left.results | map(attribute='stat.exists') | select | list | length == 0
+              - drill_stop is not failed
+            fail_msg: >-
+              The drill's data or secrets are still on {{ inventory_hostname }}, or the restored copy could not be
+              stopped ({{ drill_stop.msg | default('') | truncate(200) }}); remove the VM (make disposable-vm-down).

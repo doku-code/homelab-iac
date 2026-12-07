@@ -939,6 +939,19 @@ def test_drill():
     cleanup = {t["name"]: t for t in block["always"]}
     removed = cleanup["Remove the restored data, the key and the passphrase from the VM"]["loop"]
     assert "/etc/pgbackrest/conf.d/secrets.conf" in removed and "{{ pgbackrest_pg_path }}" in removed
+    # First live drill (2026-12-07): a fresh VM has no setfacl, so every become_user: postgres task failed before it
+    # ran, the stop among them, and the removal after it was skipped: the key and the passphrase stayed on the VM.
+    # acl is installed before the first task that acts as postgres, and a stop that cannot start no longer ends the
+    # clean-up; the last task fails for it after everything is removed.
+    names = [t.get("name") for t in restore["tasks"]]
+    acl = next(t for t in restore["tasks"] if t.get("ansible.builtin.apt", {}).get("name") == "acl")
+    assert names.index(acl["name"]) < names.index(block["name"]), "acl before the block that acts as postgres"
+    assert not any("become_user" in t for t in restore["tasks"][:names.index(acl["name"])])
+    order = [t["name"] for t in block["always"]]
+    assert order.index("Stop the restored copy") < order.index("Remove the restored data, the key and the passphrase from the VM")
+    assert cleanup["Stop the restored copy"]["ignore_errors"] is True and cleanup["Stop the restored copy"]["failed_when"] is False
+    assert not any(t.get("become_user") for t in block["always"][1:]), "nothing after the stop needs postgres"
+    assert "drill_stop is not failed" in cleanup["Require that nothing of the drill is left but its logs"]["ansible.builtin.assert"]["that"]
     # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
     source = (ROLE / "files/pgbackrest-run.py").read_text()
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
