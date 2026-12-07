@@ -482,6 +482,16 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 Rollback: before step 3 nothing changed. An uploaded version cannot be replaced: a bad one is fixed by the next patch
 version; deleting it from the registry is the operator's decision.
 
+When step 3 fails after the upload started (twine fails after the wheel was accepted, the read-back refuses, the
+registry answers 409), the registry may hold part of the version or other bytes, and every later run refuses it as
+"already holds". Read the simple page
+(`curl -sf https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/<package>/`) and compare its files and
+sha256 with the plan's two lines. A missing file or a differing sha256: stop; the operator deletes that version
+(package page → Settings → Delete, or `DELETE /api/v1/packages/doku-automation/pypi/<package>/<version>`), then run step 3
+again. Both files present with the plan's sha256: the upload succeeded and only the read-back failed; record it. Never
+upload different bytes under a version number once a consumer may have pinned it (its hashes would then refuse it, or
+worse, a fresh install would differ from a pinned one): bump the patch version instead.
+
 ## Rebuild a runner
 
 A runner is cattle: its configuration is in Git, its registrations in Phase, its caches are caches.
