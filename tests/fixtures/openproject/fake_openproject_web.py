@@ -45,6 +45,8 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.tokens_unauthorized = False             # every API token answers 401 (a verification that fails)
+        self.token_names_shown = True                # False: the tokens page shows no token names (other markup)
         self.sessions: dict[str, dict] = {}
         self.users = {1: {"id": 1, "login": "admin", "password": SENTINEL_PASSWORD, "admin": True, "status": "active",
                           "force": False, "firstname": "Open", "lastname": "Admin", "mail": "admin@example.invalid"}}
@@ -132,8 +134,9 @@ class Fake:
         return self.attr_ids[(fid, key)]
 
     # -- faults ----------------------------------------------------------------------------------------------------
-    def fail(self, method, pattern):
-        self.failures.append((method, re.compile(pattern)))
+    def fail(self, method, pattern, skip=0):
+        """Answer 500 once to the request that matches, after `skip` matching requests went through."""
+        self.failures.append([method, re.compile(pattern), skip])
 
     def ignore(self, method, pattern):
         self.ignored.append((method, re.compile(pattern)))
@@ -153,8 +156,11 @@ class Fake:
         form = urllib.parse.parse_qs((body or b"").decode(), keep_blank_values=True) \
             if headers.get("content-type", "").startswith("application/x-www-form-urlencoded") else {}
         verb = (form.get("_method", [method])[0] or method).upper()
-        for i, (m, rx) in enumerate(self.failures):
+        for i, (m, rx, skip) in enumerate(self.failures):
             if m == verb and rx.search(path):
+                if skip:
+                    self.failures[i][2] -= 1
+                    break
                 del self.failures[i]
                 return self.page(500, "<p class=\"flash error\">Internal error</p>", None)
         self.session_id = None
@@ -286,7 +292,8 @@ class Fake:
             return self.redirect("/login", None)
         # access tokens (any signed-in user, their own)
         if path == "/my/access_tokens":
-            rows = "".join(f'<div class="row"><span>{esc(t["name"])}</span><a href="/my/access_tokens/{tid}/revoke_api_key"'
+            rows = "".join(f'<div class="row"><span>{esc(t["name"]) if self.token_names_shown else ""}</span>'
+                           f'<a href="/my/access_tokens/{tid}/revoke_api_key"'
                            f' data-turbo-method="delete">Revoke</a></div>'
                            for tid, t in self.tokens.items() if t["user"] == self.user["id"])
             return ok(f"<h1>Access tokens</h1>{rows}")
@@ -592,7 +599,7 @@ class Fake:
         if auth.startswith("Basic "):
             login, _, value = base64.b64decode(auth[6:]).decode().partition(":")
             token = next((t for t in self.tokens.values() if t["value"] == value), None) if login == "apikey" else None
-            if token is None:
+            if token is None or self.tokens_unauthorized:
                 return self.json(401, {"_type": "Error", "message": "unauthenticated"})
             user = self.users[token["user"]]
         elif verb != "GET" and headers.get("sec-fetch-site") != "same-origin":

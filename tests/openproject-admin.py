@@ -11,7 +11,9 @@ from the 18.0.1 field names in docs/reference/external/openproject-18-admin-form
 - the version guard, the missing-field and unknown-required-field guards stop before any write;
 - refusals: an administrator account, a forced password change, the demonstration projects before every DokuLab
   project exists (and anything not a demonstration project), --prefix on the demo commands, a debug directory
-  outside .local/, a store that cannot keep a token (the minted token is revoked: fail closed);
+  outside .local/;
+- fail closed: a token minted but not stored and verified (store refuses, verification fails, a page read fails,
+  other row markup) is revoked by its id and read back, or the error says it was NOT revoked;
 - secrets (the administrator's password, session cookies, CSRF tokens, generated passwords, API tokens) never
   reach stdout, stderr, an exception or a debug file; debug files are mode 600 and never written for token pages;
 - the scratch prefix changes only the per-project part; Make, Validate and the offline-test lists run this test.
@@ -60,8 +62,8 @@ class Store:
 
     def put(self, path, var, value):
         if self.broken:
-            raise adm.Stop(f"{var}: the new token was not written to {path} (scripts/secrets.py exit 2); it has been "
-                           "revoked; fix the store, then run apply again")
+            raise adm.Stop(f"{var}: the new token was not written to {path} (scripts/secrets.py exit 2); fix the store, "
+                           "then run apply again")
         self.values[(path, var)] = value
 
 
@@ -91,7 +93,7 @@ class Run:
 
     def leaked(self) -> list[str]:
         secrets = [fw.SENTINEL_PASSWORD, *self.fake.passwords_seen, *self.fake.secrets_issued,
-                   *self.store.values.values()]
+                   *getattr(self.store, "values", {}).values()]
         text = "\n".join(self.outputs)
         found = [s for s in secrets if s and s in text]
         if re.search(r"SENTINEL[A-Z]+", text):
@@ -352,12 +354,35 @@ check("other-team: not a DokuLab project: kept" in out, "a project that is neith
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")
 
-# a store that cannot keep a token: the minted token is revoked again (fail closed)
-r = Run()
-r.store.broken = True
-code, out, err = r("apply")
-check(code == 1 and "was not written to /openproject" in err and not r.fake.tokens,
-      f"a failed store write stops apply and revokes the minted token ({code}; {err.strip()}; {len(r.fake.tokens)})")
+# fail closed: a minted token that is not stored and verified is revoked by its id, and the revocation read back
+def mint_failure(setup, label, broken=True):
+    r = Run()
+    r.store.broken = broken
+    setup(r.fake)
+    code, out, err = r("apply")
+    check(code == 1 and err.startswith("stopped: "), f"fail closed ({label}): apply stops ({code}; {err.strip()})")
+    check(not r.leaked() and "has been revoked" not in err, f"fail closed ({label}): no secret, no unchecked claim")
+    return r, err
+
+
+r, err = mint_failure(lambda f: None, "store refuses")
+check("was not written to /openproject" in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
+      f"fail closed (store refuses): the new token is revoked and that is read back ({err.strip()})")
+r, err = mint_failure(lambda f: setattr(f, "token_names_shown", False), "row markup without the name")
+check(re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
+      f"fail closed (other row markup): the new token is found by its id, not its name ({err.strip()})")
+r, err = mint_failure(lambda f: f.fail("DELETE", r"^/my/access_tokens/\d+/revoke_api_key$"), "revoke fails")
+tid = next(iter(r.fake.tokens), None)
+check(tid is not None and f"NOT revoked: revoke token #{tid} of admin by hand" in err and "was not written" in err,
+      f"fail closed (revoke fails): the error keeps the cause and says the token is NOT revoked ({err.strip()})")
+r, err = mint_failure(lambda f: setattr(f, "tokens_unauthorized", True), "verification fails", broken=False)
+check("does not answer users/me" in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
+      f"fail closed (verification fails): revoked ({err.strip()})")
+r, err = mint_failure(lambda f: f.fail("GET", r"^/my/access_tokens$", skip=1), "second page read fails", broken=False)
+check("GET /my/access_tokens: 500" in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
+      f"fail closed (the page read after generate fails): revoked ({err.strip()})")
+r, err = mint_failure(lambda f: f.fail("POST", r"^/my/access_tokens/generate_api_key$"), "generate fails", broken=False)
+check("no new token exists" in err and not r.fake.tokens, f"fail closed (generate fails): nothing to revoke ({err.strip()})")
 
 # the real store: the value travels on stdin only; after a write the administrator's path is read from the store
 calls = []
@@ -393,6 +418,14 @@ try:
     except adm.Stop as error:
         check("SENTINEL" not in str(error) and "/openproject-lead" in str(error), "a failed store write names the path, not the token")
     check(adm.probe_token("OPENPROJECT_UNSET_VARIABLE", "x") == 11, "probe-token: an unset variable answers 11")
+    # the whole run through the real Store: set refuses (exit 2), nothing stored yet (run answers 11)
+    adm.os.environ.pop("OPENPROJECT_ADMIN_TOKEN", None)
+    adm.subprocess.run = lambda command, **kwargs: Done(2 if command[2] == "set" else 11)
+    r = Run(store=adm.Store(URL))
+    code, out, err = r("apply")
+    check(code == 1 and "OPENPROJECT_ADMIN_TOKEN: the new token was not written to /openproject (scripts/secrets.py exit 2)"
+          in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens and not r.leaked(),
+          f"the real Store.put refusing: apply stops, the token is revoked and read back ({code}; {err.strip()})")
 finally:
     adm.subprocess.run = real_run
     adm.os.environ.clear()

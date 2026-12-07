@@ -349,7 +349,10 @@ Rules:
     with `VAR=value` on stdin, nothing printed.
   - A child process, `scripts/secrets.py run <path> -- … probe-token`, checks a stored token and answers with its
     exit code only.
-  - If the store refuses a new token, the tool revokes that token and stops: it fails closed.
+  - Fail closed: when anything between minting a token and reading it back from the store fails (the store
+    refuses it, it does not answer as its account, a page read fails), the tool revokes it (the one id the
+    tokens page gained, whatever its name) and stops. The error ends `revoked #<id> (read back)`, or
+    `NOT revoked: revoke token #<id> of <login> by hand` (My account, Access tokens); exit 1 either way.
 - **Debug.** `OPENPROJECT_DEBUG_DIR=.local/openproject/debug` keeps the HTML of a failed page, mode 600, with every
   input value, the CSRF meta tag and every token-shaped string blanked. The sign-in and token pages are never kept.
 - **Scratch prefix.** `OPENPROJECT_PREFIX=scratch-` applies to the per-project part: types per project, the

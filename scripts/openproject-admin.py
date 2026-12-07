@@ -149,7 +149,7 @@ class Store:
         self.written.add((path, var))
         if result.returncode != 0:
             raise Stop(f"{var}: the new token was not written to {path} (scripts/secrets.py exit {result.returncode}); "
-                       "it has been revoked; fix the store (.local/secret-store, the store's login), then run apply again")
+                       "fix the store (.local/secret-store, the store's login), then run apply again")
 
 
 def probe_token(var: str, login: str) -> int:
@@ -650,41 +650,72 @@ class Admin:
     # API tokens --------------------------------------------------------------------------------------------------
     def mint(self, s: web.Session, login: str, path: str, var: str):
         """Mint an API token as the signed-in account, verify it, store it, revoke the account's older tokens named
-        TOKEN_NAME. The token stays in this function's locals; a failed store revokes it again."""
+        TOKEN_NAME. The token stays in this function's locals. Fail closed: from the generate call to the store's read
+        back, any failure revokes the new token (the one id the tokens page gained) and says whether that was read
+        back; the token's value is never part of the message."""
         before = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
-        old = [tid for tid, text in token_rows(before) if TOKEN_NAME in text]
+        before_rows = token_rows(before)
+        old = [tid for tid, text in before_rows if TOKEN_NAME in text]
         dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
                        headers={"Accept": web.TURBO}, secret=True)
         form = dialog.form(f"token {login}: new token dialog", "/my/access_tokens/generate_api_key", "POST")
         form.require(f"token {login}: new token form", "/my/access_tokens/generate_api_key",
                      ["token_api[token_name]", "token_api[expiry]"], ["token_api[expires_on_date]"])
-        page = s.submit(f"token {login}: generate", form, [("token_api[token_name]", TOKEN_NAME),
-                                                           ("token_api[expiry]", "never")], turbo=True, secret=True)
-        shown = [a.get("value", "") for a in page.with_attr("name", r"^openproject_api_access_token$")]
-        token = shown[0] if shown else ""
-        del shown
-        if len(token) < 32 or any(c.isspace() for c in token):
-            raise Stop(f"token {login}: the created-token dialog shows no token (input openproject_api_access_token)")
-        if web.token_login(s.base, token, transport=s.transport) != login:
-            raise Stop(f"token {login}: the new token does not answer users/me as {login}")
-        after = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
-        new_ids = [tid for tid, text in token_rows(after) if TOKEN_NAME in text and tid not in old]
+        known = {tid for tid, _ in before_rows}
+        token, after_rows = "", []
         try:
+            page = s.submit(f"token {login}: generate", form, [("token_api[token_name]", TOKEN_NAME),
+                                                               ("token_api[expiry]", "never")], turbo=True, secret=True)
+            shown = [a.get("value", "") for a in page.with_attr("name", r"^openproject_api_access_token$")]
+            token = shown[0] if shown else ""
+            del shown, page
+            after = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
+            after_rows = token_rows(after)
+            new_ids = sorted({tid for tid, _ in after_rows} - known)
+            if len(new_ids) != 1:
+                raise Stop(f"token {login}: the tokens page gained {len(new_ids)} tokens, not exactly one")
+            if len(token) < 32 or any(c.isspace() for c in token):
+                raise Stop(f"token {login}: the created-token dialog shows no token (input openproject_api_access_token)")
+            if web.token_login(s.base, token, transport=s.transport) != login:
+                raise Stop(f"token {login}: the new token does not answer users/me as {login}")
             self.store.put(path, var, token)
-        except Stop:
-            for tid in new_ids:
-                self.revoke(s, login, tid)
-            raise
+            token = ""
+            if self.store.probe(path, var, login) != "valid":
+                raise Stop(f"token {login}: stored in {path}, but the store's {var} does not answer as {login}")
+        except Exception as error:
+            token = ""
+            cause = str(error) if isinstance(error, (web.WebError, Refused, Stop)) else f"{type(error).__name__}"
+            raise Stop(f"{cause}; {self.revoke_new(s, login, known)}") from None
         finally:
             token = ""
-        if self.store.probe(path, var, login) != "valid":
-            raise Stop(f"token {login}: stored in {path}, but the store's {var} does not answer as {login}")
         for tid in old:
             self.revoke(s, login, tid)
             self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked")
-        others = [tid for tid, text in token_rows(after) if TOKEN_NAME not in text]
+        others = [tid for tid, text in after_rows if TOKEN_NAME not in text]
         if others:
             self.r.ok("token", login, f"{len(others)} other API token(s) of {login} kept (not named {TOKEN_NAME!r})")
+
+    def revoke_new(self, s, login, known: set[str]) -> str:
+        """After a failed mint: revoke the one token the tokens page gained since `known`, and read the page back."""
+        try:
+            created = sorted({tid for tid, _ in token_rows(s.get(f"token {login}: tokens page", "/my/access_tokens",
+                                                                  secret=True))} - known)
+        except Exception:
+            return (f"NOT revoked: the tokens page could not be read; revoke the {TOKEN_NAME!r} token of {login} "
+                    "created now by hand (My account, Access tokens)")
+        if not created:
+            return "no new token exists (nothing to revoke)"
+        if len(created) > 1:
+            return (f"NOT revoked: {len(created)} new tokens ({', '.join('#' + t for t in created)}); revoke the one "
+                    f"of {login} created now by hand")
+        tid = created[0]
+        try:
+            self.revoke(s, login, tid)
+            gone = tid not in {t for t, _ in token_rows(s.get(f"token {login}: tokens page", "/my/access_tokens",
+                                                              secret=True))}
+        except Exception:
+            gone = False
+        return f"revoked #{tid} (read back)" if gone else f"NOT revoked: revoke token #{tid} of {login} by hand"
 
     def revoke(self, s, login, tid):
         s.action(f"token {login}: revoke #{tid}", "DELETE", f"/my/access_tokens/{tid}/revoke_api_key", [],
