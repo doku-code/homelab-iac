@@ -1479,7 +1479,7 @@ def test_wiring():
     assert "openproject-migrate" in (ROOT / "harness.yaml").read_text()
     assert "openproject-migrate" in (ROOT / "AGENTS.md").read_text()
     answer = subprocess.run(["make", "--no-print-directory", "openproject-migrate-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "TMPDIR": os.environ["TMPDIR"]})
     assert answer.returncode != 0 and "OPENPROJECT_MIGRATE_APPROVED=yes" in answer.stderr
     source = (ROOT / "scripts/openproject-migrate.py").read_text()
     assert "eval(" not in source and "exec(" not in source

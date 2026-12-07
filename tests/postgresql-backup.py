@@ -1967,7 +1967,7 @@ def test_keys_and_gates():
     recovery = tomllib.loads((ROOT / "doku-secrets.toml").read_text())["recovery"]
     assert "/postgresql" in recovery["bootstrap_paths"]
 
-    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "TMPDIR": os.environ["TMPDIR"]}
     for target, variable in (("postgresql-backup-secrets", "POSTGRESQL_BACKUP_SECRETS_APPROVED"),
                              ("postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED"),
                              ("postgresql-restart-pending", "POSTGRESQL_RESTART_APPROVED"),

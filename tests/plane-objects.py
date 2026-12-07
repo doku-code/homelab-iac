@@ -499,7 +499,7 @@ def standard_library_only():
     code = ("import sys; sys.modules['yaml'] = None; sys.argv = ['plane-objects.py', 'mirror']; import runpy; "
             f"runpy.run_path({str(ROOT / 'services/plane/mirror/plane-objects.py')!r}, run_name='__main__')")
     result = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True,
-                            env={"PATH": os.environ["PATH"]}, cwd="/")
+                            env={"PATH": os.environ["PATH"], "TMPDIR": os.environ["TMPDIR"]}, cwd="/")
     assert result.returncode == 1 and "not in the environment: PLANE_OBJECTS_GARAGE_URL" in result.stderr, result.stderr
 
 
@@ -581,7 +581,7 @@ def configuration():
 
 def make_targets():
     makefile = (ROOT / "Makefile").read_text()
-    bare = {"PATH": os.environ["PATH"], "HOME": "/nonexistent"}
+    bare = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "TMPDIR": os.environ["TMPDIR"]}
 
     def make(*args, env=None):
         return subprocess.run(["make", "--no-print-directory", *args], cwd=ROOT, capture_output=True, text=True, env={**bare, **(env or {})})
