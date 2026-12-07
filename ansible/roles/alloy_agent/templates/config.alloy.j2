@@ -36,7 +36,20 @@ prometheus.relabel "host" {
 }
 
 prometheus.exporter.unix "host" {
-  set_collectors = {{ (alloy_agent_collectors + (alloy_agent_hardware_collectors if alloy_agent_hardware | bool else []) + (['textfile'] if alloy_agent_textfile_directory else [])) | to_json }}
+  set_collectors = {{ (alloy_agent_collectors + (alloy_agent_hardware_collectors if alloy_agent_hardware | bool else []) + (['textfile'] if alloy_agent_textfile_directory else []) + (['systemd'] if alloy_agent_systemd_units else [])) | to_json }}
+
+  // The kernel's OOM kill counter only, not the other ~180 vmstat fields.
+  vmstat {
+    fields = "^oom_kill$"
+  }
+{% if alloy_agent_systemd_units %}
+
+  // State and automatic restarts (NRestarts) of the units listed, nothing else: the systemd collector over D-Bus.
+  systemd {
+    unit_include    = {{ alloy_agent_systemd_units | map('regex_escape') | join('|') | to_json }}
+    enable_restarts = true
+  }
+{% endif %}
 {% if alloy_agent_textfile_directory %}
 
   // Metrics other tools on this host write as files (*.prom): the pgBackRest repository's state (TASK-070).

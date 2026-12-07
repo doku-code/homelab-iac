@@ -30,7 +30,11 @@ alloy_agent_scrape_interval: 60s
 # workflow of TASK-058 sets {lifecycle: disposable}: the per-host absence alerts (HostSilent) leave it out.
 alloy_agent_external_labels: {}
 # node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors.
-alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, pressure, uname, time]
+# vmstat: only the kernel's OOM kill counter (node_vmstat_oom_kill, the template's `fields`).
+alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, pressure, uname, time, vmstat]
+# systemd units whose state and automatic restarts are exported (node_systemd_unit_state,
+# node_systemd_service_restart_total); none elsewhere. k3s exited and restarted on 2026-12-07 without an alert.
+alloy_agent_systemd_units: "{{ ['k3s.service'] if 'k3s_cluster' in group_names else [] }}"
 # A Proxmox host adds its hardware sensors (ansible/inventories/proxmox-hosts.yml): temperatures of the processor,
 # the NVMe disks and the network adapters that report one.
 alloy_agent_hardware_collectors: [hwmon]

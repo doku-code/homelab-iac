@@ -5,38 +5,85 @@ groups:
   - name: hosts
     rules:
       # Disposable VMs (TASK-058, label lifecycle="disposable") are destroyed on purpose: their silence is not an alert.
+      # lag() looks back seven days: a host stays in alert for as long as it is down, up to a week (a one-hour window
+      # stopped the alert an hour into an outage). A guest rebuilt under the same name resolves at the first evaluation
+      # after its first new sample; one renamed or retired alerts until silenced or a week passes (guide: silencing).
       - alert: HostSilent
-        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable"}[1h])) > 300'
+        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300'
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes"}
+        annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
       - alert: DiskAlmostFull
         expr: '(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"}
-      - alert: MemoryPressure
-        expr: '(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.92'
-        for: 15m
+      # Memory (outage of 2026-12-07: k3s-server-03, 6 GiB and no swap, sat at 13-15 % available for two hours, then
+      # thrashed and the kernel killed processes; the old rule wanted under 8 % for 15 minutes and never fired).
+      # Available memory averaged over 10 minutes so that a short rise does not restart `for`: under 15 % warns
+      # (time to move or stop a workload), under 10 % is critical (no swap: the page cache is all that is left, and
+      # reclaiming it is the thrashing). Pressure stall (PSI "some": share of time at least one task waited for
+      # memory) says the thrashing itself, whatever the figure: 10 % warns, 30 % is critical (56 % on 2026-12-07).
+      - alert: MemoryAvailableLow
+        expr: 'avg_over_time(node_memory_MemAvailable_bytes[10m]) / node_memory_MemTotal_bytes < 0.15'
+        for: 10m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} has under 8% memory available"}
+        annotations: {summary: "{{ $labels.instance }} has had {{ $value | humanizePercentage }} of its memory available for 20 minutes (top -o %MEM on it; kubectl top pods on a k3s node)"}
+      - alert: MemoryAvailableCritical
+        expr: 'avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its memory available: the kernel will thrash, then kill processes"}
+      - alert: MemoryStalling
+        expr: 'rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.10'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Tasks on {{ $labels.instance }} waited for memory {{ $value | humanizePercentage }} of the time over 5 minutes"}
+      - alert: MemoryThrashing
+        expr: 'rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.30'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Tasks on {{ $labels.instance }} waited for memory {{ $value | humanizePercentage }} of the time over 5 minutes: it is thrashing (load climbs, services time out)"}
+      # The kernel's global OOM killer (vmstat oom_kill; a container killed at its own limit is PodContainerRestarted).
+      - alert: HostOomKill
+        expr: 'increase(node_vmstat_oom_kill[10m]) > 0'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "The kernel of {{ $labels.instance }} killed {{ $value | humanize }} process(es) for lack of memory in 10 minutes (journalctl -k -g oom on it)"}
   - name: postgresql
     rules:
+      # A sum or count over no series is no sample, not 0: every count of healthy members here adds `or vector(0)`, so
+      # the rule fires when no member reports at all instead of going silent (tests/observability.py, the empty case).
       - alert: PostgresNoPrimary
-        expr: 'sum(patroni_primary) != 1'
+        expr: '(sum(patroni_primary) or vector(0)) != 1'
         for: 2m
         labels: {severity: critical}
-        annotations: {summary: "The PostgreSQL cluster has {{ $value }} primaries (expected 1)"}
+        annotations: {summary: "The PostgreSQL cluster has {{ $value }} primaries (expected 1; 0 also when no member reports)"}
       - alert: PostgresMemberMissing
-        expr: 'count(patroni_postgres_running == 1) < 3'
+        expr: '(count(patroni_postgres_running == 1) or vector(0)) < 3'
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "Only {{ $value }} of 3 PostgreSQL members are running"}
+      # The second failure: one member left. Never held by an inhibition (docs/guides/alerts.md).
+      - alert: PostgresSingleMember
+        expr: '(count(patroni_postgres_running == 1) or vector(0)) < 2'
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Only {{ $value }} of 3 PostgreSQL members are running: one more loss and doku-pg is down"}
       - alert: PostgresReplicationLag
         expr: 'pg_replication_lag_seconds > 120 and on (instance) patroni_replica == 1'
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }} is {{ $value | humanizeDuration }} behind the primary"}
+      # A failover (new timeline) leaves the WAL the old primary had not archived out of the backup repository
+      # (docs/guides/postgresql-backups.md, "An unplanned failover leaves a gap"), a hole none of the group
+      # postgresql-backups sees. This says the timeline moved, for 30 minutes after the change; a planned switchover
+      # shows here too and has no gap.
+      - alert: PostgreSQLTimelineChanged
+        expr: 'max(patroni_postgres_timeline) > max(patroni_postgres_timeline offset 30m)'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "doku-pg moved to timeline {{ $value }}: after an unplanned failover take a backup now (make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=diff)"}
   - name: network
     rules:
       - alert: SwitchSilent
@@ -82,8 +129,10 @@ groups:
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "An NVMe disk of {{ $labels.instance }} ({{ $labels.chip }}) is at {{ $value }} °C"}
+      # Seen in the seven days before the last five minutes and silent since: it keeps firing for as long as the host
+      # is down, up to a week (with one hour it stopped an hour into an outage, while pve-core was down 2.5 hours).
       - alert: ProxmoxHostSilent
-        expr: 'count_over_time(node_load1{instance=~"pve-.+"}[1h] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
+        expr: 'count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes (frozen, off, or off the network)"}
@@ -218,18 +267,144 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Garage has {{ $value | humanize }} data blocks it cannot read or resync: with one copy, objects are damaged"}
+  # The control plane (outage of 2026-12-07: etcd lost its leader, k3s exited on two servers and the API address did
+  # not answer, and no alert fired). The API probes run on this VM (infrastructure.alloy, module k3s_api) and need
+  # nothing in the cluster; k3s.service is read by each server's own agent (alloy_agent, systemd collector); etcd is
+  # scraped by the cluster's collector on each server's port 2381. Thresholds of the etcd rules: the etcd project's
+  # mixin (etcd-io/etcd contrib/mixin/alerts/alerts.libsonnet, read 2026-12-07): no leader 1 minute (critical), 4
+  # leader changes in 15 minutes (warning), WAL fsync p99 over 0.5 s (warning) and 1 s (critical) for 10 minutes,
+  # backend commit p99 over 0.25 s (warning), fewer members up than a quorum for 3 minutes (critical).
+  - name: kubernetes-control-plane
+    rules:
+      - alert: KubernetesApiDown
+        expr: 'probe_success{job="integrations/blackbox/k3s-api-vip"} == 0'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "The Kubernetes API address 192.168.0.45:6443 (kube-vip) has not answered for 2 minutes: kubectl, Argo CD and every controller are blind"}
+      - alert: KubernetesApiServerNotAnswering
+        expr: 'probe_success{job=~"integrations/blackbox/k3s-api-server-0."} == 0'
+        for: 3m
+        labels: {severity: warning}
+        annotations: {summary: "The API server of {{ $labels.job }} (port 6443) has not answered for 3 minutes (systemctl status k3s; journalctl -u k3s on it)"}
+      - alert: K3sServiceRestarted
+        expr: 'increase(node_systemd_service_restart_total{name="k3s.service"}[15m]) > 0'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "systemd restarted k3s on {{ $labels.instance }} in the last 15 minutes: it exited (journalctl -u k3s -b on it, the lines before 'Main process exited')"}
+      - alert: K3sServiceNotActive
+        expr: 'node_systemd_unit_state{name="k3s.service", state="active"} == 0'
+        for: 3m
+        labels: {severity: warning}
+        annotations: {summary: "k3s.service on {{ $labels.instance }} has not been active for 3 minutes (starting, failed or stopped)"}
+      - alert: KubernetesNodeNotReady
+        expr: 'kube_node_status_condition{condition="Ready", status!="true"} == 1'
+        for: 3m
+        labels: {severity: warning}
+        annotations: {summary: "Node {{ $labels.node }} has been {{ $labels.status }} for Ready for 3 minutes: its pods are not served and are evicted after 5 minutes"}
+      # `or vector(0)`: no Ready series at all is 0 Ready, not silence. With kube-state-metrics itself gone,
+      # KubernetesMetricsSourceMissing holds this one (Alertmanager) and says why.
+      - alert: KubernetesControlPlaneDegraded
+        expr: '(count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) or vector(0)) < 3'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Only {{ $value }} of 3 k3s servers are Ready: the control plane survives no further loss"}
+      # The second failure: fewer than two servers alive, by their own agents (no in-cluster source needed: a
+      # host that is down or a node too starved to be scraped, as k3s-server-03 from 13:19 to 13:34 on 2026-12-07) or,
+      # while kube-state-metrics reports, by Ready. Never held by an inhibition.
+      - alert: KubernetesNodesLost
+        expr: '(count(count_over_time(node_load1{instance=~"k3s-server-.+", lifecycle!="disposable"}[5m])) or vector(0)) < 2 or count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) < 2'
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Only {{ $value }} of 3 k3s servers report or are Ready: etcd has no quorum to spare, the cluster stops at the next loss"}
+      # A member that answers with has_leader 0. On 2026-12-07 no member did: every collected sample read 1 while
+      # k3s-server-03's scrapes failed and k3s-server-01's k3s was down; EtcdQuorumAtRisk is the rule for that sequence.
+      - alert: EtcdNoLeader
+        expr: 'etcd_server_has_leader{job="etcd"} == 0'
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "The etcd member on {{ $labels.node }} has no leader: the API cannot write, and k3s exits when it lasts"}
+      - alert: EtcdLeaderChangesFrequent
+        expr: 'increase(max(etcd_server_leader_changes_seen_total{job="etcd"})[15m:1m]) >= 4'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "etcd changed leader {{ $value | humanize }} times in 15 minutes: slow disks, a starved member or the network"}
+      # A member counts only when its scrape succeeds (up == 1): a failed scrape (up 0) and a target that is gone (no
+      # series) are both missing, and `or vector(0)` keeps the rule firing when none is left.
+      - alert: EtcdMembersMissing
+        expr: '(count(up{job="etcd"} == 1) or vector(0)) < 3'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Only {{ $value }} of 3 etcd members report metrics"}
+      - alert: EtcdQuorumAtRisk
+        expr: '(count(up{job="etcd"} == 1) or vector(0)) < 2'
+        for: 3m
+        labels: {severity: critical}
+        annotations: {summary: "Only {{ $value }} of 3 etcd members report metrics: fewer than a quorum"}
+      - alert: EtcdWalFsyncSlow
+        expr: 'histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="etcd"}[5m]))) > 0.5'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "etcd on {{ $labels.node }} needs {{ $value | humanizeDuration }} (p99) to sync its WAL: the disk or the host is too slow (etcd wants under 10 ms)"}
+      - alert: EtcdWalFsyncVerySlow
+        expr: 'histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="etcd"}[5m]))) > 1'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "etcd on {{ $labels.node }} needs {{ $value | humanizeDuration }} (p99) to sync its WAL: leader elections follow"}
+      - alert: EtcdBackendCommitSlow
+        expr: 'histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job="etcd"}[5m]))) > 0.25'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "etcd on {{ $labels.node }} needs {{ $value | humanizeDuration }} (p99) to commit to its database"}
   - name: kubernetes
     rules:
+      # Crash loops: more than 3 restarts in 30 minutes. A single restart is PodContainerRestarted below.
       - alert: PodRestarting
         expr: 'increase(kube_pod_container_status_restarts_total[30m]) > 3'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | humanize }} times in 30 minutes"}
+      # Any container restart, with the reason of its last termination (OOMKilled, Error, ...) when kube-state-metrics
+      # reports one. A Job whose pods restart in place (restartPolicy OnFailure) shows here as well.
+      - alert: PodContainerRestarted
+        expr: '(increase(kube_pod_container_status_restarts_total[15m]) >= 1) * on (namespace, pod, container) group_left (reason) max by (namespace, pod, container, reason) (kube_pod_container_status_last_terminated_reason == 1) or on (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[15m]) >= 1)'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }} restarted ({{ $labels.reason }}) in the last 15 minutes"}
+      # Pending counts here too, after 15 minutes.
       - alert: PodNotReady
         expr: 'sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Failed|Unknown"}) > 0'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} is not running"}
+      # A pod deleted 10 minutes ago and still there (its node is unreachable, or a finalizer holds it).
+      - alert: PodTerminatingStuck
+        expr: 'time() - kube_pod_deletion_timestamp > 600'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} has been terminating for {{ $value | humanizeDuration }}"}
+      - alert: WorkloadReplicasUnavailable
+        expr: 'kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0 or kube_statefulset_replicas - kube_statefulset_status_replicas_ready > 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.deployment }}{{ $labels.statefulset }} has had {{ $value }} replica(s) unavailable for 15 minutes"}
+      # N-1 memory: would the pods fit on the nodes left after losing the largest one? Demand is the memory requested
+      # by every pod Pending or Running, plus the working set of each container that requests nothing; capacity is the
+      # nodes' allocatable memory minus the largest node's. Blind to: memory used outside pods (k3s, etcd, the OS:
+      # allocatable counts it as free unless reserved), placement (the sum may fit while no single node does),
+      # limits above requests, and pods that cannot move (local volumes, node affinity).
+      - alert: KubernetesMemoryNotN1
+        expr: '(sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)) + (sum(container_memory_working_set_bytes{container!~"|POD"} unless on (namespace, pod, container) kube_pod_container_resource_requests{resource="memory"}) or vector(0))) > sum(kube_node_status_allocatable{resource="memory"}) - max(kube_node_status_allocatable{resource="memory"})'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The pods need {{ $value | humanize1024 }}B of memory, more than the nodes left after losing the largest one hold: one node down means pods that cannot be scheduled"}
+      # Every rule above or below built on an in-cluster source is silent, not firing, when the source is gone
+      # (kube-state-metrics rescheduled on 2026-12-07, the cluster's collector down). The scrape's own up series, or the
+      # source's metrics where the collector drops up (kubelet, cadvisor).
+      - alert: KubernetesMetricsSourceMissing
+        expr: 'sum by (job) (up{job=~"kube-state-metrics|etcd|cilium"}) == 0 or absent(up{job="kube-state-metrics"}) or absent(up{job="etcd"}) or absent(up{job="cilium"}) or label_replace(absent(kubelet_running_pods), "job", "kubelet", "", "") or label_replace(absent(container_memory_working_set_bytes), "job", "cadvisor", "", "")'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "No metrics from {{ $labels.job }} for 5 minutes: the Kubernetes alerts built on it cannot fire (docs/guides/alerts.md)"}
       # Plane's second copy (TASK-071): the hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml). A run
       # that fails (copy or final verify), and, while it is enabled, a last success older than two runs (two hours,
       # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series. Both CronJobs
@@ -472,3 +647,11 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}
+      # AutomationJobStale sees only a job that pushed a success in the last seven days: one that never ran (or never
+      # succeeded) has no series, and one silent for a week drops out of its window. The jobs expected to report are
+      # named here: the NetBox sync (every 15 minutes, success only) and the wiki publication's freshness check.
+      - alert: AutomationJobUnobserved
+        expr: 'absent_over_time(homelab_job_last_success_timestamp_seconds{job="netbox-autosync"}[7d]) or absent_over_time(homelab_job_last_success_timestamp_seconds{job="wiki-publication"}[7d])'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.job }} has reported no success in seven days: it never ran, never succeeded, or stopped pushing (make netbox-autosync-install; Windmill f/wiki/freshness)"}

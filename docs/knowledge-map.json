@@ -2349,6 +2349,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -4802,6 +4806,85 @@
       ]
     },
     {
+      "id": "GUIDE-alerts",
+      "title": "Alerts: what fires, what to read first",
+      "summary": "What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "alerts",
+        "vmalert",
+        "alertmanager",
+        "inhibition",
+        "kube-state-metrics",
+        "etcd",
+        "memory"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/alerts.yml",
+        "ansible/roles/observability/templates/alertmanager.yml.j2",
+        "services/observability/kube-state-metrics.yaml",
+        "services/observability/infrastructure.alloy",
+        "ansible/roles/alloy_agent"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/alerts.md",
+      "tags": [
+        "guide",
+        "observability",
+        "alerting",
+        "kubernetes",
+        "etcd"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Alerts: what fires, what to read first",
+        "The outage of 2026-12-07 and what was missing",
+        "The new alerts",
+        "One cause, one alert",
+        "Kubernetes alerts with kube-state-metrics down",
+        "Other gaps read during the review",
+        "Collection and deployment",
+        "Safe delivery test",
+        "1. The rule is loaded.                                                       expected: 1",
+        "2. A counter at 0, then at 1 a minute later.                                 expected: 204, then 204",
+        "3. VictoriaMetrics sees the increase.                                        expected: 1",
+        "4. Within a minute vmalert fires it and Alertmanager holds it.               expected: firing, then: HostOomKill active",
+        "5. Discord, within 30 s (group_wait): \"[FIRING:1] HostOomKill warning\" with \"The kernel of alert-delivery-test killed 1 process(es) ...\"",
+        "6. Removal: the synthetic series and the ALERTS series vmalert wrote for it.  expected: 204",
+        "7. Within about 6 minutes (next evaluation, then group_interval): \"[RESOLVED] HostOomKill\" in Discord, and  expected: 0",
+        "1. Loaded.                                                                    expected: 1",
+        "2. Three samples a minute apart (the rule wants two evaluations in a row).    expected: 204 three times",
+        "3. vmalert fires it, Alertmanager holds it.                                   expected: firing, then: EtcdNoLeader critical active",
+        "4. Discord: \"[FIRING:1] EtcdNoLeader critical\", \"The etcd member on alert-delivery-test has no leader ...\"",
+        "5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0",
+        "Not verified until read live"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "source_paths": [
+          "services/observability/alerts.yml",
+          "ansible/roles/observability/templates/alertmanager.yml.j2",
+          "services/observability/kube-state-metrics.yaml",
+          "services/observability/infrastructure.alloy",
+          "ansible/roles/alloy_agent"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "title": "Charcoal Titanium: the shared design system and each service's theme adapter",
       "summary": "The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.",
@@ -6188,6 +6271,10 @@
       "backrefs": [
         {
           "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-alerts",
           "field": "related"
         },
         {
@@ -20402,6 +20489,7 @@
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
+      "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
@@ -20649,6 +20737,9 @@
       "M016",
       "TASK-047",
       "TASK-048"
+    ],
+    "alerting": [
+      "GUIDE-alerts"
     ],
     "alerts": [
       "TASK-104"
@@ -20924,6 +21015,7 @@
       "ADR-024"
     ],
     "etcd": [
+      "GUIDE-alerts",
       "TASK-018",
       "TASK-021"
     ],
@@ -21000,6 +21092,7 @@
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
+      "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
@@ -21149,7 +21242,8 @@
     ],
     "kubernetes": [
       "ADR-006",
-      "ADR-011"
+      "ADR-011",
+      "GUIDE-alerts"
     ],
     "layout": [
       "TASK-006"
@@ -21264,6 +21358,7 @@
     ],
     "observability": [
       "ADR-026",
+      "GUIDE-alerts",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-tracing-a-failed-request",
       "M026",
