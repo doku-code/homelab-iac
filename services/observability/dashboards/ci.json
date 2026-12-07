@@ -1508,7 +1508,7 @@
         "x": 0,
         "y": 94
       },
-      "description": "1.5 is the warning's ratio; it also needs 60 s more and 6 hours.",
+      "description": "Most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.",
       "targets": [
         {
           "refId": "A",
@@ -1563,7 +1563,7 @@
         "sortBy": [
           {
             "displayName": "Value",
-            "desc": false
+            "desc": true
           }
         ]
       }

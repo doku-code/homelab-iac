@@ -55,14 +55,14 @@ class Board:
             "fieldConfig": {"defaults": defaults, "overrides": []},
             "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}})
 
-    def table(self, title, expr, unit="none", w=24, h=8, description="", steps=None):
+    def table(self, title, expr, unit="none", w=24, h=8, description="", steps=None, descending=False):
         self.panels.append({
             "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
             "targets": [{"refId": "A", "expr": expr, "datasource": DS, "instant": True, "format": "table"}],
             "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": True, "__name__": True, "cluster": True, "instance": True}}}],
             "fieldConfig": {"defaults": {"unit": unit, "custom": {"cellOptions": {"type": "color-text"}}, "thresholds": {
                 "mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("text", None)])]}}, "overrides": []},
-            "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": False}]}})
+            "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": descending}]}})
 
     def json(self):
         variables = [{"name": name, "label": label, "type": "query", "datasource": DS, "query": {"query": query, "refId": name}, "definition": query,
@@ -294,7 +294,8 @@ def ci():
     b.table("Gate steps now: the last day's median divided by the 14 days before's (enough runs in both)",
             f'sort_desc({gate_recent} / {gate_base} and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[1d]) >= 5 '
             f'and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[14d] offset 1d) >= 10)', "none", h=8,
-            steps=[("text", None), ("yellow", 1.5)], description="1.5 is the warning's ratio; it also needs 60 s more and 6 hours.")
+            steps=[("text", None), ("yellow", 1.5)], descending=True,
+            description="Most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.")
     return b
 
 
