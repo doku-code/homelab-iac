@@ -1288,6 +1288,285 @@
           }
         ]
       }
+    },
+    {
+      "id": 26,
+      "type": "row",
+      "title": "Regressions: the last day against the 14 days before",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 76
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Gate steps: median of the last day against the 14 days before (the eight slowest)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 77
+      },
+      "description": "CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 and 10 successful runs, for 6 hours. One slow run moves neither median.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion=\"success\"}[1d]) and topk(8, quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion=\"success\"}[14d] offset 1d))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{job}}: last day"
+        },
+        {
+          "refId": "B",
+          "expr": "topk(8, quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion=\"success\"}[14d] offset 1d))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{job}}: 14 days before"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Successful runs: median of the last day against the 14 days before",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 86
+      },
+      "description": "CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion=\"success\",repository=~\"$repository\"}[1d]) and topk(8, quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion=\"success\",repository=~\"$repository\"}[14d] offset 1d))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{repository}} {{workflow}}: last day"
+        },
+        {
+          "refId": "B",
+          "expr": "topk(8, quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion=\"success\",repository=~\"$repository\"}[14d] offset 1d))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{repository}} {{workflow}}: 14 days before"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "timeseries",
+      "title": "Queue time: median of the last day against the 14 days before",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 86
+      },
+      "description": "CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.5, homelab_ci_run_queue_seconds{repository=~\"$repository\"}[1d])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{repository}} {{workflow}}: last day"
+        },
+        {
+          "refId": "B",
+          "expr": "quantile_over_time(0.5, homelab_ci_run_queue_seconds{repository=~\"$repository\"}[14d] offset 1d)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{repository}} {{workflow}}: 14 days before"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "Gate steps now: the last day's median divided by the 14 days before's (enough runs in both)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 94
+      },
+      "description": "Most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion=\"success\"}[1d]) / quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion=\"success\"}[14d] offset 1d) and count_over_time(homelab_ci_gate_step_seconds{conclusion=\"success\"}[1d]) >= 5 and count_over_time(homelab_ci_gate_step_seconds{conclusion=\"success\"}[14d] offset 1d) >= 10)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": true
+          }
+        ]
+      }
     }
   ]
 }
