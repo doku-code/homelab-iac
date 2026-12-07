@@ -53,6 +53,7 @@ TOOLS = re.compile(r"^merge-gate-steps: tools verified: (.*)$")
 TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=(\d+) concurrent=(\d+)"
                     r"(?: memory_high=(\d+) memory_max=(\d+)| memory_events=unavailable)?$")
 SKIPPED_CASE = re.compile(r"^merge-gate: skipped-case (\d+) \| ")
+SKIPPED_MORE = re.compile(r"^merge-gate: skipped-more (\d+) ([1-9]\d{0,5})$")  # beyond the first 50 named
 PEAK = re.compile(r"([0-9]+(?:\.[0-9]+)?)([BKMGTPE]?)")
 RESULT = re.compile(r"^merge-gate: (PASS|CHECKS-PASS|CHECKS-FAIL|MAPS-STALE) ")
 
@@ -104,6 +105,8 @@ def parse_output(lines) -> dict:
                              "memory_max_events": int(m.group(6)) if m.group(6) else None}
         elif m := SKIPPED_CASE.match(line):
             cases[int(m.group(1))] = cases.get(int(m.group(1)), 0) + 1
+        elif m := SKIPPED_MORE.match(line):
+            cases[int(m.group(1))] = cases.get(int(m.group(1)), 0) + int(m.group(2))
         elif m := RESULT.match(line):
             out["result_line"] = out["result_line"] or m.group(1)
         elif m := FAIL.match(line):

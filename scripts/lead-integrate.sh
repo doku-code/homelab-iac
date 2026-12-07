@@ -112,6 +112,9 @@ gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
 # Concurrent steps in the steps unit (TASK-112): unset, the gate's default (4, fewer on fewer cores).
 gate_jobs=${MERGE_GATE_JOBS:-}
 [[ -z $gate_jobs || $gate_jobs =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
+# The run report's bound (the push included), checked before anything is created.
+report_timeout=${LEAD_INTEGRATE_REPORT_TIMEOUT:-60}
+[[ $report_timeout =~ ^[1-9][0-9]{0,3}$ ]] || die "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds from 1 to 9999"
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
 stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
@@ -269,8 +272,6 @@ copies=() current_unit="" current_run=""
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 integrate_start=$(us_now) outcome=fail
 : > "$private/units.tsv"
-report_timeout=${LEAD_INTEGRATE_REPORT_TIMEOUT:-60}
-[[ $report_timeout =~ ^[1-9][0-9]{0,3}$ ]] || die "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds from 1 to 9999"
 report() {  # report <exit status>: never changes it (the caller ignores this function's status)
   [[ -s $private/units.tsv && -f $private/report/merge-gate-report.py && -n ${sha:-} ]] || return 0
   local push=() status

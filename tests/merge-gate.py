@@ -1358,6 +1358,10 @@ def check_report(tmp: Path):
     assert parsed["steps"][0]["reason"] == "the gate checks out (exactly) the commit" and parsed["steps"][0]["name"] == "Check out repository"
     assert parsed["steps"][2] == {"index": 3, "workflow": "validate.yml", "name": "Test the gate (offline)", "result": "ok", "seconds": 50.0}
     assert parsed["steps"][1]["cases_skipped"] == 1 and parsed["result_line"] == "PASS" and parsed["sha"] == SHA_A
+    # Beyond the 50 named cases of a step the gate prints one skipped-more line with the rest's count: counted too.
+    overflow = R.parse_output(["merge-gate: ok    2/5 validate.yml: x (1.0s)",
+                               *["merge-gate: skipped-case 2 | SKIPPED case"] * 50, "merge-gate: skipped-more 2 7"])
+    assert overflow["steps"][0]["cases_skipped"] == 57, overflow["steps"]
     assert parsed["tools"] == {"gitleaks": "8.30.1", "terraform": "1.16.1", "tofu": "1.13.9"} and parsed["tools_verified"]
     assert parsed["timing"] == {"wall_seconds": 99.0, "summed_seconds": 120.0, "jobs": 6, "concurrent": 2,
                                 "memory_high_events": 0, "memory_max_events": 0}
@@ -1544,6 +1548,11 @@ def check_integration_report(tmp: Path):
     mode.write_text("pass")
     rc, out = integrate(lead, dict(env, MERGE_GATE_JOBS="x"), "task/jobs")
     assert rc == 1 and "MERGE_GATE_JOBS must be a number from 1 to 99" in out, out
+    # A malformed report timeout stops the run as early, before any temporary directory or trap exists.
+    for bad in ("0", "x", "10000"):
+        rc, out = integrate(lead, dict(env, LEAD_INTEGRATE_REPORT_TIMEOUT=bad), "task/jobs")
+        assert rc == 1 and "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds" in out, out
+        assert "lead-integrate: running" not in out and "merge-gate-report" not in out, out
     rc, out = integrate(lead, dict(env, MERGE_GATE_JOBS="3"), "task/jobs")
     assert rc == 0, out
     argv = (tmp / "systemd-run.argv").read_text()
