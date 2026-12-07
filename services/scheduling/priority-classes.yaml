@@ -1,0 +1,41 @@
+# Who keeps running when memory runs short (TASK-115; docs/guides/k3s-memory-and-eviction.md). Three levels below
+# Kubernetes' own system-cluster-critical (2,000,000,000) and system-node-critical (2,000,001,000), which the pod
+# network, DNS, Traefik, kube-vip and the storage drivers keep.
+#
+# doku-medium is the cluster's default: a pod created without a class gets it (Kubernetes has no per-namespace
+# default). That is how the charts without a priorityClassName value run (OpenProject, Windmill, Wiki.js, Plane), and
+# k3s' own helper pods too; without a default they would get 0, below doku-low, and be preempted first. The default
+# applies to pods created after this class exists. tests/k3s-cluster.py holds the list of who names which class.
+#
+# The scheduler places higher classes first and may preempt lower ones to fit them; the kubelet, under memory
+# pressure, evicts first the pods using more than they requested, then the lower classes.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: doku-high
+value: 100000
+globalDefault: false
+description: >-
+  Named by Argo CD and cert-manager: what deploys and certifies everything else. May preempt the lower classes.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: doku-medium
+value: 10000
+globalDefault: true
+description: >-
+  Named by NetBox, Homepage, the in-cluster monitoring and Hubble; the default of every pod that names no class
+  (OpenProject, Windmill, Wiki.js, Plane's chart, k3s' helper pods). May preempt the lowest class.
+---
+# preemptionPolicy Never: a pending pod of this class waits for room and never pushes another pod out.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: doku-low
+value: 1000
+globalDefault: false
+preemptionPolicy: Never
+description: >-
+  Named by the Renovate jobs, Headlamp and Plane's mirror CronJobs: what can wait. Never preempts; evicted before
+  the other two classes under memory pressure.

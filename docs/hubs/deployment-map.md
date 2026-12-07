@@ -76,6 +76,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [openproject](../../services/argocd/apps/openproject.yaml) | [`services/openproject`](../../services/openproject) | `make openproject-deploy` | `/openproject`, `/postgresql` |
 | [plane](../../services/argocd/apps/plane.yaml) | [`services/plane`](../../services/plane) | `make plane-deploy` | `/plane`, `/postgresql` |
 | [renovate](../../services/argocd/apps/renovate.yaml) | [`services/renovate`](../../services/renovate) | `make renovate-deploy` | `/renovate` |
+| [scheduling](../../services/argocd/apps/scheduling.yaml) | [`services/scheduling`](../../services/scheduling) | `make scheduling-deploy` |  |
 | [storage](../../services/argocd/apps/storage.yaml) | [`services/storage`](../../services/storage) | nothing: Argo CD needs no Secret for it |  |
 | [wiki](../../services/argocd/apps/wiki.yaml) | [`services/wiki`](../../services/wiki) | `make wiki-deploy` | `/wiki`, `/postgresql` |
 | [windmill](../../services/argocd/apps/windmill.yaml) | [`services/windmill`](../../services/windmill) | `make windmill-deploy` | `/postgresql` |

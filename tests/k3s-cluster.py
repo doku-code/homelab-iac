@@ -180,6 +180,32 @@ def test_playbook():
     assert config["users"][0]["name"] == "doku-lab" and config["users"][0]["user"]["client-key-data"] == "S0VZ"
 
 
+CLASSES = {"doku-high", "doku-medium", "doku-low"}
+
+
+def test_priority_classes():
+    """Three classes below the system ones, kept by Argo CD; doku-medium is the default of every pod that names none
+    (there is no per-namespace default), so a chart without the value never ranks below doku-low."""
+    classes = list(yaml.safe_load_all((ROOT / "services/scheduling/priority-classes.yaml").read_text()))
+    assert [c["kind"] for c in classes] == ["PriorityClass"] * 3
+    by_name = {c["metadata"]["name"]: c for c in classes}
+    assert set(by_name) == CLASSES
+    assert by_name["doku-high"]["value"] > by_name["doku-medium"]["value"] > by_name["doku-low"]["value"] > 0
+    assert by_name["doku-high"]["value"] < 1_000_000_000, "user classes stay below the system classes"
+    assert [n for n, c in by_name.items() if c["globalDefault"]] == ["doku-medium"], "one default, the middle class"
+    assert by_name["doku-low"]["preemptionPolicy"] == "Never"
+    assert all("preemptionPolicy" not in by_name[n] for n in ("doku-high", "doku-medium"))
+    (app,) = yaml.safe_load_all((ROOT / "services/argocd/apps/scheduling.yaml").read_text())
+    assert app["spec"]["project"] == "infrastructure", "cluster-wide objects"
+    assert app["spec"]["sources"] == [{"repoURL": "https://git.doku-lab.net/Homelab/homelab-iac.git",
+                                       "targetRevision": "main", "path": "services/scheduling",
+                                       "directory": {"include": "priority-classes.yaml"}}]
+    # Argo CD runs in doku-high and is what syncs the classes: its deployment creates them when they are missing.
+    recipe = re.search(r"^argocd-deploy:.*?(?=^\S)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
+    create = "get priorityclass doku-high >/dev/null 2>&1 || kubectl --context doku-lab create -f services/scheduling/priority-classes.yaml"
+    assert create in recipe and recipe.index(create) < recipe.index("helm upgrade")
+
+
 def test_hostkey_script_refuses_other_hosts():  # only the five nodes of doku-lab (pve-compute is .14 since 2026-11-24)
     script = ROOT / "scripts/pin-guest-hostkey.sh"
     for args in (["192.168.0.13", "310", "192.168.0.40"], ["192.168.0.16", "31x", "192.168.0.40"],
@@ -294,10 +320,11 @@ def main():
     test_pod_network()
     test_role()
     test_playbook()
+    test_priority_classes()
     test_hostkey_script_refuses_other_hosts()
     test_hostkey_script_waits_for_the_key_on_disk()
     test_make_guards()
-    print("PASS: k3s config/unit templates, pod network (Cilium), pinned binary and no_log, kubeconfig hand-off, host-key refusals, Make guards")
+    print("PASS: k3s config/unit templates, pod network (Cilium), pinned binary and no_log, kubeconfig hand-off, priority classes, host-key refusals, Make guards")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ on <https://argocd.doku-lab.net>.
 | [openproject](../../services/openproject) | <https://openproject.doku-lab.net>, <https://s3.doku-lab.net> | `openproject` | openproject 15.0.0 | its own | shared PostgreSQL |
 | [plane](../../services/plane) | <https://plane.doku-lab.net> | `plane` | plane-ce 1.9.2 | its own | shared PostgreSQL |
 | [renovate](../../services/renovate) |  | `renovate` | manifests of this repository |  |  |
+| [scheduling](../../services/scheduling) |  | `kube-system` | manifests of this repository |  |  |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
 | [wiki](../../services/wiki) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [windmill](../../services/windmill) | <https://windmill.doku-lab.net> | `windmill` | windmill 4.0.324 | Authentik (OpenID Connect) | shared PostgreSQL |
