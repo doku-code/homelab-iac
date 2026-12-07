@@ -222,18 +222,24 @@ def collection(s: web.Session, step: str, path: str, filters: list | None = None
         offset += 1
 
 
-def checked_matrix(page: web.Page, step: str = "workflow: matrix", path: str = "") -> set[tuple[str, str]]:
-    """The checked `status[old][new]` boxes of a workflow matrix (18.0.1 matrix_table_component.html.erb). Its boxes
-    are disabled only when the whole matrix is read-only (line 176, matrix_context.rb:73: a variant's tab or the
-    wizard), never on the standalone /workflows/:id/matrix the tool reads; a disabled box is a form PROBLEM."""
+def checked_matrix(page: web.Page, step: str = "workflow: matrix", path: str = "",
+                   tab: str | None = None) -> set[tuple[str, str]]:
+    """The checked boxes of a workflow matrix. 18.0.1 matrix_table_component.html.erb:170-176 renders
+    `Primer::Alpha::CheckBox.new(scheme: :array, name: "status[old][new]", value: tab)`: the name is
+    `status[old][new][]`, the value the tab (seen live, run 3). A box named otherwise or carrying another value is a
+    form PROBLEM, as is a disabled one: the boxes are disabled only when the whole matrix is read-only (line 176,
+    matrix_context.rb:73: a variant's tab or the wizard), never on the standalone /workflows/:id/matrix."""
     found = set()
-    for attrs in page.with_attr("name", r"^status\[\d+\]\[\d+\]$"):
+    for attrs in page.with_attr("name", r"^status\[\d+\]\[\d+\]"):
+        m = re.fullmatch(r"status\[(\d+)\]\[(\d+)\]\[\]", attrs["name"])
+        if m is None or (tab is not None and attrs.get("value") != tab):
+            raise web.FormMismatch(step, "GET", path, None, detail=f"a matrix box is {attrs['name']!r} with value "
+                                   f"{attrs.get('value', '')[:20]!r}, not status[<old>][<new>][] = {tab}")
         if "disabled" in attrs:
             raise web.FormMismatch(step, "GET", path, None,
                                    detail="the matrix boxes are rendered disabled (a read-only matrix)")
         if "checked" in attrs:
-            old, new = attrs["name"][7:-1].split("][")
-            found.add((old, new))
+            found.add((m.group(1), m.group(2)))
     return found
 
 
@@ -659,12 +665,12 @@ class Admin:
                 if cf is None:
                     self.r.wait("form", name, "the custom field is created first")
                     continue
-                entry = lists["attributes"].get(f"custom_field{cf}")
+                entry = lists["attributes"].get(f"custom_field_{cf}")   # CustomField#attribute_name (live run 3)
                 if entry is None:
-                    self.r.problem("form", name, f"the editor shows no movable row custom_field{cf}")
+                    self.r.problem("form", name, f"the editor shows no movable row custom_field_{cf}")
                     continue
                 if not entry["item"].isdigit():   # it goes into the move request's path
-                    self.r.problem("form", name, f"the editor's row custom_field{cf} has the item id "
+                    self.r.problem("form", name, f"the editor's row custom_field_{cf} has the item id "
                                    f"{entry['item'][:40]!r}, not a number")
                     continue
                 if entry["list"] == "attribute" and entry["group"] == "details":
@@ -678,7 +684,7 @@ class Admin:
                     self.s.action(f"form {name}: move", "PUT", f"/forms/{fid}/attributes/{entry['item']}/move",
                                   [("list_type", "attribute"), ("list_id", details["id"]), ("prev_id", details["last"])])
                     lists = form_lists(self.s.get("form configuration: editor", path))
-                    entry = lists["attributes"].get(f"custom_field{cf}") or {}
+                    entry = lists["attributes"].get(f"custom_field_{cf}") or {}
                     if entry.get("group") != "details" or entry.get("list") != "attribute":
                         raise Stop(f"form {name}: read back not in Details")
                     details = lists["groups"]["details"]
@@ -699,13 +705,15 @@ class Admin:
         return out
 
     def matrix(self, wid, rid, tab) -> set[tuple[str, str]]:
-        query = [("tab", tab), ("role_ids[]", rid)] + [("status_ids[]", sid) for sid in self.all_status_ids]
+        """The saved transitions of one role on one tab. No `status_ids[]`: 18.0.1 matrix_context.rb renders every
+        pair touching a requested status the role has nothing saved for as checked (`newly_added?`); without it the
+        axes are the role's saved statuses on that tab and a checked box is a saved transition (live run 3)."""
+        query = [("tab", tab), ("role_ids[]", rid)]
         page = self.s.get("workflow: matrix", f"/workflows/{wid}/matrix?{urllib.parse.urlencode(query)}",
                           headers={"Turbo-Frame": "workflow-table"})
-        return checked_matrix(page, "workflow: matrix", f"/workflows/{wid}/matrix")
+        return checked_matrix(page, "workflow: matrix", f"/workflows/{wid}/matrix", tab)
 
     def workflows(self):
-        self.all_status_ids = [str(e["id"]) for e in collection(self.s, "statuses", "statuses")]
         missing_status = [s["name"] for s in self.config["statuses"] if s["name"] not in self.ids["statuses"]]
         workflows: dict[str, list[str]] = {}
         for name in oc.type_names(self.config):
@@ -739,7 +747,8 @@ class Admin:
                         continue
                     self.r.change("workflow", f"{label}/{tab}", f"set {len(wanted[tab])} transitions")
                     if self.apply:
-                        values = [("role_ids[]", rid), ("tab", tab)] + [(f"status[{a}][{b}]", "1")
+                        # what the browser sends: the array-scheme box, its value the tab (the server reads the keys)
+                        values = [("role_ids[]", rid), ("tab", tab)] + [(f"status[{a}][{b}][]", tab)
                                                                        for a, b in sorted(wanted[tab])]
                         self.s.action(f"workflow {label}/{tab}: save", "PATCH", f"/workflows/{wid}/matrix", values)
                         if self.matrix(wid, rid, tab) != wanted[tab]:
@@ -1001,7 +1010,8 @@ class Admin:
             form.require(f"account {login}: edit form", f"/users/{user['id']}",
                          ["user[password]", "user[password_confirmation]", "user[force_password_change]"],
                          ["user[login]", "user[firstname]", "user[lastname]", "user[mail]", "user[admin]",
-                          "user[ldap_auth_source_id]", "user[language]", "assign_random_password", "send_information"])
+                          "user[ldap_auth_source_id]", "user[language]", "user[department_id]",
+                          "user[assign_random_password]", "send_information"])
             # attributes_form.rb:73 disables the box only on the administrator's own account: read as shown, and a
             # disabled one is a form PROBLEM (a DokuLab account is never the signed-in administrator)
             if form.shown(f"account {login}: edit form", f"/users/{user['id']}/edit", "user[admin]") == "1":
@@ -1023,7 +1033,9 @@ class Admin:
 
     def enable_account(self, user: dict, path: str, var: str, hold_older: bool = False):
         login, uid = user["login"], user["id"]
-        skip = {"send_information", "assign_random_password"}
+        # never sent, whatever the page pre-checks: the random password is mailed, and so is send_information's. Live
+        # run 3: authentication_form.rb scopes the first to the model (user[assign_random_password]), not the second
+        skip = {"send_information", "user[assign_random_password]", "assign_random_password"}
         # An invited user's first password activates the account, forces a change and is mailed (reference,
         # users_controller#update): it is thrown away; the second round (the account is active, send_information is
         # never sent) sets a fresh password, the only one that ever signs in.

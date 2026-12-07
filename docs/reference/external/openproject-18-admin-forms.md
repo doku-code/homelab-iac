@@ -23,8 +23,12 @@ related_implementations: [scripts/openproject-admin.py, scripts/openproject_web.
 
 `scripts/openproject-admin.py` ([guide](../../guides/openproject-structure.md#administration)) submits the
 administration forms of OpenProject 18.0.1 as a browser does. Everything below was read in the source at tag
-`v18.0.1` of `opf/openproject` (paths relative to it). Nothing here was observed on a running instance. The fake
-(`tests/fixtures/openproject/fake_openproject_web.py`) is built from these names.
+`v18.0.1` of `opf/openproject` (paths relative to it). Three live runs on the deployed 18.0.1 instance (2026-12-07)
+have since confirmed or corrected parts of it: the sign-in, the status, type, role and custom field forms (created and
+read back), the default status's disabled box (run 2), the form configuration editor's row keys and the workflow
+matrix's names and axes (run 3), and the structure of the pages met next (token dialog and list, a type's projects
+tab, the user forms, the board form; run 3, read only). Each settled point says so below. The fake
+(`tests/fixtures/openproject/fake_openproject_web.py`) is built from these names and renders what was seen live.
 
 ## Session, sign-in, version
 
@@ -64,7 +68,7 @@ administration forms of OpenProject 18.0.1 as a browser does. Everything below w
 | `app/models/projects/scopes/available_custom_fields.rb` | a work package field is offered in a project when a variant enabled there has it in its form configuration. There is no "For all projects" for work package fields. |
 | `app/components/work_package_types/form_configuration/read_only_banner_component.html.erb` | the type's form configuration tab links `/forms/:id/edit` (for an administrator, in administration) |
 | `config/routes.rb` (`resources :form_configurations, path: "forms"`), `app/controllers/form_configurations/attributes_controller.rb`, `app/services/work_package_types/form_configuration_rows/move_service.rb` | `GET /forms/:id/edit` (reconciles the editor's records). `PUT /forms/:form_id/attributes/:id/move` with `list_type=attribute`, `list_id=<group id>`, `prev_id` (the item to follow; empty for first); `list_type=inactive_attribute` deactivates. |
-| `group_component.rb`, `inactive_attributes_list_component.rb`, `attribute_item_data.rb`, `sortable_types.rb` (`work_package_types/form_configuration`) | groups carry `data-group-key` (`details` for Details, `app/models/type/attribute_groups.rb`) and a list with `data-sortable-lists--list-type-value="attribute"` and `data-sortable-lists--list-id-value=<group id>`; the inactive list has `…list-type-value="inactive_attribute"`; each row has `data-attr-key="custom_field<N>"` and `data-sortable-lists--item-id-value=<record id>` |
+| `group_component.rb`, `inactive_attributes_list_component.rb`, `attribute_item_data.rb`, `sortable_types.rb` (`work_package_types/form_configuration`) | groups carry `data-group-key` (`details` for Details, `app/models/type/attribute_groups.rb`) and a list with `data-sortable-lists--list-type-value="attribute"` and `data-sortable-lists--list-id-value=<group id>`; the inactive list has `…list-type-value="inactive_attribute"`; each row has `data-attr-key="custom_field_<N>"` (`CustomField#attribute_name`; the tool looked up `custom_field<N>` until live run 3 showed the underscore) and `data-sortable-lists--item-id-value=<record id>` |
 
 ## Roles (checklist E)
 
@@ -99,10 +103,10 @@ dependency of one of its permissions.
 | File | Relied on |
 |---|---|
 | `config/routes.rb` (`resources :workflows`) | `/workflows/:id/edit`, `GET`/`PATCH /workflows/:workflow_id/matrix` |
-| `app/controllers/workflows/matrix_controller.rb` | `show` answers only a Turbo Frame request (otherwise it redirects); `update` answers turbo streams |
-| `app/models/workflows/matrix_context.rb` | `tab` ∈ always, author, assignee; an update needs an explicit selection (`role_ids[]` naming exactly the roles shown); `status_ids[]` chooses the statuses shown; a variant's matrix under a type is read-only, the standalone one is not |
-| `app/services/workflows/matrix_update_service.rb`, `bulk_update_service.rb` | `status[<old>][<new>]` keys; the update replaces that role's transitions on that tab in that workflow |
-| `app/components/workflows/matrix_table_component.html.erb` | check boxes named `status[<old>][<new>]`, `checked` when the transition exists |
+| `app/controllers/workflows/matrix_controller.rb` | `show` needs a Turbo Frame request: live (run 3) a GET without the `Turbo-Frame` header answers 500, as does an unknown workflow id; `update` answers turbo streams |
+| `app/models/workflows/matrix_context.rb` | `tab` ∈ always, author, assignee; an update needs an explicit selection (`role_ids[]` naming exactly the roles shown). Without `status_ids[]` the axes are the selected role's saved statuses on that tab (`workflow.statuses(role:, tab:)`). `status_ids[]` adds statuses: `added_status_ids = requested - saved`, and every pair touching an added status is rendered checked (`newly_added?`), so it never shows the saved state of a role with nothing saved. The tool reads without it: a pair not shown is not saved. A variant's matrix under a type is read-only, the standalone one is not |
+| `app/services/workflows/matrix_update_service.rb#matrix`, `bulk_update_service.rb#build_workflows` | only the keys of `status[…]` count (`each_key`): `status[<old>][<new>][]` as the browser sends it, the form the tool sends; the update replaces that role's transitions on that tab in that workflow |
+| `app/components/workflows/matrix_table_component.html.erb:170-176` | `Primer::Alpha::CheckBox.new(scheme: :array, name: "status[<old>][<new>]", value: tab)`: rendered `name="status[<old>][<new>][]" value="<tab>"`, `checked` when the transition exists (or the pair is newly added); self pairs are shown too. Live run 3, without `status_ids[]`: 144 boxes, 132 checked for the saved Lead set; 0 boxes for a role with nothing saved; no `indeterminate_status` field with one role |
 | `app/components/workflows/matrix_editor_component.html.erb` | the type's matrix frame (`/types/:id/workflow/matrix?role_ids[]=…`) shows the read-only box with the link `/workflows/:id/edit` |
 
 ## Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)
@@ -119,7 +123,7 @@ dependency of one of its permissions.
 | File | Relied on |
 |---|---|
 | `config/routes.rb` | `get "/users/:id/edit(/:tab)"`, `PUT /users/:id`, `POST /users/:id/change_status` |
-| `app/views/users/_general.html.erb`, `app/components/users/form_component.rb`, `app/forms/users/form/authentication_form.rb` | the general tab's form (`method: :put`) has `user[password]`, `user[password_confirmation]`, `user[force_password_change]` (check box) and the unscoped `assign_random_password`, `send_information` |
+| `app/views/users/_general.html.erb`, `app/components/users/form_component.rb`, `app/forms/users/form/authentication_form.rb` | the general tab's form (`method: :put`) has `user[password]`, `user[password_confirmation]`, `user[force_password_change]` (hidden `0` and box), the model-scoped `user[assign_random_password]` and the unscoped `send_information` (`scope_name_to_model: false`). Live run 3 (`/users/<id>/edit`): before it a second form, `PATCH /users/<id>/avatar/update_settings`; the account form also has `user[language]`, `user[department_id]`, `user[ldap_auth_source_id]` (selects) and `pref[…]` fields; on one's own account `user[login]` and `user[admin]` (box and hidden) are disabled. The tool never sends `user[assign_random_password]` or `send_information` (both mail a password). `/users/new` (`POST /users`, no login or password field) is not used by this tool |
 | `app/controllers/users_controller.rb#update`, `app/models/permitted_params.rb#user_create_as_admin` | an administrator sets another user's password without confirming its own (`Users::BaseContract#password_writable?`). A password for an *invited* user activates the account, sets `force_password_change` and mails the password; for an active user the form's `force_password_change` applies. |
 | `app/controllers/my/access_tokens_controller.rb`, `config/routes.rb` (`namespace :my`) | `GET /my/access_tokens/dialog?token_type=api`; `POST /my/access_tokens/generate_api_key` with `token_api[token_name]`, `token_api[expiry]` (`never` = no expiry); `DELETE /my/access_tokens/:id/revoke_api_key` (the owner revokes their own; it answers `redirect_to action: :index, status: :see_other`, line 132). The tool takes a tokens-page read or a revocation as valid only when it ends on `/my/access_tokens` and lists every token known to exist: an expired session's login page answers 200 too |
 | `app/components/my/access_token/new_access_token_form.rb`, `access_token_created_dialog_component.html.erb`, `api/row_component.rb` | the created dialog shows the token once in an input named `openproject_api_access_token`; each row of the list shows the token's name and its revoke path |
@@ -130,7 +134,7 @@ dependency of one of its permissions.
 
 | File | Relied on |
 |---|---|
-| `modules/boards/config/routes.rb`, `modules/boards/app/controllers/boards/boards_controller.rb`, `modules/boards/app/views/boards/boards/_form.html.erb` | `GET /projects/:id/boards/new`; `POST /projects/:id/boards` with `boards_grid[name]`, `boards_grid[attribute]` (`status`) |
+| `modules/boards/config/routes.rb`, `modules/boards/app/controllers/boards/boards_controller.rb`, `modules/boards/app/views/boards/boards/_form.html.erb` | `GET /projects/:id/boards/new`; `POST /projects/:id/boards` with `boards_grid[name]`, `boards_grid[attribute]`: six radios (`boards_helper.rb#board_types`: basic, status, assignee, version, subproject, subtasks; six seen live, run 3), the tool sends `status` |
 | `modules/boards/app/services/boards/status_board_create_service.rb`, `base_create_service.rb` | an action board with one widget, `work_package_query`, whose options are `queryId` and the filter of the default status; its query is public, sorted manual then id |
 | `docs/api/apiv3/paths/grids.yml`, `grid.yml`, `components/schemas/grid_write_model.yml`, `grid_widget_model.yml` | `GET /api/v3/grids`, `GET`/`PATCH /api/v3/grids/:id` with `rowCount`, `columnCount`, `widgets` (`id` null for a new one) |
 
@@ -171,19 +175,27 @@ In the order the lead meets them. First administration plan and apply (live chec
 4. **Type wizard.** A type created by the wizard's first step alone (no further wizard step) is complete and
    usable.
 5. **Form configuration editor.**
-   - The editor lists a new custom field as a movable inactive row after its first `GET /forms/:id/edit`.
-   - Groups and their rows appear in document order (list, then its rows).
-   - The tool places the field after the last row of Details.
+   - Settled live (run 3, 2026-12-07): the editor lists a new custom field as a movable inactive row
+     (`data-attr-key="custom_field_<id>"`, numeric item id); groups and their rows appear in document order (list,
+     then its rows; groups carry `data-group-key`); the move templates are `/forms/<id>/groups/{id}/move` and
+     `/forms/<id>/attributes/{id}/move`.
+   - Not yet seen: the Details group under the key `details` (run 3 did not print it; the tool keeps its PROBLEM line
+     when it is missing), and the field placed after the last row of Details.
 6. **Workflow ids.** The type's matrix frame (`/types/:id/workflow/matrix` with a `Turbo-Frame` header) carries
    the `/workflows/:id/edit` link even when no role has a transition yet.
    - Before the DokuLab roles exist (the plan), the frame is asked for the first role of `/api/v3/roles`, which
      may be a built-in role (Non member, Anonymous). The frame is assumed to link the workflow for that role too;
      if not, the plan shows a PROBLEM `… links no workflow` for each type (exit 1) until the roles exist.
-7. **Workflow matrix.**
-   - `status_ids[]` with every status id shows every pair.
-   - The `PATCH` needs no further parameter (`displayed_status_ids`, `indeterminate_status`) for a single role.
+7. **Workflow matrix.** Settled live (run 3, 2026-12-07), and corrected:
+   - `status_ids[]` does not show the saved state: it pre-checks every pair touching a status the role has nothing
+     saved for (676 of 676 for a fresh role with 26 ids). Read without it: the axes are the saved statuses.
+   - The `PATCH` needs no further parameter (`displayed_status_ids`, `indeterminate_status`) for a single role: the
+     132 transitions sent for Lead/always were stored.
+   - The boxes are `status[<old>][<new>][]` with the tab as value; before run 3 the tool read none of them.
 8. **Token dialog.**
-   - The dialog answers a GET with the form inside a turbo stream.
+   - Settled live (run 3, read only): the dialog answers a GET with the form inside a turbo stream (200), one form
+     `POST /my/access_tokens/generate_api_key` with `token_api[token_name]` (text) and `token_api[expiry]` (select);
+     with no token the list has no `rowheader` cell and no revoke path.
    - The created-token input's `value` attribute is the plain token.
    - Every row of the token list shows its name in the `rowheader` cell before its revoke path.
 9. **Secret store** (first met when the administrator's token is stored).
