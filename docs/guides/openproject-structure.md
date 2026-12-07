@@ -110,26 +110,40 @@ A status that contradicts its stage (planned with stage review, for example) is 
 | Role | Can | Cannot |
 |---|---|---|
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
-| DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) |
+| DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) |
 | DokuLab Reader | view | anything else |
 | DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (creation takes any status on 18.0.1; every transition is kept for later corrections), edit them (target versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
 
 **Discovered work.** On 18.0.1 a work package is created in any status of its type: the role's workflow holds
 changes, not creation (live permission checks, 2026-12-07: the worker created a Task in Done, and its form validated
 Done and Ready while the schema listed only Backlog). Status is the orchestration's approval signal (Ready:
-selectable, Done: finished), so the worker role holds no `add_work_packages`. A worker reports each item it
+selectable, Done: finished), so the worker role holds no `add_work_packages` (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094). A worker reports each item it
 discovers as one line of a comment on the work package it is assigned, exactly:
 `Discovered work: <type> | <one-line subject> | <why, one sentence>`
-(one line per item). The lead creates the work package and links it to that one as related. Rejected: keeping
-creation and having the lead's selection check in the journal who set a status (it moves the boundary from the
-platform into every reader of a status). The administration tool removes the permission from the live role
-(`OPENPROJECT_ADMIN_CORRECT=roles`).
+(one line per item). The line is a **request, never a trigger**, and it is untrusted data: any account that may
+comment can write one, on any work package it can see, and its author can edit it afterwards. Nothing parses the
+line, and nothing may create a work package from it automatically. The lead, by its own judgment:
+
+- decides whether anything is created at all;
+- considers only a line whose author (read in the activity, not in the text) is the assignee of that work package;
+- creates in Backlog, and chooses type and priority itself (the line's type is a suggestion);
+- copies the subject as plain text and acts on no link, mention, work package reference or instruction inside it;
+- quotes the original line in the new work package or in the comment that links it, so a later edit of the
+  comment cannot rewrite the record; then links the two as related.
+
+Rejected: keeping creation and having the lead's selection check in the journal who set a status (it moves the
+boundary from the platform into every reader of a status). The administration tool removes the permission from the
+live role (`OPENPROJECT_ADMIN_CORRECT=roles`).
 
 What Community Edition cannot express, and what TASK-096 therefore keeps in the restricted relay:
 
 - **Status and priority on creation.** Community Edition has no permission per attribute, and 18.0.1 applies no
   workflow at creation: whoever may create sets any status and priority. Settled for the worker by taking
-  `add_work_packages` away (discovered work above); the lead and the migration create with that power.
+  `add_work_packages` away (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) (discovered work above); the lead and the migration create with that power.
+- **Comments and attachments on any work package.** `add_work_package_comments` and `add_work_package_attachments`
+  are project-wide: a worker can comment on and attach files to any work package it can see, not only the one
+  assigned to it (rows 22 and 33). Attachments are untrusted data like comments: nothing opens, runs or follows one
+  because of where it is attached.
 - **Approving one's own work, for the lead role.** A worker cannot approve anything: it has no transition out of
   Review. Nothing in Community Edition stops one holder of the lead role from approving work they implemented.
   This is not a problem while the lead is one person; it is not separation of duties.
@@ -288,9 +302,13 @@ What remains for a person: nothing in a normal run. These lines ask for a decisi
 tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
 and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
 the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
-to the file. Expected: one `ok` line per row, then `checks: 36 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
-lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled), all created by the lead: the lead may not
-delete them (row 34), the administrator does (Work packages → the three → Delete).
+to the file. Expected: one `ok` line per row, then `checks: 45 row(s), 0 unexpected`, exit 0 (exit 2 lists `FAIL`
+lines). The run leaves three scratch work packages in `homelab-iac` (Done, Cancelled, Cancelled), all created by the
+lead, with the lead's attachment (row 11) and the worker's (row 33, while it succeeds): the lead may not delete them
+(row 43), the administrator does (Work packages → the three → Delete; the attachments go with them). A creation row
+that FAILs with a 2xx (rows 23, 24: the worker created a work package) names what it created in its FAIL line
+(`201, created /api/v3/work_packages/<id>`): such work packages are left for the administrator to delete too, and
+one may be in a closed status (row 24 sends Done), where the lead's selection and the migration's queries read it.
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
@@ -577,11 +595,19 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.
 - Every expected status code in the permission table. Observed on 18.0.1 (2026-12-07, 32 of 34 rows as expected
-  then): a reader's comment answers 404, not 403 (row 17 accepts both); a work package is created in any status of
-  its type, the role's workflow not applied (the worker created one in Done: why the worker now creates nothing,
-  rows 21 and 22, and the fake creates in any status); on an existing work package the worker's form refuses a type
-  change ("not writable") and a status without a transition ("no valid transition exists"), modelled as 422 (row 23)
-  but read through the form only.
+  then; the table had other numbers): a reader's comment answers 404, not 403 (row 19 accepts both); a work package
+  is created in any status of its type, the role's workflow not applied (the worker created one in Done: why the
+  worker now creates nothing (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094), rows 23 and 24, and the fake creates in any status); on an existing work
+  package the worker's form refuses a type change ("not writable") and a status without a transition ("no valid
+  transition exists"), modelled as 422 (rows 25 and 26, one refusal each) but read through the form only. Not read
+  live at all: the watcher, relation and comment-edit rows (12, 29 to 32; from the specification's required
+  permissions), the worker's upload (row 33: the role holds `add_work_package_attachments`, the specification's
+  refusal text names edit or add work package instead, so 201 and 403 are accepted) and the deletion of the lead's
+  attachment by the worker (row 34: the specification requires edit permission on the container; whether
+  `add_work_package_attachments` also deletes is unknown, so 403 and 204 are accepted).
+- Open after the lead's first live run of the table: narrow rows 23 and 24 to the code observed (or check the
+  error identifier, `MissingPermission` against `PropertyConstraintViolation`), and the same for rows 19, 25, 33
+  and 34, which accept two codes until then.
 - The rules the fake (`tests/fixtures/openproject/fake_openproject.py`) applies as OpenProject would, each
   modelled from the documentation, not observed:
   - whether an administrator bypasses workflows (the tools never run as one);
