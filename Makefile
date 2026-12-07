@@ -1051,6 +1051,8 @@ disposable-vm-list:
 # scripts/plane-board.py reads the board against the worker sessions; scripts/plane-task.py sends the
 # orchestration events. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the environment only.
 # Local runs are serialised by a lock and refused while the Windmill schedule is enabled.
+# The cutover switch is `writes:` in services/plane/projects.yaml, not a Make variable (the broker's timer and the
+# Windmill script run without Make): disabled, the plans say so and every writer below refuses (TASK-097).
 # Guide: docs/guides/plane.md "Program tasks in Plane".
 # ─────────────────────────────────────────────
 PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py

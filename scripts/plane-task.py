@@ -739,6 +739,11 @@ def main(argv: list[str] | None = None) -> int:
     if worker is not None:
         return worker
     args = parser().parse_args(argv)
+    if args.event not in ("members", "queue"):  # the cutover switch: nothing sent, nothing queued for a replay
+        refusal = plane_projects.writes_refusal()
+        if refusal:
+            warn(f"REFUSED {args.event}: {refusal}; nothing sent to Plane, nothing queued")
+            return emit({"status": "refused", "exit": EXIT_REFUSED, "detail": refusal, "before": None, "after": None})
     if args.event in ("broker", "refresh"):
         return broker_main(args, argv)
     if args.event == "promote":

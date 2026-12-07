@@ -456,6 +456,21 @@ decisions are taken. `tasks/` stays the record: definition, evidence and complet
 ([ADR-022](../decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md), proposed).
 Workers take part without any Plane credential, through the lead's broker (see "Worker operations").
 
+### The cutover switch (TASK-097)
+
+`writes:` in `services/plane/projects.yaml` is `enabled` until the cutover to OpenProject; the cutover commit changes
+that one line to `writes: disabled` ([ADR-030](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)).
+From then `make plane-sync-plan` and `make plane-migrate-plan` print `plane-sync: <reconcile|migrate> disabled: Plane
+takes no writes since the cutover to OpenProject (TASK-097, ADR-030): …; nothing read, nothing written` (exit 0, no
+report written), and every writer refuses with that sentence before contacting Plane or queueing anything:
+`plane-sync-apply` and `plane-migrate-apply` (exit 1, also the Windmill script, which runs `plane-sync.py` from main),
+`plane-broker` and its timer, every `plane-task.py` event, `replay`, `refresh` and `promote` (exit 3; so
+`agent-worker.sh start/stop --task` print their usual "Plane event … not applied" warning), `plane-views-apply` and
+`plane-pages-apply` (exit 2); `make plane-board` skips its broker run. Reads keep working: `make plane-board`,
+`plane-cycle`, `plane-queue`, `plane-trusted-ids`, `plane-views-plan`, `plane-pages-plan` and `make plane-export`.
+`tests/plane-sync.py` (`test_cutover_switch`) and `tests/plane-broker.py` (`test_cutover_disabled`) prove it offline.
+Rollback: the same line back to `enabled` (the cutover runbook of TASK-097).
+
 ### Projects
 
 One workspace, `homelab-iac`; one project for the program and **one per participating repository** of the

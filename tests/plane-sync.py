@@ -774,9 +774,64 @@ def test_routing():
     assert plane_projects.problems({**config, "adopt": ["IAC"]}) == []
 
 
+def test_cutover_switch():
+    """TASK-097: services/plane/projects.yaml `writes: disabled` turns every Plane-writing target off (a refusal naming
+    the cutover, nothing sent, nothing queued) and the plans into a 'disabled' line; plane-export still reads. The
+    committed file says `writes: enabled` on one line, the line the cutover commit changes."""
+    plane_projects = ps.plane_projects
+    committed = (ROOT / "services/plane/projects.yaml").read_text()
+    assert committed.count("\nwrites: enabled\n") == 1 and "writes: disabled" not in committed.replace("`writes: disabled`", "")
+    assert plane_projects.writes_refusal() is None, "off by default until the cutover commit"
+    assert plane_projects.problems({**plane_projects.load(), "writes": "off"}), "only enabled or disabled"
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        log, secrets = fake_secrets(tmp)
+        config = tmp / "projects.yaml"
+        config.write_text(committed.replace("\nwrites: enabled\n", "\nwrites: disabled\n"))
+        store, report, state = tmp / "store.json", tmp / "report.json", tmp / "state"
+        env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
+               "PLANE_SYNC_HARNESS": "true", "PLANE_PROJECTS_CONFIG": str(config), "PLANE_SYNC_DIR": str(state),
+               "WINDMILL_URL": "https://127.0.0.1:9", "WINDMILL_TOKEN": "placeholder-windmill-token"}
+
+        def run(*args):
+            log.write_text("")
+            return subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
+                                   f"PLANE_SYNC_LOCK={tmp / 'lock'}", "PLANE_SYNC_LOCK_WAIT=0", *args],
+                                  cwd=ROOT, capture_output=True, text=True, env=env)
+
+        cutover = "since the cutover to OpenProject (TASK-097, ADR-030)"
+        for target in ("plane-sync-plan", "plane-migrate-plan"):
+            result = run(target)
+            assert result.returncode == 0, (target, result.stderr)
+            assert json.loads(result.stdout)["mode"] == "disabled", (target, result.stdout)
+            assert "disabled: Plane takes no writes " + cutover in result.stderr, (target, result.stderr)
+            assert "nothing read, nothing written" in result.stderr.splitlines()[-1], (target, result.stderr)
+        for target in ("plane-sync-apply PLANE_SYNC_APPROVED=yes", "plane-migrate-apply PLANE_MIGRATE_APPROVED=yes",
+                       "plane-broker", "plane-views-apply PLANE_VIEWS_APPROVED=yes"):
+            result = run(*target.split())
+            assert result.returncode != 0 and cutover in result.stderr, (target, result.returncode, result.stderr)
+        for argv in (["assign", "TASK-001", "--agent", "w1"], ["release", "TASK-001", "--agent", "w1"], ["replay"],
+                     ["refresh", "w1"], ["promote", "IAC-1"], ["--dry-run", "done", "TASK-001"]):
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-task.py"), "--secrets", str(secrets), *argv],
+                                    capture_output=True, text=True, env=env)
+            assert result.returncode == 3 and "REFUSED " in result.stderr, (argv, result.returncode, result.stderr)
+            assert cutover in result.stderr and "nothing queued" in result.stderr, (argv, result.stderr)
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane_web.py"), "pages", "--apply", "--pages", str(tmp)],
+                                capture_output=True, text=True, env=env)
+        assert result.returncode == 2 and cutover in result.stderr, result.stderr
+        assert not store.exists() and not report.exists() and not (state / "pending.jsonl").exists(), \
+            "nothing reached the fake Plane, no report, nothing queued for a replay"
+        # Reads keep working: the export (history).
+        out = tmp / "export"
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/plane-export.py"), "--out", str(out)],
+                                capture_output=True, text=True, env={**env, "PLANE_API_KEY": PLACEHOLDER})
+        assert result.returncode == 0 and "work item(s)" in result.stderr, result.stderr
+        assert len(list(out.glob("plane-export-*.json"))) == 1
+
+
 def main():
     for test in (test_package_pin, test_targets_and_policy, test_state_table, test_fixture, test_content, test_renderer, test_verify, test_real_tasks, test_errors,
-                 test_routing, test_schedule_check, test_make_targets, test_ci):
+                 test_routing, test_schedule_check, test_make_targets, test_ci, test_cutover_switch):
         test()
     document = ps.build(ROOT, harness_clean=True)[0]
     print(f"PASS: plane-sync ({ps.summary(document)}); state table and lifecycle; fixture byte-identical twice; Make gate, "

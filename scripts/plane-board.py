@@ -388,6 +388,8 @@ def main(argv: list[str] | None = None) -> int:
                 broker_note["failure"] = done["failure"]
         except plane_broker.Busy:
             broker_note = {"kind": "broker", "skipped": "another broker run holds the lock"}
+        except plane_broker.Disabled as error:
+            broker_note = {"kind": "broker", "skipped": str(error)}
         except Exception as error:  # noqa: BLE001 - the board is still read
             broker_note = {"kind": "broker", "failed": f"{type(error).__name__}: {error}"}
     cycle_path = state_dir() / "cycle.json"

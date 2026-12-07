@@ -7,7 +7,8 @@ are set (an UNSET… placeholder is ignored, so an unconfigured file trusts nobo
 project gets as members (member_ids). route(...) is the routing rule: which project a program task's item lives in
 (docs/guides/plane.md "Routing"). PLANE_PROJECTS_CONFIG names another file (the offline tests).
 
-Optional keys: `routing` (repository, the default; program routes every task to the program project: the rollback
+Optional keys: `writes` (enabled, the default, or disabled: the cutover switch to OpenProject, TASK-097 and ADR-030;
+writes_refusal() is what every Plane writer asks first), `routing` (repository, the default; program routes every task to the program project: the rollback
 of the migration, docs/guides/plane.md "Rollback") and `adopt` (repository projects that exist in Plane, were not
 created by the automation account and may be managed all the same; any other such project is a conflict, left
 untouched).
@@ -23,7 +24,10 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "services/plane/projects.yaml"
 KEYS = ("program", "projects", "repositories", "worker_projects", "members", "trusted_authors")
-OPTIONAL = ("routing", "adopt", "content")
+OPTIONAL = ("routing", "adopt", "content", "writes")
+WRITES = ("enabled", "disabled")
+CUTOVER = ("Plane takes no writes since the cutover to OpenProject (TASK-097, ADR-030): services/plane/projects.yaml "
+           "says writes: disabled")
 HTTPS = re.compile(r"^https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$")
 ROUTINGS = ("repository", "program")
 KINDS = ("program", "repository", "sandbox")
@@ -44,6 +48,8 @@ def problems(data) -> list[str]:
     if not isinstance(data, dict):
         return ["the configuration must be a mapping"]
     out = [f"unknown key {k!r}" for k in data if k not in KEYS + OPTIONAL]
+    if data.get("writes", "enabled") not in WRITES:
+        out.append(f"writes {data.get('writes')!r} not in {list(WRITES)}")
     if data.get("routing", "repository") not in ROUTINGS:
         out.append(f"routing {data.get('routing')!r} not in {list(ROUTINGS)}")
     adopt = data.get("adopt", [])
@@ -152,6 +158,17 @@ def load(path: Path | None = None) -> dict:
     if found:
         raise ConfigError(f"{path}: " + "; ".join(found))
     return data
+
+
+def writes_refusal(config: dict | None = None) -> str | None:
+    """CUTOVER when the configuration says `writes: disabled`, else None. A configuration that cannot be loaded is
+    not a refusal here: every writer loads it again and stops on the ConfigError."""
+    if config is None:
+        try:
+            config = load()
+        except ConfigError:
+            return None
+    return CUTOVER if config.get("writes", "enabled") == "disabled" else None
 
 
 def parse_ref(ref: str, config: dict) -> tuple[str, int]:

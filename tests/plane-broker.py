@@ -1110,17 +1110,35 @@ def test_ci_wiring():
     assert harness and all(" plane-broker" in line for line in harness), "the offline-tests verification command runs it"
 
 
+def test_cutover_disabled():
+    """TASK-097: with `writes: disabled` a broker run stops before it connects, reads a spool or takes the lock, whoever
+    calls it (plane-task.py broker, the timer, plane-board); the board notes the broker as skipped."""
+    config = {**plane_projects.load(), "writes": "disabled"}
+    with tempfile.TemporaryDirectory() as directory:
+        def connect():
+            raise AssertionError("no connection after the cutover")
+        try:
+            plane_broker.run(ROOT, [], [], state=Path(directory), connect=connect, config=config)
+        except plane_broker.Disabled as error:
+            assert "cutover to OpenProject (TASK-097, ADR-030)" in str(error), error
+        else:
+            raise AssertionError("a broker run went ahead with writes: disabled")
+        assert list(Path(directory).iterdir()) == [], "nothing written to the state"
+    board = (ROOT / "scripts/plane-board.py").read_text()
+    assert 'except plane_broker.Disabled as error:\n            broker_note = {"kind": "broker", "skipped": str(error)}' in board
+
+
 def main():
     tests = [test_projects_config, test_promote, test_promote_title, test_broker_policy, test_failures_visible,
              test_ready_blocker_messages, test_inbox_chain, test_relay_fixed, test_metrics, test_outage_and_create, test_timer_and_lock, test_worker_commands,
-             test_bounded_reads, test_agent_worker_prepare, test_contract_pin, test_ci_wiring]
+             test_bounded_reads, test_agent_worker_prepare, test_contract_pin, test_ci_wiring, test_cutover_disabled]
     for test in tests:
         test()
     print("PASS: plane-broker (projects configuration, promote and adopt without duplicates, the SDK broker's policy "
           "from the assignments, ledger and lock, modes and root check, aborted run, ready-for-review held for the lead, "
           "trusted authors by UUID, inbox trust from the mirror (the relay chain verified, pending ids, ack check), board answers after the block, failures visible and "
           "the stale status, mirror root check, outage order, timer with a runtime limit and lock, worker wrappers "
-          "without key or spec, promote title, bounded reads, prepare and the role, the contract pin)")
+          "without key or spec, promote title, bounded reads, prepare and the role, the contract pin, the cutover switch)")
 
 
 if __name__ == "__main__":
