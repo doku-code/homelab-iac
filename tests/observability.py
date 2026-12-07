@@ -769,15 +769,58 @@ def outage_rules():
     assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
 
 
+def ci_metrics():
+    """The CI dashboard and its alert (TASK-112): every series they ask for is on the allow-list, the series
+    scripts/ci-collector.py writes (its METRICS) and the merge gate report's push; every label they match, group or
+    show is one those series carry; one warning when the collector has not run. Offline."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_collector", ROOT / "scripts/ci-collector.py")
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+    gate = set(re.findall(r"\b(homelab_merge_gate_[a-z_]+)\{", (ROOT / "scripts/merge-gate-report.py").read_text()))
+    assert gate == {"homelab_merge_gate_duration_seconds", "homelab_merge_gate_steps", "homelab_merge_gate_last_run_timestamp_seconds"}, gate
+    allowed = {name: set(labels) for name, (labels, _) in collector.METRICS.items()}
+    allowed.update({name: {"job", "instance", "result"} for name in gate})
+    assert all(name.startswith("homelab_ci_") for name in collector.METRICS)
+    assert all(labels <= set(collector.LABELS) for name, labels in allowed.items() if name in collector.METRICS)
+    board = json.loads((OBS / "dashboards/ci.json").read_text())
+    assert board["uid"] == "ci" and len(board["panels"]) >= 20
+    assert all(p["datasource"]["uid"] == "prometheus" for p in board["panels"] if p["type"] != "row")
+    rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]]
+    ci_rules = [r for r in rules if "homelab_ci_" in r["expr"]]
+    assert [r["alert"] for r in ci_rules] == ["CiCollectorNotRunning"] and ci_rules[0]["labels"]["severity"] == "warning"
+    assert "absent_over_time(homelab_ci_collector_last_run_timestamp_seconds[7d])" in ci_rules[0]["expr"] and "> 1800" in ci_rules[0]["expr"]
+    queries = [(t["expr"], t.get("legendFormat", "")) for p in board["panels"] for t in p.get("targets", [])]
+    queries += [(v["query"]["query"], "") for v in board["templating"]["list"]] + [(r["expr"], "") for r in ci_rules]
+    asked = set()
+    for expr, legend in queries:
+        names = set(re.findall(r"\bhomelab_[a-z_]+", expr))
+        assert names, expr
+        assert names <= set(allowed), f"not on the allow-list: {sorted(names - set(allowed))} in {expr}"
+        asked |= names
+        carried = set().union(*(allowed[n] for n in names))
+        used = set(re.findall(r"(\w+)\s*(?:=~|!=|!~|=)\s*\"", expr)) | set(re.findall(r"\{\{(\w+)\}\}", legend))
+        for group in re.findall(r"\bby \(([^)]*)\)", expr):
+            used |= {x.strip() for x in group.split(",")}
+        if "label_values(" in expr:
+            used.add(expr.rsplit(",", 1)[1].strip(" )"))
+        assert used <= carried, f"{expr}: labels {sorted(used - carried)} are not on its series"
+    # Every series the collector writes is on the board, except its per-repository status, which the variable reads.
+    assert set(collector.METRICS) <= asked, sorted(set(collector.METRICS) - asked)
+    assert "homelab_ci_" not in (OBS / "cluster.alloy").read_text() + (OBS / "infrastructure.alloy").read_text(), "pushed, not scraped"
+
+
 def main():
     resolver_probe()
     outage_rules()
     fixture_rules()
+    ci_metrics()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:
         print(f"SKIPPED: the chart renderings and the checks after the first one ({reason}); run tests/observability.py where helm and the chart downloads are")
-        print("PASS: the resolver probe and its alert (TASK-091), the observability VM's releases, rules and Alertmanager")
+        print("PASS: the resolver probe and its alert (TASK-091), the observability VM's releases, rules and Alertmanager, "
+              "the CI dashboard's allow-list (TASK-112)")
 
 
 def charts_and_collectors():
