@@ -50,6 +50,7 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.membership_filters_ignored = False      # /api/v3/memberships answers every membership (a fault)
         self.tokens_unauthorized = False             # every API token answers 401 (a verification that fails)
         self.token_names_shown = True                # False: the tokens page shows no token names (other markup)
         self.sessions: dict[str, dict] = {}
@@ -671,7 +672,11 @@ class Fake:
         if path == "/memberships":
             pid = next((int(f["project"]["values"][0]) for f in filters if "project" in f), None)
             principal = next((int(f["principal"]["values"][0]) for f in filters if "principal" in f), None)
-            return coll([{"id": mid, **m_} for mid, m_ in self.memberships.items()
+            if self.membership_filters_ignored:   # a fault: the filters are not applied
+                pid = principal = None
+            return coll([{"id": mid, "_links": {"principal": {"href": f"{API}/users/{m_['principal']}"},
+                                                "project": {"href": f"{API}/projects/{m_['project']}"}}}
+                         for mid, m_ in self.memberships.items()
                          if pid in (None, m_["project"]) and principal in (None, m_["principal"])])
         m = re.fullmatch(r"/memberships/(\d+)", path)
         if m and verb == "DELETE":

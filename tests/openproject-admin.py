@@ -359,6 +359,19 @@ check("other-team: not a DokuLab project: kept" in out, "a project that is neith
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")
 
+# the administrator's membership: deleted only when its links name the administrator and this DokuLab project
+r = Run()
+r("apply")
+r.fake.structure_apply()
+lead_project = next(pid for pid, p in r.fake.projects.items() if p["identifier"] == "homelab-iac")
+r.fake.memberships[next(r.fake.counter)] = {"project": lead_project, "principal": 2}
+r.fake.membership_filters_ignored = True
+before = dict(r.fake.memberships)
+code, out, err = r("apply")
+check(code == 1 and "PROBLEM memberships #" in out and "nothing deleted" in out and r.fake.memberships == before,
+      f"a membership that is not the administrator's in this project is a PROBLEM, nothing is deleted ({code}; {lines(out, 'member ')[:2]})")
+check(not [w for w in r.fake.writes if w[0] == "DELETE" and "/memberships/" in w[1]], "no membership DELETE was sent")
+
 # the approvals are checked by the tool itself, before any request (not even the sign-in)
 for command, var in (("apply", "OPENPROJECT_ADMIN_APPROVED"), ("demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED")):
     r = Run(approved=False)

@@ -792,6 +792,13 @@ class Admin:
             if not found:
                 self.r.ok("member", f"{ident}/{self.login}", "not a member")
                 continue
+            # delete only what is provably the administrator's membership in this DokuLab project
+            dokulab = {str(p["id"]) for p in projects.values()}
+            foreign = [str(m.get("id")) for m in found if not self.admin_membership_of(m, str(project["id"]), dokulab)]
+            if foreign:
+                self.r.problem("member", f"{ident}/{self.login}", f"memberships {', '.join('#' + f for f in foreign)} "
+                               f"are not the administrator's in this DokuLab project: nothing deleted")
+                continue
             self.r.change("member", f"{ident}/{self.login}", "remove the administrator's membership (checklist H3)")
             if self.apply:
                 for membership in found:
@@ -799,6 +806,13 @@ class Admin:
                 if collection(self.s, f"project {ident}: members", "memberships", filters):
                     raise Stop(f"member {ident}/{self.login}: read back still a member")
                 self.r.ok("member", f"{ident}/{self.login}", "removed (read back)")
+
+    def admin_membership_of(self, membership: dict, project_id: str, dokulab: set[str]) -> bool:
+        links = membership.get("_links") or {}
+        principal = str((links.get("principal") or {}).get("href") or "")
+        project = str((links.get("project") or {}).get("href") or "")
+        return (principal.endswith(f"/users/{self.admin_id}") and project.endswith(f"/projects/{project_id}")
+                and project_id in dokulab)
 
     # live step 8: the accounts -----------------------------------------------------------------------------------
     def accounts(self):
