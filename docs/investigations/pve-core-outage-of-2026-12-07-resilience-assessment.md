@@ -14,7 +14,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # pve-core outage of 2026-12-07: resilience assessment
 
-> **ID:** INV-pve-core-outage-of-2026-12-07-resilience-assessment · **Type:** investigation · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [0a41f45d8d7b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0a41f45d8d7b7f858b012812e09c4ab08edf0a49/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md) · `docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md)
+> **ID:** INV-pve-core-outage-of-2026-12-07-resilience-assessment · **Type:** investigation · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a4e02ab4fc18](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a4e02ab4fc18596f5284d437b0378d97e560912d/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md) · `docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-106 — pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) · [TASK-115 — k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) · [TASK-116 — Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) · [TASK-117 — doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)
 
@@ -179,6 +179,27 @@ or the storage work in progress on the host); whether the host's watchdog acted;
 **Found at the alert deployment:** `K3sServiceRestarted` fired once for `k3s-server-01` without a restart: its
 counter was 2 since boot and newly collected, and VictoriaMetrics' `increase()` counts the first sample of a series
 as an increase from zero. The two host-counter rules now use `increase_prometheus` (samples inside the window only).
+
+**Found two hours in (17:25Z): a merge stopped Homepage.** A change merged to `main` altered Homepage's pod template
+(its configuration digest). Homepage is a Recreate Deployment: the controller stopped the running pod, then waited
+for every old pod to be gone, and the old pod on the lost node stays Terminating until that node answers. Homepage
+had no pod from about 17:25Z to 17:32Z. The Terminating pod was not force-deleted; automated sync was removed from
+that one Argo CD application and the digest set back by hand, which let the previous replica set start a pod on
+`k3s-server-03` (to undo when the node is back: apply `services/argocd/apps/homepage.yaml` again). Verified: the
+sequence in the Deployment's events and status (`terminatingReplicas: 1`, replica set scaled to 0). It shows a
+dependency the morning did not: with a node lost, any pod-template change of a Recreate Deployment or a StatefulSet
+that had a pod on it stops that service until the node returns, and Argo CD applies such a change by itself. Until
+three servers are Ready no change of that kind is merged ([TASK-115](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)).
+
+**Three hours in (18:25Z): Renovate paused, three pod-template pins held.** Read at 18:25Z: `k3s-server-03` at 81 %
+of its memory (6,497 MiB used; `openproject-web` alone 2,298 MiB), `k3s-server-01` at 74 %, no memory pressure
+condition, kubelet still without a memory eviction threshold (the reservation work waits for three servers). The
+Renovate run of 17:17Z completed in 55 s on that server; the next one is due at 21:17Z. Because a Renovate run on
+a tight server preceded the first stall, the CronJob is suspended in Git (`services/renovate/cronjob.yaml`, Argo CD
+self-heals a manual patch) until the three servers are Ready. For the same reason the digest pins of three
+Recreate Deployments (Homepage, NetBox's access proxy cache, the TrueNAS graphite exporter) and the
+kube-state-metrics chart update are held back from the dependency housekeeping: Argo CD would roll them by
+itself. Not verified: that a Renovate run would stall the server again; the pause is a precaution.
 
 ## Corrections since the outage
 

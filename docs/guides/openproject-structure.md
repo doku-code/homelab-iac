@@ -14,7 +14,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject structure as code
 
-> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [c13d443c60fc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c13d443c60fc1104b7df503d7633d846d06b0c55/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
+> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [f42fceb67c2b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f42fceb67c2bb5920053a562a3e97070de1237cf/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
 >
 > **Related:** [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [OpenProject 18.0.1 administration pages and forms](/docs/reference/external/openproject-18-admin-forms) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
 
@@ -113,7 +113,7 @@ A status that contradicts its stage (planned with stage review, for example) is 
 | Role | Can | Cannot |
 |---|---|---|
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
-| DokuLab Worker | view, comment, create work packages (they start in Backlog: the worker has no transition out of it), attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, version, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition) |
+| DokuLab Worker | view, comment, create work packages (they start in Backlog: the worker has no transition out of it), attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition) |
 | DokuLab Reader | view | anything else |
 | DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (every transition), edit them (versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
 
@@ -148,7 +148,20 @@ once in each project. Filters combine with AND only.
 | Status by repository (per project) | open; grouped by status | |
 
 The plan checks every filter name with `GET /api/v3/queries/filters/<name>` before it creates anything. Each query
-goes through `POST /api/v3/queries/form` first; a validation error stops that query and creates nothing.
+goes through `POST /api/v3/queries/form` first; a validation error stops that query and creates nothing. A created
+query's answer must hold every column, sort and grouping sent; one missing stops apply with an `error:` line naming
+the query (18.0.1 drops an unknown work package link without an error; the same is assumed possible here).
+
+No query filters, sorts or groups by version. Every query shows the target versions column, `targetVersions`, held
+in one constant (`VERSION_COLUMN` in `scripts/openproject-structure.py`). Read live on 18.0.1 (2026-12-07, the
+lead's token, nothing written):
+
+- the column `GET /api/v3/queries/columns/targetVersions` answers 200, `…/columns/version` 404; a query created with
+  the column `version` is stored with `targetVersions` (the scratch queries the first structure apply made hold it,
+  so none needs a change);
+- the filter is `targetVersion` (singular, 200); `version` also answers 200, `targetVersions` 404; a single filter
+  is read at `/api/v3/queries/filters/<id>`, the collection answers 404;
+- the allowed columns, `sortBy` and `groupBy` for versions are `targetVersions` and `observedInVersions`.
 
 ## Boards
 
@@ -284,7 +297,7 @@ delete them (row 32), the administrator does (Work packages → the three → De
 | 7 | lead | `PATCH work_packages/{other}` (Backlog → Implementation) | 200 |
 | 8 | lead | `POST work_packages/{wp}/activities` (comment) | 201 |
 | 9 | lead | `POST work_packages/{wp}/relations` (relate) | 201 |
-| 10 | lead | `PATCH work_packages/{wp}` (set version) | 200 |
+| 10 | lead | `PATCH work_packages/{wp}` (set target version) | 200 |
 | 11 | lead | `POST memberships` (add a member) | 403 or 422 |
 | 12 | lead | `PATCH projects/{project}` (edit the project) | 403 or 422 |
 | 13 | lead | `POST users` (create an account) | 403 or 422 |
@@ -541,7 +554,9 @@ H4. make openproject-structure-plan again: no `enable type` manual line, no BLOC
 - The users payload with `status: invited` and an `.invalid` address. The invitation mail cannot be delivered.
   The administration tool activates the account by setting its password (live checklist step 6).
 - The saved query body: columns as `_links.columns`, the operator href `>t-`, label values as `/api/v3/labels/<id>`,
-  `groupBy`. The form endpoint is the check.
+  `groupBy`. The form endpoint is the check. Whether 18.0.1 drops a truly unknown column or refuses it (422): the
+  fake drops it; the version column itself is settled (section Queries).
+- That a permission row's answer holds every link it sent (the checks fail a 2xx that dropped one).
 - The board scope string the plan matches (`/projects/<identifier or id>/boards`) and the name of the status
   board template in the UI.
 - Every expected status code in the permission table.

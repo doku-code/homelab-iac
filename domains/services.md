@@ -14,6 +14,7 @@ editor: markdown
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
 | [Service catalog](/docs/hubs/service-catalog) | map | current | Every service of the platform: its site, where it runs, what signs people in and where its data lives. |
+| [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric) | api-reference | current | The Actions endpoints the CI collector reads (runs, a run, its jobs, tasks), read live 2026-12-07; jobs carry no times, their tasks do |
 | [NetBox 4.7 REST API, chart 8.3.107 and the netbox.netbox collection](/docs/reference/external/netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll) | api-reference | current | What the NetBox deployment and reconciliation rely on: chart values, superuser and v2 tokens, filters used by the sync, nb_inventory behaviour. |
 | [DokuLab engineering program](/docs/architecture/dokulab-program) | architecture | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
 | [Target homelab platform architecture](/docs/architecture/platform) | architecture | current | Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups. |
