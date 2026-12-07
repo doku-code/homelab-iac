@@ -462,10 +462,10 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 5. **Merge the three SDK branches** `fix/trusted-publish` through pull requests in their repositories: `ci` passes,
    including `readme-install` (the README's block against the registry). From then on no workflow of theirs reads a
    secret and `release.yml` uploads nothing.
-6. **The upload tool's lock, before its first use**: `requirements-sdk-upload.txt` was compiled for Python 3.11 without
-   environment markers, outside this repository's review of each name (it came from doku-secrets-sdk), and the
-   workstation runs another Python; `make sdk-release-upload` refuses a `python3` whose minor version is not the one
-   the lock's header names. On the workstation, in a throwaway directory:
+6. **The upload tool's lock, again whenever the workstation's Python or twine changes**: `requirements-sdk-upload.txt`
+   is compiled without environment markers for one Python (3.13 since 2026-12-07, the workstation's; the first copy
+   came from doku-secrets-sdk for 3.11); `make sdk-release-upload` refuses a `python3` whose minor version is not the
+   one the lock's header names. On the workstation, in a throwaway directory:
 
    ```sh
    d="$(mktemp -d)"; v="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
