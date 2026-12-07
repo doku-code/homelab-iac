@@ -338,7 +338,9 @@ stop_watchdog() {  # TERM to the watchdog only while it is still the process sta
   [[ -n $watchdog ]] || return 0
   proc_start "$watchdog"
   [[ -n $REPLY && ${REPLY%% *} != Z ]] || return 0
-  # Its start time unread at its start: the gate's live child under that pid is the watchdog (no step starts after it).
+  # Its start time unread at its start: the gate's live child under that pid is taken for the watchdog (no step starts
+  # after it). Under PrivatePIDs=yes the gate is the namespace's pid 1 and so also the parent of every orphan a step
+  # left: one that reused the watchdog's pid would get this TERM. Harmless: it happens only after a failure.
   if [[ ${REPLY#* } == "$watchdog_started" || ( -z ${watchdog_started#*:} && ${REPLY#* } == "$$:"* ) ]]; then
     kill "$watchdog" 2>/dev/null || true
   fi
@@ -365,9 +367,12 @@ step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
 # ended by a signal ("Killed", possibly another child's: the step's own status stands and the notice is dropped), and
 # wait's complaint for a pid it does not know (status 127, "pid <pid> is not a child"): only a line that names the
 # waited pid as a whole number means the step's status is lost; a 127 without one is the step's own (command not
-# found). At most wait_err_lines lines are read per wait: a writer that keeps the file growing (a step of the same
-# account can reach the descriptor through /proc) ends the gate instead of holding it in the loop.
-wait_err_lines=20
+# found). Only bash's two formats name it: "pid <pid> is not a child" and "<shell>: line <n>: <pid> <notice>"; digits
+# elsewhere in a line (a line number, a path) never do. At most wait_err_lines reads of at most 1024 bytes each per
+# wait: a writer that keeps the file growing (a step of the same account can reach the descriptor through /proc), with
+# or without newlines, ends the gate instead of holding it in the loop. Two lines per running step are allowed beyond
+# 20: after a mass cancel one wait may print a notice for each of them.
+wait_err_lines=$(( 20 + 2 * jobs ))
 wait_err=$(mktemp "$work/wait-err.XXXXXX")
 exec {wait_err_w}>"$wait_err" {wait_err_r}<"$wait_err"
 nap_fifo=$work/nap.$$
@@ -382,10 +387,11 @@ collect() {  # record every step that has ended; 0 when there was one. Failures 
     i=${pid_index[$pid]} rc=0
     wait "$pid" 2>&"$wait_err_w" || rc=$?
     said="" lines=0
-    while IFS= read -r line <&"$wait_err_r" || [[ -n $line ]]; do
+    while IFS= read -r -n 1024 line <&"$wait_err_r" || [[ -n $line ]]; do
       lines=$((lines + 1))
       (( lines <= wait_err_lines )) || give_up "wait's error output after step $i keeps growing (more than $wait_err_lines lines)"
-      [[ -n $said || ! $line =~ (^|[^0-9])$pid([^0-9]|$) ]] || said=$line
+      [[ -n $said ]] || ! [[ $line =~ pid\ $pid\ is\ not\ a\ child || $line =~ ^[^:]*:\ line\ [0-9]+:\ $pid\  ]] \
+        || said=$line
       line=""
     done
     if (( rc == 127 )) && [[ -n $said ]]; then

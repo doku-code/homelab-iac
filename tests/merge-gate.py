@@ -1451,6 +1451,16 @@ WAIT_OTHER_NOTICE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@
 # here wait writes more lines than the gate reads (minor 2).
 WAIT_FLOOD = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
               'if [ $# = 1 ]; then for n in $(seq 1 40); do echo "noise $n" >&2; done; fi; return $rc')
+# The same without a newline: one line of 40 000 bytes (nit 4: the reads are bounded in bytes too).
+WAIT_FLOOD_ONE_LINE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+                       'if [ $# = 1 ]; then head -c 40000 /dev/zero | tr "\\0" x >&2; fi; return $rc')
+# Another child's notice whose line number is the waited pid (nit 5: small pids under PrivatePIDs): no lost status.
+WAIT_LINE_NUMBER = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+                    'if [ $# = 1 ] && [ $rc = 127 ]; then '
+                    'printf "merge-gate.sh: line %s: 4%s Killed   ( exec other )\\n" "$1" "$1" >&2; fi; return $rc')
+# 25 notices from one wait (nit 6: a mass cancel with several steps running): within 20 + 2 per job, not "growing".
+WAIT_NOTICES = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+                'if [ $# = 1 ]; then for n in $(seq 1 25); do echo "merge-gate.sh: line 9: 9$n Terminated" >&2; done; fi; return $rc')
 TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
 # Steps that end in the same instant: each says it started, then waits for the file the test creates once all three
 # run (no clock: a loaded runner only delays it); "oom" kills its own process group as the kernel's OOM killer would
@@ -1497,13 +1507,27 @@ def check_gate_review_points(tmp: Path):
     for kept in tmp.glob("merge-gate.*"):
         shutil.rmtree(kept)
 
-    # Minor 2: more lines than the gate reads: it stops, saying so, and never prints PASS.
-    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, **{"BASH_FUNC_wait%%": f"() {{ {WAIT_FLOOD}; }}"}), check=False)
-    out = result.stdout + result.stderr
-    assert result.returncode == 1 and re.search(r"^merge-gate: FAIL: wait's error output after step \d+ keeps growing", out, re.M), out
-    assert "PASS" not in out, out
-    for kept in tmp.glob("merge-gate.*"):
-        shutil.rmtree(kept)
+    # Minor 2: more lines than the gate reads: it stops, saying so, and never prints PASS. Nit 4: the same for one
+    # line without a newline (bounded in bytes).
+    for flood in (WAIT_FLOOD, WAIT_FLOOD_ONE_LINE):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", **{"BASH_FUNC_wait%%": f"() {{ {flood}; }}"}),
+                     check=False)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1 and re.search(r"^merge-gate: FAIL: wait's error output after step \d+ keeps growing", out, re.M), out
+        assert "PASS" not in out, out
+        for kept in tmp.glob("merge-gate.*"):
+            shutil.rmtree(kept)
+
+    # Nit 5: the waited pid only as another notice's line number: the step's own 127, nothing lost. Nit 6: 25 notices
+    # from one wait with 4 jobs: within the bound, the step's own failure is reported.
+    for notice in (WAIT_LINE_NUMBER, WAIT_NOTICES):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", **{"BASH_FUNC_wait%%": f"() {{ {notice}; }}"}),
+                     check=False)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1 and re.search(r"^merge-gate: FAIL step 4/\d+ validate\.yml: missing \(exit 127, ", out, re.M), out
+        assert "lost the exit status" not in out and "keeps growing" not in out, out
+        for kept in tmp.glob("merge-gate.*"):
+            shutil.rmtree(kept)
 
     text = gate.read_text()
     collection = text[text.index("proc_start() {"):text.index("\n# What wait writes")]
