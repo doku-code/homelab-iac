@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-07
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
 
@@ -249,7 +249,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
 2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
-   candidate's second, and both must pass. The gate is `scripts/merge-gate*`, `scripts/lead-integrate.sh`,
+   candidate's second, and both must pass. The gate is `scripts/merge-gate*` (the run report included), `scripts/job-success-metric.py`, `scripts/lead-integrate.sh`,
    `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
    `paths` or `documents`, which decide where the harness reads and writes, is named separately), the workflows the
    gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`), **an added workflow, and a
@@ -441,13 +441,57 @@ reviewed. `python3` is the distribution's, as in CI; the controller step gets th
 ends the gate:
 
 ```text
-merge-gate: FAIL step 5/8 validate.yml: breaks on purpose (exit 3, 0s)
+merge-gate: FAIL step 5/8 validate.yml: breaks on purpose (exit 3, 0.1s)
 merge-gate: --- last 40 lines of its output ---
   | context-line
   | boom-on-stderr
 merge-gate: --- end of output; full log: <work>/logs/005.log ---
+merge-gate: cancel  6/8 validate.yml: after (not started: step 5 failed)
+merge-gate: timing steps=4.2s summed=4.3s jobs=6 concurrent=0
 merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
 ```
+
+**Concurrent steps** ([TASK-112](../../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md)).
+The set and the text of the steps stay what the workflows say; only their timing changes. Main's parser writes
+`concurrent.tsv` beside `plan.tsv` (read once, before any step, read-only like the plan): a run step is concurrent when
+every line of it is an offline check (`make <name>-check`, `.venv/bin/python tests/<name>.py`, `docker-compose -f …
+config --quiet`, `git show --format= --check HEAD`, optionally behind `NAME=value` assignments and `set -euo
+pipefail`), or when its exact text is in `CONCURRENT_REVIEWED` (keyed on workflow, name and sha256 like `SKIPS`; an
+edited step is a barrier until reviewed again). Every other step is a **barrier**: it starts when every step before it
+has ended and nothing after it starts before it ends. So the steps that build state later steps read stay in order
+(the secret scan, `Rebuild controller environment`, the generated-docs step, `make collections`, the docs workflow's
+harness venv, the final `git diff --check`), and a step of an unknown kind is serial. What concurrent steps share is
+the checkout (read), the controller venv and collections (written only by barriers before them), and `TMPDIR` (each
+takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
+`.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
+
+The gate runs at most `MERGE_GATE_JOBS` at a time (default half the cores: each step starts processes of its own;
+`1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
+and the stamp names it as an override). Each step's output goes to its own log; the `ok`, `skip`, `FAIL` and `cancel`
+lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
+steps still running are stopped (their process group, `setsid`: TERM, then KILL after `MERGE_GATE_STOP_GRACE`, 10 s),
+and every step that did not finish is named with `cancel` (stopped after how long, or not started); the first failure
+keeps its `FAIL` block with its name and output tail. Stopping rather than finishing them: the candidate is refused
+either way, a serial run never got that far, and the lead gets the answer sooner. The trust boundary is unchanged: the
+plan and `concurrent.tsv` come from main's parser in the lead's read-only code copy, the candidate's workflows are its
+data, and a candidate can only make its own steps serial (an unknown line) or concurrent with each other (check lines);
+it cannot add, remove or reorder a step, and every barrier, the generated-docs step included, still runs alone.
+
+**The run report.** When an integration ends (pass, failure or interruption) `lead-integrate.sh` runs main's
+`scripts/merge-gate-report.py` as the lead and writes `.local/merge-gate/<sha>.report.json` and `<sha>.report.md` beside
+`<sha>.log`: per unit (trusted checks, main's gate, the candidate's gate, each attempt) its lead-measured seconds, exit
+code and result; per step its index, workflow, name, result (`ok`, `failed`, `skipped` with the reason, `cancelled`),
+seconds and self-skipped cases; totals; the commit, tree and base; the verified tool versions; the jobs. The Markdown
+lists the slowest ten steps and compares the run with the previous passing report in that directory: the gate's total
+and every step, absolute and in percent, with a `WARNING` line (also printed by `lead-integrate.sh`) for each that grew by
+more than 20 % **and** 30 s. One metric push per run, through `scripts/job-success-metric.py`'s `push()` (one endpoint,
+`JOB_METRICS_URL`, `off` disables; `LEAD_INTEGRATE_REPORT_PUSH=0` skips it):
+`homelab_merge_gate_duration_seconds`, `homelab_merge_gate_steps` and `homelab_merge_gate_last_run_timestamp_seconds`,
+labelled `job="merge-gate"`, `instance` and `result` only (never a commit, run or branch). The report never changes a
+result (its exit status is ignored; a crash of it is tested), and what it reads from a unit's output is evidence like
+the skipped cases above: a step can print gate-shaped lines, so only the unit times and exit codes are the lead's own.
+A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
+`scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
