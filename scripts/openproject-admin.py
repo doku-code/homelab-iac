@@ -1019,12 +1019,23 @@ class Admin:
         dokulab = {oc.project_spec(k, self.config)["identifier"] for k in oc.project_keys(self.config)}
         present = {str(p.get("identifier")): p for p in projects}
         absent = sorted(dokulab - set(present))
+        # deleting a project deletes its subprojects: a demonstration project with any child is not deleted
+        children: dict[str, list[str]] = {}
+        for p in projects:
+            parent = str((((p.get("_links") or {}).get("parent") or {}).get("href")) or "")
+            if parent:
+                children.setdefault(parent.rstrip("/").rsplit("/", 1)[-1], []).append(str(p.get("identifier")))
         for ident, project in sorted(present.items()):
             if ident in dokulab:
                 continue
             if ident not in DEMO_PROJECTS:
                 self.r.ok("project", ident, "not a DokuLab project: kept (this tool deletes only "
                           + " and ".join(DEMO_PROJECTS) + ")")
+                continue
+            subprojects = children.get(str(project.get("id")), [])
+            if subprojects:
+                self.r.problem("project", ident, f"has subprojects ({', '.join(sorted(subprojects))}), which its "
+                               "deletion would delete: not deleted (move or delete them by hand first)")
                 continue
             if absent:
                 self.r.wait("project", ident, f"delete once every DokuLab project exists (missing: {', '.join(absent)})")

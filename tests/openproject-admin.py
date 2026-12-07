@@ -355,6 +355,15 @@ code, out, err = r("demo-apply")
 idents = {p["identifier"] for p in r.fake.projects.values()}
 check(code == 0 and not idents & set(adm.DEMO_PROJECTS) and "other-team" in idents,
       f"demo-apply deletes exactly the two demonstration projects ({code}; {err.strip()})")
+r2 = Run()
+r2.fake.structure_apply()
+demo_id = next(pid for pid, p in r2.fake.projects.items() if p["identifier"] == "demo-project")
+r2.fake.add_project("demo-child", "Under the demo", parent=demo_id)
+code, out2, err2 = r2("demo-apply")
+idents2 = {p["identifier"] for p in r2.fake.projects.values()}
+check(code == 1 and "demo-project: PROBLEM has subprojects (demo-child)" in out2 and {"demo-project", "demo-child"} <= idents2
+      and "your-scrum-project" not in idents2,
+      f"a demonstration project with a subproject is a PROBLEM and kept; the other is deleted ({code}; {lines(out2, 'project ')})")
 check("other-team: not a DokuLab project: kept" in out, "a project that is neither DokuLab's nor a demo is reported, kept")
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")

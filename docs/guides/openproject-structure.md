@@ -380,7 +380,7 @@ The tool refuses to run in these cases:
 - a debug directory outside `.local/`.
 
 `demo-apply` deletes `demo-project` and `your-scrum-project` by exact identifier, and only once every project of
-`structure.yaml` exists. Any other project that is not DokuLab's is listed as kept.
+`structure.yaml` exists. One with a subproject is a PROBLEM and kept (deleting it would delete the subproject). Any other project that is not DokuLab's is listed as kept.
 
 ## Administration checklist
 

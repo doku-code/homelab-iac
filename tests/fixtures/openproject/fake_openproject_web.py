@@ -114,8 +114,9 @@ class Fake:
                               "types": {t["id"] for t in self.types.values() if t["name"] in types}}
         return pid
 
-    def add_project(self, ident, name, admin_member=False):
+    def add_project(self, ident, name, admin_member=False, parent=None):
         pid = self._project(ident, name, types=["Task", "Bug"])
+        self.projects[pid]["parent"] = parent
         if admin_member:
             self.memberships[next(self.counter)] = {"project": pid, "principal": 1}
         return pid
@@ -709,7 +710,9 @@ class Fake:
         return {"_type": "User", "id": u["id"], "login": u["login"], "admin": u["admin"], "status": u["status"]}
 
     def project_json(self, p):
-        return {"_type": "Project", "id": p["id"], "identifier": p["identifier"], "name": p["name"]}
+        parent = {"href": f"{API}/projects/{p['parent']}"} if p.get("parent") else {"href": None}
+        return {"_type": "Project", "id": p["id"], "identifier": p["identifier"], "name": p["name"],
+                "_links": {"parent": parent}}
 
     def grid_json(self, g):
         return {"_type": "Grid", "id": g["id"], "name": g["name"], "rowCount": g["rowCount"],
