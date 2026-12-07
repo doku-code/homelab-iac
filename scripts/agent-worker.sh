@@ -60,7 +60,9 @@ fi
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
 # In a scope of the workers' slice, as the lead's sudo starts it (the scope's processes are root's until sudo -u).
-in_slice=(sudo -n systemd-run --quiet --scope --slice="$SLICE" --)
+# --expand-environment=no: systemd-run would expand ${...} and $VAR words in the command itself (seen live on 2026-12-07
+# in the role's proof); what follows `--` reaches the worker's shell unchanged.
+in_slice=(sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$SLICE" --)
 need_slice() {  # the slice must be installed: refuse otherwise (one line, naming the role)
   local state
   state=$(systemctl show -p LoadState --value -- "$SLICE" 2>/dev/null || true)

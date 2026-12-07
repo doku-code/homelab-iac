@@ -83,10 +83,25 @@ help:
 	@echo '  program-board      show the program board of tasks/'
 	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
+	@echo 'Cleaning up after it (lead only): make lead-cleanup (dry run; LEAD_CLEANUP_ARGS="workers" for the work area).'
 	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
 
 install-hooks:
 	scripts/install-hooks.sh
+
+# The lead's by-products (TASK-121): left integration worktrees and merged candidate branches, or with
+# LEAD_CLEANUP_ARGS="workers [--keep slug,...]" the workers' regenerable caches. lead-cleanup only prints.
+# The arguments reach the shell single-quoted (each ' escaped) and are only split into words there (globbing off),
+# never run as shell text: a branch name may hold $, ;, | or a backquote. A name that came from a worker: call the
+# script directly, quoted.
+LEAD_CLEANUP_QUOTED = '$(subst ','\'',$(LEAD_CLEANUP_ARGS))'
+.PHONY: lead-cleanup lead-cleanup-apply
+lead-cleanup:
+	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args
+
+lead-cleanup-apply:
+	@test "$(LEAD_CLEANUP_APPROVED)" = yes || (echo "Read make lead-cleanup first; then LEAD_CLEANUP_APPROVED=yes"; exit 1)
+	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args --apply
 
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)

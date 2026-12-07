@@ -300,6 +300,10 @@ jobs:
       - name: Test that the tests leave no temporary files
         run: .venv/bin/python tests/tempdirs.py
 
+      # Offline: temporary repositories and a fake workers' area; sudo, systemctl and the session list are stubs.
+      - name: Test the lead's cleanup command offline
+        run: .venv/bin/python tests/lead-cleanup.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline

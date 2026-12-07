@@ -257,7 +257,8 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
     return out
 
 
-# The lead's notification settings (TASK-096): the global entry of my_preferences; these must be on for the cycle.
+# The lead's notification settings (TASK-096): the global entry of users/me/preferences (the specification's
+# my_preferences redirects there on 18.0.1); these must be on for the cycle.
 CYCLE_NOTIFICATIONS = ("workPackageCreated", "workPackageCommented", "workPackageProcessed", "workPackagePrioritized")
 
 

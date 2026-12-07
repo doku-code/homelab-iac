@@ -176,8 +176,9 @@ status and this identifier.
   read-only:
   - `GET /notifications`: elements with `id`, `reason`, `readIAN`, `createdAt` and the links `activity`, `actor`,
     `project`, `resource` and `readIAN`. The filter `readIAN = f` works.
-  - `GET /my_preferences`: `notifications` holds one global entry (`_links.project.href` null). Its flags are `watched`,
-    `assignee`, `responsible`, `mentioned`, `shared` and the `workPackage*` events; the specification's example says
+  - `GET /my_preferences` (followed through its redirect, below): `notifications` holds one global entry
+    (`_links.project.href` null). Its flags are `watched`, `assignee`, `responsible`, `mentioned`, `shared` and the
+    `workPackage*` events; the specification's example says
     `involved` instead of the first two.
   - `GET /work_packages/{id}/activities`: elements with `id`, `version`, `comment`, `details`, `internal`, `createdAt`
     and the links `user` and `workPackage`.
@@ -189,6 +190,12 @@ status and this identifier.
   - another user's notification answers 404;
   - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
   - `PATCH /my_preferences` takes the properties to change.
+
+  Read live at 22:45Z as the lead: **the specification's `/my_preferences` is a redirect on 18.0.1.** `GET` answers 301
+  and `PATCH` 308, both with `Location: /api/v3/users/me/preferences` (relative). `GET` and `PATCH
+  /api/v3/users/me/preferences` answer 200; an empty `{}` PATCH left the document byte-identical. The repository's client
+  follows a redirect on a GET only and refuses one on a write, so the lead's notification settings are written to
+  `users/me/preferences` (`scripts/openproject_cycle.py` `PREFERENCES`).
 
   Read live at 20:15Z as the lead:
   - a saved query's result elements carry `lockVersion`;

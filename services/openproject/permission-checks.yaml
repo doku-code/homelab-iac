@@ -11,6 +11,11 @@
 # checks the created work package's status. `upload: <file name>` sends a small text file as a multipart attachment
 # instead of a body. Nothing is deleted: the lead may not delete; the administrator removes the scratch work
 # packages by hand (and every work package a failed creation row made: its FAIL line names it).
+# `readback` (a refused row only): the lead reads a field of the object (`comment.raw`, on a PATCH or DELETE) or counts
+# the relations of the work package (`relations`, on a POST work_packages/{x}/relations) before and after the call; the
+# line then quotes the refusal's message, shortened. A `relations` row needs a pair no earlier lead row relates and a
+# later lead row with the same method, path and body expecting 201 (its control), checked when the file is loaded.
+# `echo` (a 2xx row): the answer's field holds the text the body sent (never printed).
 #
 # MCP rows (`tool` instead of `method`, `args` instead of `body`, `expect` ok and/or refused; or `resource`, a resource
 # template read with `args` as its variables, `expect` ok and/or empty): the call runs through POST /mcp with the
@@ -41,8 +46,6 @@ rows:
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
   - {role: lead, method: POST, path: "work_packages/{wp}/activities", expect: [201], why: comment, save: comment,
      body: '{"comment": {"raw": "lead check"}}'}
-  - {role: lead, method: POST, path: "work_packages/{wp}/relations", expect: [201], why: relate,
-     body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{other}"}}}'}
   - {role: lead, method: POST, path: "work_packages/{wp}/attachments", expect: [201], why: attach a file,
      save: attachment, upload: permission-check-lead.txt}
   # the specification answers 200 or 201 to a watcher added (the lead may watch; it is watched by default as author)
@@ -63,7 +66,7 @@ rows:
   # a comment refused as 404, not 403, on 18.0.1 (live, 2026-12-07): a refusal either way
   - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403, 404], body: '{"comment": {"raw": "x"}}'}
   - {role: reader, method: PATCH, path: "activities/{comment}", expect: [403, 404], why: edit the lead's comment,
-     readback: comment.raw, body: '{"comment": {"raw": "edited by the reader"}}'}
+     readback: comment.raw, body: '{"comment": "edited by the reader"}'}
   - {role: reader, method: POST, path: "projects/{project}/work_packages", expect: [403, 422],
      body: '{"subject": "x", "_links": {"type": {"href": "{type:Task}"}}}'}
   # the worker: comment, move its own work Implementation → Review, nothing else. It creates nothing: 18.0.1 takes
@@ -88,20 +91,25 @@ rows:
      body: '{"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: subject,
      body: '{"lockVersion": {lv}, "subject": "x"}'}
-  # no relation, watcher or other's comment: the links and notifications the lead relies on
-  - {role: worker, method: POST, path: "work_packages/{other}/relations", expect: [403], why: relate (not its own),
-     body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{wp}"}}}'}
+  # no relation, watcher or other's comment: the links and notifications the lead relies on. 18.0.1 refuses a relation
+  # with 422 MultipleErrors (live, 2026-12-07; the specification says 403), and answers 422 too for a pair already
+  # related: so the pair has no relation yet, the lead counts the relations of {other} before and after, and the lead
+  # creates the same relation afterwards (the control, below)
+  - {role: worker, method: POST, path: "work_packages/{other}/relations", expect: [403, 422], why: relate (not its own),
+     readback: relations, body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{wp}"}}}'}
   - {role: worker, method: POST, path: "work_packages/{other}/watchers", expect: [403], why: add the lead as watcher,
      body: '{"user": {"href": "{user:dokulab-lead}"}}'}
   - {role: worker, method: DELETE, path: "work_packages/{other}/watchers/{user_id:dokulab-lead}", expect: [403],
      why: remove the lead as watcher}
   # comments stay as written (the lead's decision, TASK-096: an edited comment keeps its activity id, so the lead would
   # never be shown it again): no edit of the lead's comment, nor of its own (no edit_own_work_package_comments); the
-  # lead reads the text back before and after each refusal, and edits its own comment as the control (row below)
+  # lead reads the text back before and after each refusal, and edits its own comment as the control (row below).
+  # The body is a string under `comment`: 18.0.1 refuses the specification's object form {"comment": {"raw": …}} with
+  # 400 for every caller (live, 2026-12-07); the answer still carries comment.raw
   - {role: worker, method: PATCH, path: "activities/{comment}", expect: [403], why: edit the lead's comment,
-     readback: comment.raw, body: '{"comment": {"raw": "edited by the worker"}}'}
+     readback: comment.raw, body: '{"comment": "edited by the worker"}'}
   - {role: worker, method: PATCH, path: "activities/{worker_comment}", expect: [403], why: edit its own comment,
-     readback: comment.raw, body: '{"comment": {"raw": "edited by the worker"}}'}
+     readback: comment.raw, body: '{"comment": "edited by the worker"}'}
   # attachments: the worker holds add_work_package_attachments, project-wide, so 201 on any work package it sees
   # (Community Edition cannot scope it); the specification's refusal text names edit or add work package instead,
   # so 403 is accepted too until the first live run reads the answer
@@ -123,10 +131,13 @@ rows:
      body: '{"name": "permission check", "_links": {"definingProject": {"href": "/api/v3/projects/{project}"}}}'}
   - {role: worker, method: POST, path: queries, expect: [403, 422], why: a public query,
      body: '{"name": "permission check", "public": true}'}
-  # the lead approves, may not delete, and closes the scratch work; the control of the comment rows: the same edit is
-  # valid, the lead may make it (edit_work_package_comments)
+  # the lead approves, may not delete, and closes the scratch work; the controls of the comment rows (the same edit
+  # is valid, the lead may make it: edit_work_package_comments) and of the worker's relation row (the same relation,
+  # which no relation was in the way of)
   - {role: lead, method: PATCH, path: "activities/{comment}", expect: [200], why: edit its own comment (the control),
-     body: '{"comment": {"raw": "edited by the lead"}}'}
+     echo: comment.raw, body: '{"comment": "edited by the lead"}'}
+  - {role: lead, method: POST, path: "work_packages/{other}/relations", expect: [201], why: relate (the control),
+     body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{wp}"}}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Review → Done,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}'}
   - {role: lead, method: DELETE, path: "work_packages/{wp}", expect: [403], why: the role leaves out delete_work_packages}

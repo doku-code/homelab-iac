@@ -2267,6 +2267,173 @@ def check_integration_killed(tmp: Path):
         assert f"lead-integrate: removed the leftover {path}" in out and not path.exists(), out
 
 
+def check_integration_candidate_skip(tmp: Path):
+    """TASK-118 part 2, correction 1: the candidate's steps unit runs only when its executor differs from main's
+    (scripts/merge-gate.sh or scripts/merge-gate-steps.py, mode or blob). Both steps units run the same candidate
+    commit with the same plan, harness, ignore list and network, all made on the lead's side by main's parser and
+    from main's tree; only the executor comes from the commit copy_gate copies. Every other check of a gate change
+    stands: --accept-gate-change is still required."""
+    report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
+    stamps = lead / ".local/merge-gate"
+
+    def steps_units(name, files, units):
+        worker_branch(lead, env, name, files)
+        start = git(lead, env, "rev-parse", "main")
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and "refused: the candidate touches the gate" in out and git(lead, env, "rev-parse", "main") == start, out
+        drop_worktrees(lead, env)
+        before = len(gate_calls(tmp))
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        assert rc == 0 and "main fast-forwarded" in out, out
+        assert [c[0] for c in gate_calls(tmp)[before:]] == units, (name, gate_calls(tmp)[before:])
+        merged = git(lead, env, "rev-parse", "main")
+        return out, (stamps / f"{merged}.ok").read_text(), merged
+
+    skip_line = "candidate_gate=skipped (executor identical)"
+    # harness.yaml only: main's harness runs in both units and reads the candidate's harness.yaml from the same
+    # checkout: one steps unit; the stamp and the report say why.
+    out, stamp, merged = steps_units("task/harness-only", {"harness.yaml": TOY_HARNESS["harness.yaml"] + "verification: {}\n"},
+                                     ["main"])
+    assert skip_line in stamp.splitlines() and "summary_candidate_gate=" not in stamp, stamp
+    assert "the candidate's gate is not run: scripts/merge-gate.sh scripts/merge-gate-steps.py are main's" in out, out
+    report = json.loads((stamps / f"{merged}.report.json").read_text())
+    assert report["candidate_gate"] == "skipped (executor identical)" and [u["label"] for u in report["units"]] == ["trusted", "main"]
+    assert "- candidate gate: skipped (executor identical)" in (stamps / f"{merged}.report.md").read_text()
+    # A workflow-only change: one steps unit. Both units would run the plan the lead's main parser derived from the
+    # candidate's workflows (copy_gate's --emit takes nothing from the commit it copies), on the same checkout.
+    out, stamp, _ = steps_units("task/workflow-only", {".forgejo/workflows/deploy.yml": "on: workflow_dispatch\njobs: {}\n"},
+                                ["main"])
+    assert skip_line in stamp.splitlines() and "gate_change=.forgejo/workflows/deploy.yml" in stamp, stamp
+    # The executor changed: merge-gate.sh, or the parser beside it (the unit runs it: --cpu-budget, --check-tools):
+    # two steps units, and no skip recorded.
+    out, stamp, merged = steps_units("task/gate-sh", {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate")},
+                                     ["main", "candidate"])
+    assert skip_line not in stamp and "summary_candidate_gate=merge-gate: PASS" in stamp, stamp
+    assert json.loads((stamps / f"{merged}.report.json").read_text())["candidate_gate"] is None
+    out, stamp, _ = steps_units("task/parser", {"scripts/merge-gate-steps.py": STEPS.read_text() + "\n# changed\n"},
+                                ["candidate", "candidate"])  # main's stub since task/gate-sh calls itself so
+    assert skip_line not in stamp and "summary_candidate_gate=merge-gate: PASS" in stamp, stamp
+    # A run that skips the candidate's unit and then fails (here at the last full search) still reports the skip
+    # (review of part 2, nit 1).
+    before = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/skip-then-fail", {"harness.yaml": TOY_HARNESS["harness.yaml"] + "# again\n"})
+    (tmp / "fake-gate.mode").write_text("plant")
+    rc, out = integrate(lead, env, "task/skip-then-fail", "--accept-gate-change")
+    assert rc != 0 and "files of" in out and git(lead, env, "rev-parse", "main") == before, out
+    failed = sorted(stamps.glob("*.report.json"), key=lambda p: p.stat().st_mtime)[-1]
+    report = json.loads(failed.read_text())
+    assert report["result"] == "fail" and report["candidate_gate"] == "skipped (executor identical)", report
+    (tmp / "stray/planted").unlink()
+    (tmp / "fake-gate.mode").write_text("pass")
+    drop_worktrees(lead, env)
+    # A link or a submodule in place of an executor file differs (its tree entry does): the candidate's unit is due,
+    # copy_gate refuses the entry, nothing moves (review of part 2, nit 4).
+    for name, kind in (("task/gate-link", "link"), ("task/gate-submodule", "submodule")):
+        git(lead, env, "checkout", "-q", "-b", name, "origin/main")
+        target = "scripts/merge-gate-steps.py" if kind == "submodule" else "scripts/merge-gate.sh"
+        git(lead, env, "rm", "-q", "--cached", target)
+        (lead / target).unlink()
+        if kind == "link":
+            (lead / target).symlink_to("merge-gate-steps.py")
+            git(lead, env, "add", target)
+        else:
+            git(lead, env, "update-index", "--add", "--cacheinfo", f"160000,{before},{target}")
+        git(lead, env, "commit", "-q", "-m", f"feat: the gate's {kind}")
+        git(lead, env, "checkout", "-q", "-f", "main")
+        calls = len(gate_calls(tmp))
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        assert rc != 0 and git(lead, env, "rev-parse", "main") == before, (kind, out)
+        assert "candidate_gate=" not in out and "the candidate's gate is not run" not in out, (kind, out)
+        mode_text = "160000" if kind == "submodule" else "120000"
+        assert f"refused: {target} in the candidate is not a regular file (mode {mode_text})" in out, (kind, out)
+        assert len(gate_calls(tmp)) - calls == 1, "main's gate ran; the candidate's was due and its copy refused"
+        drop_worktrees(lead, env)
+    # Only the mode of the executor: the unit runs (identical means mode and blob).
+    git(lead, env, "checkout", "-q", "-b", "task/gate-mode", "origin/main")
+    (lead / "scripts/merge-gate.sh").chmod(0o755)
+    commit_all(lead, env, "feat: the gate executable")
+    git(lead, env, "checkout", "-q", "main")
+    before = len(gate_calls(tmp))
+    rc, out = integrate(lead, env, "task/gate-mode", "--accept-gate-change")
+    assert rc == 0 and [c[0] for c in gate_calls(tmp)[before:]] == ["candidate", "candidate"], (out, gate_calls(tmp)[before:])
+
+
+def check_integration_scans(tmp: Path):
+    """TASK-118 part 2, correction 5: the full search for files of the gate account runs before the first unit and
+    after the last, before anything is stamped or main moves; after each unit only the unit's write set (what its
+    properties let it write outside its run directory) is searched, and pgrep before the next one. Each search's
+    duration goes to the log and the report. A file planted outside the write set during a unit is still found by
+    the last full search: nothing moves."""
+    report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
+    stamps = lead / ".local/merge-gate"
+    mode = tmp / "fake-gate.mode"
+    searched = re.compile(r"^lead-integrate: searched (.+) for files of \S+ \((full|write-set), ([^)]+)\): \d+\.\ds$", re.M)
+
+    worker_branch(lead, env, "task/scans", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/scans")
+    assert rc == 0 and "main fast-forwarded" in out, out
+    scans = [(m.group(2), m.group(3), m.group(1)) for m in searched.finditer(out)]
+    assert scans == [("full", "before the first unit", str(tmp / "stray")),
+                     ("write-set", "after the trusted checks unit", str(tmp / "shm")),
+                     ("write-set", "after the main steps unit", str(tmp / "shm")),
+                     ("full", "after the last unit", str(tmp / "stray"))], scans
+    assert out.index("(full, after the last unit)") < out.index("main fast-forwarded"), out
+    report = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert [(x["kind"], x["when"]) for x in report["scans"]] == [(k, w) for k, w, _ in scans], report["scans"]
+    assert report["scan_seconds"] >= 0 and report["seconds_outside_units"] > 0, report
+    assert "- the lead's searches for files of the gate account: 4 in " in (
+        stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
+
+    # Planted outside the write set during the main unit: the searches of the write set pass, the last full one
+    # finds it, and main does not move.
+    before = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/plant", {"feature-2.txt": "two\n"})
+    mode.write_text("plant")
+    rc, out = integrate(lead, env, "task/plant")
+    assert rc != 0 and f"files of {env['MERGE_GATE_USER']} exist outside" in out and str(tmp / "stray/planted") in out, out
+    assert "(write-set, after the main steps unit)" in out and "(full, after the last unit)" in out, out
+    assert git(lead, env, "rev-parse", "main") == before and "main fast-forwarded" not in out, out
+    drop_worktrees(lead, env)
+    (tmp / "stray/planted").unlink()
+    # Planted in the write set: found right after the unit that wrote it, before the next unit.
+    mode.write_text("plant-shm")
+    rc, out = integrate(lead, env, "task/plant")
+    assert rc != 0 and str(tmp / "shm/planted") in out and "(write-set, after the main steps unit)" in out, out
+    assert "after the last unit" not in out and git(lead, env, "rev-parse", "main") == before, out
+    drop_worktrees(lead, env)
+    (tmp / "shm/planted").unlink()
+    # A root that is not a plain absolute path (find would take a leading dash as an expression) or not an existing
+    # directory (find would skip a typo with the exit status of a vanished file): refused, nothing moves (review
+    # of part 2, minor). Any error of find but a file vanished below a root stops the run too.
+    mode.write_text("pass")
+    for extra, needle in (({"MERGE_GATE_WRITE_SET": str(tmp / "shmm")}, f"not an existing directory: {tmp / 'shmm'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": str(tmp / "strayy")}, f"not an existing directory: {tmp / 'strayy'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": "-delete"}, "is not a plain absolute path: -delete"),
+                          ({"MERGE_GATE_WRITE_SET": f"{tmp / 'shm'} -fprint"}, "is not a plain absolute path: -fprint")):
+        rc, out = integrate(lead, dict(env, **extra), "task/plant")
+        assert rc != 0 and needle in out and git(lead, env, "rev-parse", "main") == before, (extra, out)
+        assert "main fast-forwarded" not in out
+        drop_worktrees(lead, env)
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_ROOTS="-delete"), "task/plant")
+    assert "lead-integrate: running" not in out, "a bad full-search root stops the run before any unit"
+    drop_worktrees(lead, env)
+    if os.geteuid() != 0:  # root reads a mode-000 directory
+        closed = tmp / "stray/closed"
+        closed.mkdir(mode=0)
+        try:
+            rc, out = integrate(lead, env, "task/plant")
+            assert rc != 0 and "Permission denied" in out and "cannot search for files of" in out, out
+            assert git(lead, env, "rev-parse", "main") == before
+        finally:
+            closed.chmod(0o700)
+            closed.rmdir()
+        drop_worktrees(lead, env)
+
+
 def check_integration_main_parser(tmp: Path):
     """TASK-118 review, major 1: outside bootstrap every lead-side call of the parser runs main's, also after copy_gate
     has copied an accepted candidate's gate (its parser differs) and while the candidate's unit runs: --emit,
@@ -2755,6 +2922,8 @@ case $mode in
   maps-other) echo changed > "$w/shared.txt"; patch ;;
   maps-extra) patch ;;
   maps-smuggle) index; patch ;;
+  plant) : > "$T/stray/planted"; pass "$sha" "$tree" ;;
+  plant-shm) : > "$T/shm/planted"; pass "$sha" "$tree" ;;
   hang) : > "$T/unit.started"; while [ ! -e "$T/unit.release" ]; do sleep 0.2; done; pass "$sha" "$tree" ;;
   maps-candidate) if [ "$GATE_ID" = candidate ]; then index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch
                   else pass "$sha" "$tree"; fi ;;
@@ -2938,6 +3107,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_root.mkdir()
     gate_root.chmod(0o2750)
     (tmp / "stray").mkdir()
+    (tmp / "shm").mkdir()  # the units' write set as the gate's searches see it (the host's /tmp, /var/tmp, /dev/shm)
     gate_bin = tmp / "gate-bin"
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
@@ -2945,7 +3115,7 @@ def setup_integration(tmp: Path, files: dict):
     env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), MERGE_GATE_SYSTEMCTL=str(stubs / "systemctl"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
-               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_WRITE_SET=str(tmp / "shm"), MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"),
                # The units' cgroup as the lead reads it while they run (TASK-118): a fake tree, read every second.
                STUB_CGROUP="/system.slice/stub.service", LEAD_INTEGRATE_CGROUP_ROOT=str(tmp / "cgroup"),
@@ -3114,7 +3284,10 @@ def check_integration(tmp: Path):
     check_unit_argv(tmp, env, start)
     sudo = (tmp / "sudo.log").read_text().splitlines()
     finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
-    assert len(finds) == 4, "the account's files are searched for before and after each of the two units"
+    write_set = [line for line in sudo if line.startswith(f"-n find {tmp / 'shm'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
+    # The full search before the first unit; after each of the two units its write set (TASK-118 correction 5); the
+    # full search after the last unit only on the way to a stamp (here the gate failed: nothing moves).
+    assert (len(finds), len(write_set)) == (1, 2), (finds, write_set)
     calls = gate_calls(tmp)
     assert len(calls) == 1 and calls[0][0] == "main" and calls[0][2] == str(tmp / "merge-gate/candidates.git"), calls
     assert calls[0][5] == "main", "main's harness is shipped with the gate"
@@ -3567,6 +3740,12 @@ def check_integration(tmp: Path):
         rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
         nothing_moved(rc, out, "refused: the candidate touches the gate")
         assert f"THE GATE ITSELF CHANGED in this candidate: {named}" in out and ".gitleaksignore" not in out.split("THE GATE ITSELF CHANGED")[1].splitlines()[0], out
+        # The candidate's steps unit runs only when its executor differs from main's (TASK-118 part 2): the branch
+        # also changes merge-gate.sh, so that its gate runs (and fails) after main's.
+        git(lead, env, "checkout", "-q", name)
+        write_files(lead, {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate")})
+        commit_all(lead, env, "feat: the candidate's own gate")
+        git(lead, env, "checkout", "-q", "main")
         mode.write_text("passfail")
         (tmp / "passfail.first").unlink(missing_ok=True)
         calls = units()
@@ -3598,8 +3777,10 @@ def check_integration(tmp: Path):
     assert "lead-integrate: 5 test case(s) skipped themselves in the gate and did not run there" in out, out
     assert "  skipped_case=9 | SKIPPED: the chart rendering (main)" in out, out
     assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
-    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key.
-    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n"})
+    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key. Its executor
+    # changes (a parser comment), so that its steps unit runs (TASK-118 part 2).
+    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n",
+                                                    "scripts/merge-gate-steps.py": STEPS.read_text() + "\n# the candidate's\n"})
     rc, out = integrate(lead, env, "task/skipcase-gate", "--accept-gate-change")
     assert rc == 0, out
     stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
@@ -4404,7 +4585,8 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_integration_bootstrap", "check_integration_worktree_config", "check_integration_self_rewrite",
           "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
-          "check_integration_main_parser", "check_integration_killed", "check_budget_fixture")
+          "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
+          "check_integration_candidate_skip", "check_integration_scans")
 
 
 def main():

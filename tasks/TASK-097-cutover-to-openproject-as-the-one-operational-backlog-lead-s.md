@@ -7,7 +7,7 @@ status: planned
 priority: high
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - openproject
 - plane
@@ -26,7 +26,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 22:40Z-22:44Z, live after main 87503b05 (lead; logs .local/reviews/openproject-live/*-op3-*), the amended live order of the second security review: step 0 structure plan without the address: no ''differs'', no ''does not show admin'', only the expected blocking ''role DokuLab Operator: missing''; step 2 admin apply: role DokuLab Operator created with 24 permissions (read back), its 132 transitions in each of the three workflows (read back); structure apply: project doku-engineering, its four service-account memberships and its query created; admin apply: its eight types and its board; then both plans: nothing to do (the operator: not planned). NOT done: the operator''s account (steps 1 and 3 to 6). The address was to be copied store to store, but the source key holds two addresses (counted without reading them); choosing one is identity establishment, so it is the operator''s step: store OPENPROJECT_OPERATOR_EMAIL at /openproject-operator.'
 program:
   repo: homelab-iac
   stage: planned

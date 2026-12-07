@@ -357,7 +357,16 @@ def markdown(report: dict) -> str:
                                                     if report.get("memory_peak_bytes") is not None else
                                                     "not reported (systemd-run prints it from systemd 256 on)"),
              "- memory.events of the steps unit: " + memory_line(report),
-             "- resources of the steps units (the lead's): " + resources_line(report), ""]
+             "- resources of the steps units (the lead's): " + resources_line(report)]
+    scans = report.get("scans") or []
+    if scans:
+        full = [x["seconds"] for x in scans if x["kind"] == "full"]
+        lines.append(f"- the lead's searches for files of the gate account: {len(scans)} in {report['scan_seconds']:.0f}s "
+                     f"({len(full)} full: {', '.join(f'{x:.0f}s' for x in full) or 'none'}; {len(scans) - len(full)} of "
+                     f"the units' write set); outside the units {report.get('seconds_outside_units', 0):.0f}s")
+    if report.get("candidate_gate"):
+        lines.append(f"- candidate gate: {cell(report['candidate_gate'])}")
+    lines.append("")
     comparison = report.get("comparison")
     for warning in (comparison or {}).get("warnings", []) + report.get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")
@@ -423,6 +432,25 @@ def load_pusher():
     return module
 
 
+def read_lead(path: Path) -> dict:
+    """The lead's own facts beside units.tsv (lead.tsv, TASK-118 part 2; absent: an older lead, nothing recorded):
+    `candidate_gate<TAB>text` (the candidate's steps unit not run, and why) and `scan<TAB>kind<TAB>when<TAB>seconds`
+    (each search for files of the gate account: full, or only what a unit can write)."""
+    lead = {"candidate_gate": None, "scans": []}
+    try:
+        lines = path.read_text(errors="replace").splitlines()[:1000]
+    except OSError:
+        return lead
+    for line in lines:
+        fields = line.split("\t")
+        if fields[0] == "candidate_gate" and len(fields) == 2 and fields[1]:
+            lead["candidate_gate"] = text(fields[1])
+        elif fields[0] == "scan" and len(fields) == 4 and fields[1] in ("full", "write-set") \
+                and re.fullmatch(r"\d{1,7}(\.\d)?", fields[3]):
+            lead["scans"].append({"kind": fields[1], "when": text(fields[2]), "seconds": float(fields[3])})
+    return lead
+
+
 def read_units(path: Path) -> list[dict]:
     units = []
     for line in path.read_text().splitlines():
@@ -447,7 +475,8 @@ def read_units(path: Path) -> list[dict]:
     return units
 
 
-def build(units, sha, tree, base, result, exit_status, started, finished, log) -> dict:
+def build(units, sha, tree, base, result, exit_status, started, finished, log, lead=None) -> dict:
+    lead = lead or {}
     tools = {}
     for unit in units:
         tools.update(unit.pop("tools"))
@@ -470,6 +499,13 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log) -
             if any(u.get("cpu_seconds") is not None for u in units if u.get("mode") == "steps") else None,
             "pids_peak": max((u["pids_peak"] for u in units if u.get("pids_peak") is not None), default=None),
             "warnings": budget_warnings(units),
+            # The lead's: the candidate's steps unit not run because its executor is main's (None: run, or no gate change).
+            "candidate_gate": lead.get("candidate_gate"),
+            # The lead's overhead (TASK-118 part 2): its searches for files of the gate account, and the integration's
+            # time outside the units (the searches, the plan, the code copies, the merge, the report's start).
+            "scans": lead.get("scans", []),
+            "scan_seconds": round(sum(x["seconds"] for x in lead.get("scans", [])), 1),
+            "seconds_outside_units": round(finished - started - sum(u["seconds"] for u in units), 1),
             "trust": "steps, tools and timing lines come from the units' output (evidence); unit times, exit codes and "
                      "the resource figures are the lead's (systemd-run's summary, the unit's cgroup read while it ran)"}
 
@@ -540,7 +576,7 @@ def main(argv=None) -> int:
         parser.error("--sha must be a commit id")
     units = read_units(args.units)
     report = build(units, args.sha, args.tree, args.base, args.result, args.exit, args.started / 1e6,
-                   args.finished / 1e6, args.log)
+                   args.finished / 1e6, args.log, read_lead(args.units.with_name("lead.tsv")))
     return write(report, args.stamps, not args.no_push)
 
 

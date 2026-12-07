@@ -3,7 +3,7 @@ id: TASK-121
 title: Cleanup of the lead's integration worktrees and candidate branches, with a dry run
 summary: One dry-run-first command removes an integration worktree under .local/integrate/ and its branch only when merged into main or named, never with uncommitted work
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M016
 created: 2026-12-07
@@ -19,11 +19,20 @@ related:
 - TASK-048
 - TASK-118
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations:
+- scripts/lead-cleanup.sh
+- Makefile
+- docs/guides/engineering-orchestration.md
+related_tests:
+- tests/lead-cleanup.py
 tests_justification: ''
-verification_commands: []
-evidence: []
+verification_commands:
+- .venv/bin/python tests/lead-cleanup.py
+- bash -n scripts/lead-cleanup.sh
+- make lead-cleanup
+evidence:
+- '2026-12-07 22:50Z-23:04Z: independent security review of the first delivery (ship after two majors: the gate check did not fail closed; the job-directory liveness rested on an unverified mapping) with the lead''s facts read on the workstation (jobs/<8 hex> is the first 8 characters of state.json''s sessionId; one ext4 filesystem); all ten findings fixed in eleven commits ending 245e6377, each with a test that fails without it; the lead read the lock handling and the Make quoting. NOT run live yet: the dry run of both parts (the script refuses while a gate holds the lock).'
+- '2026-12-07 23:40Z-23:48Z: the first gated run with this test (candidate f5974a32) FAILED at step 46 after 420 s, main unchanged: the test''s HeldLock helper read /proc/locks, which the gate''s units do not have (ProcSubset=pid). Fixed in the test (it waits until a non-blocking lock of its own is refused); tests/lead-cleanup.py PASS outside the sandbox and in a transient unit of the lead''s account with ProcSubset=pid, ProtectProc=invisible, PrivatePIDs and PrivateTmp. The script itself does not read /proc/locks.'
 program:
   repo: homelab-iac
   stage: planned
@@ -80,17 +89,21 @@ which candidate branches still matter.
 
 ## Acceptance criteria
 
-- [ ] one command (`scripts/lead-integrate.sh --cleanup` or a Make target) lists every worktree under `.local/integrate/` and every candidate branch with its state: merged into `main`, named by the lead, uncommitted changes, unpushed commits, age
-- [ ] the default is a dry run; removal needs an explicit flag and removes only a worktree whose HEAD is contained in `main` or that the lead names, and then its branch with `git branch -d` (never `-D` unless named)
-- [ ] a worktree with uncommitted or untracked changes is never removed, named or not; the command says so and continues
-- [ ] a test in a temporary repository covers: merged and removed, unmerged and kept, named and removed, dirty and kept, a locked worktree, a branch checked out elsewhere, `git worktree prune` for a directory already gone
-- [ ] the orchestration guide's integration section names the command and when the lead runs it
+- [x] one command (`scripts/lead-integrate.sh --cleanup` or a Make target) lists every worktree under `.local/integrate/` and every candidate branch with its state: merged into `main`, named by the lead, uncommitted changes, unpushed commits, age
+- [x] the default is a dry run; removal needs an explicit flag and removes only a worktree whose HEAD is contained in `main` or that the lead names, and then its branch with `git branch -d` (never `-D` unless named)
+- [x] a worktree with uncommitted or untracked changes is never removed, named or not; the command says so and continues
+- [x] a test in a temporary repository covers: merged and removed, unmerged and kept, named and removed, dirty and kept, a locked worktree, a branch checked out elsewhere, `git worktree prune` for a directory already gone
+- [x] the orchestration guide's integration section names the command and when the lead runs it
 
 ## Verification
 
 Commands that prove the criteria (also listed in `verification_commands`):
 
 ```
+.venv/bin/python tests/lead-cleanup.py
+bash -n scripts/lead-cleanup.sh && shellcheck scripts/lead-cleanup.sh
+make lead-cleanup                                   # live, the lead: dry run of part 1
+make lead-cleanup LEAD_CLEANUP_ARGS=workers         # live, the lead: dry run of part 2 (sudo as claude-worker)
 ```
 
 ## Tests
@@ -99,14 +112,24 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| `tests/lead-cleanup.py` | part 1: merged and removed, unmerged and kept, named and removed, dirty and kept (named: refused, exit 1), locked, a branch checked out elsewhere, a directory already gone pruned, an unreadable HEAD kept (`merged=unknown`), a `.venv` link removed with its target kept, a name with a leading dash and a newline, a named unmerged branch refused, a name not found; the gate: either integration lock held, an active unit, neither readable: refused, nothing removed; part 2: caches removed, a live session or `--keep` kept, shapes outside the expressions (a deeper `.venv`, a leading dash, a newline, a `tofu-check` link) reported and kept, `.git` and dot directories of the area not looked at, jobs' `tmp` only (state files stay), `.verify.*` by age, a `.venv` link into a live clone removed without its target, an unreadable or malformed session list refused, a row without a state counted live, every sudo call `-n -u claude-worker -- find|du|rm`; dry runs change no file and no ref (listing compared); usage and a worktree as the current directory refused | `.venv/bin/python tests/lead-cleanup.py` | PASS |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| offline test | `PASS` (10 functions, after review 121) | `tests/lead-cleanup.py` | 2026-12-07 |
+| mutation check | 18 of 18 caught (each guard broken in turn: unreadable commit as merged, `.venv` link exception, dirty, locked, held lock, active unit, nothing readable, live session, `--keep`, link followed, loose shape, session list failure, a row without state, young `.verify`, live job, branch held elsewhere, named unmerged branch, dry run applying) | worker's scratch run, not committed | 2026-12-07 |
+| `bash -n`, `shellcheck` | no output, rc 0 | `scripts/lead-cleanup.sh` | 2026-12-07 |
+| `tests/tempdirs.py` | `PASS: tests leave nothing in TMPDIR …` | — | 2026-12-07 |
+| `make -n lead-cleanup LEAD_CLEANUP_ARGS='workers --keep a'` | `scripts/lead-cleanup.sh workers --keep a` | Makefile | 2026-12-07 |
+| review 121 (security), round 1 | two majors, five minors, three nits; all ten fixed in one commit each, every one with a test that fails on the commit before it (observed: the test run against the previous script fails, then passes): 1 the integration lock held for the whole run (`flock`, the gate root's absence no longer counts as checked), 2 a job's `tmp` only with its own finished `state.json` naming the same session and the list agreeing, the jobs part refused when a live background session has no job directory, 3 no `git worktree prune`, 4 `LEAD_CLEANUP_ARGS` single-quoted into the recipe and only word-split, 5 `neutralize` copied from `lead-integrate.sh` and compared by the test, 6 a directory a kept link resolves to stays, 7 tests for ignored entries and outside-prefix branches (prune scope and the fail-open case in 3 and 1), 8 `--keep` with a newline refused, 9 `refname:lstrip=2`, 10 the worker's processes from `/` | `/srv/agent-work/.121-lead-cleanup-review.md` (not in the repository); branch `task/task-121-lead-cleanup` | 2026-12-07 |
+| live dry run (both parts) | not verified: the worker has no sudo and does not run against the lead's checkout; the lead runs `make lead-cleanup` and `make lead-cleanup LEAD_CLEANUP_ARGS=workers` | — | — |
 
 ## Completion summary
 
-_Not completed._
+_Not completed:_ implemented and tested offline (the branch `task/task-121-lead-cleanup`); the remaining step is the
+lead's live dry run of both parts, then an apply. Two observations for it: lead-integrate.sh takes its lock in
+`.local/merge-gate/.integrate.lock` of the checkout, so the command checks that one and the gate root's
+(`/srv/merge-gate/.integrate.lock`, flocked read-only when it exists); since review 121 the checkout's lock is held
+for the whole run. A failed `merge-gate-*` unit is only a NOTE; an active, activating or deactivating one refuses.

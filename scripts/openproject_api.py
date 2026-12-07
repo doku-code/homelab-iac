@@ -66,8 +66,12 @@ Transport = Callable[[str, str, dict, "bytes | None", float], "tuple[int, dict, 
 class OpenProjectError(RuntimeError):
     """OpenProject answered and refused (or answered something that is not the API's JSON)."""
 
-    def __init__(self, method: str, path: str, status: int | None, identifier: str | None = None, detail: str = ""):
+    def __init__(self, method: str, path: str, status: int | None, identifier: str | None = None, detail: str = "",
+                 message: str | None = None):
         self.method, self.path, self.status, self.identifier = method, path, status, identifier
+        # the refusal's message as the server wrote it (the first embedded error's, else the top-level one): untrusted
+        # text, never part of the line below; whoever prints it shortens and sanitises it (openproject_mcp.short)
+        self.message = message
         line = f"{method} {path}: {status if status is not None else 'no answer'}"
         if identifier:
             line += f" {identifier}"
@@ -133,6 +137,20 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, t
     except RedirectRefused as error:
         raise OpenProjectError(method, urllib.parse.urlsplit(url).path, error.code,
                                detail=f"redirect to {error.target} refused") from None
+
+
+def _message(body: bytes) -> str | None:
+    """The first embedded error's message (18.0.1's MultipleErrors carries the reasons there), else the top-level one."""
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    errors = (data.get("_embedded") or {}).get("errors") if isinstance(data.get("_embedded"), dict) else None
+    first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else data
+    message = first.get("message")
+    return message if isinstance(message, str) else None
 
 
 def _identifier(body: bytes) -> str | None:
@@ -258,7 +276,7 @@ class Client:
                 self.sleep(self._backoff(attempt, answer_headers))
                 continue
             if status >= 400:
-                raise OpenProjectError(method, path, status, _identifier(answer))
+                raise OpenProjectError(method, path, status, _identifier(answer), message=_message(answer))
             self.last_status = status   # the exact 2xx, for the permission table
             if not accept_json:
                 return answer

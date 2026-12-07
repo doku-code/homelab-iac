@@ -132,11 +132,14 @@ class Fake:
         # whose settings ask for it (one per activity and recipient; the order of reasons is an assumption, not read).
         self.journal = False
         self.notifications: dict[int, dict] = {}
-        self.preferences: dict[int, list] = {}   # user id → my_preferences `notifications` (default: DEFAULT_NOTIFY)
-        # The journal clock: each journal one second later. `aggregation` (seconds, None for off) behaves as OpenProject
-        # does by its documentation (not read on this instance): consecutive changes of one author on one work package
-        # within the window become one activity (a second comment starts a new one), and the notifications of an
-        # activity are created only when the window has passed since its last change (`advance(seconds)`).
+        self.preferences: dict[int, list] = {}   # user id → the preferences' `notifications` (default: DEFAULT_NOTIFY)
+        # The journal clock: each journal one second later. `aggregation` (seconds, None for off), as 18.0.1 behaved
+        # live on 2026-12-07 (the lead's scratch cycle): a change by the same account within the window is merged into
+        # that account's previous journal, the newest of the work package, even one with a comment, and the changes net
+        # out (Ready → Implementation → Backlog is recorded as Ready → Backlog; an assignee set then deleted
+        # disappears); a comment is never merged with another comment (each its own activity). The notifications of an
+        # activity are created only when the window has passed since its last change (`advance(seconds)`; not yet
+        # observed live). Whether a comment merges into a previous journal without one is not read: the fake merges it.
         self.clock = datetime.datetime(2026, 12, 7, 20, 0, tzinfo=datetime.timezone.utc)
         self.aggregation: int | None = None
         self.pending: dict[int, datetime.datetime] = {}   # activity id → when its notifications are created
@@ -240,7 +243,24 @@ class Fake:
         return next((v for v in store.values() if str(v.get("name", "")).lower() == name.lower()), None)
 
     # -- transport ----------------------------------------------------------------------------------------------
+    REDIRECTS = (301, 302, 303, 307, 308)
+
     def __call__(self, method, url, headers, body, timeout):
+        """The transport, as openproject_api.urllib_transport behaves: a redirect is followed for a GET (same origin
+        here) and refused for any other method, as SafeRedirects does (an OpenProjectError, nothing sent again)."""
+        status, answer_headers, answer = self.serve(method, url, headers, body, timeout)
+        location = answer_headers.get("Location") if status in self.REDIRECTS else None
+        if location is None:
+            return status, answer_headers, answer
+        target = urllib.parse.urljoin(url, location)
+        if method != "GET":
+            from openproject_api import OpenProjectError   # the client's own refusal (urllib_transport)
+
+            raise OpenProjectError(method, urllib.parse.urlsplit(url).path, status,
+                                   detail=f"redirect to {urllib.parse.urlsplit(target).hostname} refused")
+        return self(method, target, headers, body, timeout)
+
+    def serve(self, method, url, headers, body, timeout):
         parsed = urllib.parse.urlsplit(url)
         path = parsed.path
         query = dict(urllib.parse.parse_qsl(parsed.query))
@@ -288,6 +308,14 @@ class Fake:
     def error(self, status, ident, message="error"):
         return status, {}, json.dumps({"_type": "Error", "errorIdentifier": E + ident, "message": message}).encode()
 
+    def relation_refused(self, message):
+        """18.0.1's refusal of a relation (live, 2026-12-07): 422 MultipleErrors, for a missing permission and for a
+        pair already related alike, so a 422 alone does not say which (the specification documents 403 and 409)."""
+        errors = [{"_type": "Error", "errorIdentifier": E + "PropertyConstraintViolation", "message": message}]
+        return 422, {}, json.dumps({"_type": "Error", "errorIdentifier": E + "MultipleErrors",
+                                    "message": "Multiple field constraints have been violated.",
+                                    "_embedded": {"errors": errors}}).encode()
+
     def ok(self, data, status=200):
         return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
 
@@ -316,9 +344,18 @@ class Fake:
             return self.ok({**root, "coreVersion": "18.0.1"} if self.users[self.me]["admin"] else root)
         if head == "users" and parts[1:] == ["me"]:
             return self.ok(self.user_repr(self.users[self.me]))
+        if head == "activities" and len(parts) == 2 and method == "PATCH" and not isinstance((payload or {}).get("comment"), str):
+            # 18.0.1 (live, 2026-12-07): a comment edit takes a string under `comment`; the object form the
+            # specification documents ({"comment": {"raw": ...}}) is refused with 400 for every caller, the
+            # comment's author editing its own included, before any permission check
+            return self.error(400, "BadRequest", "Bad request: comment is invalid")
         refused = self.denied(method, parts, payload)
+        if refused == "relation":
+            return self.relation_refused("The selected work package cannot be added because you do not have edit "
+                                         "permissions for the selected work package.")
         if refused:
-            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"))
+            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"),
+                              {403: "You are not authorized to access this resource."}.get(refused, "error"))
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
             store = getattr(self, head)
             return self.collection(list(store.values()), query)
@@ -337,7 +374,7 @@ class Fake:
                 if user["id"] != self.me:   # `email`: shown to an administrator and to the account itself
                     shown.pop("email", None)
             return self.ok(shown)
-        if head == "users":
+        if head == "users" and len(parts) == 1:
             if method == "GET" and not self.users[self.me]["admin"]:
                 # 18.0.1, seen live (2026-12-07): listing users needs a global permission none of the DokuLab roles
                 # has; the lead's token got 403 MissingPermission.
@@ -399,13 +436,17 @@ class Fake:
         if head == "notifications":
             return self.route_notifications(method, parts, query, flt)
         if head == "my_preferences":
+            # 18.0.1 (live, 2026-12-07, the lead's token): the specification's path is a redirect, relative, to
+            # users/me/preferences: GET 301 (followed), PATCH 308 (refused by the client; nothing written)
+            return {"GET": 301}.get(method, 308), {"Location": f"{API}/users/me/preferences"}, b""
+        if head == "users" and parts[1:] == ["me", "preferences"]:
             entries = self.preferences.setdefault(self.me, [dict(self.DEFAULT_NOTIFY, _links={"project": {"href": None}})])
             if method == "PATCH":
                 # update_my_preferences: the properties sent replace the stored ones; `notifications` as the list
                 # sent (whether 18.0.1 merges or replaces the list is not read: the tool sends the whole list)
                 entries[:] = [dict(e) for e in payload.get("notifications", entries)]
             return self.ok({"_type": "UserPreferences", "notifications": entries,
-                            "_links": {"self": {"href": f"{API}/my_preferences"}, "user": _href("users", self.me)}})
+                            "_links": {"self": {"href": f"{API}/users/me/preferences"}, "user": _href("users", self.me)}})
         if head == "grids" and method == "GET":
             return self.collection(list(self.grids.values()), query)
         return self.route_work(method, parts, query, payload, raw, headers, flt)
@@ -473,11 +514,14 @@ class Fake:
         last = max((a for a in self.activities.values() if a["_wp"] == wp["id"]), key=lambda a: a["id"], default=None)
         if self.aggregation and last is not None and last.get("_actor") == self.me and not (comment and last["comment"]["raw"]) \
                 and self.clock - last["_changed"] <= datetime.timedelta(seconds=self.aggregation):
-            last["details"] += [{"format": "custom", "raw": d} for d in details or []]
+            net = last["_net"]
+            for label, old, new in details or []:   # the changes net out: the first old value, the last new one
+                net[label] = (net[label][0] if label in net else old, new)
+            last["details"] = self.rendered(net)
             if comment:
                 last["comment"] = {"format": "markdown", "raw": comment}
                 last["_type"] = "Activity::Comment"
-            last["_assigned"] = assigned if assigned is not None else last["_assigned"]
+            last["_assigned"] = net["Assignee"][1] if "Assignee" in net and net["Assignee"][0] != net["Assignee"][1] else None
             last["_changed"], last["updatedAt"] = self.clock, self.stamp(self.clock)
             self.pending[last["id"]] = self.clock + datetime.timedelta(seconds=self.aggregation)
             return last["id"]
@@ -485,7 +529,8 @@ class Fake:
         version = 1 + sum(1 for a in self.activities.values() if a["_wp"] == wp["id"])
         self.activities[aid] = {"_type": "Activity::Comment" if comment else "Activity", "id": aid, "_wp": wp["id"],
                                 "version": version, "comment": {"format": "markdown", "raw": comment or ""},
-                                "details": [{"format": "custom", "raw": d} for d in details or []], "internal": False,
+                                "details": self.rendered({label: (old, new) for label, old, new in details or []}),
+                                "_net": {label: (old, new) for label, old, new in details or []}, "internal": False,
                                 "createdAt": self.stamp(self.clock), "updatedAt": self.stamp(self.clock),
                                 "_actor": self.me, "_changed": self.clock, "_assigned": assigned, "_created": created,
                                 "_links": {"user": _href("users", self.me), "workPackage": _href("work_packages", wp["id"])}}
@@ -529,7 +574,7 @@ class Fake:
     def activity_repr(self, act: dict) -> dict:
         """An activity as API v3 shows it: the author's name as the link title, none of the fake's own keys."""
         user = act["_links"]["user"]
-        return dict({k: v for k, v in act.items() if k not in ("_actor", "_changed", "_assigned", "_created")},
+        return dict({k: v for k, v in act.items() if k not in ("_actor", "_changed", "_assigned", "_created", "_net")},
                     _links=dict(act["_links"], user=dict(user, title=self.users.get(int(_id(user)), {}).get("name", ""))))
 
     def may_as(self, uid, permission, project) -> bool:
@@ -539,19 +584,38 @@ class Fake:
         finally:
             self.me = me
 
-    def changes(self, wp: dict, links: dict) -> tuple[list[str], int | None]:
-        """The details of a change of these links ("Status changed from Ready to Implementation"; OpenProject's wording
-        in the activity's formattable `raw` is an assumption of the fake), and the new assignee."""
+    def changes(self, wp: dict, links: dict) -> tuple[list[tuple], int | None]:
+        """The changes of these links as (label, old, new): status and priority by name, the assignee by user id (None
+        when unset); and the new assignee. rendered() writes them as an activity's details."""
         out, assigned = [], None
         for name, store, label in (("status", self.statuses, "Status"), ("priority", self.priorities, "Priority")):
             if name in links and _id(links[name]) != _id(wp["_links"].get(name)):
                 old = store.get(int(_id(wp["_links"].get(name)) or 0), {}).get("name", "")
-                out.append(f"{label} changed from {old} to {store.get(int(_id(links[name])), {}).get('name', '')}")
+                out.append((label, old, store.get(int(_id(links[name])), {}).get("name", "")))
         if "assignee" in links and _id(links["assignee"]) != _id(wp["_links"].get("assignee")):
-            new = _id(links["assignee"])
+            new, old = _id(links["assignee"]), _id(wp["_links"].get("assignee"))
             assigned = int(new) if new else None
-            out.append(f"Assignee set to {self.users[int(new)]['name']}" if new else "Assignee deleted")
+            out.append(("Assignee", int(old) if old else None, assigned))
         return out, assigned
+
+    def rendered(self, net: dict) -> list[dict]:
+        """An activity's details ("Status changed from Ready to Implementation", "Assignee set to …", "Assignee
+        deleted"; OpenProject's wording in the formattable `raw` is an assumption of the fake), a change that netted
+        out left out."""
+        out = []
+        for label, (old, new) in net.items():
+            if old == new:
+                continue
+            if label != "Assignee":
+                text = f"{label} changed from {old} to {new}"
+            elif old is None:
+                text = f"Assignee set to {self.users[new]['name']}"
+            elif new is None:
+                text = "Assignee deleted"
+            else:
+                text = f"Assignee changed from {self.users[old]['name']} to {self.users[new]['name']}"
+            out.append({"format": "custom", "raw": text})
+        return out
 
     def user_repr(self, user):
         shown = {"_type": "User", "id": user["id"], "login": user["login"], "name": user["name"],
@@ -900,8 +964,10 @@ class Fake:
                 return need("add_work_package_watchers", project)
             if n == 4 and method == "DELETE" and parts[2] == "watchers":
                 return need("delete_work_package_watchers", project)  # the specification: delete work package watchers
+            if n == 3 and method == "POST" and parts[2] == "relations":
+                return None if self.may("manage_work_package_relations", project) else "relation"
             if n == 3 and method == "POST":
-                return need({"activities": "add_work_package_comments", "relations": "manage_work_package_relations",
+                return need({"activities": "add_work_package_comments",
                              "attachments": "add_work_package_attachments"}.get(parts[2], "edit_work_packages"), project)
         return None
 
@@ -1031,6 +1097,9 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
             wid = int(parts[1])
             if method == "POST":
+                pair = {str(wid), _id(payload["_links"]["to"])}
+                if any({_id(r["_links"]["from"]), _id(r["_links"]["to"])} == pair for r in self.relations.values()):
+                    return self.relation_refused("This relation would create a circular dependency.")
                 rid = self.new_id()
                 kind, frm, to = payload["type"], _href("work_packages", wid), payload["_links"]["to"]
                 if self.canonical_relations and kind in ("blocked", "follows", "duplicated", "partof", "requires"):
@@ -1081,7 +1150,7 @@ class Fake:
             return 204, {}, b""
         if head == "activities" and len(parts) == 2 and method == "PATCH":
             activity = self.activities[int(parts[1])]
-            activity["comment"] = payload["comment"]
+            activity["comment"] = {"format": "markdown", "raw": payload["comment"]}   # sent as a string, read as raw
             return self.ok(activity)
         if head == "activities" and len(parts) == 2 and method == "GET":   # the permission rows' read-back
             activity = self.activities.get(int(parts[1])) if parts[1].isdigit() else None
