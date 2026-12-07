@@ -19,7 +19,9 @@ other than these two fields. The built-in wiki's Git repository stays where Forg
 
 The token comes from FORGEJO_TOKEN in the environment only (a token with administration of the listed
 repositories), is sent as a header, never in a URL, and is never printed. plan without a token reads anonymously
-(the repositories are public); apply refuses to run without one.
+(the repositories are public); apply refuses to run without one. Requests go only to the file's `forgejo` origin
+(https; no environment variable replaces it); the header is never copied onto a redirect, and a redirect to another
+origin is refused.
 """
 import json
 import os
@@ -49,11 +51,32 @@ def die(message, code=1):
     sys.exit(code)
 
 
+def origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower()))
+
+
+class SameOrigin(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the origin of the request; anything else is refused. The token is an
+    unredirected header, so urllib does not copy it onto the redirected request in any case."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if origin(target) != origin(req.full_url):
+            raise ForgejoError(f"redirect {code} to another origin refused: {origin(target)[1] or target}")
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+def opener():
+    return urllib.request.build_opener(SameOrigin())
+
+
 class Forgejo:
     """Forgejo's API v1: JSON in and out; the token, when there is one, as an `Authorization: token` header."""
 
     def __init__(self, url, token=None, timeout=30):
         self.url, self.token, self.timeout = url.rstrip("/"), token, timeout
+        self.opener = None  # built at the first call
 
     def call(self, method, path, body=None):
         """(status, decoded JSON or None). An HTTP error is a status, not an exception; a network error raises."""
@@ -64,9 +87,10 @@ class Forgejo:
         if body is not None:
             request.add_header("Content-Type", "application/json")
         if self.token:
-            request.add_header("Authorization", f"token {self.token}")
+            request.add_unredirected_header("Authorization", f"token {self.token}")
+        self.opener = self.opener or opener()
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=self.timeout) as response:
                 text = response.read().decode("utf-8", "replace")
                 return response.status, (json.loads(text) if text.strip() else None)
         except urllib.error.HTTPError as error:
@@ -207,7 +231,7 @@ def main(argv):
     except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as error:
         die(f"{CONFIG.relative_to(ROOT)}: {error}")
     token = os.environ.get("FORGEJO_TOKEN") or None
-    api = Forgejo(os.environ.get("FORGEJO_URL", forgejo), token)
+    api = Forgejo(forgejo, token)  # the declared https origin only: no override carries the token elsewhere
     try:
         if argv[0] == "plan":
             todo, problems = plan(api, generators, entries)

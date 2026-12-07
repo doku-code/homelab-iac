@@ -10,6 +10,7 @@ import io
 import os
 import re
 import sys
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -183,7 +184,7 @@ def command_line_and_token():
     for extra, said in (({"FORGEJO_TOKEN": TOKEN}, "FORGEJO_EXTERNAL_WIKI_APPROVED=yes"), ({"FORGEJO_EXTERNAL_WIKI_APPROVED": "yes"}, "set FORGEJO_TOKEN")):
         err = io.StringIO()
         with mock.patch.dict(os.environ, {**environ, **extra}, clear=True), contextlib.redirect_stderr(err), \
-                mock.patch.object(tool.urllib.request, "urlopen", side_effect=AssertionError("no call before the approval")):
+                mock.patch.object(tool, "opener", side_effect=AssertionError("no call before the approval")):
             try:
                 tool.main(["apply"])
             except SystemExit as stopped:
@@ -203,23 +204,42 @@ def command_line_and_token():
             return False
 
     def urlopen(request, timeout):
+        assert tool.origin(request.full_url) == ("https", "git.doku-lab.net", 443), f"only the declared origin: {request.full_url}"
         sent.append(request)
         if "/wiki/pages" in request.full_url:
             return Response(b"[]")
         return Response(b'{"has_wiki": true, "external_wiki": {"external_wiki_url": "https://wiki.doku-lab.net/"}}')
 
     out, err = io.StringIO(), io.StringIO()
-    with mock.patch.dict(os.environ, {**environ, "FORGEJO_TOKEN": TOKEN, "FORGEJO_EXTERNAL_WIKI_APPROVED": "yes"}, clear=True), \
-            mock.patch.object(tool.urllib.request, "urlopen", urlopen), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    stub = type("Opener", (), {"open": staticmethod(urlopen)})
+    # FORGEJO_URL is not read: the token never goes to another host than the file's https origin.
+    with mock.patch.dict(os.environ, {**environ, "FORGEJO_TOKEN": TOKEN, "FORGEJO_EXTERNAL_WIKI_APPROVED": "yes",
+                                      "FORGEJO_URL": "http://elsewhere.test"}, clear=True), \
+            mock.patch.object(tool, "opener", stub), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         tool.main(["plan"])
-    assert sent and all(r.get_header("Authorization") == f"token {TOKEN}" and TOKEN not in r.full_url for r in sent)
+    assert sent and all(r.unredirected_hdrs.get("Authorization") == f"token {TOKEN}" and TOKEN not in r.full_url for r in sent)
+    assert not [r for r in sent if "Authorization" in r.headers], "an unredirected header: never copied onto a redirect"
     assert all(r.get_header("User-agent") for r in sent), "a User-Agent the proxy accepts"
     assert TOKEN not in out.getvalue() + err.getvalue()
     sent.clear()
-    with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(tool.urllib.request, "urlopen", urlopen), \
+    with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(tool, "opener", stub), \
             contextlib.redirect_stdout(io.StringIO()):
         tool.main(["plan"])
     assert sent and not [r for r in sent if r.get_header("Authorization")], "plan without a token reads anonymously"
+    # A redirect is followed within the origin only, and the token header is not on the redirected request.
+    handler = tool.SameOrigin()
+    request = urllib.request.Request("https://git.doku-lab.net/api/v1/repos/o/r")
+    request.add_unredirected_header("Authorization", f"token {TOKEN}")
+    same = handler.redirect_request(request, None, 302, "Found", {}, "/api/v1/repos/o/r2")
+    assert same.full_url == "https://git.doku-lab.net/api/v1/repos/o/r2" and not same.has_header("Authorization")
+    for elsewhere in ("https://evil.test/api/v1/repos/o/r", "http://git.doku-lab.net/api/v1/repos/o/r", "https://git.doku-lab.net:8443/x"):
+        try:
+            handler.redirect_request(request, None, 302, "Found", {}, elsewhere)
+        except tool.ForgejoError as refused:
+            assert "another origin" in str(refused) and TOKEN not in str(refused)
+        else:
+            raise AssertionError(f"redirect to {elsewhere} followed")
+    assert "FORGEJO_URL" not in (ROOT / "scripts/forgejo-external-wiki.py").read_text()
     makefile = (ROOT / "Makefile").read_text()
     recipe = re.search(r"^forgejo-external-wiki-apply:.*\n((?:\t.*\n)+)", makefile, re.M).group(1)
     assert 'test "$(FORGEJO_EXTERNAL_WIKI_APPROVED)" = yes' in recipe and "FORGEJO_TOKEN" in recipe and "echo $$FORGEJO_TOKEN" not in recipe
