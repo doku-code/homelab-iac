@@ -295,7 +295,7 @@ skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 # child that ignores TERM) gets KILL when the grace period ends. INT or TERM to the gate itself (Ctrl-C in local mode)
 # stops every running step the same way before the gate exits.
 declare -A st=() t0=() secs=() rcs=() pid_index=() termed=()
-stop_groups=() stop_at=0
+stop_groups=() stop_at=0 launching="" bang_before=""
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
 gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog=""
@@ -313,6 +313,8 @@ launch() {  # launch <row>: start the step in the background, its own process gr
   local p=$1 i=${r_index[$1]} log
   log=$(log_of "$i")
   t0[$i]=$(us_now) st[$i]=running
+  # A signal between the fork and pid_index below: on_signal finds the new step through $! (changed since here).
+  bang_before=${!:-} launching=$i
   if [[ ${r_action[p]} == run ]]; then
     # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
     (cd "$co" && exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail \
@@ -322,7 +324,7 @@ launch() {  # launch <row>: start the step in the background, its own process gr
     (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
 sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null &
   fi
-  pid_index[$!]=$i
+  pid_index[$!]=$i launching=""
   running=$((running + 1))
 }
 stop_running() {  # after a failure: TERM to every running step's process group, KILL after the grace period
@@ -346,15 +348,20 @@ kill_stopped() {  # the rest of the grace period for the stopped groups, then KI
 }
 on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
   trap '' INT TERM
-  local pid
-  if (( ${#pid_index[@]} > 0 )); then
+  local pid pids=("${!pid_index[@]}")
+  [[ -z $launching || ${!:-} == "$bang_before" ]] || pids+=("$!")  # started, not recorded yet
+  # Groups stopped after a failure already had their TERM: the signal ends their grace period now.
+  for pid in "${stop_groups[@]}"; do kill -0 -- "-$pid" 2>/dev/null && { kill -KILL -- "-$pid" 2>/dev/null || true; }; done
+  if (( ${#pids[@]} > 0 )); then
     stop_at=$(us_now)
-    for pid in "${!pid_index[@]}"; do
+    for pid in "${pids[@]}"; do
       kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
       stop_groups+=("$pid")
     done
-    kill_stopped
   fi
+  # Also when every leader is already reaped (a signal during the wait after a failure): every stopped group still gets
+  # KILL (above, or when its grace period ends) before the watchdog that would have sent it is stopped.
+  kill_stopped
   [[ -z $watchdog ]] || kill "$watchdog" 2>/dev/null || true
   echo "merge-gate: interrupted ($1): the running steps were stopped; candidate $sha NOT validated; work directory kept: $work"
   if [[ $1 == INT ]]; then exit 130; fi

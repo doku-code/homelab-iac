@@ -1209,6 +1209,25 @@ def check_gate_stop(tmp: Path):
     assert fails == [("4", "failone"), ("5", "failtwo")], out
     assert out.count("Error 3") == 2 and not re.search(r"^merge-gate: cancel +[45]/", out, re.M), out
 
+    # TERM to the gate while it waits out the grace period after a failure (every leader reaped, a child that ignores
+    # TERM still alive): the child still gets KILL before the gate exits.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    commit_all(repo, env, "toy: a stubborn check beside a failing one, again")
+    for name in ("stubborn.pid", "times"):
+        with contextlib.suppress(FileNotFoundError):
+            (marks / name).unlink()
+    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
+    stubborn = wait_for(marks / "stubborn.pid")
+    marked("exit fail")
+    time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
+    assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
+    gate_process.send_signal(signal.SIGTERM)
+    out, _ = gate_process.communicate(timeout=30)
+    assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
+    assert gone(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+
     # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
         marks=marks, middle=concurrent_steps(("stubborn", "0"), ("long", "120")))})
