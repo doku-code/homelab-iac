@@ -141,6 +141,9 @@ In the order the lead meets them. First administration plan and apply (live chec
    with a redirect away from `/login` on success.
 2. **Form markup.** The Primer forms render a `required` attribute on required inputs, and Rails check boxes render
    a hidden `0` before the box. The form check depends on both.
+   - On the edit page of the status that is the default now, `status[is_default]` may be disabled. If it is, the
+     read back of the default flag reads the hidden `0`, and making Backlog the default (or checking it again)
+     stops with "read back differs in default".
 3. **Custom field list.** `/admin/settings/work_package_custom_fields` links each field's edit page with the field
    name as the link text.
 4. **Type wizard.** A type created by the wizard's first step alone (no further wizard step) is complete and
@@ -151,6 +154,9 @@ In the order the lead meets them. First administration plan and apply (live chec
    - The tool places the field after the last row of Details.
 6. **Workflow ids.** The type's matrix frame (`/types/:id/workflow/matrix` with a `Turbo-Frame` header) carries
    the `/workflows/:id/edit` link even when no role has a transition yet.
+   - Before the DokuLab roles exist (the plan), the frame is asked for the first role of `/api/v3/roles`, which
+     may be a built-in role (Non member, Anonymous). The frame is assumed to link the workflow for that role too;
+     if not, the plan shows a PROBLEM `… links no workflow` for each type (exit 1) until the roles exist.
 7. **Workflow matrix.**
    - `status_ids[]` with every status id shows every pair.
    - The `PATCH` needs no further parameter (`displayed_status_ids`, `indeterminate_status`) for a single role.

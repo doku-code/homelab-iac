@@ -327,8 +327,9 @@ the deployment, and uses no headless browser.
   [18.0.1 administration forms](../reference/external/openproject-18-admin-forms.md).
 
 Rules:
-- **Plan reads only.** Its one request that is not a read is the sign-in. It refuses any version but 18.0.1. It
-  reads every form it would submit and stops at a missing expected field or an unknown required one, naming the
+- **Plan reads only.** Its one request that is not a read is the sign-in. The sign-in comes before the version guard
+  because 18.0.1 shows its version (`coreVersion` of `GET /api/v3`) to an administrator only; then it refuses any
+  version but 18.0.1, before reading any form. It reads every form it would submit and stops at a missing expected field or an unknown required one, naming the
   field (the form check). Exit codes:
   - 0: nothing to do;
   - 2: changes, or objects waiting for `openproject-structure apply`;
