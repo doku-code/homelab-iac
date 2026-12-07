@@ -1122,6 +1122,9 @@ for attempt in 1 2; do
     else
       # Every other check of a gate change stands (--accept-gate-change, the workflow and harness.yaml checks above).
       candidate_gate="skipped (executor identical)"
+      # For the report at once (main's merge-gate-report.py reads lead.tsv beside units.tsv; an older one ignores it):
+      # a run that fails later still reports the skip.
+      printf 'candidate_gate\t%s\n' "$candidate_gate" >> "$private/lead.tsv"
       echo "lead-integrate: the candidate's gate is not run: ${gate_files[*]} are main's, so its steps unit would repeat main's" | tee -a "$log"
     fi
   fi
@@ -1133,8 +1136,6 @@ done
 # outside its write set (a misconfigured property) is found here.
 gate_idle full "after the last unit"
 cp -- "$log" "$stamps/$sha.log"
-# For the report (main's merge-gate-report.py reads lead.tsv beside units.tsv; an older one ignores it).
-[[ -z $candidate_gate ]] || printf 'candidate_gate\t%s\n' "$candidate_gate" >> "$private/lead.tsv"
 if [[ -n $plan_notes ]]; then
   echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
   sed 's/^/  !!! /' <<<"$plan_notes"

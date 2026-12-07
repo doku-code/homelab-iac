@@ -2315,6 +2315,41 @@ def check_integration_candidate_skip(tmp: Path):
     out, stamp, _ = steps_units("task/parser", {"scripts/merge-gate-steps.py": STEPS.read_text() + "\n# changed\n"},
                                 ["candidate", "candidate"])  # main's stub since task/gate-sh calls itself so
     assert skip_line not in stamp and "summary_candidate_gate=merge-gate: PASS" in stamp, stamp
+    # A run that skips the candidate's unit and then fails (here at the last full search) still reports the skip
+    # (review of part 2, nit 1).
+    before = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/skip-then-fail", {"harness.yaml": TOY_HARNESS["harness.yaml"] + "# again\n"})
+    (tmp / "fake-gate.mode").write_text("plant")
+    rc, out = integrate(lead, env, "task/skip-then-fail", "--accept-gate-change")
+    assert rc != 0 and "files of" in out and git(lead, env, "rev-parse", "main") == before, out
+    failed = sorted(stamps.glob("*.report.json"), key=lambda p: p.stat().st_mtime)[-1]
+    report = json.loads(failed.read_text())
+    assert report["result"] == "fail" and report["candidate_gate"] == "skipped (executor identical)", report
+    (tmp / "stray/planted").unlink()
+    (tmp / "fake-gate.mode").write_text("pass")
+    drop_worktrees(lead, env)
+    # A link or a submodule in place of an executor file differs (its tree entry does): the candidate's unit is due,
+    # copy_gate refuses the entry, nothing moves (review of part 2, nit 4).
+    for name, kind in (("task/gate-link", "link"), ("task/gate-submodule", "submodule")):
+        git(lead, env, "checkout", "-q", "-b", name, "origin/main")
+        target = "scripts/merge-gate-steps.py" if kind == "submodule" else "scripts/merge-gate.sh"
+        git(lead, env, "rm", "-q", "--cached", target)
+        (lead / target).unlink()
+        if kind == "link":
+            (lead / target).symlink_to("merge-gate-steps.py")
+            git(lead, env, "add", target)
+        else:
+            git(lead, env, "update-index", "--add", "--cacheinfo", f"160000,{before},{target}")
+        git(lead, env, "commit", "-q", "-m", f"feat: the gate's {kind}")
+        git(lead, env, "checkout", "-q", "-f", "main")
+        calls = len(gate_calls(tmp))
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        assert rc != 0 and git(lead, env, "rev-parse", "main") == before, (kind, out)
+        assert "candidate_gate=" not in out and "the candidate's gate is not run" not in out, (kind, out)
+        mode_text = "160000" if kind == "submodule" else "120000"
+        assert f"refused: {target} in the candidate is not a regular file (mode {mode_text})" in out, (kind, out)
+        assert len(gate_calls(tmp)) - calls == 1, "main's gate ran; the candidate's was due and its copy refused"
+        drop_worktrees(lead, env)
     # Only the mode of the executor: the unit runs (identical means mode and blob).
     git(lead, env, "checkout", "-q", "-b", "task/gate-mode", "origin/main")
     (lead / "scripts/merge-gate.sh").chmod(0o755)
