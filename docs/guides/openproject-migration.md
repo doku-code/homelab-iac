@@ -465,7 +465,8 @@ The tests run exactly this from the fake's state (`test_target_versions_rerun` i
 From the final export until TASK-097 switches the agents: nobody edits Plane (people leave it alone; stopping the
 scheduled `plane-sync` reconciliation is TASK-097's step), task records change only through Git, and nothing is written into OpenProject
 by hand. A change made in that window goes into the task record, then a new `plan` and `apply` carries it. TASK-097
-owns ending the freeze.
+owns ending the freeze: the [cutover runbook](openproject-cutover-runbook.md) holds the ten steps, the rollback and the
+proof that no write reaches Plane.
 
 ## Not verified against a live instance
 

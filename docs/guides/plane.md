@@ -469,7 +469,7 @@ report written), and every writer refuses with that sentence before contacting P
 `plane-pages-apply` (exit 2); `make plane-board` skips its broker run. Reads keep working: `make plane-board`,
 `plane-cycle`, `plane-queue`, `plane-trusted-ids`, `plane-views-plan`, `plane-pages-plan` and `make plane-export`.
 `tests/plane-sync.py` (`test_cutover_switch`) and `tests/plane-broker.py` (`test_cutover_disabled`) prove it offline.
-Rollback: the same line back to `enabled` (the cutover runbook of TASK-097).
+Rollback: the same line back to `enabled` ([cutover runbook](openproject-cutover-runbook.md#rollback)).
 
 ### Projects
 

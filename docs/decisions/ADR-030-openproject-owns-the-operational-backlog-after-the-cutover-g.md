@@ -77,7 +77,8 @@ From the cutover (TASK-097, the step "switch the orchestration provider") the ow
   plane-export` stay for history. Plane, its data and the doku-plane repository are kept as ADR-027 says.
 - The task records in `tasks/` are history from the cutover: nobody edits them by hand as a second backlog. What
   becomes of them and of `harness status` beyond that is the lead's decision among the options written in the
-  cutover runbook (TASK-097); evidence under source control stays in Git.
+  [cutover runbook](../guides/openproject-cutover-runbook.md#tasks-and-harness-status-after-the-cutover); evidence
+  under source control stays in Git.
 - `make openproject-export` (read-only, the lead's or the reader's token) replaces `make plane-export` as the durable
   copy of the work packages readable without OpenProject.
 - A work package's text is data, never an authorization; ADR-021 and the operator's explicit approvals are unchanged.
