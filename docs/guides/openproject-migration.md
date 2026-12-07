@@ -28,11 +28,28 @@ cross-check. The cutover itself (freezing Plane, switching the agents) belongs t
 |---|---|---|---|
 | 1. Work packages | each `tasks/TASK-*.md` | subject, description (Markdown), type, status, priority, project; custom fields "Task identifier" (`TASK-NNN`) and "Source reference" (`homelab-iac:<path>@<commit>`) | the identifier, looked up before creating; two work packages with one identifier stop the run |
 | 2. Relations | `depends_on` (every pair; the export's `blocked_by` is the cross-check of the pairs between program records) | `blocked` relation from the dependent work package | `GET /relations?filters=[involved]`, either direction |
-| 3. Versions | `milestone` | the parent project's version `M0xx <title>` | a version a person set is kept and reported |
+| 3. Target version | `milestone` | `_links.targetVersions`: a list holding the parent project's version `M0xx <title>` alone (18.0.1 has no single `version`) | set only when the list is empty; other target versions (a person's) are kept, reported (`kept`) and a `verify` difference |
 | 4. Labels | workstream, operator approval | `Workstream: …`, `Approval: operator` | added to the labels present, none removed |
 | 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` last | the key line, counted only as the last line of a note whose author is `dokulab-migration` |
 | 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name (refused with a quote, backslash, control character or edge space: it goes into the upload's part header); a mismatch stops the run |
 | 7. Closed milestones | `milestones/` with `completed` or `cancelled` | the version's status `closed` | the status |
+
+Every create and update is compared with OpenProject's answer: a link sent that the answer does not hold is an
+`error: <TASK> <field>: sent, not in OpenProject's answer (the server ignored the field)` line, and the run stops
+after that record (`stopped: at …`, exit 1), never `applied`. 18.0.1 answers 200 to a work package link it does not
+know and drops it: the first scratch run (2026-12-07) sent `_links.version` that way, reported `applied` with exit
+0 and assigned nothing.
+
+The fields the tool writes, against the 18.0.1 schema of a Task (read live 2026-12-07):
+
+| Tool writes | Schema key | Match |
+|---|---|---|
+| `subject`, `description` | `subject`, `description` | yes |
+| `_links.project`, `_links.type`, `_links.status`, `_links.priority` | `project`, `type`, `status`, `priority` | yes |
+| `_links.labels` (a list) | `labels` | yes; its list form is the tool's assumption, checked by the answer comparison |
+| `_links.targetVersions` (a list) | `targetVersions` (`[]Version`, writable, multiple, `_links`) | yes since this change; before it `_links.version`, not a key |
+| `customFieldN` "Task identifier", "Source reference" | `customField1`, `customField2` | yes, by name from the schema (N is read, never fixed) |
+| `category`, `parent`, `assignee` | — | not written |
 
 The description is the task rendered by `scripts/plane_content.py` in its GitHub-flavoured mode: summary, source
 links (Forgejo at the commit, Wiki.js page), the record's fields, then the body with tables, task lists and code
@@ -254,7 +271,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
    `OPENPROJECT_DECISIONS=<file>`) and plan again until it reports `0 undecided, 0 problem(s)`.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes OPENPROJECT_PREFIX=scratch- OPENPROJECT_MIGRATE_FLAGS="--limit 5"`.
    Expected: five `created` lines, `checkpoint: stopped after 5 creation(s); run again to resume`, exit 3.
-4. The same without the limit. Expected: `created` for the other N−5, `relation`, `comment`, `closed version` lines,
+4. The same without the limit. Expected: `created` for the other N−5, `relation`, `version`, `comment`, `closed version` lines,
    `applied: <N−5> work package(s) created; <N> in OpenProject`.
 5. The same again. Expected: `applied: 0 work package(s) created; <N> in OpenProject` and no other line.
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
@@ -312,8 +329,9 @@ ADR-022 is only proposed; if it is accepted before the migration, that constant 
    plan's first line).
 5. `make openproject-migrate-verify`: `verify: export <n> item(s), <m> comment(s): …` then `verify: equal`. Exit 2
    lists `DIFF` lines: a work package missing or extra; project, type, status or priority; the title and the
-   description against the SHA-256 the plan recorded (line ends and trailing white space aside); the version (one
-   that does not exist is a difference too); labels; acceptance criteria and the source link; the source reference
+   description against the SHA-256 the plan recorded (line ends and trailing white space aside); the target
+   versions, which must be exactly the milestone's version (`target versions <names> (expected M0xx only)`, `… (expected
+   none)`; a milestone's version that does not exist is a difference too); labels; acceptance criteria and the source link; the source reference
    field; blocked-by relations missing and extra, and any other relation; the imported comments and the decision
    notes per work package; attachments by count and by checksum; counts by project and status; and the export's own
    counts: every exported item migrated, kept as a note, excluded or a skipped retired copy, every exported comment
@@ -321,17 +339,36 @@ ADR-022 is only proposed; if it is accepted before the migration, that constant 
 6. Commit `services/openproject/mapping.yaml` (identifiers and numbers only) with `migration-manifest.json` and its
    `.sha256` from the plan that was approved.
 
-A rerun only creates what is missing and adds missing relations, versions, labels, notes and attachments; it never
-updates a field. The fields Git owns (status, title, description, priority, version, relations) are frozen from the
+A rerun only creates what is missing and adds missing relations, target versions, labels, notes and attachments; it
+never updates a field. The fields Git owns (status, title, description, priority, target version, relations) are frozen from the
 plan to the end of the run (the cutover freeze below): a task record changed after the run, or a work package changed
 by a person, is reported by `verify` as a difference, never overwritten. To carry a Git change over, plan again and
 change the work package by hand, or (before the cutover) delete it and rerun.
 
-A closed version takes no work package. Step 7 closes the versions of finished milestones, so a rerun that has to
-assign one (a work package created again) reopens it first (`reopened   version …`) and step 7 closes it again.
-Every error line names the record and the step it stopped at (`error: TASK-068 version and labels: …`). A rerun
+A closed version takes no new target (18.0.1 offers only open versions for `targetVersions`). Step 7 closes the
+versions of finished milestones, so a rerun that has to assign one (a work package created again, or one without a
+target version) reopens it first (`reopened   version …`) and step 7 closes it again. Every error line names the
+record and the step it stopped at (`error: TASK-068 target version and labels: …`). A rerun
 after new decisions needs no flag, only a new plan. A scratch prefix may not be `real-`: the real run's local state
 is `.local/openproject/real`.
+
+### Rerun on the scratch hierarchy after the target-version fix
+
+The first scratch run left N = 117 work packages with no target version and the finished milestones' versions
+closed. On this branch, with the scratch decisions file of that run:
+
+1. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-`: as in that run, `0 undecided, 0 problem(s)`.
+2. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`. Expected: no
+   `created` line; for each closed milestone with records, one `reopened   version scratch-M0xx …` line before its
+   first record and one `closed     version scratch-M0xx …` line at the end; one `version    TASK-NNN M0xx` line per
+   record with a milestone; no `error:` and no `kept` line; `applied: 0 work package(s) created; 117 in OpenProject`,
+   exit 0. An `error: TASK-NNN targetVersions: sent, not in OpenProject's answer` line and exit 1 mean the field name
+   is wrong after all: stop and report it.
+3. The same again: `applied: 0 work package(s) created; 117 in OpenProject` and no other line.
+4. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`: `verify: equal`, exit 0.
+5. One work package in the browser: its "Target versions" field shows `scratch-M0xx …`.
+
+The tests run exactly this from the fake's state (`test_target_versions_rerun` in `tests/openproject-migrate.py`).
 
 ## The cutover freeze
 
@@ -343,7 +380,11 @@ owns ending the freeze.
 ## Not verified against a live instance
 
 - The run against OpenProject 18.0.1 itself: every request was checked only against the fake and the reduced
-  specification (`tests/fixtures/openproject/api-v3-reduced.yml`).
+  specification (`tests/fixtures/openproject/api-v3-reduced.yml`). Read live (2026-12-07): the work package schema
+  of a Task, its `_links` and the form, which settled `targetVersions`; the fake answers that shape and drops an
+  unknown link name without an error, as 18.0.1 does, recording it (`Fake.ignored`; the tests require it empty).
+- That a work package's answer to a PATCH or POST lists its links as the tool compares them (the same ids, a list
+  link as a list): the comparison takes the trailing id of each href.
 - That `GET /relations` with the `involved` filter returns both directions, as the specification documents.
 - The attachment `digest` algorithm (assumed MD5, so the tool downloads) and `downloadLocation` on this deployment
   (it may redirect to the object store: the token is not forwarded).
@@ -360,7 +401,10 @@ owns ending the freeze.
   - whether an administrator bypasses workflows at creation (the migration never runs as one);
   - filtering the work package collection on the "Task identifier" custom field (`customFieldN` with `=` and `*`);
   - the collection's default filter (open statuses only unless a status filter is given; the tools send `status *`);
-  - the refusal (422) to assign a work package to a closed or locked version;
+  - the refusal (422) to set a closed or locked version as a target version: 18.0.1 lists only open versions as
+    allowed values of `targetVersions` (20 against 28 for `observedInVersions`, read live), but whether it refuses
+    or drops a closed one was not read; the tool reopens it first either way;
+  - the permission `assign_versions` governing `targetVersions`;
   - the custom field's pattern and length enforced on write (the schema exposes the length only);
   - `createdAt` refused without an administrator and the setting "Write access to read-only attributes";
   - the relation type read back after a posted `blocked`: the fake stores `blocks` with the ends swapped; the
