@@ -15,6 +15,7 @@ remove; the clean-up script runs against a fake podman, the preflight against a 
 visibility read from Forgejo is replaced in the fixture by a task that registers the same shape from a file (the
 production task is checked statically). No credentials, no network, no socket, nothing is installed."""
 import contextlib
+import concurrent.futures
 import copy
 import importlib.util
 import io
@@ -385,15 +386,19 @@ def visibility_seam(task, directory):
 FORGEJO = FakeForgejo()
 
 
-def run_play(play, directory, env, hosts="ci-runner-01,ci-runner-02,", extra=()):
+def play_command(play, directory, env, hosts="ci-runner-01,ci-runner-02,", extra=()):
+    """The fixture written to the directory (with FakeForgejo's answers as they are now); subprocess.run's arguments."""
     # TMPDIR stays the caller's: Python 3.14's forkserver opens a Unix socket at $TMPDIR/pymp-*/sock-* (28 bytes more),
     # and a path below the checkout is longer than a socket path may be in the merge gate (107 bytes; its TMPDIR is
     # at most 77).
     path = Path(directory) / "play.yml"
     path.write_text(yaml.safe_dump(fixture(play, directory), sort_keys=False))
-    return subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", hosts, str(path), *extra], cwd=ROOT, text=True,
-                          capture_output=True, env={**env, "ANSIBLE_LOCAL_TEMP": str(directory),
-                                                    "ANSIBLE_PYTHON_INTERPRETER": sys.executable})
+    return {"args": [str(ROOT / ".venv/bin/ansible-playbook"), "-i", hosts, str(path), *extra], "cwd": ROOT, "text": True,
+            "capture_output": True, "env": {**env, "ANSIBLE_LOCAL_TEMP": str(directory), "ANSIBLE_PYTHON_INTERPRETER": sys.executable}}
+
+
+def run_play(play, directory, env, hosts="ci-runner-01,ci-runner-02,", extra=()):
+    return subprocess.run(**play_command(play, directory, env, hosts, extra))
 
 
 def synthetic(names):
@@ -525,6 +530,9 @@ def executed_checks(play):
         # Every registration of both runners was read (anonymously: the production task, checked in static_checks).
         scopes = {s for path in Path(directory).glob("ci-runner-0*-visibility.read") for s in json.loads(path.read_text())}
         assert scopes == {c["scope"] for c in play["vars"]["ci_runner_connections"].values()}, scopes
+        # Each refusal is written in turn (its play and FakeForgejo's answers, into a directory of its own), then the
+        # ansible-playbook runs go side by side; the assertions read them in the order listed.
+        refusals = []
         for label, variant, env, hosts, extra, task in (
             ("missing publication token when publication is on", play,
              {k: v for k, v in secrets.items() if k != "PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN"}, "ci-runner-01,", enabled, environment),
@@ -557,10 +565,15 @@ def executed_checks(play):
                 FORGEJO.status = 500
             if isinstance(variant, str):
                 variant = play
-            refused = run_play(variant, directory, {**clean, **env}, hosts, extra)
+            own = tempfile.mkdtemp(prefix="refusal-", dir=directory)
+            refusals.append((label, task, play_command(variant, own, {**clean, **env}, hosts, extra)))
             FORGEJO.public.discard("repos/Homelab/cem")
             FORGEJO.public.add("orgs/doku-platform")
             FORGEJO.status = None
+        jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(refusals), (os.cpu_count() or 2) // 2)))
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            results = list(pool.map(lambda refusal: subprocess.run(**refusal[2]), refusals))
+        for (label, task, _), refused in zip(refusals, results):
             assert refused.returncode != 0, label
             failed = re.findall(r"^TASK \[(.*?)\]", refused.stdout.split("fatal:")[0], re.M)[-1]
             assert failed == task, f"{label}: stopped at {failed!r}, not at {task!r}"
