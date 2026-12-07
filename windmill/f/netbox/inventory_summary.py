@@ -6,7 +6,9 @@
 NetBox is read through doku-netbox's client (TASK-109): TLS verified, pagination followed only on NetBox's own host.
 
 doku-netbox comes from the DokuLab index only, hash-pinned (the lines below are requirements-doku.txt's, kept equal by
-tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org.
+tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org. So the script needs the package
+registry on git.doku-lab.net (Forgejo) before it reads NetBox: without it, it fails with a message naming the registry.
+Windmill is never a recovery path (ADR-005); nothing that repairs the platform depends on this script.
 """
 import contextlib
 import subprocess
@@ -18,6 +20,7 @@ from pathlib import Path
 import wmill
 
 NETBOX_URL = "https://netbox.doku-lab.net"
+REGISTRY = "https://git.doku-lab.net/api/packages/doku-automation/pypi/"
 DOKU_NETBOX = """--index-url https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/
 doku-netbox==0.2.1 \\
     --hash=sha256:79ed59c2c024695ee393a3f26f2b1755dbbbb396d5cf64a9dd48a87126c27afd \\
@@ -32,9 +35,15 @@ def doku_netbox():
     with tempfile.TemporaryDirectory(prefix="doku-netbox-") as directory:
         work = Path(directory)
         (work / "requirements.txt").write_text(DOKU_NETBOX)
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(work / "lib"),
-                        "--isolated", "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(work / "requirements.txt")],
-                       check=True)
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                            "--target", str(work / "lib"), "--isolated", "--require-hashes", "--no-deps",
+                            "--only-binary", ":all:", "-r", str(work / "requirements.txt")], check=True)
+        except (subprocess.CalledProcessError, OSError) as error:
+            # No traceback: the cause is almost always the registry (Forgejo down or unreachable from the worker).
+            raise RuntimeError(f"doku-netbox could not be installed from the DokuLab package registry ({REGISTRY}): "
+                               f"this script needs it before it reads NetBox ({type(error).__name__}, pip's output "
+                               "above). Read NetBox in its web interface, or on the workstation with make netbox-*.") from None
         sys.path.insert(0, str(work / "lib"))
         try:
             yield

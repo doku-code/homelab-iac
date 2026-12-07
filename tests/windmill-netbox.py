@@ -10,6 +10,7 @@ import ast
 import copy
 import importlib.util
 import json
+import subprocess
 import sys
 import threading
 import types
@@ -128,7 +129,7 @@ class FakeNetBox:
         self.http.server_close()
 
 
-def run(name, data=DATA, **kwargs):
+def run(name, data=DATA, registry_down=False, **kwargs):
     """main() of one script against a fake NetBox; returns its result, the pip commands and the requests."""
     wmill = types.ModuleType("wmill")
     wmill.get_variable = lambda path: {"f/netbox/read_token": TOKEN}[path]
@@ -137,6 +138,8 @@ def run(name, data=DATA, **kwargs):
     def fake_run(argv, check):
         requirements = Path(argv[argv.index("-r") + 1]).read_text()
         pip.append((argv, requirements))
+        if registry_down:  # what pip does when the index cannot be reached
+            raise subprocess.CalledProcessError(1, argv)
         return types.SimpleNamespace(returncode=0)
 
     with mock.patch.dict(sys.modules, {"wmill": wmill}), FakeNetBox(copy.deepcopy(data)) as netbox:
@@ -149,6 +152,10 @@ def run(name, data=DATA, **kwargs):
         with mock.patch.object(script.subprocess, "run", fake_run):
             try:
                 result = script.main(**kwargs)
+            except RuntimeError as error:
+                if not registry_down:
+                    raise
+                result = error
             finally:
                 restored = sys.path == path
                 sys.path[:] = path
@@ -263,8 +270,20 @@ def inventory_summary():
     assert {method for method, _, _ in requests} == {"GET"}
 
 
+def registry_down():
+    """Without the package registry the scripts stop before NetBox with a message naming it, not a traceback."""
+    for name in SCRIPTS:
+        error, pip, requests = run(name, registry_down=True)
+        assert isinstance(error, RuntimeError) and "package registry (https://git.doku-lab.net/api/packages/" in str(error), error
+        assert error.__cause__ is None and error.__suppress_context__, "no chained traceback"
+        assert len(pip) == 1 and requests == [], f"{name}: NetBox is not read without the library"
+        assert "git.doku-lab.net" in (FOLDER / f"{name}.py").read_text().split('"""')[1], f"{name}: the docstring names the registry"
+    assert "ADR-005" in (ROOT / "windmill/README.md").read_text() and "registry" in (ROOT / "windmill/README.md").read_text()
+
+
 def main():
     pins()
+    registry_down()
     next_free()
     list_roles()
     inventory_summary()
