@@ -193,8 +193,9 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `plan: N change(s), M waiting, 0 problem(s)`.
 
    A `form <step>: PROBLEM … form differs (…)` line means a form on the deployed instance differs from 18.0.1 (a
-   missing field or an unknown required one). The plan lists every such form, class by class, then exits 1; with
-   `OPENPROJECT_DEBUG_DIR` set each one's page is kept (values blanked). Nothing has been written.
+   missing field, an unknown required one, or a control rendered disabled where 18.0.1 renders none). The plan lists
+   every such form, class by class, then exits 1; with `OPENPROJECT_DEBUG_DIR` set each one's page is kept (values
+   blanked). Nothing has been written.
 3. **Administration apply.** `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes` → one line per object,
    each write followed by `… (read back)`. In order, it writes:
    - statuses, types, roles and custom fields;
@@ -348,7 +349,8 @@ Rules:
   changed. It stops at the first object that is not as sent. It is idempotent: after any failure, run it again and it
   continues where it stopped.
 - **Only creates, never deletes.** No status, type, role, custom field or workflow is deleted or renamed. The only
-  seeded object that changes is the default status: Backlog becomes the default, which unmarks New. Two exceptions,
+  seeded object that changes is the default status: Backlog becomes the default, which unmarks New (18.0.1 cannot
+  unmark a default on its own form: its box is disabled; the plan says so for a default the file does not want). Two exceptions,
   both from the checklist:
   - the administrator's own membership in a DokuLab project is removed (H3);
   - the two demonstration projects are deleted, by their own command.

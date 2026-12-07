@@ -11349,6 +11349,7 @@
         "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
         "Accounts and API tokens (the live checklist's account step)",
         "Boards",
+        "Disabled controls that carry state",
         "What the source did not settle"
       ],
       "relations": {

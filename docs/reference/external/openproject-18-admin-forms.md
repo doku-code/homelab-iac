@@ -134,6 +134,28 @@ dependency of one of its permissions.
 | `modules/boards/app/services/boards/status_board_create_service.rb`, `base_create_service.rb` | an action board with one widget, `work_package_query`, whose options are `queryId` and the filter of the default status; its query is public, sorted manual then id |
 | `docs/api/apiv3/paths/grids.yml`, `grid.yml`, `components/schemas/grid_write_model.yml`, `grid_widget_model.yml` | `GET /api/v3/grids`, `GET`/`PATCH /api/v3/grids/:id` with `rowCount`, `columnCount`, `widgets` (`id` null for a new one) |
 
+## Disabled controls that carry state
+
+A browser sends nothing for a disabled control, and `Form.value`/`Form.checked` skip it as a browser does; state is
+read with `Form.shown`/`Form.shown_all` (what the page shows). Every control the tool reads state from, against the
+18.0.1 source (read 2026-12-07):
+
+| Reader | Source | Rendered disabled? | Tool |
+|---|---|---|---|
+| status `is_default` | `app/forms/statuses/form.rb:74`, `already_default_status?` 126-128 | yes, on the default status (box and hidden `0`) | read as shown, never sent when disabled; a default the file does not want is said in the plan (marking the wanted one unmarks it) |
+| status `is_readonly` | same file :85, `readonly_disabled?` 130-135 | yes, without the Enterprise feature or on the default | read as shown, never sent when disabled; a read-only status whose box is disabled is a PROBLEM |
+| status name, category, excluded from totals | same file :41, :61, :97 | no | an unexpected disabled one is a form PROBLEM |
+| role `role[permissions][]` | `app/views/roles/_permissions.html.erb:66` (`styled_check_box_tag`, no `disabled`) | no (public and hidden permissions get no box) | form PROBLEM if disabled |
+| custom field `max_length`, `regexp`, `searchable`, `is_required` | `app/forms/custom_fields/details_form.rb:74`, :106, :172, :196 | no (only the Enterprise radios of `project_specific_value_restriction`, :217 and :225, which the tool neither reads nor sends) | form PROBLEM if disabled |
+| custom field `field_format` | same file :36-44 (a hidden field, new record only) | no | read when present |
+| account `user[admin]` | `app/forms/users/form/attributes_form.rb:70-73` | yes, on the signed-in administrator's own account only | the tool reads it on DokuLab accounts only: form PROBLEM if disabled |
+| account `user[force_password_change]` | `app/forms/users/form/authentication_form.rb:173-180` | no | form PROBLEM if disabled |
+| workflow matrix `status[old][new]` | `app/components/workflows/matrix_table_component.html.erb:176`, `matrix_context.rb:73` | only when the whole matrix is read-only (a variant's tab, the wizard), never on the standalone `/workflows/:id/matrix` the tool reads | form PROBLEM if disabled |
+| type wizard | `app/forms/work_package_types/details_form.rb:58-75` | colour, milestone, roadmap only on a type variant (`inherited?`, :81) | not read for state; the tool never sends a field the form disables |
+| types, project types, projects, memberships, boards | API v3 | — | no control read |
+| form configuration | data attributes of `/forms/:id/edit` | — | no control read |
+| token list, token dialog | rows' `rowheader` cells; `new_access_token_form.rb:50-68` (expiry select, not disabled) | no | not read for state |
+
 ## What the source did not settle
 
 In the order the lead meets them. First administration plan and apply (live checklist steps 2 and 3):
