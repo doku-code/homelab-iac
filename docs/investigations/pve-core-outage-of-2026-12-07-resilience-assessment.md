@@ -14,7 +14,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # pve-core outage of 2026-12-07: resilience assessment
 
-> **ID:** INV-pve-core-outage-of-2026-12-07-resilience-assessment · **Type:** investigation · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8d4919fd839e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d4919fd839ed5596df85b2a3fb90f2d59ce4ca8/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md) · `docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md)
+> **ID:** INV-pve-core-outage-of-2026-12-07-resilience-assessment · **Type:** investigation · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [0a41f45d8d7b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0a41f45d8d7b7f858b012812e09c4ab08edf0a49/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md) · `docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-106 — pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) · [TASK-115 — k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) · [TASK-116 — Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) · [TASK-117 — doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)
 
@@ -143,10 +143,42 @@ Conclusions that are plausible but not proven.
 | Patroni failsafe mode during a consensus-store outage | Held for 4 minutes, then a 9 s self-demotion: partly demonstrated |
 | Restore of a backup into a fresh environment | **Not demonstrated** |
 | Name resolution and edge on one member | Demonstrated |
-| k3s keeps its workloads and control plane on two servers | **Not demonstrated**: it worked for two hours, then failed |
-| Alerting on control-plane and node memory failure | **Absent** |
+| k3s keeps its workloads and control plane on two servers | Morning: worked for two hours, then failed. After the memory correction: held through the second outage (largest server lost), without reservation or eviction, no heavy job in the window |
+| Alerting on control-plane and node memory failure | **Absent** during the first outage and at the start of the second; rules deployed at 15:57Z, delivery through the existing route tested with a synthetic series (TASK-116), not yet exercised by a real failure |
 | Inventory safe against an unavailable provider | **Not safe** before the correction (saved by a validation error) |
 | Automatic recovery of the frozen host | **Absent** (watchdog did not act) |
+
+## Second outage the same day (from 15:18Z)
+
+The host stopped answering again at 15:17:58Z (corosync on `pve-management`: host 2 left), six hours after the first
+recovery and one hour after the memory correction. It was still down when this section was written (16:00Z). Nothing
+was done to the host or its guests by the automation: storage work on it is the operator's.
+
+**Observed** (lead's reads from the workstation, every 30 s from 15:20Z; hosts' logs; the tools' own output):
+
+| Area | What happened |
+|---|---|
+| Proxmox cluster | quorate with 4 of 5; the five guests of the host unreachable (`ts-router-01`, `k3s-server-02`, `pg-01`, `dns-01`, `infra-edge-02`) |
+| k3s | `k3s-server-02` (the largest server, 12 GiB) NotReady; its pods rescheduled at 15:24Z onto the other two; the API answered at every read; available memory went from 2.9 and 4.7 GiB to about 2.0 and 2.4 GiB and stayed there (1.7 GiB on `k3s-server-03` at 16:00Z); no pod Pending; 25 pods of the lost node stay Terminating (left alone) |
+| Workloads with node-local volumes | Plane's RabbitMQ and MinIO were on the lost node: Plane's API answered HTTP 500 and a synchronisation to it ended with 132 failed operations |
+| PostgreSQL | no failover needed: `pg-03` was already the leader (timeline 15), `pg-02` kept streaming |
+| Applications | OpenProject, Forgejo, Authentik, the wiki, NetBox answered; an OpenProject administration run (85 changes) completed during the outage |
+| NetBox synchronisation | with the interim filter on `main`: discovery marked the node offline, the plan was `0 to create, 0 to update, nothing deleted` with one review line naming the five guests not observed. The scheduled run had been paused by the lead from 15:20Z to 15:41Z, the time `main` took to get the filter |
+| Alerting | the rules deployed before the outage fired: `ProxmoxHostSilent` at 15:25Z (7 minutes after the loss), `HostSilent` for three guests at 15:28Z, the edge and DNS redundancy warnings at 15:29Z, `CiliumAgentDown` at 15:31Z, `PostgresMemberMissing` at 15:33Z (vmalert's `ALERTS` series). The rules and inhibit rules of TASK-116 were deployed at 15:57Z, during the outage: the criticals stayed active and the five redundancy warnings were held by `ProxmoxHostSilent`, as designed. Alertmanager is not scraped, so its notification counter before its 15:57Z restart is not available: that the 15:25Z alerts reached the channel is not verified here |
+
+**What this demonstrates, and what it does not.** k3s kept its control plane and its workloads on two servers for at
+least 40 minutes after losing the largest one: the N-1 case the morning's outage failed, now passed once, with about
+2 GiB available per surviving server and no scheduled heavy job in that window (Renovate's schedule was not
+exercised). It does not demonstrate the kubelet reservation and eviction (not deployed), nor a second failure.
+The control-plane and memory alerts of TASK-116 were not exercised by a failure: they arrived 39 minutes into the
+outage and the cluster did not degrade further.
+
+**Not established:** the cause (a third freeze of the kind of [TASK-106](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md),
+or the storage work in progress on the host); whether the host's watchdog acted; the state of the five guests.
+
+**Found at the alert deployment:** `K3sServiceRestarted` fired once for `k3s-server-01` without a restart: its
+counter was 2 since boot and newly collected, and VictoriaMetrics' `increase()` counts the first sample of a series
+as an increase from zero. The two host-counter rules now use `increase_prometheus` (samples inside the window only).
 
 ## Corrections since the outage
 
@@ -155,10 +187,10 @@ Remediation is kept apart from the findings above; each line names its task, whe
 | Finding | Correction | State on 2026-12-07 |
 |---|---|---|
 | Two servers could not carry the workload of three | `k3s-server-02` 8 → 12 GiB, `k3s-server-03` 6 → 8 GiB, one member at a time through the OpenTofu root; any two servers now hold at least 16 GiB against a need of about 15.3 GiB ([TASK-115](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)) | applied and verified 14:12–14:19Z |
-| The kubelet reserved nothing and could not evict for memory; no priorities; requests below use | role and manifests in work (TASK-115) | not deployed |
-| No alert for the control-plane failure | rules and a delivery test in work ([TASK-116](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md)) | not deployed |
-| The NetBox synchronisation read an unreachable node as empty guests | interim filter in `scripts/netbox-sync.py`; the correction itself in `doku-netbox` 0.3.0, in review ([TASK-117](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)) | scheduled runs succeed again since 13:47Z (the node is back); the filter is not on `main` yet |
-| The restore drill asked one member for the primary | every member that answers is asked; a review of the other tooling found one major and five minor member assumptions, in work ([TASK-070](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)) | drill fix in the merge gate; the drill itself not rerun yet |
+| The kubelet reserved nothing and could not evict for memory; no priorities; requests below use | priority classes merged; requests, the manifests step, kubelet arguments and the rolling run reviewed, held until the classes are deployed (TASK-115) | not deployed: waits for three healthy servers |
+| No alert for the control-plane failure | rules, inhibit rules and a delivery test ([TASK-116](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md)) | deployed 15:57Z during the second outage; delivery test passed on Alertmanager's side; agents on the lost host's guests still to update |
+| The NetBox synchronisation read an unreachable node as empty guests | interim filter in `scripts/netbox-sync.py`; the correction itself in `doku-netbox` 0.3.0, tagged and built, not published ([TASK-117](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)) | the filter is on `main` and held through the second outage (plan: no write, one review line); the consumer change that removes it is reviewed and waits for the published package |
+| The restore drill asked one member for the primary | every member that answers is asked; a review of the other tooling found one major and five minor member assumptions, corrected and reviewed in three rounds ([TASK-070](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)) | the drill passed from `main` at 15:08Z with `pg-03` as primary; the member-independence change is merged, its configuration run and first backup through the new target not done yet |
 | The node froze without a trace, for the second time | none: a reset from outside the host is the operator's decision ([TASK-106](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md)) | open |
 
 ## Open questions

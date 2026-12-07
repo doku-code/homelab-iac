@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [aa06d0685199](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aa06d0685199c8a6418011e4e34629b20a15adef/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [741a09510739](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/741a09510739f0603197e61644d4f9054ef84dad/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests)
 
@@ -245,7 +245,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --data-binary 'node_vmstat_oom_kill{in
 sleep 60
 curl -sS -o /dev/null -w '%{http_code}\n' --data-binary 'node_vmstat_oom_kill{instance="alert-delivery-test",job="delivery-test"} 1' "$VM:8428/api/v1/import/prometheus"
 # 3. VictoriaMetrics sees the increase.                                        expected: 1
-curl -sS "$VM:8428/api/v1/query" --data-urlencode 'query=increase(node_vmstat_oom_kill{instance="alert-delivery-test"}[10m])' | jq -r '.data.result[0].value[1]'
+curl -sS "$VM:8428/api/v1/query" --data-urlencode 'query=increase_prometheus(node_vmstat_oom_kill{instance="alert-delivery-test"}[10m])' | jq -r '.data.result[0].value[1]'
 # 4. Within a minute vmalert fires it and Alertmanager holds it.               expected: firing, then: HostOomKill active
 sleep 60
 curl -sS "$VM:8880/api/v1/alerts" | jq -r '.data.alerts[] | select(.labels.instance == "alert-delivery-test") | .state'
