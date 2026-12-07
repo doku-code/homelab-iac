@@ -1,24 +1,24 @@
 ---
 id: GUIDE-wiki
 title: "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access"
-summary: "How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up."
+summary: "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup."
 type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
-tags: [guide, wiki, ci, monitoring]
+updated: 2026-12-07
+tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
-source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
-related: [TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
+source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
+related: [ADR-028, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
 ---
 
 # Wiki.js documentation portal
 
 `https://wiki.doku-lab.net` (Wiki.js 3.5.0 on k3s, [`services/wiki`](../../services/wiki/values.yaml)) is the
-human-readable portal of the DokuLab documentation. Git is the only source: every page is generated, the wiki never
-writes to Git, and nothing is maintained in the wiki by hand. An editing workflow from the wiki would need its own
-reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
+human-readable portal of the DokuLab documentation, and the only one ([ADR-028](../decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
+Git is the only source: every page is generated, the wiki never writes to Git, and nothing is maintained in the wiki
+by hand. An editing workflow from the wiki would need its own reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
 
 ## Publication
 
@@ -39,13 +39,22 @@ reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../refe
 `make wiki-export WIKI_EXPORT_DIR=…` writes the same tree locally (`--no-repositories` in the script leaves the SDK
 repositories out when offline). Validation CI (`validate.yml`) runs `tests/wiki.py` and an export with
 `--no-repositories` on every candidate, so a document that trips the checks fails before it merges, not when the
-publication runs on `main`. The Forgejo wiki (TASK-035) is a second generated view of the same files, not a
-second source.
+publication runs on `main`.
+
+The Forgejo built-in wiki (`Homelab/homelab-iac.wiki.git`, TASK-035) is no longer published: the job has no step for
+it since TASK-111. The vendored harness's own publication (`harness docs publish-wiki`) is closed by configuration,
+without changing the harness: `harness.yaml`'s `wiki.token_env` names a variable that no workflow or Make target
+sets, so that publication, taken back from the harness's template by mistake, gets no token. It can then neither
+push nor reach `bootstrap_wiki`, which would switch the built-in wiki back on through the API (`PATCH has_wiki`) and
+undo the external Wiki tab. What would turn it back on: a workflow step running `harness docs publish-wiki` with a
+token in that variable or `--token-file`, or `harness update --apply` taking the template's step back.
+`tests/wiki.py` (`forgejo_wiki_retired`) fails for a workflow that names the built-in wiki or its token, and runs the
+harness's command with the template's environment to show the token never arrives.
 
 ## What is published
 
-- **homelab-iac**: `README.md` (as `repositories/homelab-iac`), `AGENTS.md`, `docs/` without the archive,
-  `milestones/`, `tasks/`, `history/`. Only files Git tracks: an untracked file or anything under `.local/` is never
+- **homelab-iac**: `README.md` (as `repositories/homelab-iac`) and `docs/` without the archive and the generated
+  bulk (`docs/knowledge-map.md`, `docs/dashboard.md`). Only files Git tracks: an untracked file or anything under `.local/` is never
   read. Only regular files: a symbolic link (mode 120000, or a link on disk), a submodule, a path through a link or
   out of the repository, a document over 1 MB or not UTF-8 is left out and named in the job's log. This holds for
   the SDK repositories too, whose content the export does not review.
@@ -58,20 +67,33 @@ second source.
   or a checkout over 200 MB stops the export, naming the repository: a repository left out would delete its pages at
   the next pull. To publish a new release, update the registry row with the tag and its full 40-character commit
   (`git ls-remote <repository> refs/tags/vX.Y.Z^{}`, or the tag itself for a lightweight tag): the change of `docs/`
-  runs the export.
+  runs the export. When the repository has a newer release tag than its row names, the export says so in its output
+  (`registry row … names v1.0.0; the repository has the newer release tag(s) v1.1.0`) and still publishes the row's
+  tag: a release reaches the portal through a reviewed change of its row.
 - **Generated pages**: the portal home (the wiki's home page), `domains` and `domains/<domain>`, one index per
-  folder. `tasks` is labelled as the historical record: the work state of tasks belongs to Plane (ADR-022, TASK-087);
-  the Git record (goal, scope, evidence) stays published, read-only like every page.
+  folder.
+- **Kept on Forgejo, not published** (audit A3-06): the task records (`tasks/`), milestones, history records,
+  `AGENTS.md`, the knowledge map and the dashboard. Their work state is OpenProject's (ADR-027); their text is read
+  on Forgejo. A link to one, or a `related` entry in a front matter naming one, leads to the file on Forgejo; the
+  portal home links each of them.
+
+Page count of the export of this commit (TASK-111): 147 pages (101 documents of homelab-iac, 20 of the six SDK
+repositories, 26 generated), against 294 before (246 documents of homelab-iac, 114 of them task records and 28
+milestones, `AGENTS.md`, the knowledge map and the dashboard).
 - `.wiki-export.json` at the branch root: the commit of each repository and the number of pages. The wiki ignores
   files whose name starts with a dot.
 
 ## Navigation
 
-The home page lists the domains that have documents, the entry documents, the maps of `docs/hubs` and the
-repositories with their published revision. A document belongs to each domain one of whose terms is among its
+The home page is arranged by audience (`AUDIENCES` in the export): **using the platform**, **operating it**,
+**developing the SDKs**, **decisions**, **reference**. Each lists its entry documents and its domains; "developing
+the SDKs" also lists the repositories with their published revision and their registry status (a repository being
+retired says so), "reference" the maps of `docs/hubs`; a last section links what is kept on Forgejo. Every domain
+belongs to exactly one audience. A document belongs to each domain one of whose terms is among its
 `tags` or `topics`, or matches its `type` (`DOMAINS` in the export). A domain no document names has no page. The maps
 are listed under their subject, not as procedures. To file a document in a domain, give it a matching tag or topic;
-do not edit a list. `tests/wiki.py` fails for a domain entry that leads nowhere, a domain page that differs from the
+do not edit a list. `tests/wiki.py` fails for a domain in no audience or in two, an audience entry that is not a
+published document, a domain entry that leads nowhere, a domain page that differs from the
 front matter, a document of `docs/` in no domain (indexes and home excepted) and any internal link without a page.
 
 The sidebar is the wiki's own: menus are database rows, not files. On a site created on 3.x the navigation
@@ -107,7 +129,7 @@ found" after the next pull.
 
 | Failure | Signal | Alert |
 |---------|--------|-------|
-| Export failed or did not run | `windmill/f/wiki/freshness` (every 15 minutes, read-only, anonymous) runs `wiki-export.py --freshness`: the commit in `.wiki-export.json` against the commits on main's first-parent line that touch the export's paths. Pushes `homelab_job_*{job="wiki-publication"}`; while behind, the last success is the time the check first saw the oldest pending commit (kept in the script state; without a state, that commit's time on the first-parent line), so a commit written hours before its merge does not fire the alert | `AutomationJobStale` (behind for 30 minutes), `AutomationJobFailing` (the check failed 3 runs in a row) |
+| Export failed or did not run | `windmill/f/wiki/freshness` (every 15 minutes, read-only, anonymous; its code is the script itself, published by `make windmill-push` from a reviewed commit, nothing downloaded at run time) compares the commit in `.wiki-export.json` against the commits on main's first-parent line that touch the export's paths. Pushes `homelab_job_*{job="wiki-publication"}`; while behind, the last success is the time the check first saw the oldest pending commit (kept in the script state; without a state, that commit's time on the first-parent line), so a commit written hours before its merge does not fire the alert | `AutomationJobStale` (behind for 30 minutes), `AutomationJobFailing` (the check failed 3 runs in a row) |
 | Wiki's pull stale or failing | The wiki's own `/metrics` (turned on by `make wiki-configure`, anonymous from private addresses, scraped by Alloy from the Service; the route does not serve `/metrics`): `wiki_pages_total` against `homelab_wiki_export_pages` | `WikiPagesNotPulled` (different for an hour) |
 | Metrics endpoint off or refused (the rule above would be blind) | `up{job="wiki"}` | `WikiMetricsMissing` (0 or absent for 30 minutes) |
 | Wiki scheduler stopped (no pull at all) | `wiki_scheduler_healthy` | `WikiSchedulerStopped` |
@@ -153,6 +175,58 @@ The wiki is not needed to recover anything: every page is generated from Git and
 on k3s with nothing outside it depending on it. A wiki lost with its database is rebuilt by `make wiki-deploy`, then
 `make wiki-configure` (configure, sync, import of the whole branch).
 
+## The Wiki tab of each repository
+
+[`services/forgejo/external-wiki.yaml`](../../services/forgejo/external-wiki.yaml) declares each repository's Wiki
+tab: an external link to its page of the portal (homelab-iac's to the home page, each SDK's to
+`repositories/<name>`). [`scripts/forgejo-external-wiki.py`](../../scripts/forgejo-external-wiki.py) applies it
+through Forgejo's API (`PATCH /api/v1/repos/{owner}/{repo}` with `has_wiki` and `external_wiki.external_wiki_url`):
+
+- `make forgejo-external-wiki-plan` reads each repository (anonymously when `FORGEJO_TOKEN` is not set) and prints
+  what would change; exit 2 when something would.
+- `make forgejo-external-wiki-apply FORGEJO_EXTERNAL_WIKI_APPROVED=yes` with `FORGEJO_TOKEN` (administration of the
+  repositories) in the environment: one PATCH per repository that differs, read back after each.
+- Before it switches a repository away from its built-in wiki, it lists that wiki's pages: when one was last written
+  by anyone but the generators the file names (the harness's publication), the repository is left alone and the
+  page named for reconciliation. It never deletes a page, a wiki or any other setting.
+
+Inventory of 2026-12-07 (read anonymously): homelab-iac's built-in wiki holds 236 pages, all generated (160
+commits: 159 by `harness-wiki`, one by Forgejo's own account when the harness created the first page; 233 pages from
+a document of `docs/`, `milestones/` or `tasks/` at `8d659dd`, plus `_Sidebar`, `_Footer` and `All pages`); nothing
+to preserve. The six SDK repositories' built-in wikis are empty. The link discloses nothing: the portal answers on the
+LAN only. A reader elsewhere reads the repository's README, which must stand on its own (`tests/forgejo-external-wiki.py`
+checks homelab-iac's).
+
+## Live checklist: one exporter and the Wiki tabs (TASK-111)
+
+The lead, in this order, after the change is on `main`:
+
+1. **Export.** The push to `main` runs "Wiki publication" with the one export step. Expect in its log
+   `wiki-export: … files pushed to the branch wiki (export of <main>)` and no Forgejo-wiki step. Then
+   `scripts/secrets.py run /wiki -- make wiki-status` reports the export's page count (147 for this commit, plus
+   what later commits add) after the next pull (5 minutes); the removed pages (tasks, milestones, `agents`, the
+   knowledge map, the dashboard) answer "page not found". Rollback: revert the commit; the next export brings the
+   pages back (the wiki applies the diff).
+2. **Freshness check.** `scripts/secrets.py run /windmill -- make windmill-push`: expect
+   `f/wiki/freshness: updated (<hash>)`. Wait a minute, then
+   `scripts/secrets.py run /windmill -- .venv/bin/python scripts/windmill-admin.py run f/wiki/freshness`: expect
+   `"current": true` and `"pages": 147` (or the newer count). The schedule stays enabled. Rollback: push the previous
+   version of `windmill/f/wiki/freshness.py` the same way.
+3. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines
+   `<repository>: built-in wiki -> external https://wiki.doku-lab.net/…`, homelab-iac's with
+   `(built-in wiki: 236 page(s), 236 generated)` (more if the old publication ran again meanwhile, still all
+   generated), and exit 2. Any line `left alone` names a page to reconcile first: move its content into `docs/` or
+   record that it is not needed, then plan again.
+4. **Apply.** With a token of an account that administers the seven repositories (entered at the keyboard, never
+   stored in the repository): `FORGEJO_TOKEN=… make forgejo-external-wiki-apply FORGEJO_EXTERNAL_WIKI_APPROVED=yes`.
+   Expect seven lines ending `(read back)`, exit 0; `make forgejo-external-wiki-plan` then prints seven `unchanged`
+   lines, exit 0. In a browser: each repository's Wiki tab opens its portal page; on homelab-iac,
+   `https://git.doku-lab.net/Homelab/homelab-iac/wiki` no longer shows the generated pages.
+   Rollback: set `wiki: builtin` for a repository in the file and apply again (the built-in wiki and its pages are
+   still in `<repository>.wiki.git`), or Settings → Units → Wiki in Forgejo.
+5. **Record** in TASK-111: the export's page count from `make wiki-status`, the freshness run's JSON, the plan
+   before and after.
+
 ## Live steps after a change of this chain
 
 In this order: the alert rules only after the metrics endpoint is on (otherwise `WikiMetricsMissing` fires after 30
@@ -164,8 +238,8 @@ scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_AP
 # 2. the scrape (services/observability/cluster.alloy) reaches the cluster through Argo CD's `monitoring` application;
 #    the rules (alerts.yml) through the observability VM:
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
-# 3. the freshness check: make windmill-push, one manual run of f/wiki/freshness, then
-#    enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again
+# 3. the freshness check: make windmill-push (publishes the check's code from this commit), one manual run of
+#    f/wiki/freshness, then enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again
 scripts/secrets.py run /windmill -- make windmill-push
 # 4. the wiki holds what the export published
 scripts/secrets.py run /wiki -- make wiki-status
@@ -175,9 +249,9 @@ scripts/secrets.py run /wiki -- make wiki-status
    export). Wait a minute after `make windmill-push` before that run: Windmill resolves a new version's requirements
    in a job of its own, and a run started before it ends still executes the previous version (seen on 2026-12-05:
    the traceback's line numbers were the old file's). A `# requirements:` header replaces what Windmill infers from
-   the imports, so the header lists Windmill's own client too (`wmill`, at the server's version; `tests/wiki.py`). That run is also the only proof that the Windmill worker image has `git` (unverified) and that the
-   exporter finds its `pyyaml` through `PYTHONPATH`; with the schedule on and either missing, `AutomationJobFailing`
-   fires.
+   the imports, so the header lists Windmill's own client (`wmill`, at the server's version; `tests/wiki.py`); the
+   check needs nothing else but `git` in the worker image. With the schedule on and `git` missing,
+   `AutomationJobFailing` fires.
 6. From the LAN, none of these answers metrics (expect 404, never a `wiki_` line), while `up{job="wiki"}` in
    VictoriaMetrics is 1:
    `for p in /metrics /metrics/ //metrics /Metrics; do curl -s https://wiki.doku-lab.net$p | grep -c '^wiki_'; done`

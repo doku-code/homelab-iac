@@ -1,79 +1,89 @@
 # homelab-iac
 
-Infrastructure as Code for a self-hosted homelab that is being rebuilt into a reproducible,
-automated platform: OpenTofu provisions Proxmox guests, Ansible configures them, Docker Compose
-runs services, Forgejo holds the source of truth and runs CI, and Windmill provides forms and
-schedules that trigger the same versioned workflows.
+Infrastructure as Code for DokuLab, a self-hosted homelab rebuilt in place into a reproducible platform: the
+running infrastructure provisions its replacement, one service at a time, with validation and a rollback path.
 
-The rebuild is **rolling**: the running homelab provisions its replacement, services move one at
-a time with validation and rollback, and emptied machines are reinstalled and joined. The first
-new node, `pve-management`, is a standalone bootstrap and recovery host.
+What it manages today, each concern with one owner ([platform architecture](docs/architecture/platform.md)):
+
+- **Proxmox cluster `doku-lab`** (five nodes): guests are OpenTofu roots under [`terraform/stacks/`](terraform/stacks/)
+  (`bpg/proxmox`); a few older roots still run Terraform until they are migrated
+  ([ADR-003](docs/decisions/ADR-003-opentofu-for-new-infrastructure.md)).
+- **Ansible** ([`ansible/`](ansible/)) configures the guests: operating system, users, SSH, runners, prerequisites.
+- **k3s and Argo CD** run the applications ([`services/argocd/apps/`](services/argocd/apps/)); what must survive
+  the cluster's outage runs on its own guest outside it
+  ([ADR-020](docs/decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md)).
+- **Forgejo** holds this repository and runs its CI; **Windmill** runs forms and schedules that call versioned
+  scripts ([`windmill/`](windmill/)).
+- **Secrets** live in Phase, read through [`scripts/secrets.py`](scripts/secrets.py); nothing secret is ever
+  committed ([ADR-004](docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)).
+- **NetBox** is the inventory, **Authentik** the single sign-on, each declared from Git
+  ([ADR-016](docs/decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md),
+  [ADR-017](docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)).
+
+Infrastructure is applied only from the operator's workstation, through Make targets that each need their own
+approval variable; CI never holds infrastructure credentials.
 
 ## Start here
 
 | Need | Document |
 |------|----------|
-| What runs where, what deploys what: the maps | [docs/home.md](docs/home.md), [docs/hubs/](docs/hubs/) |
-| Vision, strategy, repository map | [docs/project-overview.md](docs/project-overview.md) |
-| Target architecture and layer ownership | [docs/architecture/platform.md](docs/architecture/platform.md) |
-| Decisions | [docs/decisions/](docs/decisions/) |
-| Roadmap and progress | [docs/dashboard.md](docs/dashboard.md), [milestones/](milestones/), [tasks/](tasks/) |
-| What exists today (legacy, unverified) | [docs/investigations/legacy-inventory.md](docs/investigations/legacy-inventory.md) |
-| Previous workflow, runbooks and evidence | [docs/archive/codex-2026/](docs/archive/codex-2026/README.md) |
+| What exists now, where the state lives, the current work | [handoff](docs/handoff.md) |
+| Vision, strategy and decisions taken | [project overview](docs/project-overview.md) |
+| Layers, owners and the target layout | [platform architecture](docs/architecture/platform.md) |
+| What runs where: one map per question | [home](docs/home.md) and the [maps](docs/hubs/) |
+| How to do something | [guides](docs/guides/) (adding a service: [checklist](docs/guides/adding-a-service.md)) |
+| Why it is so | [decision records](docs/decisions/) |
+| The DokuLab SDK repositories and their releases | [program and registry](docs/architecture/dokulab-program.md) |
 
-Agent instructions: [AGENTS.md](AGENTS.md) (Codex and others), [CLAUDE.md](CLAUDE.md) (Claude Code).
+Agent instructions: [AGENTS.md](AGENTS.md), and [CLAUDE.md](CLAUDE.md) for Claude Code. Task records and
+milestones are kept in [`tasks/`](tasks/) and [`milestones/`](milestones/); their work state is in OpenProject
+([ADR-027](docs/decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md)).
 
-## Controller setup
+## Set up a workstation
 
 ```bash
 make setup-controller
-```
-
-`make setup-controller` ends with `make collections`, which installs DokuLab's own Ansible collection
-`doku.infra` (roles `headless_baseline`, `guest_base`, `nfs_server`; source
-[doku-automation/doku-ansible-collection](https://git.doku-lab.net/doku-automation/doku-ansible-collection), public).
-The pin is `ansible/requirements.yml`: the release asset's URL, its version, its SHA-256 and the SHA-256 of
-its `FILES.json`. The target downloads the asset once into `.local/collections/` (no credential), refuses it
-unless its SHA-256 equals the pin, installs it from that verified file into `ansible/collections/`
-(git-ignored, replacing whatever was there), which `ansible.cfg`'s `collections_path` searches first, and
-checks the installed `FILES.json`. Every live target that runs a playbook using `doku.infra` reruns it after
-its approval gates. Never install that file with `ansible-galaxy collection install -r`, which skips the
-check. Third-party collections (`collections/requirements.yml`) are installed into `~/.ansible/collections`,
-named explicitly, so that `ansible/collections` holds only verified DokuLab releases. To upgrade: read the
-release's `CHANGELOG.md` and its README's "homelab-iac adoption" table, change URL, `version`, `sha256` and
-`files_sha256` together (the digest from the release's verify job, checked again after your own download
-with `sha256sum`; `tar -xOzf <asset> FILES.json | sha256sum` for the second), run `make collections` and
-`.venv/bin/python tests/collection-adoption.py`, then `--check --diff` against the hosts before the first
-real run.
-
-```bash
 .venv/bin/python -m pip install -r requirements-agents.txt
-```
-
-```bash
 .venv/bin/harness status
 ```
 
-`make setup-controller` also installs the DokuLab packages listed in `requirements-doku.txt` (today
-`doku-secrets`, the secret-store client; `doku-netbox`, the NetBox reconciliation that `scripts/netbox-sync.py` runs
-on; and `doku-plane`, the Plane sync of the program tasks) from the `doku-automation` Forgejo package registry, which
-allows anonymous reads, so no token is needed. They are pinned to an exact version and to the sha256 of the published
-wheel and sdist, and installed with `--isolated --require-hashes --no-deps --only-binary :all:`: a file that differs
-from the release is refused, no `pip.conf` or `PIP_*` variable can add an index, and nothing is built from source.
-The registry is the only index in that file (`--index-url`; `tests/doku-packages.py` checks all of this, in CI too).
-Never install a `doku-*` package with `--extra-index-url` or from
-`requirements-controller.txt`: pip takes the highest version from every index it is given, including a name squatted
-on pypi.org. To upgrade, change the version, copy both hashes from the registry's simple page
-(`…/api/packages/doku-automation/pypi/simple/doku-secrets/`), check them against the release, and run
-`make setup-controller` and `make phase-check`. Renovate leaves that file alone (`renovate.json`). The Make targets
-that call the `doku-secrets` command itself read `doku-secrets.toml` and the same `.local/secret-store`.
+`make setup-controller` creates `.venv` with Ansible and the controller's tools, installs the DokuLab Python
+packages pinned by version and hash in [`requirements-doku.txt`](requirements-doku.txt) (from the public package
+registry of `doku-automation`; no token needed) and, through `make collections`, the DokuLab Ansible collection
+`doku.infra` pinned by checksum in [`ansible/requirements.yml`](ansible/requirements.yml). The second line installs
+the agent harness vendored in [`tools/agent-harness`](tools/agent-harness/); the third shows the active milestones,
+the open tasks and the verification commands.
 
-Secrets are never committed. Infisical supplies runtime secrets today; Phase and SOPS + age are
-the target ([ADR-004](docs/decisions/ADR-004-secrets-phase-runtime-sops-bootstrap.md)).
+## Validate a change
 
-## Legacy implementation
+Planning, validation and read-only inspection need no approval. Before a change is merged:
 
-`terraform/stacks/`, `ansible/`, `services/`, `gitops/`, `scripts/`, `tests/` and the `Makefile`
-still manage live resources and keep working as before; several Terraform roots hold their only
-state as local files beside the code. They are migrated or retired service by service
-([ADR-007](docs/decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md)).
+```bash
+git diff --check
+.venv/bin/harness check
+.venv/bin/python scripts/check-quality.py
+scripts/merge-gate.sh . HEAD
+```
+
+`scripts/merge-gate.sh . HEAD` runs every step of the CI workflows ([`validate.yml`](.forgejo/workflows/validate.yml),
+[`harness-docs-validate.yml`](.forgejo/workflows/harness-docs-validate.yml)) on that one commit in a clean checkout.
+Each area has its own offline check as well (`make wiki-check`, `make edge-check`, …; the list is in
+[`harness.yaml`](harness.yaml)). After changing what a map shows, run `make docs-maps` and commit the result.
+OpenTofu roots: `fmt` and `validate` with the backend disabled, `plan` where credentials exist; Ansible:
+`--syntax-check`, then `--check --diff`. CI runs only for `main` on the project's own runner and never for a pull
+request.
+
+## Documentation
+
+Git is the source of every document: [`docs/`](docs/) in this repository, each SDK's own README and `docs/` in
+its repository ([ADR-028](docs/decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
+Every document here is readable on Forgejo as it stands.
+
+The Wiki.js portal <https://wiki.doku-lab.net> (LAN only, signed-in readers) shows the same documents with
+navigation by audience and topic; it is generated from Git by [`scripts/wiki-export.py`](scripts/wiki-export.py)
+on every change of `main` and is never edited by hand ([guide](docs/guides/wiki.md)). The Wiki tab of this
+repository is set to lead there ([`services/forgejo/external-wiki.yaml`](services/forgejo/external-wiki.yaml)). Nothing needs the portal: recovery reads the documents from Git.
+
+## Licence
+
+This repository is public, but no licence granted yet: all rights are reserved until the operator chooses one.

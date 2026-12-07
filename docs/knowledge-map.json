@@ -465,6 +465,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -2742,6 +2746,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -3295,6 +3303,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
@@ -3333,6 +3345,66 @@
         {
           "from": "TASK-098",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-028",
+      "title": "Git and Forgejo hold the documentation; Wiki.js is its one portal",
+      "summary": "Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md",
+      "tags": [
+        "documentation",
+        "wiki",
+        "wikijs",
+        "forgejo",
+        "publication"
+      ],
+      "component": "engineering-platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Git and Forgejo hold the documentation; Wiki.js is its one portal",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-022",
+          "ADR-027",
+          "ADR-005",
+          "GUIDE-wiki",
+          "ARCH-dokulab-program",
+          "INV-engineering-audit-2026-12-part-3-repository-presentation-doc"
+        ],
+        "related_tasks": [
+          "TASK-111",
+          "TASK-088",
+          "TASK-035",
+          "TASK-029"
+        ],
+        "related_milestones": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
         }
       ]
     },
@@ -3645,6 +3717,10 @@
         },
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -5408,7 +5484,7 @@
         "CI/CD map",
         "Workflows",
         "Checks",
-        "Documentation and wikis"
+        "Documentation publication"
       ],
       "relations": {
         "related": [
@@ -7328,7 +7404,7 @@
     {
       "id": "GUIDE-wiki",
       "title": "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access",
-      "summary": "How the DokuLab documentation reaches Wiki.js from Git: the export, the portal and domain pages, provenance, removed pages, the SDK repositories, the alerts, who can read it and what to back up.",
+      "summary": "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -7344,6 +7420,9 @@
       "source_paths": [
         "scripts/wiki-export.py",
         "scripts/wiki-admin.py",
+        "scripts/forgejo-external-wiki.py",
+        "services/forgejo/external-wiki.yaml",
+        "tests/forgejo-external-wiki.py",
         ".forgejo/workflows/harness-wiki-publish.yml",
         "services/wiki/values.yaml",
         "services/wiki/access.yaml",
@@ -7361,7 +7440,8 @@
         "guide",
         "wiki",
         "ci",
-        "monitoring"
+        "monitoring",
+        "forgejo"
       ],
       "component": null,
       "technology": null,
@@ -7379,16 +7459,20 @@
         "Failure detection",
         "Read access and sensitive content",
         "Backup and recovery",
+        "The Wiki tab of each repository",
+        "Live checklist: one exporter and the Wiki tabs (TASK-111)",
         "Live steps after a change of this chain",
         "1. the wiki's metrics endpoint (configure changes only what differs)",
         "2. the scrape (services/observability/cluster.alloy) reaches the cluster through Argo CD's `monitoring` application;",
         "the rules (alerts.yml) through the observability VM:",
-        "3. the freshness check: make windmill-push, one manual run of f/wiki/freshness, then",
-        "enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
+        "3. the freshness check: make windmill-push (publishes the check's code from this commit), one manual run of",
+        "f/wiki/freshness, then enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
         "4. the wiki holds what the export published"
       ],
       "relations": {
         "related": [
+          "ADR-028",
+          "TASK-111",
           "TASK-088",
           "TASK-029",
           "TASK-035",
@@ -7403,6 +7487,9 @@
         "source_paths": [
           "scripts/wiki-export.py",
           "scripts/wiki-admin.py",
+          "scripts/forgejo-external-wiki.py",
+          "services/forgejo/external-wiki.yaml",
+          "tests/forgejo-external-wiki.py",
           ".forgejo/workflows/harness-wiki-publish.yml",
           "services/wiki/values.yaml",
           "services/wiki/access.yaml",
@@ -7413,6 +7500,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related"
+        },
         {
           "from": "ARCH-dokulab-program",
           "field": "related"
@@ -7726,7 +7817,12 @@
           "TASK-054"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
@@ -10648,6 +10744,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related_milestones"
+        },
         {
           "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
           "field": "related"
@@ -13997,6 +14097,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -14404,6 +14508,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
         {
           "from": "GUIDE-wiki",
           "field": "related"
@@ -18074,6 +18182,10 @@
       },
       "backrefs": [
         {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -19565,6 +19677,14 @@
       },
       "backrefs": [
         {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
           "field": "related_tasks"
         },
@@ -19790,7 +19910,8 @@
       "ADR-024",
       "ADR-025",
       "ADR-026",
-      "ADR-027"
+      "ADR-027",
+      "ADR-028"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -20286,6 +20407,7 @@
       "TASK-046"
     ],
     "documentation": [
+      "ADR-028",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-029",
@@ -20338,9 +20460,11 @@
     "forgejo": [
       "ADR-014",
       "ADR-021",
+      "ADR-028",
       "ARCH-dokulab-program",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "GUIDE-wiki",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -20863,6 +20987,9 @@
       "TASK-105",
       "TASK-106"
     ],
+    "publication": [
+      "ADR-028"
+    ],
     "pve-core": [
       "ADR-010",
       "TASK-013",
@@ -21123,6 +21250,7 @@
       "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "wiki": [
+      "ADR-028",
       "ARCH-dokulab-program",
       "GUIDE-wiki",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
@@ -21133,6 +21261,7 @@
       "TASK-088"
     ],
     "wikijs": [
+      "ADR-028",
       "TASK-111"
     ],
     "windmill": [

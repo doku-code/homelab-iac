@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-07
 tags: [map, ci, forgejo]
 nav_order: 8
 related: [ARCH-platform]
@@ -69,7 +69,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `argocd-check` | Renders the pinned Argo CD chart and checks route, project limits and every Application (workstation only; needs helm and the chart download) |
 | `windmill-k3s-check` | Renders the pinned Windmill chart and checks route, database roles and the scripts of windmill/ (workstation only; needs helm and the chart download) |
 | `homepage-k3s-check` | Renders the dashboard's manifests and checks route, sign-in, cards and the widget data API on canned data (workstation only; needs kubectl) |
-| `wiki-check` | Renders the pinned Wiki.js chart and checks route, database, the documentation export and the configuration tool against an in-memory wiki (workstation only; needs helm and the chart download) |
+| `wiki-check` | Renders the pinned Wiki.js chart and checks route, database, the documentation export, the configuration tool against an in-memory wiki, the retired Forgejo-wiki publication and the Wiki tab tool against a fake Forgejo (workstation only; needs helm and the chart download) |
 | `authentik-check` | Renders the pinned Authentik chart and checks route, blueprints and the single sign-on wiring of every application (workstation only; needs helm and the chart download) |
 | `netbox-check` | Renders the pinned NetBox chart and runs the inventory reconciliation against an in-memory NetBox (workstation only; needs helm and the chart download) |
 | `headlamp-check` | Renders the pinned Headlamp chart and checks access rules (workstation only; needs helm and the chart download) |
@@ -78,12 +78,10 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `offline-tests` | Offline test scripts run by CI (mocked providers, synthetic fixtures; flux/homepage need kubectl) |
 <!-- map:checks:end -->
 
-## Documentation and wikis
+## Documentation publication
 
-A push to `main` that touches the documentation publishes it twice, from the same commit:
-
-- the Forgejo wiki of the repository ([`scripts/forgejo-wiki.py`](../../scripts/forgejo-wiki.py)): the maps in the
-  sidebar, one page per document;
-- the page tree that Wiki.js pulls ([`scripts/wiki-export.py`](../../scripts/wiki-export.py), <https://wiki.doku-lab.net>).
-
-Both are generated: edit the repository, never a wiki.
+A push to `main` that touches the documentation publishes it once: the page tree that Wiki.js pulls
+([`scripts/wiki-export.py`](../../scripts/wiki-export.py), <https://wiki.doku-lab.net>, [guide](../guides/wiki.md)).
+The Forgejo built-in wiki is no longer published (ADR-028); each repository's Wiki tab links to its page of the
+portal ([`services/forgejo/external-wiki.yaml`](../../services/forgejo/external-wiki.yaml)). The portal is generated:
+edit the repository, never the wiki.

@@ -55,11 +55,10 @@ use IPs**. The new nodes have no DNS records.
 - SSH from the workstation: its own key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`) logs in
   as `ubuntu` on itself and as `root` on the four new nodes (cluster-wide `authorized_keys`). Not on `.14`.
 - Repository: `~/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
-  `github` = push mirror (used by `mgmt-configure` as an independent source). The Forgejo wiki is generated
-  from `docs/`, `milestones/`, `tasks/` and `history/` by `harness-wiki-publish.yml` on each push to `main`
-  (`scripts/forgejo-wiki.py`, TASK-035): Home is `docs/home.md`, the sidebar lists the maps of `docs/hubs`
-  (infrastructure, services, names, deployment, dependencies, identity, CI, decisions, operations, history).
-  The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
+  `github` = push mirror (used by `mgmt-configure` as an independent source). The documentation is published
+  by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js (`scripts/wiki-export.py`,
+  [guide](guides/wiki.md), ADR-028); the Forgejo built-in wiki is no longer published (TASK-111), and each
+  repository's Wiki tab links to its portal page (`make forgejo-external-wiki-plan`). The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
   changing what a map shows (an application, a Make target, a DNS answer, a task's status) or `make wiki-check`
   fails. Never edit wiki pages by hand.
 - Tools for `ubuntu` (interactive shells, via mise): Node, Python, Go, uv, Terraform, kubectl, Helm,

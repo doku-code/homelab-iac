@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, openproject, program, migration]
 topics: [openproject, plane, migration, work-packages, mapping, verification]
 source_paths: [scripts/openproject-migrate.py, scripts/plane_content.py, scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/openproject-migrate.py, tests/fixtures/openproject]
@@ -41,8 +41,9 @@ comment are named in its text; the work package's own author is the migration's 
 
 ### What is not rendered
 
-The wiki export's publication rules apply (`scripts/wiki-export.py`, reused, not copied): a record that is not
-tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
+The wiki export's publication rules apply (`scripts/wiki-export.py` `eligible`, reused, not copied; the portal itself
+does not publish task records since TASK-111, so a description links the record on Forgejo, never a wiki page): a
+record that is not tracked, has `visibility: private`, or contains text that looks like a credential gets a work package with its
 title, fields and a link to the source, and the description "Content withheld"; the plan lists it as UNSUPPORTED.
 A link into a hidden folder (`.local/…`) becomes its plain text. A Plane comment that looks like a credential stops
 the run before it is posted. The harness content scan's findings withhold the body as for Plane.
@@ -258,7 +259,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
 5. The same again. Expected: `applied: 0 work package(s) created; <N> in OpenProject` and no other line.
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
-   one with a closed milestone. Check the source link opens the file at the commit and the wiki link the page.
+   one with a closed milestone. Check the source link opens the file at the commit and a linked document's wiki link its page.
 8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
    Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
    relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
