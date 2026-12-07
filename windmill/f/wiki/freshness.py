@@ -45,8 +45,8 @@ REMOTE = "https://git.doku-lab.net/Homelab/homelab-iac.git"
 BRANCH = "wiki"
 MANIFEST = ".wiki-export.json"
 REPOSITORY = "Homelab/homelab-iac"
-TRIGGERS = ["README.md", "docs/**", "scripts/wiki-export.py", "scripts/docs-maps.py",
-            ".forgejo/workflows/harness-wiki-publish.yml"]
+TRIGGERS = ["README.md", "docs/**", "tasks/**", "milestones/**", "history/**", "AGENTS.md", "scripts/wiki-export.py",
+            "scripts/docs-maps.py", ".forgejo/workflows/harness-wiki-publish.yml"]
 METRICS_URL = "http://192.168.0.55:8428/api/v1/import/prometheus"
 METRICS_LABELS = '{job="wiki-publication",instance="windmill"}'
 PASSED_ON = ("PATH", "HOME", "PYTHONPATH")

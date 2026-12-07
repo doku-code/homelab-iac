@@ -194,6 +194,8 @@ def exported_tree():
     assert 'scripts/wiki-export.py --publish "$WIKI_EXPORT_REMOTE"' in workflow and "WIKI_EXPORT_TOKEN: ${{ forgejo.token }}" in workflow
     assert yaml.safe_load(workflow)[True]["push"]["paths"] == export.TRIGGERS, "the export runs when what it reads changes"
     assert fresh.TRIGGERS == export.TRIGGERS, "the freshness check looks at what starts the export"
+    read = {f"{path}/**" if path in ("tasks", "milestones", "history") else path for path, _ in export.RECORDS_ON_FORGEJO}
+    assert read <= set(export.TRIGGERS), "the records the export reads (titles, link targets) start it too"
     # The Wiki.js links that Plane and OpenProject descriptions carry lead to pages the export writes.
     content = load("plane_content", "scripts/plane_content.py")
     assert content.WIKI_TREES == tuple(f"{t}/" for t in export.TREES) and content.WIKI_EXCLUDED == export.EXCLUDED_FILES
@@ -559,10 +561,10 @@ def freshness():
             state = fresh.freshness(str(remote), now=1_800_000_000, environ={"PATH": os.environ["PATH"], "WM_TOKEN": "synthetic", "HOME": "/root"})
         assert seen and all(env and "WM_TOKEN" not in env and env["HOME"] != "/root" for env in seen), "git never sees the job's token"
         assert state["current"] and state["behind_since"] is None and state["pages"] == 9 and state["checked_at"] == 1_800_000_000
-        commit(root, {"terraform/x.tf": "# not documentation\n", "tasks/TASK-001-t.md": "# T, changed\n"}, 1_700_000_300)
+        commit(root, {"terraform/x.tf": "# not documentation\n"}, 1_700_000_300)
         push()
-        assert fresh.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing (records included)"
-        commit(root, {"docs/b.md": "# B again\n"}, 1_700_000_400)
+        assert fresh.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing"
+        commit(root, {"tasks/TASK-001-t.md": "# T, changed\n"}, 1_700_000_400)  # a record: its title shows in Related lines
         commit(root, {"docs/a.md": "# A again\n"}, 1_700_000_500)
         push()
         state = fresh.freshness(str(remote))

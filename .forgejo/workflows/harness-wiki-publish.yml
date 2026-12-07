@@ -24,6 +24,10 @@ on:
     paths:
       - "README.md"
       - "docs/**"
+      - "tasks/**"
+      - "milestones/**"
+      - "history/**"
+      - "AGENTS.md"
       - "scripts/wiki-export.py"
       - "scripts/docs-maps.py"
       - ".forgejo/workflows/harness-wiki-publish.yml"
