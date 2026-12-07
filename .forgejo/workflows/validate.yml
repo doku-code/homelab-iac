@@ -271,6 +271,10 @@ jobs:
           DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet
           .venv/bin/python tests/windmill.py
 
+      # Offline: a loopback fake NetBox and the doku-netbox the controller environment installed from the pins.
+      - name: Test Windmill's NetBox scripts on doku-netbox offline
+        run: .venv/bin/python tests/windmill-netbox.py
+
       - name: Test runner configuration offline
         run: .venv/bin/python tests/runner-connections.py
 

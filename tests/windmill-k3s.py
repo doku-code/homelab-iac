@@ -86,7 +86,13 @@ def scripts():
         imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {
             node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module and not node.level}
         third_party = {name for name in imported if name not in sys.stdlib_module_names}
+        # DokuLab's own packages come from the DokuLab index, hash-pinned inside the script (tests/windmill-netbox.py),
+        # never from the header: Windmill would resolve a header line against pypi.org (dependency confusion).
+        if "doku_netbox" in third_party:
+            assert "DOKU_NETBOX = " in text and "--require-hashes" in text, f"{source}: doku-netbox without its pinned install"
+            third_party.discard("doku_netbox")
         if header:
+            assert not any(line.startswith("# doku") for line in header.group(1).splitlines()), f"{source}: a DokuLab package in the header"
             pins = dict(line[2:].split("==") for line in header.group(1).splitlines())
             assert all(re.fullmatch(r"[0-9]+(\.[0-9]+)+", version) for version in pins.values()), f"{source}: every requirement pinned"
             assert third_party <= {REQUIREMENT_OF.get(name.lower(), name) for name in pins}, f"{source}: imports {sorted(third_party)}, lists {sorted(pins)}"
