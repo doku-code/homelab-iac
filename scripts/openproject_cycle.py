@@ -6,44 +6,65 @@
     openproject-structure.py release --wp 123 --session SLUG --status Ready [--prefix scratch-]
     openproject-structure.py notifications [--apply]                         # the lead's own notification settings
 
-Every command runs as the lead's service account (OPENPROJECT_LEAD_TOKEN); an administrator is refused before
-anything else is read. OpenProject is the inbox: its notifications (GET /api/v3/notifications, `readIAN = f`) are
-what the others did since the lead last acknowledged, and marking one read (POST /notifications/{id}/read_ian) is the
-acknowledgement, so a notification is processed once. Nothing is queued locally.
+Every command runs as the lead's service account (OPENPROJECT_LEAD_TOKEN): an administrator, or an account whose login
+is not structure.yaml's `users.lead.login`, is refused before anything else is read. OpenProject is the inbox: its
+notifications (GET /api/v3/notifications, `readIAN = f`) are what the others did, and marking one read
+(POST /notifications/{id}/read_ian) is the acknowledgement, so a notification is processed once. Nothing is queued.
 
 - `cycle` (only GET): the ready work (openproject_ready.select), the active assignments (the saved query "Active
   assignments", each one's session from the lead's newest assignment line), the unread notifications grouped by work
   package, oldest first (notification id, reason, actor and what the actor is, the activity's id, the status, priority
-  and assignee changes from its `details`, the comment as plain text cut at COMMENT_WIDTH), and the reconciliation:
-  on each active assignment, the activities newer than the newest one the lead acknowledged that have no unread
-  notification (a change made before the settings were applied, a notification read in the web interface by
-  accident), shown once. Request count: proportional to what is unread and active.
-- `ack`: marks exactly the named notifications read, one by one, each one read back; never the bulk endpoint. An id
-  that is not the lead's (404) or already read is reported; the others go on.
-- `assign`: refused unless a fresh selection lists the work package as ready, unless the lead's newest assignment line
-  on it is a release (or there is none), and on a lockVersion conflict (compare-and-set with the lockVersion the
-  selection read: any change since then refuses); then status Implementation (structure.yaml
-  status_mapping.by_stage.implementation), assignee the worker account, and one comment with the line
-  `dokulab-cycle: assign session=<slug> repo=<repository> branch=<branch>`.
-- `release`: for the session named in the lead's newest assignment line: assignee cleared, the status given, and the
-  line `dokulab-cycle: release session=<slug>`.
+  and assignee changes from its `details`, the comment as plain text cut at COMMENT_WIDTH), and the reconciliation
+  ("missed", below). Problems (exit 1): a work package assigned to the worker account without a session line, a
+  session line on a candidate that is not assigned (an assignment stopped after its line), one session holding two
+  active assignments. Requests: one activities read per candidate, active assignment and work package with unread
+  notifications.
+- `ack`: marks exactly the named notifications read, one by one, each one read back; never the bulk endpoint. Each id
+  is handled by itself: one that is not the lead's (404), already read or failing is reported, the others go on.
+- `assign` (in this order): a fresh selection lists the work package as ready, in this run's hierarchy (the prefix's
+  parent or one of its projects); the lead's newest line on it is not an assignment; the line
+  `dokulab-cycle: assign session=<slug> repo=<repository> branch=<branch>` is built and the text rule (gfm) leaves it
+  unchanged; then the line is posted and read back as the lead's newest line; then ONE PATCH (never repeated: a
+  repeated PATCH that had committed would answer 409) with the selection's lockVersion sets status Implementation
+  (status_mapping.by_stage.implementation) and the worker account. A comment does not change lockVersion (read live
+  2026-12-07), so the line before the PATCH leaves the compare-and-set intact. Anything that fails after the line is
+  posted stops with WRITTEN (exit 4), says what is written and the next command: a line without an assignment blocks
+  any other assignment (fails closed) and `release` undoes it.
+- `release`: for the session named in the lead's newest assignment line. If the work package is assigned: one PATCH
+  (never repeated) clears the assignee and sets the status given, one of RELEASE statuses (Ready, Backlog, Blocked as
+  structure.yaml names them; Review and Done are a status change of the assigned work package, not a release). Then the
+  line `dokulab-cycle: release session=<slug>`. A work package that is not assigned (an assignment stopped after its
+  line) only gets the line.
 - `notifications`: plans (default) or applies the global entry of the lead's own my_preferences from structure.yaml
   `lead_notifications`; read back after the write; idempotent.
+
+A line counts only when the lead's account wrote it and the comment's whole text (stripped) is the line: a lead message
+that quotes a line counts for nothing.
+
+Reconciliation ("missed"): per active assignment the state file keeps a mark (every activity up to it is processed) and
+the activities `ack` acknowledged above it. The pass walks the activities after the mark: the lead's own and the
+acknowledged ones are passed; an activity with an unread notification, or one changed less than MARGIN ago, stops the
+pass (OpenProject merges consecutive changes of one author within its journal aggregation window into one activity and
+creates the notification only after the window: such an activity is left for its notification); any other is shown
+once as missed. Only the cycle moves the mark, never past an unread or a recent activity. A lost state file: everything
+after the assignment line is shown once.
 
 Identities: the lead cannot read logins (user_model.yml: oneself and administrators only). An author is the lead when
 its id is users/me's, the operator when its id is in structure.yaml `operator_user_ids`, a role account when it is the
 only principal holding that DokuLab role in the memberships the lead may view (the administrator assigns roles; a name
-is the account's own to change); anyone else is flagged unknown, never trusted. An assignment line counts only when
-the lead's account wrote it.
+is the account's own to change); anyone else is flagged unknown, never trusted.
 
 Every value from the instance is data, printed through openproject_ready.shown(). Exit codes: 0 done, 1 refused or
-something not read, 2 configuration error, 3 OpenProject unreachable (UNREACHABLE: one line; the guide says what the
-lead does meanwhile).
+something not read, 2 configuration error, 3 OpenProject unreachable (nothing written by this command), 4 WRITTEN
+(stopped after a write: the line says what is written and what to run).
 """
 from __future__ import annotations
 
+import datetime
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
 import openproject_api as op
@@ -53,21 +74,33 @@ import openproject_text as opt
 TOKEN_ENV = rd.TOKEN_ENV
 LEAD = "the lead's service account (OPENPROJECT_LEAD_TOKEN)"
 UNREACHABLE = 3
+WRITTEN = 4
 ACTIVE_KEY = "active-assignments"
 COMMENT_WIDTH = 300        # a comment in the inbox; the whole one is in OpenProject
 DETAIL_PROPERTIES = ("Status", "Priority", "Assignee")
 MAX_IDS = 100
+# OpenProject's journal aggregation window is five minutes by default (its documentation; this instance's setting is
+# not read): an activity changed within MARGIN may still grow, and its notification may not exist yet.
+MARGIN = datetime.timedelta(minutes=10)
 STATE_DIR = rd.LOCAL / "openproject"
-STATE_FORMAT = "homelab-iac-openproject-cycle/1"
-TERMS = ("users/me", "queries", "assignment pages", "notifications", "activities", "memberships")
+STATE_FORMAT = "homelab-iac-openproject-cycle/2"
+TERMS = ("queries", "assignment pages", "notifications", "activities", "memberships")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 BRANCH = re.compile(r"^[a-z0-9][a-z0-9./-]{0,99}$")
-LINE = re.compile(r"^dokulab-cycle: (assign|release) session=([a-z0-9][a-z0-9-]{0,62})"
-                  r"(?: repo=([a-z0-9][a-z0-9-]{0,62}) branch=([a-z0-9][a-z0-9./-]{0,99}))?$", re.M)
+LINE = re.compile(r"dokulab-cycle: (assign|release) session=([a-z0-9][a-z0-9-]{0,62})"
+                  r"(?: repo=([a-z0-9][a-z0-9-]{0,62}) branch=([a-z0-9][a-z0-9./-]{0,99}))?")
+
+
+def now() -> datetime.datetime:   # the tests replace it
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 class Refused(rd.Refused):
-    """The command does not act: an argument or the state of the work package refuses it."""
+    """The command does not act: an argument or the state of the work package refuses it. Nothing written."""
+
+
+class Written(RuntimeError):
+    """The command stopped after a write: the message says what is written and the next command (exit WRITTEN)."""
 
 
 # -- reading ---------------------------------------------------------------------------------------------------------
@@ -92,23 +125,29 @@ def _num(link) -> int | None:
 
 
 def _kind(link) -> str:
-    """The collection a HAL link points into (`/api/v3/work_packages/12` → work_packages)."""
+    """The collection a HAL link points into (`/api/v3/work_packages/12` → work_packages), as plain text."""
     parts = str((link or {}).get("href") or "").rstrip("/").split("/")
-    return parts[-2] if len(parts) >= 2 else "?"
+    return rd.shown(parts[-2], 32) if len(parts) >= 2 else "?"
 
 
 def activities(client: op.Client, wp_id) -> list[dict]:
     return sorted(client.collection(f"work_packages/{wp_id}/activities"), key=lambda a: int(a.get("id") or 0))
 
 
+def _author(act: dict) -> int | None:
+    return _num((act.get("_links") or {}).get("user"))
+
+
 def holder(acts: list[dict], me_id) -> dict | None:
-    """The lead's newest assignment line on a work package: {kind, session, repo, branch, activity}, or None. A line
-    written by any other account is ignored (a worker's comment cannot release or claim)."""
+    """The lead's newest assignment line on a work package: {kind, session, repo, branch, activity}, or None. A comment
+    counts only when the lead's account wrote it and its whole text (stripped) is the line: a worker's comment cannot
+    release or claim, and a lead message quoting a line is a message."""
     found = None
     for act in acts:
-        if _num((act.get("_links") or {}).get("user")) != me_id:
+        if _author(act) != me_id:
             continue
-        for match in LINE.finditer(str((act.get("comment") or {}).get("raw") or "")):
+        match = LINE.fullmatch(str((act.get("comment") or {}).get("raw") or "").strip())
+        if match:
             found = {"kind": match.group(1), "session": match.group(2), "repo": match.group(3),
                      "branch": match.group(4), "activity": act.get("id")}
     return found
@@ -172,6 +211,26 @@ def comment_text(act: dict) -> str:
     return rd.shown((act.get("comment") or {}).get("raw") or "", COMMENT_WIDTH)
 
 
+def recent(act: dict) -> bool:
+    """Changed less than MARGIN ago (updatedAt, else createdAt); a time that does not parse is not recent."""
+    stamp = str(act.get("updatedAt") or act.get("createdAt") or "")
+    try:
+        when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return when > now() - MARGIN
+
+
+def in_hierarchy(config: dict, project_name: str) -> bool:
+    """The project is this run's hierarchy (the prefixed configuration's parent or one of its projects)."""
+    projects = config["projects"]
+    names = {projects["parent"]["name"].lower()} | {spec["name"].lower() for group in ("repositories", "domains")
+                                                    for spec in projects[group].values()}
+    return str(project_name).lower() in names
+
+
 # -- the state file (reconciliation) ----------------------------------------------------------------------------------
 def state_path(prefix: str | None) -> Path:
     if prefix and not SLUG.match(prefix.rstrip("-")):
@@ -180,11 +239,14 @@ def state_path(prefix: str | None) -> Path:
 
 
 def load_state(path: Path, notes: list) -> dict:
-    """{work package id (str): the newest activity id acknowledged}; a missing or unreadable file is lost state."""
+    """{work package id (str): {"mark": activity id or None, "acked": [activity ids above the mark]}}; a missing,
+    unreadable or older file is lost state (the next cycle shows what follows each assignment line once)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("format") == STATE_FORMAT and isinstance(data.get("acknowledged"), dict):
-            return {str(k): int(v) for k, v in data["acknowledged"].items()}
+        if data.get("format") == STATE_FORMAT and isinstance(data.get("work_packages"), dict):
+            return {str(k): {"mark": None if v.get("mark") is None else int(v["mark"]),
+                             "acked": sorted({int(a) for a in v.get("acked") or []})}
+                    for k, v in data["work_packages"].items()}
         notes.append(f"state {path.name}: not this format; treated as lost")
     except FileNotFoundError:
         pass
@@ -193,12 +255,48 @@ def load_state(path: Path, notes: list) -> dict:
     return {}
 
 
-def save_state(path: Path, state: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"format": STATE_FORMAT, "acknowledged": state}, indent=1, sort_keys=True) + "\n",
-                   encoding="utf-8")
-    tmp.replace(path)
+def save_state(path: Path, state: dict, notes: list):
+    """Written through a temporary file of its own, then renamed; a failure is a note, never a traceback."""
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
+                                         suffix=".tmp", delete=False) as handle:
+            tmp = handle.name
+            json.dump({"format": STATE_FORMAT, "work_packages": state}, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp, path)
+        tmp = None
+    except OSError as error:
+        notes.append(f"state {path.name}: not saved ({type(error).__name__}); the next cycle may show activities again")
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def reconcile(found: list[dict], entry: dict | None, line: dict | None, me_id: int, unread_activities: set):
+    """(the missed activities to show, the new state entry): see the module's "Reconciliation"."""
+    if entry is None or entry.get("mark") is None:
+        mark = int(line["activity"]) if line and line["kind"] == "assign" else 0
+        acked = set((entry or {}).get("acked") or [])
+    else:
+        mark, acked = int(entry["mark"]), set(entry["acked"])
+    missed = []
+    for act in found:
+        aid = int(act.get("id") or 0)
+        if aid <= mark:
+            continue
+        if _author(act) == me_id or aid in acked:
+            mark = aid
+            continue
+        if aid in unread_activities or recent(act):
+            break
+        missed.append(act)
+        mark = aid
+    return missed, {"mark": mark, "acked": sorted(a for a in acked if a > mark)}
 
 
 # -- cycle ------------------------------------------------------------------------------------------------------------
@@ -209,11 +307,13 @@ def unread(client: op.Client, count: Counter) -> list[dict]:
         params={"sortBy": [["id", "asc"]]})))
 
 
-def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> int:
-    code = rd.run(client, config, out)    # the ready work, with its own count; users/me refuses an administrator
-    count = Counter(client)
-    me = count("users/me", lambda: client.get("users/me") or {})   # the ready part's own read is in its own count
+def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> int:  # noqa: C901 (one report)
+    path = state_path(prefix)
+    selection: dict = {}
+    code = rd.run(client, config, out, selection=selection)  # the lead's identity is checked first, in select()
+    me = selection["_me"]
     me_id = int(me["id"])
+    count = Counter(client)
     problems: list[str] = []
     notes: list[str] = []
     spec = next((q for q in config["queries"] if q.get("key") == ACTIVE_KEY), None)
@@ -237,11 +337,19 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
                 acts[wp_id] = f"not readable by the lead ({error.status or 'no answer'})"
         return acts[wp_id]
 
+    release = "make openproject-release" + (f" OPENPROJECT_PREFIX={prefix}" if prefix else "")
+    for row in selection["rows"]:   # a candidate holding an assignment line: an assignment stopped after its line
+        found = read(int(row["id"]))
+        line = holder(found, me_id) if isinstance(found, list) else None
+        if line and line["kind"] == "assign":
+            problems.append(f"#{row['id']}: session line {line['session']} without an assignment (activity "
+                            f"#{line['activity']}): {release} WP={row['id']} SESSION={line['session']} STATUS=Ready")
     unread_activities = {_num((n.get("_links") or {}).get("activity")) for n in notifications}
-    path = state_path(prefix)
     state = load_state(path, notes)
     print(f"active assignments: query #{rd.shown(query.get('id'))} {rd.shown(query.get('name'))}: {len(active)}", file=out)
     missed: list[tuple[int, dict]] = []
+    sessions: dict[str, list[int]] = {}
+    worker = actors.account("worker") if actors else None
     for wp in active:
         wid = int(wp["id"])
         links = wp.get("_links") or {}
@@ -255,17 +363,16 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
         line = holder(found, me_id)
         if line and line["kind"] == "assign":
             print(f"{head}\n    session {line['session']} ({line['repo']} {line['branch']}) since activity #{line['activity']}", file=out)
+            sessions.setdefault(line["session"], []).append(wid)
         else:
-            print(f"{head}\n    no session: no assignment line by the lead since the last release (assigned outside the cycle)", file=out)
-        base = state.get(str(wid))
-        if base is None:   # lost or new: everything newer than the assignment, once
-            base = int(line["activity"]) if line and line["kind"] == "assign" else 0
-        for act in found:
-            aid = int(act.get("id") or 0)
-            if aid > base and aid not in unread_activities and _num((act.get("_links") or {}).get("user")) != me_id:
-                missed.append((wid, act))
-        if found:
-            state[str(wid)] = max(int(found[-1].get("id") or 0), state.get(str(wid), 0))
+            print(f"{head}\n    no session: no assignment line by the lead since the last release", file=out)
+            if worker is not None and _num(links.get("assignee")) == worker:
+                problems.append(f"#{wid}: assigned to the worker account without a session line")
+        shown_now, state[str(wid)] = reconcile(found, state.get(str(wid)), line, me_id, unread_activities)
+        missed += [(wid, act) for act in shown_now]
+    for session, wps in sessions.items():
+        if len(wps) > 1:
+            problems.append(f"session {session} holds {len(wps)} active assignments: " + ", ".join(f"#{w}" for w in wps))
     groups: dict = {}
     for item in notifications:
         resource = (item.get("_links") or {}).get("resource")
@@ -303,13 +410,13 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
             print(f"      comment: {comment_text(act)}", file=out)
     for path_ in getattr(client, "short_pages", []):
         problems.append(f"{rd.shown(path_)}: a page shorter than asked while the total says more remain")
+    save_state(path, state, notes)
     for note in notes:
         print(f"note: {note}", file=out)
     for problem in problems:
-        print(f"not read: {problem}", file=out)
-    save_state(path, state)
-    print(f"cycle: {len(active)} active, {len(notifications)} unread on {len(groups)} resource(s), {len(missed)} missed; "
-          f"{count.line()}", file=out)
+        print(f"problem: {problem}", file=out)
+    print(f"cycle: {len(active)} active, {len(notifications)} unread on {len(groups)} resource(s), {len(missed)} missed, "
+          f"{len(problems)} problem(s); {count.line()}", file=out)
     return 1 if (code or problems) else 0
 
 
@@ -321,41 +428,53 @@ def parse_ids(text: str) -> list[int]:
     return list(dict.fromkeys(int(t) for t in tokens))
 
 
-def ack(client: op.Client, ids_text: str, out, prefix: str | None = None) -> int:
+def ack(client: op.Client, config: dict, ids_text: str, out, prefix: str | None = None) -> int:
     ids = parse_ids(ids_text)
-    op.identity(client, admin=False, want=LEAD)
     path = state_path(prefix)
+    rd.lead_identity(client, config)
     notes: list[str] = []
     state = load_state(path, notes)
-    failed = 0
-    for nid in ids:
-        try:
-            item = client.get(f"notifications/{nid}") or {}
-        except op.Unreachable:
-            raise
-        except op.OpenProjectError as error:
-            print(f"not acknowledged {nid}: not the lead's or does not exist ({error.status})", file=out)
-            failed += 1
-            continue
-        if item.get("readIAN"):
-            print(f"already read     {nid}: nothing done", file=out)
-            continue
-        client.request("POST", f"notifications/{nid}/read_ian")
-        again = client.get(f"notifications/{nid}") or {}
-        if not again.get("readIAN"):
-            print(f"not acknowledged {nid}: still unread after read_ian", file=out)
-            failed += 1
-            continue
-        links = item.get("_links") or {}
-        wid, aid = _num(links.get("resource")), _num(links.get("activity"))
-        if _kind(links.get("resource")) == "work_packages" and wid is not None and aid is not None:
-            state[str(wid)] = max(state.get(str(wid), 0), aid)
-        print(f"acknowledged     {nid}: {_kind(links.get('resource'))} #{wid} activity #{aid}", file=out)
-    save_state(path, state)
+    counts = dict.fromkeys(("read", "already read", "not found", "failed"), 0)
+    unreachable = False
+    try:
+        for nid in ids:   # each id by itself: an error on one never stops the others
+            try:
+                item = client.get(f"notifications/{nid}") or {}
+                if item.get("readIAN"):
+                    print(f"already read     {nid}: nothing done", file=out)
+                    counts["already read"] += 1
+                    continue
+                client.request("POST", f"notifications/{nid}/read_ian")
+                again = client.get(f"notifications/{nid}") or {}
+            except op.OpenProjectError as error:
+                if error.status == 404:
+                    print(f"not found        {nid}: not the lead's or does not exist (404)", file=out)
+                    counts["not found"] += 1
+                else:
+                    unreachable = unreachable or isinstance(error, op.Unreachable)
+                    print(f"failed           {nid}: {rd.shown(error)}", file=out)
+                    counts["failed"] += 1
+                continue
+            if not again.get("readIAN"):
+                print(f"failed           {nid}: still unread after read_ian", file=out)
+                counts["failed"] += 1
+                continue
+            links = item.get("_links") or {}
+            wid, aid = _num(links.get("resource")), _num(links.get("activity"))
+            if _kind(links.get("resource")) == "work_packages" and wid is not None and aid is not None:
+                entry = state.setdefault(str(wid), {"mark": None, "acked": []})
+                if entry["mark"] is None or aid > entry["mark"]:
+                    entry["acked"] = sorted(set(entry["acked"]) | {aid})
+            counts["read"] += 1
+            print(f"acknowledged     {nid}: {_kind(links.get('resource'))} #{wid} activity #{aid}", file=out)
+    finally:
+        save_state(path, state, notes)
     for note in notes:
         print(f"note: {note}", file=out)
-    print(f"ack: {len(ids) - failed} of {len(ids)} read", file=out)
-    return 1 if failed else 0
+    print("ack: " + ", ".join(f"{n} {k}" for k, n in counts.items()), file=out)
+    if counts["not found"] or counts["failed"]:
+        return UNREACHABLE if unreachable and not counts["read"] else 1
+    return 0
 
 
 # -- assignment -------------------------------------------------------------------------------------------------------
@@ -369,48 +488,84 @@ def _status_id(client: op.Client, name: str) -> int:
 def _line_comment(line: str):
     text = opt.gfm(line)
     if str(text) != line:   # the text rule must leave the line as it is, or it would not read back
-        raise Refused(f"the line {line!r} is not inert Markdown")
+        raise Refused(f"the line {line!r} is not inert Markdown (gfm() writes {str(text)!r}: `r` and digits after a "
+                      "'-' or '/' read as a revision link): choose another SESSION or BRANCH; nothing written")
     return {"comment": {"raw": text}}
 
 
-def _patch(client: op.Client, wid: int, lock, links: dict) -> dict:
+def _once(client: op.Client, method: str, path: str, payload: dict):
+    """One request, never repeated: a PATCH retried after a first attempt that committed answers 409, which would
+    read as somebody else's change."""
+    retries, client.retries = client.retries, 0
     try:
-        return client.request("PATCH", f"work_packages/{wid}", {"lockVersion": lock, "_links": links}) or {}
-    except op.Unreachable:
-        raise
-    except op.OpenProjectError as error:
-        if error.status == 409:
-            raise Refused(f"#{wid} changed since it was read (lockVersion {lock}): run the cycle again") from None
-        raise
+        return client.request(method, path, payload)
+    finally:
+        client.retries = retries
 
 
-def _comment(client: op.Client, wid: int, line: str, me_id: int, out):
+def _newest_line(client: op.Client, wid: int, me_id: int) -> dict | None:
+    return holder(activities(client, wid), me_id)
+
+
+def _same(line: dict | None, kind: str, session: str, previous: dict | None, repo=None, branch=None) -> bool:
+    """`line` is a new line of this kind and session (and repository and branch)."""
+    return bool(line and line["kind"] == kind and line["session"] == session and line["repo"] == repo
+                and line["branch"] == branch and line["activity"] != (previous or {}).get("activity"))
+
+
+def _post_line(client: op.Client, wid: int, me_id: int, text: str, previous: dict | None, after_write: str | None):
+    """Post the line and read it back. `after_write`: what is already written (None: nothing), for the message."""
+    kind, session = text.split()[1], text.split("session=")[1].split()[0]
+    repo = text.split("repo=")[1].split()[0] if " repo=" in text else None
+    branch = text.split("branch=")[1] if " branch=" in text else None
+    written = f"{after_write}; " if after_write else ""
     try:
-        client.post(f"work_packages/{wid}/activities", _line_comment(line))
-    except op.Uncertain as error:   # it may have been written: look before writing it once more
-        found = holder(activities(client, wid), me_id)
-        if not (found and found["kind"] == line.split()[1] and found["session"] == line.split("session=")[1].split()[0]):
-            print(f"uncertain: {error}; the line is not there: the work package is changed, the line missing "
-                  f"(post it again: {line})", file=out)
+        client.post(f"work_packages/{wid}/activities", _line_comment(text))
+    except op.Uncertain as error:   # it may have been written: look before deciding
+        try:
+            posted = _same(_newest_line(client, wid, me_id), kind, session, previous, repo, branch)
+        except op.OpenProjectError:
+            raise Written(f"#{wid}: {written}the {kind} line may be posted ({rd.shown(error)})") from None
+        if not posted:
+            if after_write:
+                raise Written(f"#{wid}: {written}the {kind} line is not posted ({rd.shown(error)})") from None
             raise
+    except op.OpenProjectError as error:
+        if after_write:
+            raise Written(f"#{wid}: {written}the {kind} line is not posted ({rd.shown(error)})") from None
+        raise
+    try:
+        line = _newest_line(client, wid, me_id)
+    except op.OpenProjectError as error:
+        raise Written(f"#{wid}: {written}the {kind} line is posted, not read back ({rd.shown(error)})") from None
+    if not _same(line, kind, session, previous, repo, branch):
+        raise Written(f"#{wid}: {written}the {kind} line is posted but does not read back as the lead's newest line")
+    return line
 
 
-def assign(client: op.Client, config: dict, wid: int, session: str, out,
-           repo: str | None = None, branch: str | None = None) -> int:
+def assign(client: op.Client, config: dict, wid: int, session: str, out, repo: str | None = None,
+           branch: str | None = None, prefix: str | None = None) -> int:
     if not SLUG.match(session or ""):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
-    selection = rd.select(client, config)     # users/me first: an administrator is refused here
+    if branch is not None and (not BRANCH.match(branch) or ".." in branch):
+        raise Refused("BRANCH: lower-case letters, digits, '.', '/' and '-'")
+    if repo is not None and not SLUG.match(repo):
+        raise Refused("REPO: a lower-case slug")
+    selection = rd.select(client, config)     # the lead's identity first: another account is refused here
+    me_id = int(selection["_me"]["id"])
     row = next((r for r in selection["rows"] if r["id"] == str(wid)), None)
     if row is None or row["state"] != "ready":
         why = "not in the ready work (not Ready, assigned, or not visible)" if row is None else \
             f"{row['state']}" + (f": open blocker(s) {', '.join('#' + b for b in row['blockers'])}" if row["blockers"] else
                                  f": {row['why']}" if row["why"] else "")
         raise Refused(f"#{wid} is not ready ({why}); nothing written")
-    me_id = int((client.get("users/me") or {})["id"])
-    line = holder(activities(client, wid), me_id)
-    if line and line["kind"] == "assign":
-        raise Refused(f"#{wid} carries the lead's assignment line for session {line['session']} (activity "
-                      f"#{line['activity']}) without a later release: release it first (no duplicate execution)")
+    if not in_hierarchy(config, row["project"]):
+        raise Refused(f"#{wid} is in project {row['project']!r}, outside this run's hierarchy (OPENPROJECT_PREFIX); "
+                      "nothing written")
+    previous = _newest_line(client, wid, me_id)
+    if previous and previous["kind"] == "assign":
+        raise Refused(f"#{wid} carries the lead's assignment line for session {previous['session']} (activity "
+                      f"#{previous['activity']}) without a later release: release it first (no duplicate execution)")
     actors = Actors({"id": me_id}, config, client.collection("memberships"))
     worker = actors.account("worker")
     if worker is None:
@@ -418,22 +573,37 @@ def assign(client: op.Client, config: dict, wid: int, session: str, out,
     repository = _repository_key(config, row["project"], repo)
     branch = branch or f"task/{(row['task'] if row['task'] != '-' else f'wp-{wid}').lower()}"
     if not BRANCH.match(branch) or ".." in branch:
-        raise Refused("BRANCH: lower-case letters, digits, '.', '/' and '-'")
+        raise Refused(f"BRANCH {branch!r} (from the task identifier): give BRANCH=")
     text = f"dokulab-cycle: assign session={session} repo={repository} branch={branch}"
     if not LINE.fullmatch(text):
         raise Refused(f"the assignment line {text!r} does not parse")
-    status = _status_id(client, config["status_mapping"]["by_stage"]["implementation"])
-    # compare-and-set against the selection: any change since the query read it (status, assignee, anything) refuses
-    _patch(client, wid, row["lockVersion"], {"status": {"href": f"{op.API}/statuses/{status}"},
-                                             "assignee": {"href": f"{op.API}/users/{worker}"}})
-    _comment(client, wid, text, me_id, out)
-    after = client.get(f"work_packages/{wid}") or {}
+    _line_comment(text)                       # refused here, before anything is written, if gfm() changes it
+    implementation = config["status_mapping"]["by_stage"]["implementation"]
+    status = _status_id(client, implementation)
+    release = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
+               f"SESSION={session} STATUS=Ready")
+    # 1. the line: a comment leaves lockVersion as it is (read live 2026-12-07), so the selection's still holds
+    _post_line(client, wid, me_id, text, previous, None)
+    # 2. one compare-and-set with the selection's lockVersion: any change since the query read it refuses
+    try:
+        _once(client, "PATCH", f"work_packages/{wid}", {
+            "lockVersion": row["lockVersion"], "_links": {"status": {"href": f"{op.API}/statuses/{status}"},
+                                                          "assignee": {"href": f"{op.API}/users/{worker}"}}})
+    except op.Unreachable as error:   # a 5xx or a lost answer: it may have been applied
+        raise Written(f"#{wid}: line posted, assignment not confirmed ({rd.shown(error)}): make openproject-cycle shows "
+                      f"whether it is assigned; if it is not, or should not be: {release}") from None
+    except op.OpenProjectError as error:
+        why = "changed since the selection read it" if error.status == 409 else rd.shown(error)
+        raise Written(f"#{wid}: line posted, not assigned ({why}): {release}") from None
+    # 3. read back
+    try:
+        after = client.get(f"work_packages/{wid}") or {}
+    except op.OpenProjectError as error:
+        raise Written(f"#{wid}: line posted and assignment sent, not read back ({rd.shown(error)}): make openproject-cycle")
     links = after.get("_links") or {}
     if _num(links.get("assignee")) != worker or _num(links.get("status")) != status:
-        print(f"refused: #{wid} read back without the worker account or the implementation status", file=out)
-        return 1
-    print(f"assigned #{wid} to the worker account #{worker}: {config['status_mapping']['by_stage']['implementation']}; "
-          f"{text}", file=out)
+        raise Written(f"#{wid}: line posted, read back without the worker account or {implementation}: {release}")
+    print(f"assigned #{wid} to the worker account #{worker}: {implementation}; {text}", file=out)
     return 0
 
 
@@ -443,33 +613,66 @@ def _repository_key(config: dict, title: str, repo: str | None) -> str:
     key = names.get(title.lower())
     if key:
         return key
-    if repo and SLUG.match(repo):
+    if repo:
         return repo
     raise Refused("REPO is required (a lower-case slug): the work package's project is not one repository's")
 
 
-def release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out) -> int:
+def release_statuses(config: dict) -> list[str]:
+    """What a release sets: back to Ready, to Backlog, or Blocked (the structure's on-hold status)."""
+    mapping = config["status_mapping"]
+    return [mapping["ready"], mapping["not_ready"], mapping["by_status"]["blocked"]]
+
+
+def release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out,
+            prefix: str | None = None) -> int:
     if not SLUG.match(session or ""):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
-    if status_name not in [s["name"] for s in config["statuses"]]:
-        raise Refused(f"STATUS {status_name!r} is not a status of structure.yaml")
-    me = op.identity(client, admin=False, want=LEAD)
-    me_id = int(me["id"])
+    allowed = release_statuses(config)
+    if status_name not in allowed:
+        raise Refused(f"STATUS {status_name!r}: a release sets {', '.join(allowed)}. Review and Done are a status change "
+                      "of the assigned work package (PATCH work_packages/{id} with its lockVersion, guide \"The cycle on "
+                      "OpenProject\"); nothing written")
+    me_id = int(rd.lead_identity(client, config)["id"])
     wp = client.get(f"work_packages/{wid}") or {}
-    line = holder(activities(client, wid), me_id)
-    if not line or line["kind"] != "assign" or line["session"] != session:
-        held = f"session {line['session']}" if line and line["kind"] == "assign" else "no session"
+    project = client.get(f"projects/{_num((wp.get('_links') or {}).get('project'))}") or {}
+    if not in_hierarchy(config, rd.shown(project.get("name"))):
+        raise Refused(f"#{wid} is in project {rd.shown(project.get('name'))!r}, outside this run's hierarchy "
+                      "(OPENPROJECT_PREFIX); nothing written")
+    previous = _newest_line(client, wid, me_id)
+    if not previous or previous["kind"] != "assign" or previous["session"] != session:
+        held = f"session {previous['session']}" if previous and previous["kind"] == "assign" else "no session"
         raise Refused(f"#{wid} is not held by session {session} ({held}); nothing written")
-    status = _status_id(client, status_name)
-    _patch(client, wid, wp.get("lockVersion"), {"status": {"href": f"{op.API}/statuses/{status}"},
-                                                 "assignee": {"href": None}})
+    again = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
+             f"SESSION={session} STATUS={status_name}")
+    assigned = _num((wp.get("_links") or {}).get("assignee")) is not None
+    done = None
+    if assigned:
+        status = _status_id(client, status_name)
+        try:
+            _once(client, "PATCH", f"work_packages/{wid}", {
+                "lockVersion": wp.get("lockVersion"), "_links": {"status": {"href": f"{op.API}/statuses/{status}"},
+                                                                 "assignee": {"href": None}}})
+        except op.Unreachable as error:
+            raise Written(f"#{wid}: release sent, not confirmed ({rd.shown(error)}): run it again ({again}); the line "
+                          "is not posted yet") from None
+        except op.OpenProjectError as error:
+            if error.status == 409:
+                raise Refused(f"#{wid} changed since it was read: run it again; nothing written") from None
+            raise
+        done = f"unassigned and {status_name}"
     text = f"dokulab-cycle: release session={session}"
-    _comment(client, wid, text, me_id, out)
-    after = client.get(f"work_packages/{wid}") or {}
-    if _num((after.get("_links") or {}).get("assignee")) is not None:
-        print(f"refused: #{wid} read back still assigned", file=out)
-        return 1
-    print(f"released #{wid} from session {session}: {status_name}; {text}", file=out)
+    try:
+        _post_line(client, wid, me_id, text, previous, done)
+    except Written as error:
+        raise Written(f"{error}: run it again ({again})") from None
+    if assigned:
+        after = client.get(f"work_packages/{wid}") or {}
+        if _num((after.get("_links") or {}).get("assignee")) is not None:
+            raise Written(f"#{wid}: release line posted, read back still assigned: make openproject-cycle")
+        print(f"released #{wid} from session {session}: {status_name}; {text}", file=out)
+    else:
+        print(f"released #{wid} from session {session}: it was not assigned, only the line posted; {text}", file=out)
     return 0
 
 
@@ -488,7 +691,7 @@ def notification_differences(prefs: dict, wanted: dict) -> list[tuple[str, objec
 
 
 def notifications(client: op.Client, config: dict, out, apply: bool = False) -> int:
-    op.identity(client, admin=False, want=LEAD)
+    rd.lead_identity(client, config)
     wanted = config["lead_notifications"]
     prefs = client.get("my_preferences") or {}
     diffs = notification_differences(prefs, wanted)

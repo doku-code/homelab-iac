@@ -26,7 +26,8 @@ matches the key but not the rest is **foreign**: reported, never adopted, and ap
 Idempotent: a second apply reports nothing to do.
 
 Exit codes: 0 done (plan: no blocking problem; apply: everything written), 1 refused or failed (a blocking problem,
-an API error), 2 configuration error; the lead's commands (ready and the cycle) 3 when OpenProject does not answer. The token is read by scripts/openproject_api.py from the environment and
+an API error), 2 configuration error; the lead's commands (ready and the cycle) 3 when OpenProject does not answer
+(nothing written by the command), 4 when one stopped after a write (openproject_cycle.WRITTEN). The token is read by scripts/openproject_api.py from the environment and
 never printed; output holds identifiers, names and counts only.
 """
 from __future__ import annotations
@@ -578,16 +579,21 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             if args.command == "cycle":
                 return cy.cycle(lead, config, out, prefix=args.prefix)
             if args.command == "ack":
-                return cy.ack(lead, args.ids, out, prefix=args.prefix)
+                return cy.ack(lead, config, args.ids, out, prefix=args.prefix)
             if args.command == "notifications":
                 return cy.notifications(lead, config, out, apply=args.apply)
             if args.wp is None or not args.session:
                 raise cy.Refused("WP and SESSION are required")
             if args.command == "assign":
-                return cy.assign(lead, config, args.wp, args.session, out, repo=args.repo, branch=args.branch)
+                return cy.assign(lead, config, args.wp, args.session, out, repo=args.repo, branch=args.branch,
+                                 prefix=args.prefix)
             if not args.status:
                 raise cy.Refused("STATUS is required (the status the work package takes, e.g. Ready)")
-            return cy.release(lead, config, args.wp, args.session, args.status, out)
+            return cy.release(lead, config, args.wp, args.session, args.status, out, prefix=args.prefix)
+        except cy.Written as error:
+            # stopped after a write: what is written and the next command, one line
+            print(f"written: {openproject_ready.shown(error)}", file=out)
+            return cy.WRITTEN
         except op.Unreachable as error:
             # one line and a distinct code: the sessions keep their assignments (guide "When OpenProject does not answer")
             print(f"unreachable: {openproject_ready.shown(error)}; nothing more done, run it again when OpenProject "

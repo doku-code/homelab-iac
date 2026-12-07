@@ -33,7 +33,7 @@ id, task identifier (the query's "Task identifier" column), type, priority, proj
 (cut at SUBJECT_WIDTH in the table); then one line per candidate that is not ready with its open blockers' ids, or
 why it is undecided; then what could not be read. Every value from the instance is data: printed through plain()
 (no control character, no line break) with Unicode control and format characters (bidi overrides) removed; the JSON
-holds the same sanitized text, whole. Exit 0 when everything was read and the query matches, 1 otherwise (or when
+holds the same sanitized text, whole. The account must be the lead's (`users.lead.login` of structure.yaml). Exit 0 when everything was read and the query matches, 1 otherwise (or when
 the command is refused), 2 on a configuration error of structure.yaml, 3 when OpenProject does not answer
 (openproject_cycle.UNREACHABLE). `--json` writes a new file under .local/.
 """
@@ -197,7 +197,7 @@ def select(client: op.Client, config: dict) -> dict:
         finally:
             requests[term] += client.calls - before
 
-    counted("users/me", lambda: op.identity(client, admin=False, want="the lead's service account (OPENPROJECT_LEAD_TOKEN)"))
+    me = counted("users/me", lambda: lead_identity(client, config))
     spec = query_spec(config)
     problems: list[str] = []
     query = counted("queries", lambda: find_query(client, spec["name"]))
@@ -258,7 +258,7 @@ def select(client: op.Client, config: dict) -> dict:
     for path in getattr(client, "short_pages", [])[short_before:]:
         problems.append(f"{shown(path)}: a page shorter than asked while the total says more remain; the rest is not read")
     return {"query": {"id": query.get("id"), "name": shown(query.get("name"))}, "rows": rows, "problems": problems,
-            "requests": requests}
+            "requests": requests, "_me": me}   # `_me`: for the cycle, never in the JSON
 
 
 def _json_path(path: Path | None) -> Path | None:
@@ -272,9 +272,23 @@ def _json_path(path: Path | None) -> Path | None:
     return path
 
 
-def run(client: op.Client, config: dict, out, json_path: Path | None = None) -> int:
+def lead_identity(client: op.Client, config: dict) -> dict:
+    """users/me: refused for an administrator, and unless its login is the lead's of structure.yaml (an account reads
+    its own login): another account's token would make that account "the lead" for every check of authorship."""
+    me = op.identity(client, admin=False, want="the lead's service account (OPENPROJECT_LEAD_TOKEN)")
+    want = config["users"]["lead"]["login"]
+    if me.get("login") != want:
+        raise Refused(f"users/me is {shown(me.get('login') or '?', NAME_WIDTH)}, not the lead's account {want}: these "
+                      "commands run with OPENPROJECT_LEAD_TOKEN")
+    return me
+
+
+def run(client: op.Client, config: dict, out, json_path: Path | None = None, selection: dict | None = None) -> int:
+    """Print the selection; `selection` (a dict) receives the result, for the cycle."""
     json_path = _json_path(json_path)
     result = select(client, config)
+    if selection is not None:
+        selection.update(result)
     rows = result["rows"]
     print(f"query #{result['query']['id']} {result['query']['name']}: {len(rows)} candidate(s)", file=out)
     columns = ("id", "task", "type", "priority", "project", "versions", "subject")
@@ -296,7 +310,8 @@ def run(client: op.Client, config: dict, out, json_path: Path | None = None) -> 
           f"{sum(terms.values())} request(s) = " + " + ".join(f"{terms[t]} {t}" for t in TERMS), file=out)
     if json_path is not None:
         with json_path.open("x", encoding="utf-8") as handle:
-            json.dump({**result, "complete": not result["problems"]}, handle, ensure_ascii=False, indent=1)
+            json.dump({**{k: v for k, v in result.items() if not k.startswith("_")}, "complete": not result["problems"]},
+                      handle, ensure_ascii=False, indent=1)
             handle.write("\n")
         print(f"json: {json_path}", file=out)
     return 1 if result["problems"] else 0

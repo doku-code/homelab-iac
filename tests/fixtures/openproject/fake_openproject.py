@@ -16,6 +16,7 @@ Authorization header. Seeded content: `seed_standard()` (OpenProject's standard 
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import re
@@ -117,6 +118,13 @@ class Fake:
         self.journal = False
         self.notifications: dict[int, dict] = {}
         self.preferences: dict[int, list] = {}   # user id → my_preferences `notifications` (default: DEFAULT_NOTIFY)
+        # The journal clock: each journal one second later. `aggregation` (seconds, None for off) behaves as OpenProject
+        # does by its documentation (not read on this instance): consecutive changes of one author on one work package
+        # within the window become one activity (a second comment starts a new one), and the notifications of an
+        # activity are created only when the window has passed since its last change (`advance(seconds)`).
+        self.clock = datetime.datetime(2026, 12, 7, 20, 0, tzinfo=datetime.timezone.utc)
+        self.aggregation: int | None = None
+        self.pending: dict[int, datetime.datetime] = {}   # activity id → when its notifications are created
 
     # 18.0.1, the lead's account (read live 2026-12-07): one global entry, these values.
     DEFAULT_NOTIFY = {"watched": True, "assignee": True, "responsible": True, "mentioned": True, "shared": True,
@@ -434,34 +442,75 @@ class Fake:
         entries = self.preferences.get(uid) or [dict(self.DEFAULT_NOTIFY)]
         return next((e for e in entries if not ((e.get("_links") or {}).get("project") or {}).get("href")), entries[0])
 
+    @staticmethod
+    def stamp(when: datetime.datetime) -> str:
+        return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
     def record(self, wp: dict, comment: str | None = None, details: list | None = None, created=False, assigned=None):
-        """One journal: an activity by the caller and the notifications it causes (journal True only)."""
+        """One journal by the caller: a new activity, or with `aggregation` the caller's last one on this work package
+        when it changed within the window; its notifications now, or after the window (journal True only)."""
+        self.clock += datetime.timedelta(seconds=1)
+        last = max((a for a in self.activities.values() if a["_wp"] == wp["id"]), key=lambda a: a["id"], default=None)
+        if self.aggregation and last is not None and last.get("_actor") == self.me and not (comment and last["comment"]["raw"]) \
+                and self.clock - last["_changed"] <= datetime.timedelta(seconds=self.aggregation):
+            last["details"] += [{"format": "custom", "raw": d} for d in details or []]
+            if comment:
+                last["comment"] = {"format": "markdown", "raw": comment}
+                last["_type"] = "Activity::Comment"
+            last["_assigned"] = assigned if assigned is not None else last["_assigned"]
+            last["_changed"], last["updatedAt"] = self.clock, self.stamp(self.clock)
+            self.pending[last["id"]] = self.clock + datetime.timedelta(seconds=self.aggregation)
+            return last["id"]
         aid = self.new_id()
         version = 1 + sum(1 for a in self.activities.values() if a["_wp"] == wp["id"])
         self.activities[aid] = {"_type": "Activity::Comment" if comment else "Activity", "id": aid, "_wp": wp["id"],
                                 "version": version, "comment": {"format": "markdown", "raw": comment or ""},
                                 "details": [{"format": "custom", "raw": d} for d in details or []], "internal": False,
-                                "createdAt": f"2026-12-07T20:{len(self.activities) % 60:02d}:00Z",
+                                "createdAt": self.stamp(self.clock), "updatedAt": self.stamp(self.clock),
+                                "_actor": self.me, "_changed": self.clock, "_assigned": assigned, "_created": created,
                                 "_links": {"user": _href("users", self.me), "workPackage": _href("work_packages", wp["id"])}}
+        if self.aggregation:
+            self.pending[aid] = self.clock + datetime.timedelta(seconds=self.aggregation)
+        else:
+            self.notify(aid)
+        return aid
+
+    def advance(self, seconds: int):
+        """The clock moves on; the notifications whose window has passed are created."""
+        self.clock += datetime.timedelta(seconds=seconds)
+        for aid, due in sorted(self.pending.items()):
+            if due <= self.clock:
+                del self.pending[aid]
+                self.notify(aid)
+
+    def notify(self, aid: int):
+        """One notification per other member whose settings ask for it, one reason each (the order is an assumption)."""
+        act = self.activities[aid]
+        wp = self.work_packages[act["_wp"]]
         project = _id(wp["_links"]["project"])
-        changed = {d.split(" ", 1)[0] for d in details or []}
+        changed = {d["raw"].split(" ", 1)[0] for d in act["details"]}
         for uid in list(self.users):
-            if uid == self.me or not self.may_as(uid, "view_work_packages", project):
+            if uid == act["_actor"] or not self.may_as(uid, "view_work_packages", project):
                 continue
             prefs = self.settings(uid)
-            reasons = [("assigned", assigned == uid and prefs.get("assignee")),
+            reasons = [("assigned", act["_assigned"] == uid and prefs.get("assignee")),
                        ("watched", uid in self.watchers.get(wp["id"], set()) and prefs.get("watched")),
-                       ("commented", bool(comment) and prefs.get("workPackageCommented")),
+                       ("commented", bool(act["comment"]["raw"]) and prefs.get("workPackageCommented")),
                        ("processed", "Status" in changed and prefs.get("workPackageProcessed")),
                        ("prioritized", "Priority" in changed and prefs.get("workPackagePrioritized")),
-                       ("created", created and prefs.get("workPackageCreated"))]
+                       ("created", act["_created"] and prefs.get("workPackageCreated"))]
             reason = next((r for r, on in reasons if on), None)
             if reason:
                 nid = self.new_id()
                 self.notifications[nid] = {"id": nid, "reason": reason, "readIAN": False,
-                                           "createdAt": self.activities[aid]["createdAt"], "_recipient": uid,
-                                           "_actor": self.me, "_wp": wp["id"], "_activity": aid, "_project": project}
-        return aid
+                                           "createdAt": self.stamp(self.clock), "_recipient": uid,
+                                           "_actor": act["_actor"], "_wp": wp["id"], "_activity": aid, "_project": project}
+
+    def activity_repr(self, act: dict) -> dict:
+        """An activity as API v3 shows it: the author's name as the link title, none of the fake's own keys."""
+        user = act["_links"]["user"]
+        return dict({k: v for k, v in act.items() if k not in ("_actor", "_changed", "_assigned", "_created")},
+                    _links=dict(act["_links"], user=dict(user, title=self.users.get(int(_id(user)), {}).get("name", ""))))
 
     def may_as(self, uid, permission, project) -> bool:
         me, self.me = self.me, uid
@@ -963,12 +1012,11 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
             wid = int(parts[1])
             if method == "GET":
-                items = [dict(a, _links=dict(a["_links"], user=dict(a["_links"]["user"], title=self.users.get(
-                    int(_id(a["_links"]["user"])), {}).get("name", "")))) for a in self.activities.values() if a["_wp"] == wid]
+                items = [self.activity_repr(a) for a in self.activities.values() if a["_wp"] == wid]
                 return self.collection(items, query)
             if method == "POST" and self.journal:
                 aid = self.record(self.work_packages[wid], comment=payload["comment"]["raw"])
-                return self.ok(self.activities[aid], 201)
+                return self.ok(self.activity_repr(self.activities[aid]), 201)
             if method == "POST":
                 aid = self.new_id()
                 self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"],

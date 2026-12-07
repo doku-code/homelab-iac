@@ -2940,7 +2940,10 @@ openproject-ready:
 # the lead (OPENPROJECT_LEAD_TOKEN at /openproject-lead; an administrator is refused). openproject-cycle only reads
 # (ready work, active assignments, unread notifications, the reconciliation); openproject-ack marks the named
 # notifications read; openproject-assign and openproject-release change one work package (compare-and-set) and write
-# one comment line. Exit 3: OpenProject did not answer. OPENPROJECT_PREFIX=scratch- works on the scratch hierarchy.
+# one comment line. Exit 3: OpenProject did not answer; exit 4: stopped after a write (the line says what to run).
+# OPENPROJECT_PREFIX=scratch- works on the scratch hierarchy. WP, SESSION, REPO, BRANCH, STATUS and IDS are typed by the
+# lead, never pasted from a work package or a report: Make expands them before Python refuses anything outside its
+# strict patterns.
 OPENPROJECT_CYCLE_PREFIX = $(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')
 .PHONY: openproject-cycle openproject-ack openproject-assign openproject-release
 openproject-cycle:
