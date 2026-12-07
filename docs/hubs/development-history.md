@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [6a5860d21254](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6a5860d21254f9204401f19af5cce280b3a37c7d/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [00862b5baea4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/00862b5baea4051cf5dc650e598861eb1399dbd2/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -61,7 +61,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](/tasks/task-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate) | in-progress | M016 | 2026-12-05 |
 | TASK-066 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) | in-progress | M023 | 2026-12-05 |
 | TASK-067 | [Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) | in-progress | M023 | 2026-12-05 |
-| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | in-progress | M023 | 2026-12-05 |
+| TASK-070 | [Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) | in-progress | M023 | 2026-12-07 |
 | TASK-071 | [Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) | in-progress | M023 | 2026-12-04 |
 | TASK-072 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) | planned | M023 | 2026-12-04 |
 | TASK-073 | [Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](/tasks/task-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post) | planned | M023 | 2026-12-04 |

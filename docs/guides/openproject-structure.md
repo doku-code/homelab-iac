@@ -14,7 +14,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject structure as code
 
-> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a7895e59c4b8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7895e59c4b889d244d2cfa8c2a79bdcdd1b30f8/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
+> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [325b72f272d1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/325b72f272d1cac464a320837da6aa51fee0499c/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
 >
 > **Related:** [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [OpenProject 18.0.1 administration pages and forms](/docs/reference/external/openproject-18-admin-forms) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
 
@@ -195,8 +195,9 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `token admin: mint …`;
    - `plan: N change(s), M waiting, 0 problem(s)`.
 
-   An `error:` line here means a form on the deployed instance differs from 18.0.1 (a missing or unknown field).
-   Nothing has been written.
+   A `form <step>: PROBLEM … form differs (…)` line means a form on the deployed instance differs from 18.0.1 (a
+   missing field or an unknown required one). The plan lists every such form, class by class, then exits 1; with
+   `OPENPROJECT_DEBUG_DIR` set each one's page is kept (values blanked). Nothing has been written.
 3. **Administration apply.** `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes` → one line per object,
    each write followed by `… (read back)`. In order, it writes:
    - statuses, types, roles and custom fields;
@@ -338,8 +339,10 @@ the deployment, and uses no headless browser.
 Rules:
 - **Plan reads only.** Its one request that is not a read is the sign-in. The sign-in comes before the version guard
   because 18.0.1 shows its version (`coreVersion` of `GET /api/v3`) to an administrator only; then it refuses any
-  version but 18.0.1, before reading any form. It reads every form it would submit and stops at a missing expected field or an unknown required one, naming the
-  field (the form check). Exit codes:
+  version but 18.0.1, before reading any form. It reads every form it would submit and reports each one with a missing expected field or an unknown required
+  field as a `form` PROBLEM naming the field, then goes on to the next class, so one plan shows every form that
+  differs (the form check). Apply runs the same check first and, if any form differs, lists them all and stops
+  before its first write. Exit codes:
   - 0: nothing to do;
   - 2: changes, or objects waiting for `openproject-structure apply`;
   - 1: a problem or a `DIFFERENT` object.
@@ -364,7 +367,8 @@ Rules:
     tokens page gained, whatever its name) and stops. The error ends `revoked #<id> (read back)`, or
     `NOT revoked: revoke token #<id> of <login> by hand` (My account, Access tokens); exit 1 either way.
 - **Debug.** `OPENPROJECT_DEBUG_DIR=.local/openproject/debug` keeps the HTML of a failed page, mode 600, with every
-  input value, the CSRF meta tag and every token-shaped string blanked. The sign-in and token pages are never kept.
+  input value, the CSRF meta tag and every token-shaped string blanked, and the page of every form that differs
+  from 18.0.1 (the form check). The sign-in and token pages are never kept.
 - **Scratch prefix.** `OPENPROJECT_PREFIX=scratch-` applies to the per-project part: types per project, the
   administrator's membership, boards. Statuses, types, roles, fields, workflows and accounts belong to the instance
   and are shared.

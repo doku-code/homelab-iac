@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # OpenProject 18.0.1 administration pages and forms
 
-> **ID:** REF-openproject-18-admin-forms · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a7da750a9268](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7da750a926837399b67818b035b5b9ad2bba77f/docs/reference/external/openproject-18-admin-forms.md) · `docs/reference/external/openproject-18-admin-forms.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-admin-forms.md)
+> **ID:** REF-openproject-18-admin-forms · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [06c626a4bc37](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/06c626a4bc377efa5615d15df33b900cec5d3b12/docs/reference/external/openproject-18-admin-forms.md) · `docs/reference/external/openproject-18-admin-forms.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-admin-forms.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration)
 
@@ -50,7 +50,7 @@ administration forms of OpenProject 18.0.1 as a browser does. Everything below w
 | File | Relied on |
 |---|---|
 | `config/routes.rb` | `resources :types` (index, destroy); `GET /types/creation_wizard/new`, `POST /types/creation_wizard`; per type the `type_variant_configuration` concern: `/types/:id/form_configuration/edit`, `/types/:id/workflow/edit`, `/types/:id/workflow/matrix`, `/types/:id/projects/edit`, `POST /types/:id/projects/link` |
-| `app/controllers/work_package_types/creation_wizard_controller.rb` | `type[name]` (also `description`, `color_id`, `is_milestone`, `is_in_roadmap`, `allow_project_variants`). The type exists after this first POST, which redirects to the next wizard step. The new type reuses a workflow already in use (the first in display order) and the first form configuration, and discards its own. |
+| `app/controllers/work_package_types/creation_wizard_controller.rb`, `app/components/work_package_types/wizard/steps.rb` | steps `start details defaults form_configuration workflows project_attributes projects pdf`; `GET /types/creation_wizard/new` without `step` renders `start`, which has no form (seen live: links to `/types` and `?step=details`); the form is `GET /types/creation_wizard/new?step=details` (`FIRST_EDITABLE`): `type[name]`, `type[description]` (textarea), `type[color_id]`, `type[is_milestone]`, `type[is_in_roadmap]`, `type[allow_project_variants]` (each a hidden 0 and a check box). The tool submits `allow_project_variants=0`. The type exists after this POST (`create_type`), which answers 303 to the next step (`/types/:id/creation_wizard?step=defaults`); the later steps are optional. The new type reuses a workflow already in use (the first in display order) and the first form configuration, and discards its own. |
 | `app/models/type.rb`, `app/models/type_variant.rb` | each type has a default variant; a variant names a `Workflow` and a `FormConfiguration` |
 
 ## Custom fields and form configurations (checklist D)

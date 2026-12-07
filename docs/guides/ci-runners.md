@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [4c034bf277f8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4c034bf277f84d032ac8283d9f0b2ccd429583cb/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [d28ec9ab1138](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d28ec9ab11387303788980b71b1b1f4fb5af0e3e/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr)
 
@@ -467,10 +467,10 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 5. **Merge the three SDK branches** `fix/trusted-publish` through pull requests in their repositories: `ci` passes,
    including `readme-install` (the README's block against the registry). From then on no workflow of theirs reads a
    secret and `release.yml` uploads nothing.
-6. **The upload tool's lock, before its first use**: `requirements-sdk-upload.txt` was compiled for Python 3.11 without
-   environment markers, outside this repository's review of each name (it came from doku-secrets-sdk), and the
-   workstation runs another Python; `make sdk-release-upload` refuses a `python3` whose minor version is not the one
-   the lock's header names. On the workstation, in a throwaway directory:
+6. **The upload tool's lock, again whenever the workstation's Python or twine changes**: `requirements-sdk-upload.txt`
+   is compiled without environment markers for one Python (3.13 since 2026-12-07, the workstation's; the first copy
+   came from doku-secrets-sdk for 3.11); `make sdk-release-upload` refuses a `python3` whose minor version is not the
+   one the lock's header names. On the workstation, in a throwaway directory:
 
    ```sh
    d="$(mktemp -d)"; v="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
