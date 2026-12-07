@@ -707,6 +707,15 @@ the skipped cases above: a step can print gate-shaped lines, so only the unit ti
 A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
 `scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.
 
+**Which parser runs where.** `lead-integrate.sh` runs `merge-gate-steps.py` on the lead's side, as the lead, from
+one file of its private directory: main's parser outside bootstrap, the candidate's only in bootstrap (main has no gate
+yet, and the lead accepted the candidate's with `--accept-gate-change`). Every lead-side call goes to that file:
+`--check-workflow-tree`, `--harness-config-diff`, `--workflow-changes`, `--gate-network`, `--emit` (the plan),
+`--unit-network`, `--cpu-budget` (the figures read during a unit) and `--check-maps-patch` (a stale-maps patch, also when
+the candidate's unit returned it). `copy_gate` stages a commit's gate files in a directory of their own, so copying an
+accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
+gate account, from that unit's read-only code copy (`tests/merge-gate.py` `check_integration_main_parser`).
+
 **The execution budget** ([TASK-118](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
 After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
 workers' tests), the gate and the workers run under a budget that systemd enforces. The values are **measured
@@ -715,12 +724,18 @@ hypotheses, not fixed configuration**: they live in the `agent_worker` role's de
 applied with `make agent-worker-configure`, then compared in the gate reports (throttling, process and memory peaks)
 and at the desktop. The role owns exactly two files of `/etc/systemd`:
 
-- `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: every unit named `merge-gate-*` (the units
-  `lead-integrate.sh` starts) gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
+- `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
+  name starts with `merge-gate-`: the units `lead-integrate.sh` starts, the role's probe unit, and any other unit
+  given such a name (so no other unit is). Each gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
 - `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
-  `scripts/agent-worker.sh` runs every worker command (sessions included) as `sudo -n systemd-run --quiet --scope
-  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, refuses with one line naming the role when the slice is
-  not installed, and `probe` checks that a worker command's cgroup is below the slice.
+  `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
+  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
+  is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
+  depends on Claude Code: if it handed sessions to a supervisor that was already running outside the slice, they
+  would run there. `probe` therefore checks two things: a fresh worker command's cgroup is a scope directly in the
+  slice, and so is every running process of the worker, read from `/proc` (read-only). A process outside the slice
+  fails the probe, naming its pid and cgroup. With no process running, the probe says no session was checked. Only a
+  probe run while sessions run proves where they run; that has not been verified live yet.
 
 A change reloads the service manager, and the play fails unless a probe unit named like a gate unit
 (`merge-gate-budget-probe`) reads back its `cpu.max`, `cpu.weight` and nice value, and a scope in the slice reads
@@ -761,7 +776,7 @@ the container's `cpu.max`. Not under the bound:
 |---|---|---|
 | CPU time, memory peak | the manager's summary that `systemd-run` prints after the unit ended | complete for the whole unit |
 | throttling, process peak | `lead-integrate.sh` reads the unit's cgroup every `LEAD_INTEGRATE_SAMPLE_SECONDS` (2) while it runs | the kernel's counters, which the unit cannot write; the last reading misses at most one interval, because `--collect` removes the cgroup at the end |
-| the bound | the parser's `--cpu-budget` on the unit's cgroup | what the gate inside derives |
+| the bound | main's parser (`--cpu-budget`) on the unit's cgroup, run by the lead | a recomputation, not an observation: it uses the unit's `cpu.max` but the lead's CPU affinity. The line the gate printed is kept beside it (`budget_printed`), and a difference in cpus, jobs or test_jobs is a warning |
 
 The throttling is `cpu.stat` `throttled_usec` (summed over CPUs, so it can exceed the wall time) and
 `nr_throttled/nr_periods`. The report records each figure per unit and in the header line, and warns when a unit was
@@ -777,17 +792,27 @@ and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's valu
 change); the slice's are role variables.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
-unit has no delegation to leave it. If the lead's script is killed without its trap (SIGKILL; a reboot ends
-everything), the transient unit can run on until it ends or reaches `RuntimeMaxSec=2h`. Its code copies
-(`/srv/merge-gate/code.*`, lead-owned) and the private directory stay behind: the trap that removes them never ran, and
-the next run removed only `runs/run.*`. Now one integration per gate tree holds `/srv/merge-gate/.integrate.lock`
-(beside the checkout's lock). Under it, the next run:
+unit has no delegation to leave it. On TERM or Ctrl-C, bash runs the script's trap once the unit's pipeline returns.
+The trap ends the cgroup sampler, stops the unit, writes the report and removes the run's files. If the script is
+killed without its trap (SIGKILL; a reboot ends everything), the following happens:
 
-1. stops every loaded unit named `merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt>`;
+- The transient unit can run on until it ends or reaches `RuntimeMaxSec=2h`.
+- The unit's output pipeline lives on with it, but without the integration's lock descriptors.
+- The sampler ends within one interval: it checks that the lead is still its parent, and it also ends when the unit's
+  cgroup goes.
+- The code copies (`/srv/merge-gate/code.*`, lead-owned) and the private directory stay behind.
+
+One integration per gate tree holds `/srv/merge-gate/.integrate.lock` (beside the checkout's lock), so the next run
+takes both locks and then:
+
+1. stops each loaded unit that this gate tree recorded in `/srv/merge-gate/.units` before starting it, and only
+   those: a unit of another gate root, a unit started by hand and the role's probe unit are never stopped. It stops
+   them as root with `systemctl`, as the trap does, and then clears the record;
 2. removes the lead's `code.XXXXXX` directories;
 3. removes its `.private.XXXXXX` directories, now beside the stamps.
 
-It says so for each one and touches nothing of another name or owner.
+It says so for each one and touches nothing of another name or owner (`tests/merge-gate.py`
+`check_integration_killed`, `check_integration_leftovers`).
 
 **When this takes effect** (established in the review of TASK-112). The integration of the change that brings
 concurrent steps and the report runs nothing concurrently and writes no report: the gate in its units is main's copy,
