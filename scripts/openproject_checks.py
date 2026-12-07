@@ -6,16 +6,20 @@ every workflow, so its answers prove nothing.
 Two kinds of row, one table: an API v3 call (method, path, body; the status code is compared) and an MCP call
 through OpenProject's native endpoint (a tool and its arguments, or a resource template; scripts/openproject_mcp.py
 classifies the answer). The MCP rows fail closed:
-- before the first row, each role's `initialize`, `tools/list` and `current_user` are compared with
-  services/openproject/mcp-18.0.1.yaml and the role's API v3 account; a difference aborts the run;
+- before the first row, each role's `initialize`, `tools/list` (names, arguments, readOnlyHint) and `current_user`
+  are compared with services/openproject/mcp-18.0.1.yaml and the role's API v3 account; a difference aborts the run;
 - a refusal is only a result {"error": <message>} or a JSON-RPC error with a listed code; anything else fails;
-- a refused writing row is bracketed by reads through the lead's API v3 client, and a write fails it;
+- a refused writing row is bracketed by reads through the lead's API v3 client: a write fails it, and so does a value
+  the lead cannot read before the call; a writing tool without a read-back cannot be expected refused (BLIND tools
+  only in a recorded row);
 - a refused row passes only with a reason that is a permission decision: its `control` (a lead row with the same
   arguments) passes, or its message matches `reason`; without either it is `open` (unconfirmed), and a `record` row
   is recorded: neither counts as a pass.
 
-Output: one line per row (`ok`, `FAIL`, `open` or `rec`, role, call, observed and expected outcome; for a write, the
-object's href, for the administrator to delete); never a token or a body; server text only through mcp.short().
+Output: one line per row (`ok`, `FAIL`, `wait` until its control settles it, `open` or `rec`, role, call, observed and
+expected outcome; for a write, the object's href, for the administrator to delete), one line per control, the
+summary and `not a full pass: …` naming unconfirmed and recorded rows; never a token or a body; server text only
+through mcp.short(). Exit 0, 3 (unconfirmed), 2 (unexpected) or 1 (error, abort).
 """
 from __future__ import annotations
 
@@ -42,7 +46,17 @@ _MCP_KEYS = {"role", "tool", "resource", "args", "expect", "why", "save", "statu
              "control", "reason", "record"}
 # the work package an MCP row's {lv} is read from: its `id` or `work_package_id` argument
 _MCP_TARGET = re.compile(r'"(?:id|work_package_id)":\s*\{([a-z_]+)\}')
-PREFIX = {"pass": "ok  ", "fail": "FAIL", "unconfirmed": "open", "recorded": "rec "}
+PREFIX = {"pass": "ok  ", "fail": "FAIL", "unconfirmed": "open", "recorded": "rec ", "pending": "wait"}
+# the writing tools a refused row may call: each has a read-back through the lead's API v3 client (snapshot()), or
+# none the lead's role can ever make (BLIND: such a row is recorded and its line says so)
+READ_BACK = ("create_work_package", "update_work_package", "create_work_package_comment", "create_work_package_relation",
+             "update_work_package_relation", "delete_work_package_relation")
+_TIME = "blind: the lead's role cannot read time entries (no view_time_entries); the administrator reads them"
+BLIND = {"create_time_entry": _TIME, "update_time_entry": _TIME, "delete_time_entry": _TIME}
+
+
+class Unreadable(str):
+    """A read-back value the lead could not read: before the call it fails the row, it never lets one pass."""
 
 
 def load_mcp(path: Path = MCP_FILE) -> dict:
@@ -94,6 +108,11 @@ def check_mcp_row(path: Path, n: int, row: dict, rows: list, expected: dict):
         raise ValueError(f"{where}: {row['tool']} takes {', '.join(tool['args']) or 'no argument'} only")
     if not set(row["expect"]) <= {"ok", "refused"} or (len(row["expect"]) > 1 and not row.get("record")):
         raise ValueError(f"{where}: expect is ok or refused; a row accepting both is recorded")
+    if "refused" in row["expect"] and not tool["read_only"]:
+        if row["tool"] in BLIND and not row.get("record"):
+            raise ValueError(f"{where}: the lead cannot read back what {row['tool']} writes: the row is recorded")
+        if row["tool"] not in READ_BACK and row["tool"] not in BLIND:
+            raise ValueError(f"{where}: {row['tool']} writes and has no read-back: a refused row cannot be checked")
     if "control" in row:
         control = row["control"]
         other = rows[control - 1] if isinstance(control, int) and 0 < control <= len(rows) else {}
@@ -319,13 +338,13 @@ def snapshot(ctx: Context, row: dict, arguments: dict) -> dict[str, object]:
         wid = integer_id(wid)
         current = ctx.lead.get(f"work_packages/{wid}") or {}
         activities = ctx.lead.get(f"work_packages/{wid}/activities") or {}
-        facts[f"work package {wid} lockVersion"] = current.get("lockVersion")
-        facts[f"work package {wid} activities"] = activities.get("total", activities.get("count"))
+        facts[f"work package {wid} lockVersion"] = known(current.get("lockVersion"))
+        facts[f"work package {wid} activities"] = known(activities.get("total", activities.get("count")))
 
     def relations_of(wid):
         wid = integer_id(wid)
         found = ctx.lead.get("relations", params={"filters": [{"involved": {"operator": "=", "values": [wid]}}]}) or {}
-        facts[f"relations of work package {wid}"] = found.get("total")
+        facts[f"relations of work package {wid}"] = known(found.get("total"))
 
     if tool == "update_work_package":
         work_package(arguments["id"])
@@ -342,20 +361,18 @@ def snapshot(ctx: Context, row: dict, arguments: dict) -> dict[str, object]:
                                         op.href_id(links.get("to")), mcp.short(relation.get("description")))
             relations_of(op.href_id(links.get("from")))
         except op.OpenProjectError as error:
-            facts[f"relation {rid}"] = f"unreadable ({error.status})"
+            facts[f"relation {rid}"] = Unreadable(f"unreadable ({error.status})")
     elif tool == "create_work_package":
         subject = str((arguments.get("data") or {}).get("subject"))
         listed = ctx.lead.collection("work_packages", filters=[
             {"project": {"operator": "=", "values": [ctx.saved["sandbox"]]}}, {"status": {"operator": "*", "values": []}}])
         facts["sandbox work packages with this subject"] = sum(w.get("subject") == subject for w in listed)
-    elif tool == "create_time_entry":
-        wid = integer_id(op.href_id(((arguments.get("data") or {}).get("_links") or {}).get("entity")))
-        try:
-            found = ctx.lead.get("time_entries", params={"filters": [{"work_package": {"operator": "=", "values": [wid]}}]})
-            facts[f"time entries of work package {wid}"] = (found or {}).get("total")
-        except op.OpenProjectError as error:   # the lead holds no view_time_entries: an unreadable bracket
-            facts[f"time entries of work package {wid}"] = f"unreadable ({error.status})"
     return facts
+
+
+def known(value):
+    """A counter or lock version read back: an integer, else Unreadable."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else Unreadable("not in the answer")
 
 
 def check_answer(row: dict, answer: dict, ctx: Context) -> list[str]:
@@ -444,22 +461,25 @@ def run_mcp_row(n: int, row: dict, ctx: Context, endpoints: dict, expected: dict
     try:
         lv = lock_version(ctx, target.group(1) if target else None) if "{lv}" in args_text else None
         arguments = opt.prepared(json.loads(ctx.fill(args_text, lv)))
-        before = snapshot(ctx, row, arguments) if writing and "refused" in row["expect"] else {}
+        guarded = writing and "refused" in row["expect"] and row["tool"] in READ_BACK
+        before = snapshot(ctx, row, arguments) if guarded else {}
     except (ValueError, KeyError, op.OpenProjectError) as error:
-        print(f"error: row {n} (MCP {row['tool']}): {error}", file=out)
+        print(f"error: row {n} (MCP {row['tool']}): {mcp.short(error)}", file=out)
         return None, ""
     try:
         outcome = endpoints[row["role"]].call(row["tool"], arguments, tuple(expected.get("refusal_codes") or ()))
     except mcp.McpError as error:
-        print(f"error: row {n} (MCP {row['tool']}, as {row['role']}): {error}; it may have been applied"
+        print(f"error: row {n} (MCP {row['tool']}, as {row['role']}): {mcp.short(error)}; it may have been applied"
               + (f": read back {', '.join(before)}" if before else ""), file=out)
         return None, ""
     try:
-        after = snapshot(ctx, row, arguments) if before else {}
+        after = snapshot(ctx, row, arguments) if guarded else {}
     except op.OpenProjectError as error:
-        print(f"error: row {n} (MCP {row['tool']}): reading back {', '.join(before)}: {error}", file=out)
+        print(f"error: row {n} (MCP {row['tool']}): reading back {', '.join(before)}: {mcp.short(error)}", file=out)
         return None, ""
-    wrote = [f"{key} {before[key]} -> {after.get(key, 'not read')}" for key in before if before[key] != after.get(key)]
+    blind = [f"{key} {value}" for key, value in before.items() if isinstance(value, Unreadable)]
+    wrote = [f"{key} {mcp.short(before[key])} -> {mcp.short(after.get(key, 'not read'))}" for key in before
+             if before[key] != after.get(key) and not isinstance(before[key], Unreadable)]
     text = outcome.text()
     state = "pass" if outcome.kind in row["expect"] else "fail"
     if outcome.kind == "ok":
@@ -476,9 +496,13 @@ def run_mcp_row(n: int, row: dict, ctx: Context, endpoints: dict, expected: dict
         text += f", wrote: {'; '.join(wrote)}"
         if outcome.kind != "ok":
             state = "fail"   # answered as a refusal, but it wrote
+    if blind and outcome.kind != "ok":
+        state, text = "fail", f"{text}, read-back blind before the call: {'; '.join(blind)}"
+    if writing and outcome.kind != "ok" and row["tool"] in BLIND:
+        text += f", read-back {BLIND[row['tool']]}"
     if state == "pass" and outcome.kind == "refused":
         if row.get("control"):
-            text += f"; control row {row['control']}"
+            state, text = "pending", f"{text}; awaits control row {row['control']}"
             ctx.controlled.setdefault(row["control"], []).append(n)
         elif row.get("reason"):
             if re.search(row["reason"], outcome.message, re.I):
@@ -496,7 +520,8 @@ def run_mcp_row(n: int, row: dict, ctx: Context, endpoints: dict, expected: dict
 def preflight(ctx: Context, endpoints: dict, expected: dict, data: dict, out) -> list[str]:
     """Each role's endpoint against the expectation and its account, before any row: the differences."""
     problems = []
-    want_tools = {name: sorted(spec["args"]) for name, spec in expected["tools"].items()}
+    want_tools = {name: {"args": sorted(spec["args"]), "read_only": spec["read_only"]}
+                  for name, spec in expected["tools"].items()}
     resources = {row["resource"] for row in data["rows"] if "resource" in row}
     ctx.load_accounts()
     for role in ROLES:
@@ -510,9 +535,12 @@ def preflight(ctx: Context, endpoints: dict, expected: dict, data: dict, out) ->
         for name in sorted(set(tools) - set(want_tools)):
             problems.append(f"{role}: tool {mcp.short(name)} is offered and not expected")
         for name in sorted(set(tools) & set(want_tools)):
-            if tools[name] != want_tools[name]:
-                problems.append(f"{role}: {name} takes {', '.join(map(mcp.short, tools[name])) or 'nothing'}, "
-                                f"expected {', '.join(want_tools[name]) or 'nothing'}")
+            if tools[name]["args"] != want_tools[name]["args"]:
+                problems.append(f"{role}: {name} takes {', '.join(map(mcp.short, tools[name]['args'])) or 'nothing'}, "
+                                f"expected {', '.join(want_tools[name]['args']) or 'nothing'}")
+            if tools[name]["read_only"] is not want_tools[name]["read_only"]:
+                problems.append(f"{role}: {name} readOnlyHint {tools[name]['read_only']}, "
+                                f"expected {want_tools[name]['read_only']}")
         if resources:
             templates = endpoints[role].templates()
             ctx.templates[role] = {name: templates[name] for name in resources if name in templates}
@@ -529,7 +557,9 @@ def preflight(ctx: Context, endpoints: dict, expected: dict, data: dict, out) ->
 
 def run(clients: dict[str, op.Client], out, data: dict | None = None, endpoints: dict | None = None,
         expected: dict | None = None) -> int:
-    """Run every row; 0 when no row is unexpected, 2 when one is, 1 on an error or an abort (one line each)."""
+    """Run every row. Exit 0 when every row passed or is recorded, 3 when a row is unconfirmed (and none
+    unexpected), 2 when one is unexpected, 1 on an error or an abort (one line each). A refused row with a control is
+    printed `wait` and settled after the run: confirmed when its control passed, else unconfirmed."""
     expected = expected or load_mcp()
     data = data or load(expected=expected)
     for role in ROLES:
@@ -559,13 +589,18 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None, endpoints:
             print(f"aborted at row {n}: the {row['role']}'s token is not its account", file=out)
             return 1
     for control, rows in sorted(ctx.controlled.items()):
-        if ctx.results.get(control) != "pass":
-            for n in rows:
-                if ctx.results[n] == "pass":
-                    ctx.results[n] = "unconfirmed"
-            print(f"open: control row {control} did not pass: row(s) {', '.join(map(str, rows))} unconfirmed", file=out)
+        passed = ctx.results.get(control) == "pass"
+        for n in rows:
+            ctx.results[n] = "pass" if passed else "unconfirmed"
+        print(f"{'ok  ' if passed else 'open'} control row {control} {'passed' if passed else 'did not pass'}: "
+              f"row(s) {', '.join(map(str, rows))} {'confirmed' if passed else 'unconfirmed'}", file=out)
     counts = {state: sum(v == state for v in ctx.results.values()) for state in PREFIX}
     total, tools = len(data["rows"]), mcp_rows(data)
     print(f"checks: {total} row(s) ({total - tools} API v3, {tools} MCP): {counts['pass']} passed, "
           f"{counts['unconfirmed']} unconfirmed, {counts['recorded']} recorded, {counts['fail']} unexpected", file=out)
-    return 0 if not counts["fail"] else 2
+    rows_in = {state: [str(n) for n, v in sorted(ctx.results.items()) if v == state] for state in ("unconfirmed", "recorded")}
+    if rows_in["unconfirmed"] or rows_in["recorded"]:
+        print(f"not a full pass: {counts['unconfirmed']} unconfirmed"
+              + (f" (row(s) {', '.join(rows_in['unconfirmed'])})" if rows_in["unconfirmed"] else "")
+              + (f"; recorded, to be read: row(s) {', '.join(rows_in['recorded'])}" if rows_in["recorded"] else ""), file=out)
+    return 2 if counts["fail"] else 3 if counts["unconfirmed"] else 0

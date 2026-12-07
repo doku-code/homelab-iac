@@ -251,13 +251,16 @@ class Client:
                 return items
         raise McpError(method, 200, detail=f"more than {limit} pages")
 
-    def tools(self) -> dict[str, list[str]]:
-        """tools/list: name → its input-schema property names, sorted."""
+    def tools(self) -> dict[str, dict]:
+        """tools/list: name → {"args": its input-schema property names, sorted; "read_only": its readOnlyHint
+        annotation (None when absent or not a boolean)}."""
         out = {}
         for tool in self.pages("tools/list", "tools"):
-            schema = tool.get("inputSchema") if isinstance(tool, dict) else None
-            properties = (schema or {}).get("properties") if isinstance(schema, dict) else None
-            out[str(tool.get("name") if isinstance(tool, dict) else tool)] = sorted(properties or {})
+            tool = tool if isinstance(tool, dict) else {"name": tool}
+            schema = tool.get("inputSchema") if isinstance(tool.get("inputSchema"), dict) else {}
+            properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+            hint = (tool.get("annotations") or {}).get("readOnlyHint") if isinstance(tool.get("annotations"), dict) else None
+            out[str(tool.get("name"))] = {"args": sorted(properties), "read_only": hint if isinstance(hint, bool) else None}
         return out
 
     def templates(self) -> dict[str, str]:

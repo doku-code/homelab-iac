@@ -120,6 +120,8 @@ class Fake:
         self.mcp_stream = False
         self.mcp_garble = False
         self.mcp_write_then_refuse = False
+        self.unreadable_relations = False
+        self.activities_without_total = False
         import yaml   # the endpoint as read live (services/openproject/mcp-18.0.1.yaml); a test may change its copy
         self.mcp_expected = yaml.safe_load((Path(__file__).resolve().parents[3] / "services/openproject/mcp-18.0.1.yaml")
                                            .read_text())
@@ -810,10 +812,13 @@ class Fake:
             errors = {"base": {"errorIdentifier": E + refused}} if refused else {}
             return self.ok({"_type": "Form", "_embedded": {"payload": answer, "validationErrors": errors}})
         if head == "relations" and len(parts) == 2 and method == "GET":
+            if self.unreadable_relations:   # a test: the lead cannot read a relation back
+                return 404, {}, b""
             return self.ok(self.relations[int(parts[1])])
         if head == "time_entries" and len(parts) == 1 and method == "GET":
             wid = str((self.filters(query).get("work_package") or {}).get("values", [None])[0])
-            return self.collection([e for e in self.time_entries.values() if e.get("_wp") == wid], query)
+            return self.collection([e for e in self.time_entries.values() if e.get("_wp") == wid and self.sees_time(e)],
+                                   query)
         if head == "relations" and len(parts) == 1 and method == "GET":
             # GET /api/v3/relations (documented filters: from, to, involved, type); 18.0.1 documents no GET on
             # /work_packages/{id}/relations, so the fake has none.
@@ -853,7 +858,10 @@ class Fake:
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
             wid = int(parts[1])
             if method == "GET":
-                return self.collection([a for a in self.activities.values() if a["_wp"] == wid], query)
+                found = [a for a in self.activities.values() if a["_wp"] == wid]
+                if self.activities_without_total:   # a test: an answer without its counts
+                    return self.ok({"_type": "Collection", "_embedded": {"elements": found}})
+                return self.collection(found, query)
             if method == "POST":
                 aid = self.new_id()
                 self.activities[aid] = {"_type": "Activity::Comment", "id": aid, "_wp": wid, "comment": payload["comment"],
@@ -934,8 +942,9 @@ class Fake:
     # - search_work_packages' condensed item holds id, subject, lockVersion and the project, status, type, author and
     #   assignee links (the source's condensed lists, fewer attributes);
     # - create_time_entry needs log_time or log_own_time in the work package's project (the costs module's
-    #   permissions; no DokuLab role holds either); GET time_entries lists every entry to the lead (the real
-    #   collection is limited by view_time_entries, which no DokuLab role holds).
+    #   permissions; no DokuLab role holds either); GET time_entries lists only the entries the caller sees
+    #   (`sees_time`: view_time_entries, or view_own_time_entries for its own; no DokuLab role holds either, so the
+    #   lead's list is empty, answered 200, never a 403).
     # `mcp_write_then_refuse` makes a refused writing tool write anyway (as an administrator) and still answer the
     # refusal: the case the runner's read-back must catch.
     def mcp(self, method, body, headers):
@@ -1130,6 +1139,13 @@ class Fake:
             return "refused", "You are not allowed to create work packages in this project."
         return "ok", {"_type": "Form", "_embedded": {"payload": {}, "schema": {}}}
 
+    def sees_time(self, entry) -> bool:
+        """TimeEntry.visible as the fake models it: an administrator, view_time_entries in the entry's project, or
+        view_own_time_entries for one's own entry (an assumption, 2026-12-07; not read live)."""
+        project = entry["_project"]
+        return self.users[self.me]["admin"] or self.may("view_time_entries", project) or \
+            (entry["_user"] == self.me and self.may("view_own_time_entries", project))
+
     def tool_create_time_entry(self, data):
         wp = self.visible_wp(_id((data.get("_links") or {}).get("entity")))
         if wp is None:
@@ -1139,5 +1155,5 @@ class Fake:
             return "refused", "You are not authorized to access this resource."
         tid = self.new_id()
         self.time_entries[tid] = {"_type": "TimeEntry", "id": tid, "hours": data.get("hours"), "_wp": str(wp["id"]),
-                                  "_links": {"self": _href("time_entries", tid)}}
+                                  "_project": project, "_user": self.me, "_links": {"self": _href("time_entries", tid)}}
         return "ok", self.time_entries[tid]

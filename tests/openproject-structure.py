@@ -690,7 +690,8 @@ def summary(data) -> str:
 
 
 def lines_by_row(text) -> dict:
-    return {int(x[5:8]): x for x in text.splitlines() if x[:4] in ("ok  ", "FAIL", "open", "rec ") and x[5:8].strip().isdigit()}
+    return {int(x[5:8]): x for x in text.splitlines()
+            if x[:4] in ("ok  ", "FAIL", "open", "rec ", "wait") and x[5:8].strip().isdigit()}
 
 
 def test_permission_table():
@@ -729,27 +730,37 @@ def test_permission_table():
                  "ok   33 worker POST work_packages/{other}/attachments (attach a file (not its own)): 201",
                  "ok   34 worker DELETE attachments/{attachment} (delete the lead's attachment): 403"):
         assert line in text, (line, text)
-    # through MCP: the same refusals, in the form the v18.0.1 source gives them (a result {"error": …}), each with its
-    # control; the relation creations stay unconfirmed, the internal comment and the time entries recorded
-    assert summary(data).endswith("94 passed, 2 unconfirmed, 5 recorded, 0 unexpected"), summary(data)
+    # through MCP: the same refusals, in the form the v18.0.1 source gives them (a result {"error": …}); each refused
+    # row waits for its control and is settled after the run; the internal comment, the time entries (a blind
+    # read-back) and the user resource are recorded, so the run says it is not a full pass, with exit 0
+    assert summary(data).endswith("100 passed, 0 unconfirmed, 5 recorded, 0 unexpected"), summary(data)
     for line in ("MCP worker: openproject_mcp 1.0.0, protocol 2025-06-18, 25 tools",
                  "ok   46 lead   MCP current_user: ok (expected ok)",
-                 "ok   59 worker MCP create_work_package (create): refused (tool error: MissingPermission",
-                 "; control row 48 (expected refused, control row 48)",
-                 "ok   60 worker MCP create_work_package (create in Done): refused (tool error: MissingPermission",
-                 "ok   65 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error",
-                 "ok   66 worker MCP update_work_package (Implementation → Review (its own)): ok (expected ok, status Review)",
-                 "ok   68 worker MCP update_work_package (Implementation → Review (not its own)): refused (tool error",
-                 "open 69 worker MCP create_work_package_relation (relate): refused (tool error, unconfirmed reason: ",
-                 "ok   73 worker MCP create_work_package_comment (comment (not its own)): ok, created id",
-                 "rec  74 worker MCP create_work_package_comment (internal comment): refused (tool error",
-                 "rec  75 worker MCP create_time_entry (log time): refused (tool error",
-                 "ok   76 worker MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
-                 "rec  77 worker MCP resource user: ok, without login or mail (expected ok or empty (recorded))",
-                 "ok   81 reader MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
-                 "ok   85 reader MCP create_work_package_comment (comment): refused (tool error: NotFound",
-                 "ok   101 lead   MCP update_work_package (Review → Cancelled): ok (expected ok, status Cancelled)"):
+                 "ok   58 lead   MCP create_work_package (create (a relation target)): ok, created",
+                 "wait 60 worker MCP create_work_package (create): refused (tool error: MissingPermission",
+                 "; awaits control row 48 (expected refused, control row 48)",
+                 "wait 61 worker MCP create_work_package (create in Done): refused (tool error: MissingPermission",
+                 "wait 66 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error",
+                 "ok   67 worker MCP update_work_package (Implementation → Review (its own)): ok (expected ok, status Review)",
+                 "wait 69 worker MCP update_work_package (Implementation → Review (not its own)): refused (tool error",
+                 "wait 70 worker MCP create_work_package_relation (relate): refused (tool error: MissingPermission",
+                 "ok   74 worker MCP create_work_package_comment (comment (not its own)): ok, created id",
+                 "rec  75 worker MCP create_work_package_comment (internal comment): refused (tool error",
+                 "rec  76 worker MCP create_time_entry (log time): refused (tool error: You are not authorized to access this "
+                 "resource.), read-back blind: the lead's role cannot read time entries (no view_time_entries); the "
+                 "administrator reads them (expected refused (recorded))",
+                 "ok   77 worker MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
+                 "rec  78 worker MCP resource user: ok, without login or mail (expected ok or empty (recorded))",
+                 "ok   82 reader MCP search_users: ok, 3 other account(s) without login or mail (expected ok)",
+                 "wait 86 reader MCP create_work_package_comment (comment): refused (tool error: NotFound",
+                 "wait 87 reader MCP create_work_package_relation (relate): refused (tool error: MissingPermission",
+                 "ok   100 lead   MCP create_work_package_relation (control (relate)): ok, created /api/v3/relations/",
+                 "ok   105 lead   MCP update_work_package (Backlog → Cancelled (the relation target)): ok (expected ok, status Cancelled)",
+                 "ok   control row 48 passed: row(s) 60, 84 confirmed",
+                 "ok   control row 100 passed: row(s) 70, 87 confirmed",
+                 "\nnot a full pass: 0 unconfirmed; recorded, to be read: row(s) 75, 76, 78, 83, 90\n"):
         assert line in text, (line, text)
+    assert not re.search(r"^ok   (6[0-6]|8[4-9]) ", text, re.M), "a controlled row never reads ok before its control"
     expected = openproject_checks.load_mcp()
     assert fake.mcp_calls and all(set(args) <= set(expected["tools"][tool]["args"]) for tool, args in fake.mcp_calls)
     assert {tool for tool, _ in fake.mcp_calls} == {r["tool"] for r in rows if "tool" in r}
@@ -757,7 +768,10 @@ def test_permission_table():
     made = [w for w in fake.work_packages.values() if op.href_id(w["_links"]["project"]) == str(sandbox)]
     assert sorted(w["subject"] for w in made) == [
         "permission check (MCP, assigned to the worker, renamed)", "permission check (MCP, created in Done)",
-        "permission check (MCP, not the worker's, renamed)"], "nothing else made"
+        "permission check (MCP, not the worker's, renamed)", "permission check (MCP, relation target)"], "nothing else made"
+    sandbox_ids = {str(w["id"]) for w in made}
+    assert not [r for r in fake.relations.values() if {op.href_id(r["_links"]["from"]), op.href_id(r["_links"]["to"])}
+                & sandbox_ids], "the lead removed both relations"
     lead_id = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
     assert all(op.href_id(w["_links"]["author"]) == str(lead_id) for w in made) and not fake.time_entries
     assert sorted(a["fileName"] for a in fake.attachments.values()) == ["permission-check-lead.txt",
@@ -779,11 +793,11 @@ def test_permission_table():
     assert "FAIL 43 lead   DELETE" in text and "FAIL 27 worker PATCH work_packages/{wp} (priority)" in text, text
     assert "FAIL 25 worker PATCH work_packages/{assigned} (type (its own)): 200" in text, "the type row bites alone"
     assert "ok   26 worker PATCH work_packages/{assigned} (Backlog → Ready (its own)): 422" in text, "the workflow holds"
-    for line in ("FAIL 61 worker MCP update_work_package (type (its own)): ok, changed /api/v3/work_packages/",
-                 "FAIL 62 worker MCP update_work_package (priority (its own)): ok, changed",
-                 "FAIL 67 worker MCP update_work_package (subject (not its own)): ok, changed",
+    for line in ("FAIL 62 worker MCP update_work_package (type (its own)): ok, changed /api/v3/work_packages/",
+                 "FAIL 63 worker MCP update_work_package (priority (its own)): ok, changed",
+                 "FAIL 68 worker MCP update_work_package (subject (not its own)): ok, changed",
                  "lockVersion 4 -> 5",
-                 "ok   65 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error"):
+                 "wait 66 worker MCP update_work_package (Implementation → Done (its own)): refused (tool error"):
         assert line in text, (line, text)
     # the worker role as it was entered live, with add_work_packages: it creates, and in Done too (18.0.1 applies no
     # workflow at creation, 2026-12-07); both creation rows fail, every other row holds
@@ -808,10 +822,10 @@ def test_permission_table():
                      f"/api/v3/work_packages/{made[0]} (expected 403 or 422)",
                      f"FAIL 24 worker POST projects/{{project}}/work_packages (create in Done): 201, created "
                      f"/api/v3/work_packages/{made[1]} (expected 403 or 422)",
-                     f"FAIL 59 worker MCP create_work_package (create): ok, created /api/v3/work_packages/{by_mcp[0]}, "
+                     f"FAIL 60 worker MCP create_work_package (create): ok, created /api/v3/work_packages/{by_mcp[0]}, "
                      "wrote: sandbox work packages with this subject 1 -> 2 (expected refused, control row 48)",
-                     f"FAIL 60 worker MCP create_work_package (create in Done): ok, created /api/v3/work_packages/"
-                     f"{by_mcp[1]}, wrote: sandbox work packages with this subject 0 -> 1 (expected refused, control row 90)"], fails
+                     f"FAIL 61 worker MCP create_work_package (create in Done): ok, created /api/v3/work_packages/"
+                     f"{by_mcp[1]}, wrote: sandbox work packages with this subject 0 -> 1 (expected refused, control row 91)"], fails
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -893,7 +907,7 @@ def test_mcp_checks():
         fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
         assert sorted(int(x[5:8]) for x in fails) == sorted(refused_only + either), (setting, fails)
         assert all(form in x for x in fails), (setting, fails)
-        assert out.getvalue().rstrip().endswith(f"{len(fails)} unexpected"), out.getvalue()[-200:]
+        assert f"{len(fails)} unexpected\n" in out.getvalue(), out.getvalue()[-200:]
     # a listed code is a refusal (none is listed for 18.0.1 until one is read live)
     expected = openproject_checks.load_mcp()
     assert expected["refusal_codes"] == []
@@ -922,10 +936,11 @@ def test_mcp_checks():
     fake.mcp_expected["tools"]["create_work_package_comment"]["args"].append("notify")
     fake.mcp_expected["tools"]["run_anything"] = {"read_only": False, "args": []}
     fake.mcp_expected["server"]["version"] = "1.1.0"
+    fake.mcp_expected["tools"]["search_users"]["read_only"] = False
     aborted(fake, "lead: server version 1.1.0, expected 1.0.0", "reader: tool delete_work_package_relation is not offered",
             "worker: tool run_anything is offered and not expected",
             "worker: create_work_package_comment takes comment, internal, notify, work_package_id, "
-            "expected comment, internal, work_package_id")
+            "expected comment, internal, work_package_id", "lead: search_users readOnlyHint False, expected True")
     fake = mcp_fake()
     reader = next(u for u in fake.users.values() if u["login"] == "dokulab-reader")
     fake.tool_current_user = lambda: ("ok", fake.user_full(reader))
@@ -959,17 +974,54 @@ def test_mcp_checks():
     for kind, word in (("update_work_package", "work package"), ("create_work_package", "sandbox work packages with this subject"),
                        ("update_work_package_relation", "relation"), ("delete_work_package_relation", "relation"),
                        ("create_work_package_relation", "relations of work package"),
-                       ("create_work_package_comment", "activities"), ("create_time_entry", "time entries of work package")):
+                       ("create_work_package_comment", "activities")):
         hit = [x for n, x in seen.items() if writing[n] == kind and x.startswith("FAIL") and f"wrote: " in x and word in x]
         assert hit, (kind, [x for n, x in seen.items() if writing[n] == kind], out.getvalue()[-600:])
+    # review round 2, finding 1: the time entries the refused rows wrote stay invisible to the lead (the fake lists
+    # them as 18.0.1's visibility does): the rows are recorded as blind, never a pass; the administrator reads them
+    timed = [n for n, tool in writing.items() if tool == "create_time_entry"]
+    assert timed and all(seen[n].startswith("rec ") and "read-back blind" in seen[n] and "wrote" not in seen[n]
+                         for n in timed), [seen[n] for n in timed]
+    assert len(fake.time_entries) == len(timed), "written, and not seen by the run"
+    # a read-back the lead cannot make before the call fails the row (the relation rows here), never passes it
+    fake = mcp_fake(unreadable_relations=True)
+    out = io.StringIO()
+    assert checks(fake, out) == 2
+    blind = [n for n, r in enumerate(rows, 1) if r.get("tool") in ("update_work_package_relation", "delete_work_package_relation")
+             and r["expect"] == ["refused"]]
+    lines = lines_by_row(out.getvalue())
+    assert all(lines[n].startswith("FAIL") and "read-back blind before the call: relation " in lines[n]
+               and "unreadable (404)" in lines[n] for n in blind), [lines[n] for n in blind]
+    assert [x for x in out.getvalue().splitlines() if x.startswith("FAIL")] == [lines[n] for n in blind]
+    # and a count missing from an answer is no reading either: every refused update and comment row fails
+    fake = mcp_fake(activities_without_total=True)
+    out = io.StringIO()
+    assert checks(fake, out) == 2
+    lines = lines_by_row(out.getvalue())
+    counted = [n for n, r in enumerate(rows, 1) if r.get("tool") in ("update_work_package", "create_work_package_comment")
+               and r["expect"] == ["refused"]]
+    assert counted and all(lines[n].startswith("FAIL") and "activities not in the answer" in lines[n] for n in counted), \
+        [lines[n] for n in counted]
     # finding 3: a control row that fails turns the rows it controls to unconfirmed; a reason must match
     fake = mcp_fake()
     fake.tool_update_work_package_relation = lambda **_: ("refused", "MissingPermission")
     out = io.StringIO()
     assert checks(fake, out) == 2
-    controlled = [n for n, r in enumerate(rows, 1) if r.get("control") == 97]
-    assert f"open: control row 97 did not pass: row(s) {', '.join(map(str, controlled))} unconfirmed" in out.getvalue()
-    assert f"{len(controlled) + 2} unconfirmed" in out.getvalue(), out.getvalue()[-300:]
+    control = next(n for n, r in enumerate(rows, 1) if r.get("role") == "lead" and r.get("tool") == "update_work_package_relation")
+    controlled = [n for n, r in enumerate(rows, 1) if r.get("control") == control]
+    lines = lines_by_row(out.getvalue())
+    assert all(lines[n].startswith("wait") for n in controlled), "printed as waiting, never as ok"
+    assert f"open control row {control} did not pass: row(s) {', '.join(map(str, controlled))} unconfirmed" in out.getvalue()
+    assert f"{len(controlled)} unconfirmed" in out.getvalue(), out.getvalue()[-300:]
+    assert f"not a full pass: {len(controlled)} unconfirmed (row(s) {', '.join(map(str, controlled))}); recorded" in out.getvalue()
+    # unconfirmed and nothing unexpected: exit 3, never 0 (a refused row without its control)
+    open_data = copy.deepcopy(data)
+    del open_data["rows"][controlled[0] - 1]["control"]
+    out = io.StringIO()
+    assert checks(mcp_fake(), out, open_data) == 3, out.getvalue()[-400:]
+    assert f"open {controlled[0]} worker MCP update_work_package_relation (the lead's relation): refused (tool error, " \
+           "unconfirmed reason: " in out.getvalue()
+    assert f"not a full pass: 1 unconfirmed (row(s) {controlled[0]}); recorded" in out.getvalue()
     relate = next(n for n, r in enumerate(rows, 1) if r.get("tool") == "create_work_package_relation" and r["role"] == "worker"
                   and r["expect"] == ["refused"])
     for pattern, line in (("MissingPermission", f"ok   {relate} worker MCP create_work_package_relation (relate): refused "
@@ -977,6 +1029,7 @@ def test_mcp_checks():
                           ("not authorized", f"FAIL {relate} worker MCP create_work_package_relation (relate): refused "
                            "(tool error: MissingPermission (the fake's API v3 answer 403)); not the expected reason")):
         with_reason = copy.deepcopy(data)
+        del with_reason["rows"][relate - 1]["control"]
         with_reason["rows"][relate - 1]["reason"] = pattern
         out = io.StringIO()
         checks(mcp_fake(), out, with_reason)
@@ -994,8 +1047,8 @@ def test_mcp_checks():
     fake = mcp_fake()
     fake.user_item = fake.user_full   # every account's item in full, through the tool and the resource
     fails, text = hides_lines(fake)
-    assert [x.split(":")[0] for x in fails] == ["FAIL 76 worker MCP search_users", "FAIL 77 worker MCP resource user",
-                                                "FAIL 81 reader MCP search_users", "FAIL 82 reader MCP resource user"], fails
+    assert [x.split(":")[0] for x in fails] == ["FAIL 77 worker MCP search_users", "FAIL 78 worker MCP resource user",
+                                                "FAIL 82 reader MCP search_users", "FAIL 83 reader MCP resource user"], fails
     assert all("email and login of another account shown" in x for x in fails) and "@agents.invalid" not in text, fails
     fake = mcp_fake()
     users_answer(fake, lambda: [dict(fake.user_item(u), _embedded={"contact": {"EMail": "x"}})
@@ -1039,7 +1092,7 @@ def test_mcp_checks():
     fake.mcp = lost
     out = io.StringIO()
     assert checks(fake, out) == 1
-    assert "error: row 59 (MCP create_work_package, as worker): POST /mcp tools/call: no answer (TimeoutError, no answer); it " \
+    assert "error: row 60 (MCP create_work_package, as worker): POST /mcp tools/call: no answer (TimeoutError, no answer); it " \
            "may have been applied: read back sandbox work packages with this subject" in out.getvalue(), out.getvalue()[-400:]
 
     # the client's classification, answer by answer
@@ -1108,14 +1161,20 @@ def test_mcp_checks():
     for change, message in ((lambda r: r.update(args='{"login": "x"}'), "search_users takes page, search_term only"),
                             (lambda r: r.update(expect=["refused"], control=1), "its control must be a lead row"),
                             (lambda r: r.update(expect=["ok", "refused"]), "a row accepting both is recorded"),
-                            (lambda r: r.update(expect=["refused"], reason="x", record=True), "one of control, reason and record")):
+                            (lambda r: r.update(expect=["refused"], reason="x", record=True), "one of control, reason and record"),
+                            (lambda r: r.update(tool="update_time_entry", args='{"id": 1}', expect=["refused"]),
+                             "the lead cannot read back what update_time_entry writes: the row is recorded"),
+                            (lambda r: r.update(tool="close_work_package", args="{}", expect=["refused"]),
+                             "close_work_package writes and has no read-back")):
         bad = copy.deepcopy(data)
         change(next(r for r in bad["rows"] if r.get("tool") == "search_users"))
+        more = copy.deepcopy(expected)
+        more["tools"]["close_work_package"] = {"read_only": False, "args": []}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "permission-checks.yaml"
             path.write_text(yaml.safe_dump(bad))
             try:
-                openproject_checks.load(path)
+                openproject_checks.load(path, expected=more)
                 raise AssertionError(f"refused: {message}")
             except ValueError as failure:
                 assert message in str(failure), str(failure)

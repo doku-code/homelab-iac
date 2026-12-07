@@ -128,9 +128,11 @@ rows:
   # compared with services/openproject/mcp-18.0.1.yaml and its current_user with its API v3 account: any difference
   # aborts. A row names a tool, its arguments and `ok` or `refused`. A refusal is only a result {"error": <message>}
   # (how 18.0.1's tools refuse, in the v18.0.1 source) or a JSON-RPC error with a listed code (none yet); anything
-  # else fails the row. A refused writing row is bracketed by reads through the lead's API v3 client: a write fails it.
-  # And it needs a reason that is a permission decision:
+  # else fails the row. A refused writing row is bracketed by reads through the lead's API v3 client: a write fails it,
+  # and so does a value the lead cannot read before the call (the time-entry tools, which the lead can never read
+  # back, appear only in recorded rows). And it needs a reason that is a permission decision:
   # - `control: N`: lead row N makes the same call with the same arguments and must pass (the arguments are valid);
+  #   the refused row prints `wait` until the run settles it;
   # - `reason: <pattern>`: the refusal's message must match (filled from the first live run);
   # - neither: the line says `open … unconfirmed reason` and the summary counts it apart from the passes;
   # - `record: true`: the outcome is recorded, never a pass (an answer read live decides what the row expects).
@@ -153,34 +155,37 @@ rows:
   - {role: lead, tool: list_work_package_relations, expect: [ok], args: '{"work_package_id": {mwp}}'}
   - {role: lead, tool: search_work_packages, expect: [ok], why: second page, args: '{"project_id": {sandbox}, "page": 2}'}
   - {role: lead, tool: get_work_package_form, expect: [ok], args: '{"work_package_id": {mwp}}'}
+  # the work package the refused relation rows relate to: no relation links it to mwp until the lead's control
+  - {role: lead, tool: create_work_package, expect: [ok], save: third, status: Backlog, why: create (a relation target),
+     args: '{"data": {"subject": "permission check (MCP, relation target)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}}}}'}
   # the worker: what its API v3 rows allow and refuse, through the tools. If a creation row fails, its line names the
   # work package, whose status shows whether MCP creation applied the workflow (API v3 creation does not).
   - {role: worker, tool: current_user, expect: [ok], login: dokulab-worker, shows: [login, mail]}
   - {role: worker, tool: create_work_package, expect: [refused], control: 48, why: create,
      args: '{"data": {"subject": "permission check (MCP, not the worker''s)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}}}}'}
-  - {role: worker, tool: create_work_package, expect: [refused], control: 90, why: create in Done,
+  - {role: worker, tool: create_work_package, expect: [refused], control: 91, why: create in Done,
      args: '{"data": {"subject": "permission check (MCP, created in Done)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 91, why: type (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 92, why: type (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"type": {"href": "{type:Bug}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 92, why: priority (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 93, why: priority (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 99, why: assignee (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 102, why: assignee (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"assignee": {"href": "{user:dokulab-lead}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 93, why: target version (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 94, why: target version (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"targetVersions": [{"href": "{version}"}]}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 100, why: Implementation → Done (its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 103, why: Implementation → Done (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}}'}
   - {role: worker, tool: update_work_package, expect: [ok], status: Review, why: Implementation → Review (its own),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 94, why: subject (not its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 95, why: subject (not its own),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, not the worker''s, renamed)"}}'}
-  - {role: worker, tool: update_work_package, expect: [refused], control: 96, why: Implementation → Review (not its own),
+  - {role: worker, tool: update_work_package, expect: [refused], control: 97, why: Implementation → Review (not its own),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}}'}
-  # a second relation between the same two work packages is refused as such, so no control: the reason is read live
-  - {role: worker, tool: create_work_package_relation, expect: [refused], why: relate,
-     args: '{"from_work_package_id": {mwp}, "to_work_package_id": {mother}, "type": "blocks"}'}
-  - {role: worker, tool: update_work_package_relation, expect: [refused], control: 97, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
-  - {role: worker, tool: delete_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}}'}
+  # to the third work package, which nothing relates to yet: the lead's control makes the same relation afterwards
+  - {role: worker, tool: create_work_package_relation, expect: [refused], control: 100, why: relate,
+     args: '{"from_work_package_id": {mwp}, "to_work_package_id": {third}, "type": "relates"}'}
+  - {role: worker, tool: update_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
+  - {role: worker, tool: delete_work_package_relation, expect: [refused], control: 99, why: the lead's relation, args: '{"id": {relation}}'}
   - {role: worker, tool: create_work_package_comment, expect: [ok], why: comment (its own),
      args: '{"work_package_id": {mwp}, "comment": "worker check (MCP)"}'}
   # add_work_package_comments is project-wide (as through API v3): a comment on any work package the worker sees
@@ -205,37 +210,42 @@ rows:
   - {role: reader, resource: user, args: '{"id": "{user_id:dokulab-lead}"}', expect: [ok, empty], record: true, hides: [login, mail]}
   - {role: reader, tool: create_work_package, expect: [refused], control: 48, why: create,
      args: '{"data": {"subject": "permission check (MCP, not the worker''s)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}}}}'}
-  - {role: reader, tool: update_work_package, expect: [refused], control: 95, why: subject,
+  - {role: reader, tool: update_work_package, expect: [refused], control: 96, why: subject,
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, assigned to the worker, renamed)"}}'}
   - {role: reader, tool: create_work_package_comment, expect: [refused], control: 52, why: comment,
      args: '{"work_package_id": {mwp}, "comment": "lead check (MCP)"}'}
-  - {role: reader, tool: create_work_package_relation, expect: [refused], why: relate,
-     args: '{"from_work_package_id": {mother}, "to_work_package_id": {mwp}, "type": "relates"}'}
-  - {role: reader, tool: update_work_package_relation, expect: [refused], control: 97, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
-  - {role: reader, tool: delete_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}}'}
+  - {role: reader, tool: create_work_package_relation, expect: [refused], control: 100, why: relate,
+     args: '{"from_work_package_id": {mwp}, "to_work_package_id": {third}, "type": "relates"}'}
+  - {role: reader, tool: update_work_package_relation, expect: [refused], control: 98, why: the lead's relation, args: '{"id": {relation}, "type": "blocks"}'}
+  - {role: reader, tool: delete_work_package_relation, expect: [refused], control: 99, why: the lead's relation, args: '{"id": {relation}}'}
   - {role: reader, tool: create_time_entry, expect: [refused], record: true, why: log time,
      args: '{"data": {"hours": "PT1H", "_links": {"entity": {"href": "/api/v3/work_packages/{mwp}"}}}}'}
   # the lead's controls, with the refused rows' own arguments (after them, so the worker's flow is untouched); then
   # the lead approves and closes the MCP scratch work
-  - {role: lead, tool: create_work_package, expect: [ok], status: Done, why: control of 60 (create in Done),
+  - {role: lead, tool: create_work_package, expect: [ok], status: Done, why: control (create in Done),
      args: '{"data": {"subject": "permission check (MCP, created in Done)", "_links": {"project": {"href": "/api/v3/projects/{sandbox}"}, "type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 61 (type),
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (type),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"type": {"href": "{type:Bug}"}}}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 62 (priority),
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (priority),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 64 (target version),
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (target version),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"targetVersions": [{"href": "{version}"}]}}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 67 (subject),
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (subject),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, not the worker''s, renamed)"}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 84 (subject),
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (subject),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "subject": "permission check (MCP, assigned to the worker, renamed)"}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], status: Review, why: control of 68 (Implementation → Review),
+  - {role: lead, tool: update_work_package, expect: [ok], status: Review, why: control (Implementation → Review),
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}}'}
-  - {role: lead, tool: update_work_package_relation, expect: [ok], why: control of 70 and 87, args: '{"id": {relation}, "type": "blocks"}'}
-  - {role: lead, tool: delete_work_package_relation, expect: [ok], why: control of 71 and 88, args: '{"id": {relation}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], why: control of 63 (assignee),
+  - {role: lead, tool: update_work_package_relation, expect: [ok], why: control (the lead's relation), args: '{"id": {relation}, "type": "blocks"}'}
+  - {role: lead, tool: delete_work_package_relation, expect: [ok], why: control (the lead's relation), args: '{"id": {relation}}'}
+  - {role: lead, tool: create_work_package_relation, expect: [ok], save: relation_third, why: control (relate),
+     args: '{"from_work_package_id": {mwp}, "to_work_package_id": {third}, "type": "relates"}'}
+  - {role: lead, tool: delete_work_package_relation, expect: [ok], why: remove the control's relation, args: '{"id": {relation_third}}'}
+  - {role: lead, tool: update_work_package, expect: [ok], why: control (assignee),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"assignee": {"href": "{user:dokulab-lead}"}}}}'}
-  - {role: lead, tool: update_work_package, expect: [ok], status: Done, why: Review → Done (control of 65),
+  - {role: lead, tool: update_work_package, expect: [ok], status: Done, why: control (Review → Done),
      args: '{"id": {mwp}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}}'}
   - {role: lead, tool: update_work_package, expect: [ok], status: Cancelled, why: Review → Cancelled,
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}}'}
+  - {role: lead, tool: update_work_package, expect: [ok], status: Cancelled, why: Backlog → Cancelled (the relation target),
+     args: '{"id": {third}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}}'}

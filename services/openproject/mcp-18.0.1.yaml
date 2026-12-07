@@ -1,8 +1,8 @@
 # OpenProject 18.0.1's native MCP endpoint as the lead, the worker and the reader read it live on 2026-12-07
 # (read-only probes, TASK-096; docs/reference/external/openproject-18-0-1-api-v3-and-administration.md). Before any
 # row of the permission table runs, scripts/openproject_checks.py compares each role's `initialize` (server name,
-# version, protocol) and `tools/list` (tool names and each tool's input-schema property names) with this file; any
-# difference aborts the run before its first write, with the difference printed. A refusal is an ordinary tool
+# version, protocol) and `tools/list` (tool names, each tool's input-schema property names and readOnlyHint) with
+# this file; any difference aborts the run before its first write, with the difference printed. A refusal is an ordinary tool
 # result {"error": "<message>"} (the v18.0.1 source); a JSON-RPC error counts as one only when its code is listed in
 # `refusal_codes`, empty until a refusal in that form is read live.
 format: homelab-iac-openproject-mcp/1
