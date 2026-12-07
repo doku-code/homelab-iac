@@ -240,7 +240,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --data-binary 'node_vmstat_oom_kill{in
 sleep 60
 curl -sS -o /dev/null -w '%{http_code}\n' --data-binary 'node_vmstat_oom_kill{instance="alert-delivery-test",job="delivery-test"} 1' "$VM:8428/api/v1/import/prometheus"
 # 3. VictoriaMetrics sees the increase.                                        expected: 1
-curl -sS "$VM:8428/api/v1/query" --data-urlencode 'query=increase(node_vmstat_oom_kill{instance="alert-delivery-test"}[10m])' | jq -r '.data.result[0].value[1]'
+curl -sS "$VM:8428/api/v1/query" --data-urlencode 'query=increase_prometheus(node_vmstat_oom_kill{instance="alert-delivery-test"}[10m])' | jq -r '.data.result[0].value[1]'
 # 4. Within a minute vmalert fires it and Alertmanager holds it.               expected: firing, then: HostOomKill active
 sleep 60
 curl -sS "$VM:8880/api/v1/alerts" | jq -r '.data.alerts[] | select(.labels.instance == "alert-delivery-test") | .state'

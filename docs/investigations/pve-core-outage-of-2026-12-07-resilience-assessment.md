@@ -138,10 +138,42 @@ Conclusions that are plausible but not proven.
 | Patroni failsafe mode during a consensus-store outage | Held for 4 minutes, then a 9 s self-demotion: partly demonstrated |
 | Restore of a backup into a fresh environment | **Not demonstrated** |
 | Name resolution and edge on one member | Demonstrated |
-| k3s keeps its workloads and control plane on two servers | **Not demonstrated**: it worked for two hours, then failed |
-| Alerting on control-plane and node memory failure | **Absent** |
+| k3s keeps its workloads and control plane on two servers | Morning: worked for two hours, then failed. After the memory correction: held through the second outage (largest server lost), without reservation or eviction, no heavy job in the window |
+| Alerting on control-plane and node memory failure | **Absent** during the first outage and at the start of the second; rules deployed at 15:57Z, delivery through the existing route tested with a synthetic series (TASK-116), not yet exercised by a real failure |
 | Inventory safe against an unavailable provider | **Not safe** before the correction (saved by a validation error) |
 | Automatic recovery of the frozen host | **Absent** (watchdog did not act) |
+
+## Second outage the same day (from 15:18Z)
+
+The host stopped answering again at 15:17:58Z (corosync on `pve-management`: host 2 left), six hours after the first
+recovery and one hour after the memory correction. It was still down when this section was written (16:00Z). Nothing
+was done to the host or its guests by the automation: storage work on it is the operator's.
+
+**Observed** (lead's reads from the workstation, every 30 s from 15:20Z; hosts' logs; the tools' own output):
+
+| Area | What happened |
+|---|---|
+| Proxmox cluster | quorate with 4 of 5; the five guests of the host unreachable (`ts-router-01`, `k3s-server-02`, `pg-01`, `dns-01`, `infra-edge-02`) |
+| k3s | `k3s-server-02` (the largest server, 12 GiB) NotReady; its pods rescheduled at 15:24Z onto the other two; the API answered at every read; available memory went from 2.9 and 4.7 GiB to about 2.0 and 2.4 GiB and stayed there (1.7 GiB on `k3s-server-03` at 16:00Z); no pod Pending; 25 pods of the lost node stay Terminating (left alone) |
+| Workloads with node-local volumes | Plane's RabbitMQ and MinIO were on the lost node: Plane's API answered HTTP 500 and a synchronisation to it ended with 132 failed operations |
+| PostgreSQL | no failover needed: `pg-03` was already the leader (timeline 15), `pg-02` kept streaming |
+| Applications | OpenProject, Forgejo, Authentik, the wiki, NetBox answered; an OpenProject administration run (85 changes) completed during the outage |
+| NetBox synchronisation | with the interim filter on `main`: discovery marked the node offline, the plan was `0 to create, 0 to update, nothing deleted` with one review line naming the five guests not observed. The scheduled run had been paused by the lead from 15:20Z to 15:41Z, the time `main` took to get the filter |
+| Alerting | the rules deployed before the outage fired: `ProxmoxHostSilent` at 15:25Z (7 minutes after the loss), `HostSilent` for three guests at 15:28Z, the edge and DNS redundancy warnings at 15:29Z, `CiliumAgentDown` at 15:31Z, `PostgresMemberMissing` at 15:33Z (vmalert's `ALERTS` series). The rules and inhibit rules of TASK-116 were deployed at 15:57Z, during the outage: the criticals stayed active and the five redundancy warnings were held by `ProxmoxHostSilent`, as designed. Alertmanager is not scraped, so its notification counter before its 15:57Z restart is not available: that the 15:25Z alerts reached the channel is not verified here |
+
+**What this demonstrates, and what it does not.** k3s kept its control plane and its workloads on two servers for at
+least 40 minutes after losing the largest one: the N-1 case the morning's outage failed, now passed once, with about
+2 GiB available per surviving server and no scheduled heavy job in that window (Renovate's schedule was not
+exercised). It does not demonstrate the kubelet reservation and eviction (not deployed), nor a second failure.
+The control-plane and memory alerts of TASK-116 were not exercised by a failure: they arrived 39 minutes into the
+outage and the cluster did not degrade further.
+
+**Not established:** the cause (a third freeze of the kind of [TASK-106](../../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md),
+or the storage work in progress on the host); whether the host's watchdog acted; the state of the five guests.
+
+**Found at the alert deployment:** `K3sServiceRestarted` fired once for `k3s-server-01` without a restart: its
+counter was 2 since boot and newly collected, and VictoriaMetrics' `increase()` counts the first sample of a series
+as an increase from zero. The two host-counter rules now use `increase_prometheus` (samples inside the window only).
 
 ## Corrections since the outage
 
