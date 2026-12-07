@@ -85,6 +85,9 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-112 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) | in-progress | M027 | 2026-12-07 |
 | TASK-113 | [Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators](../../tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md) | in-progress | M027 | 2026-12-07 |
 | TASK-114 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) | planned | M027 | 2026-12-07 |
+| TASK-115 | [k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) | in-progress | M027 | 2026-12-07 |
+| TASK-116 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](../../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) | in-progress | M027 | 2026-12-07 |
+| TASK-117 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](../../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) | in-progress | M027 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones

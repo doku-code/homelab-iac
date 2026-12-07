@@ -1,0 +1,96 @@
+---
+id: TASK-117
+title: "doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release"
+summary: The reconciliation never overwrites or retires what an unavailable provider could not describe; fix in doku-netbox-sdk with regression tests, release, then remove the interim filter in homelab-iac.
+type: task
+status: in-progress
+priority: high
+milestone: M027
+created: 2026-12-07
+updated: 2026-12-07
+tags:
+- program
+depends_on: []
+related:
+- INV-pve-core-outage-of-2026-12-07-resilience-assessment
+related_decisions:
+- ADR-016
+- ADR-021
+related_implementations: []
+related_tests: []
+tests_justification: ""
+verification_commands: []
+evidence: []
+program:
+  repo: doku-automation/doku-netbox-sdk
+  stage: implementation
+  agent: 'task-061b-netbox (claude-worker, claude-opus-5-5, medium)'
+  workspace: /srv/agent-work/task-061b-netbox
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: "granted 2026-12-07: the operator's directive 'Post-Outage Resilience, Integration and Engineering Assurance' and ADR-021 (routine engineering; destructive, security and recovery boundaries unchanged)"
+  workstream: Automation SDK
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release
+
+## Goal
+
+
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+- The [outage assessment](../docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md): with a Proxmox node offline the plan proposed to overwrite its five guests in NetBox with empty values; NetBox refused the first write, the scheduled synchronisation failed for the whole outage, nothing was overwritten.
+- An interim correction in `scripts/netbox-sync.py` (it filters what it hands to the package; verified by a read-only plan against the live state during the outage) keeps the scheduled synchronisation safe until the package is corrected.
+- Operator, 2026-12-07: the automation distinguishes a resource observed, one not observed because its provider was unavailable, and one confirmed absent by a successful authoritative discovery; unreachability is never deletion, empty inventory or invalid configuration; last-known values are preserved; sufficient discovery completeness is required before destructive reconciliation; generic logic belongs in doku-netbox-sdk and homelab-iac consumes the release; no divergent implementation stays in the infrastructure repository.
+
+## Acceptance criteria
+
+- [ ] doku-netbox distinguishes the three states in its snapshot and its plan; nothing is created, updated or retired for what was not observed, and one review line per unavailable provider names it.
+- [ ] Regression tests in the package cover an unavailable Proxmox node, partial discovery, API timeouts, missing observations, confirmed removal and the recovery after the provider returns; the snapshot seen on 2026-12-07 is a fixture that fails on 0.2.1.
+- [ ] The correction is reviewed and released (version, changelog with a real description), and homelab-iac pins the release by hash.
+- [ ] The interim filter in `scripts/netbox-sync.py` is removed, `tests/netbox.py` keeps the cases, and `tests/netbox-equivalence.py`'s reference is brought up to date.
+- [ ] The scheduled synchronisation is observed succeeding again, and a read-only plan with a node reported offline (a recorded snapshot) shows no write for its guests.
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

@@ -31,7 +31,8 @@ verification_commands:
 - .venv/bin/python tests/renovate.py
 - .venv/bin/python tests/argocd.py
 - make docs-maps && make wiki-check
-evidence: []
+evidence:
+- '2026-12-07 scheduled runs observed (kubectl get jobs -n renovate): renovate-29943437, 29943677, 29943917 and 29944157 Complete in 44 to 60 s. The one failed run, renovate-29943197 of 2026-12-06 21:17Z (BackoffLimitExceeded; its log: Initialization error, Authentication failure, during the hardware maintenance), was terminal and nothing else ran in the namespace; diagnostics kept in .local/reviews/renovate-29943197/, the Job deleted with the operator''s approval of 2026-12-07.'
 program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
   stage: operational-verification

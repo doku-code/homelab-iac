@@ -1,0 +1,97 @@
+---
+id: TASK-116
+title: "Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity"
+summary: Rules and collection for node NotReady, API and etcd, memory pressure and OOM kills, stuck workloads, N-1 capacity and blind in-cluster sources; delivery verified through Discord.
+type: task
+status: in-progress
+priority: high
+milestone: M027
+created: 2026-12-07
+updated: 2026-12-07
+tags:
+- program
+depends_on: []
+related:
+- INV-pve-core-outage-of-2026-12-07-resilience-assessment
+related_decisions:
+- ADR-020
+- ADR-021
+related_implementations: []
+related_tests: []
+tests_justification: ""
+verification_commands: []
+evidence: []
+program:
+  repo: homelab-iac
+  stage: implementation
+  agent: 'task-109-adoption (claude-worker, claude-opus-5-5, medium)'
+  workspace: /srv/agent-work/task-109-adoption
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers: []
+  authorization: "granted 2026-12-07: the operator's directive 'Post-Outage Resilience, Integration and Engineering Assurance' and ADR-021 (routine engineering; destructive, security and recovery boundaries unchanged)"
+  workstream: Observability
+---
+
+<!--
+Task: the operational unit that guides an agent through one implementation step.
+Create when: work spans a session boundary or needs explicit verification evidence.
+Status vocabulary: planned | in-progress | blocked | completed | cancelled.
+Rules:
+- Never mark completed without evidence (command output, test result, commit).
+- If a command failed, record the failure. If nothing was verified, write "not verified".
+- Keep summaries proportional: a small task needs two factual sentences, not a log.
+- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
+  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
+  task that has implementation paths but neither.
+-->
+
+# Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity
+
+## Goal
+
+
+
+## Context
+
+Relevant documents, prior decisions and existing implementations to reuse:
+
+- The [outage assessment](../docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md): no alert fired for the k3s memory exhaustion, the OOM kills, two k3s restarts, the etcd leader loss or the API address not answering; `etcd_server_has_leader` read 1 at every sample of the window; kube-state-metrics runs in the cluster and the alerts built on it went quiet while it was rescheduled.
+- Operator, 2026-12-07: evaluate monitoring for Proxmox host availability, Kubernetes node unavailability, control-plane availability, memory pressure, OOM events, unexpected pod restarts, etcd leadership, quorum and members, pending and stuck workloads, capacity under degraded conditions, failed scheduled automation, NetBox synchronisation freshness, PostgreSQL backup and WAL archive health; reuse VictoriaMetrics, Grafana and Alertmanager; detect cluster failures when in-cluster monitoring components are unavailable; verify delivery through the existing route with controlled safe tests.
+- Rules live in `services/observability/alerts.yml`, tested by `tests/observability.py`; the observability guest runs outside k3s.
+
+## Acceptance criteria
+
+- [ ] Rules exist, each with a test of its expression, for: a Kubernetes node NotReady and fewer than three control-plane members; the API not answering (probed from outside the cluster); k3s restarting; etcd without a leader, leader changes and members missing; memory pressure early enough to act and kernel OOM kills; pods stuck Pending or Terminating and workloads with unavailable replicas; N-1 capacity.
+- [ ] For each rule it is stated which would have fired on 2026-12-07 and when, replayed against the recorded series where they exist.
+- [ ] A rule reports an in-cluster metrics source being away, and each Kubernetes rule says whether it still works then.
+- [ ] The existing rules for the Proxmox host, scheduled automation, NetBox freshness, PostgreSQL backup and WAL archive are checked against what happened and corrected where wrong.
+- [ ] One host down raises its own alert and not one per guest and per pod (grouping or inhibition, tested).
+- [ ] Delivery of the new rules to the operator's channel is verified with a controlled test that touches no workload; the result is recorded.
+
+## Verification
+
+Commands that prove the criteria (also listed in `verification_commands`):
+
+```
+```
+
+## Tests
+
+Tests added or updated for this change (paths also listed in `related_tests`):
+
+| Test file | Covers | Command | Result |
+|-----------|--------|---------|--------|
+| | | | not run |
+
+## Evidence
+
+| Check | Result | Reference (commit / output / doc) | Date |
+|-------|--------|-----------------------------------|------|
+| | not verified | | |
+
+## Completion summary
+
+_Not completed._

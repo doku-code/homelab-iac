@@ -1191,6 +1191,10 @@
         {
           "from": "TASK-055",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1919,6 +1923,10 @@
         {
           "from": "TASK-040",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related_decisions"
         }
       ]
     },
@@ -2419,6 +2427,14 @@
         {
           "from": "TASK-104",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-116",
+          "field": "related_decisions"
         }
       ]
     },
@@ -2696,6 +2712,18 @@
         {
           "from": "TASK-082",
           "field": "related"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-116",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related_decisions"
         }
       ]
     },
@@ -8373,6 +8401,71 @@
       "backrefs": []
     },
     {
+      "id": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+      "title": "pve-core outage of 2026-12-07: resilience assessment",
+      "summary": "What the platform did while one Proxmox node was down for 2 h 25 min: PostgreSQL failover, k3s memory exhaustion and control-plane restarts, missing alerts, NetBox sync, restore drill; verified observations apart from suspected causes.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md",
+      "tags": [
+        "investigation",
+        "resilience",
+        "incident"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "pve-core outage of 2026-12-07: resilience assessment",
+        "Question",
+        "Method",
+        "Findings",
+        "The node",
+        "PostgreSQL (Patroni, three members, pgBackRest to Garage)",
+        "Name resolution, edge, applications",
+        "k3s (three servers, each control plane, etcd member and worker)",
+        "Monitoring",
+        "NetBox synchronisation",
+        "Restore drill",
+        "Inferences",
+        "What was and was not demonstrated",
+        "Open questions"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-070",
+          "TASK-106",
+          "TASK-115",
+          "TASK-116",
+          "TASK-117"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-115",
+          "field": "related"
+        },
+        {
+          "from": "TASK-116",
+          "field": "related"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "INV-pve-management-bootstrap",
       "title": "pve-management bootstrap — readiness and implementation plan",
       "summary": "Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.",
@@ -10888,6 +10981,18 @@
         },
         {
           "from": "TASK-114",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-115",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-116",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-117",
           "field": "milestone"
         }
       ]
@@ -17244,6 +17349,10 @@
           "field": "related"
         },
         {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -19562,7 +19671,12 @@
           "M023"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-107",
@@ -20065,6 +20179,163 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-115",
+      "title": "k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory",
+      "summary": "Assess the three k3s servers and their hosts, set an N-1 memory target, then apply VM memory, kubelet reserved memory, requests and priorities one member at a time.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-011",
+          "ADR-020",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-116",
+      "title": "Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity",
+      "summary": "Rules and collection for node NotReady, API and etcd, memory pressure and OOM kills, stuck workloads, N-1 capacity and blind in-cluster sources; delivery verified through Discord.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-020",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-117",
+      "title": "doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release",
+      "summary": "The reconciliation never overwrites or retires what an unavailable provider could not describe; fix in doku-netbox-sdk with regression tests, release, then remove the interim filter in homelab-iac.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-016",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -20173,6 +20444,7 @@
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap"
     ],
     "known-issue": [
@@ -20334,7 +20606,10 @@
       "TASK-111",
       "TASK-112",
       "TASK-113",
-      "TASK-114"
+      "TASK-114",
+      "TASK-115",
+      "TASK-116",
+      "TASK-117"
     ]
   },
   "by_tag": {
@@ -20795,6 +21070,9 @@
     "identity": [
       "GUIDE-map-identity"
     ],
+    "incident": [
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+    ],
     "infisical": [
       "ADR-004",
       "TASK-019"
@@ -20831,6 +21109,7 @@
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap"
     ],
     "ipam": [
@@ -21180,7 +21459,10 @@
       "TASK-079",
       "TASK-080",
       "TASK-081",
-      "TASK-082"
+      "TASK-082",
+      "TASK-115",
+      "TASK-116",
+      "TASK-117"
     ],
     "prometheus": [
       "TASK-020"
@@ -21298,6 +21580,9 @@
     ],
     "repository": [
       "TASK-001"
+    ],
+    "resilience": [
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
     ],
     "retirement": [
       "TASK-098"

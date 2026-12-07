@@ -16,7 +16,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 the node froze again at 11:12:45Z (last journal line, corosync retransmission lists; no shutdown, panic or watchdog line) and stayed down until 13:38Z: the software watchdog and the panic settings did not reset it. Read after it came back: /sys/fs/pstore empty, no machine-check, EDAC or NVMe error line in either boot, both NVMe disks SMART PASSED with 0 media errors (the guests'' disk counts 9,607 error-log entries and 221 unsafe shutdowns, the system disk 626 and 60; not interpreted), kernel 7.0.14-30-pve, kernel.panic=10, hardlockup_panic=1, softlockup_panic=0. Who or what started it at 13:38Z is not known to the lead. Second unexplained stall in two days: the reset from outside the host (criterion 2) is what would have shortened it. What the platform did meanwhile is in the outage assessment (docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md); the alerts it lacked are TASK-116.'
 ---
 
 <!--
