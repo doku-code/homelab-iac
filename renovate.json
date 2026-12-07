@@ -180,6 +180,13 @@
         "docker"
       ],
       "pinDigests": true
+    },
+    {
+      "description": "The agent harness is vendored from its own upstream repository (tools/agent-harness/README.md): its dependencies change there, never here",
+      "matchFileNames": [
+        "tools/agent-harness/**"
+      ],
+      "enabled": false
     }
   ]
 }

@@ -53,8 +53,10 @@ def table(data: dict | None = None) -> str:
 class Context:
     """Ids and hrefs the rows refer to, resolved through the lead's client."""
 
-    def __init__(self, lead: op.Client, project_identifier: str):
+    def __init__(self, lead: op.Client, project_identifier: str, clients: dict | None = None):
         self.lead = lead
+        self.clients = clients or {}
+        self.accounts: dict[str, str] = {}
         project = lead.get(f"projects/{project_identifier}") or {}
         self.saved: dict[str, str] = {"project": str(project.get("id"))}
         self.names = {kind: {str(x.get("name")): x["id"] for x in lead.collection(kind)}
@@ -69,11 +71,15 @@ class Context:
         return f"{op.API}/{store}/{self.names[store][name]}"
 
     def user(self, login: str) -> str:
-        found = [u for u in self.lead.collection("users", [{"login": {"operator": "=", "values": [login]}}])
-                 if u.get("login") == login]
-        if not found:
-            raise ValueError(f"user {login} does not exist")
-        return f"{op.API}/users/{found[0]['id']}"
+        """The account of one of the roles, from its own `users/me`: a role without the global permission to
+        manage users may not list them (18.0.1: GET users answers 403 to the lead, seen live 2026-12-07)."""
+        if not self.accounts:
+            for client in self.clients.values():
+                me = client.get("users/me") or {}
+                self.accounts[str(me.get("login"))] = str(me.get("id"))
+        if login not in self.accounts:
+            raise ValueError(f"user {login} is none of the accounts the checks run as ({', '.join(sorted(self.accounts))})")
+        return f"{op.API}/users/{self.accounts[login]}"
 
     def fill(self, text: str, lv) -> str:
         def one(match):
@@ -99,7 +105,7 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
     data = data or load()
     for role in ROLES:
         op.identity(clients[role], admin=False)
-    ctx = Context(clients["lead"], data["project"])
+    ctx = Context(clients["lead"], data["project"], clients)
     failures = 0
     for n, row in enumerate(data["rows"], 1):
         label = f"{n:>2} {row['role']:<6} {row['method']} {row['path']}" + (f" ({row['why']})" if row.get("why") else "")
