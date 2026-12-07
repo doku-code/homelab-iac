@@ -39,7 +39,7 @@ CONFIG = ROOT / "services/forgejo/external-wiki.yaml"
 MODES = ("external", "off", "builtin")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 PAGE_LIMIT = 50
-MAX_PAGES = 100  # pages of PAGE_LIMIT wiki pages: a wiki larger than 5000 pages is refused rather than half read
+MAX_PAGES = 200  # requests of at most PAGE_LIMIT pages each: a wiki that needs more is refused rather than half read
 
 
 class ForgejoError(RuntimeError):
@@ -160,9 +160,9 @@ def builtin_pages(api, name):
         for page in listed:
             author = ((page.get("last_commit") or {}).get("author") or {})
             pages.append((str(page.get("title")), str(author.get("email") or "").lower()))
-        if len(listed) < PAGE_LIMIT:
+        if not listed:  # an empty page ends the list: a server that caps the limit below PAGE_LIMIT is read whole
             return pages
-    raise ForgejoError(f"{name}: more than {MAX_PAGES * PAGE_LIMIT} built-in wiki pages: not inventoried")
+    raise ForgejoError(f"{name}: the built-in wiki's page list did not end within {MAX_PAGES} requests: not inventoried")
 
 
 def examine(api, generators, name, mode, url):

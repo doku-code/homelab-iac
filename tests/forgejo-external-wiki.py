@@ -37,9 +37,10 @@ class FakeForgejo(tool.Forgejo):
     """Answers like Forgejo 17's API for the calls the tool makes; records every call. `obey` False: a PATCH is
     accepted and ignored (what a read-back must catch)."""
 
-    def __init__(self, repositories, wikis, token=TOKEN, obey=True):
+    def __init__(self, repositories, wikis, token=TOKEN, obey=True, cap=None):
         super().__init__("https://forge.test", token)
         self.repositories, self.wikis, self.obey, self.calls = copy.deepcopy(repositories), wikis, obey, []
+        self.cap = cap  # a server's own maximum page size (Forgejo's [api] MAX_RESPONSE_ITEMS), below the limit asked
 
     def call(self, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
@@ -53,8 +54,9 @@ class FakeForgejo(tool.Forgejo):
             assert method == "GET"
             if not info["has_wiki"] or name not in self.wikis:
                 return 404, None
-            start = (int(number) - 1) * int(limit)
-            return 200, [{"title": t, "last_commit": {"author": a}} for t, a in self.wikis[name][start:start + int(limit)]]
+            size = min(int(limit), self.cap or int(limit))
+            start = (int(number) - 1) * size
+            return 200, [{"title": t, "last_commit": {"author": a}} for t, a in self.wikis[name][start:start + size]]
         if method == "GET":
             return 200, copy.deepcopy(info)
         assert method == "PATCH" and set(body) <= {"has_wiki", "external_wiki"}, (method, body)
@@ -128,7 +130,12 @@ def plan_and_apply():
     assert len(todo) == len(entries) and problems == 0, lines
     assert "Homelab/homelab-iac: built-in wiki -> external https://wiki.doku-lab.net/ (built-in wiki: 236 page(s), 236 generated)" in lines
     assert all(method == "GET" for method, _, _ in api.calls), "plan only reads"
-    assert sum(1 for _, path, _ in api.calls if "/wiki/pages" in path and "Homelab" in path) == 5, "236 pages read in pages of 50"
+    assert sum(1 for _, path, _ in api.calls if "/wiki/pages" in path and "Homelab" in path) == 6, "236 pages in pages of 50, then the empty one"
+    # A server that caps the page size below 50: the hand-written page on its third page is still found.
+    capped = {name: list(pages) for name, pages in wikis.items()}
+    capped["Homelab/homelab-iac"] = capped["Homelab/homelab-iac"][:60] + [("Notes", {"email": "someone@example.org"})]
+    (todo, problems), lines = quiet(tool.plan, FakeForgejo(repositories, capped, cap=30), generators, entries)
+    assert problems == 1 and any("Homelab/homelab-iac: left alone" in line and "'Notes' (someone@example.org)" in line for line in lines), lines
     # apply: one PATCH per repository, the exact body, each read back; a second run changes nothing.
     problems, lines = quiet(tool.apply, api, generators, entries)
     assert problems == 0, lines
