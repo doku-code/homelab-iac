@@ -128,6 +128,9 @@ def declared(project: dict, where: str) -> tuple[list[str], set[str]]:
 
 def check_metadata(text: str, project: dict, distribution: str, version: str, where: str) -> None:
     metadata = email.parser.Parser().parsestr(text)
+    for header in ("Metadata-Version", "Name", "Version"):
+        if len(metadata.get_all(header) or []) != 1:
+            raise Refused(f"{where}: {header} must appear exactly once")
     if metadata["Name"] != distribution or metadata["Version"] != version:
         raise Refused(f"{where}: names {metadata['Name']} {metadata['Version']}, not {distribution} {version}")
     expected, extras = declared(project, "pyproject.toml")
@@ -152,6 +155,8 @@ def check_entry_points(text: str | None, project: dict, where: str) -> None:
         parser.optionxform = str
         try:
             parser.read_string(text)
+            if parser.defaults() or re.search(r"^\s*\[DEFAULT\]", text, re.M):
+                raise Refused(f"{where}: a [DEFAULT] section in entry_points.txt adds its keys to every group")
         except configparser.Error as error:
             raise Refused(f"{where}: unreadable entry_points.txt ({error.__class__.__name__})") from None
         found = {s: {k: v.replace(" ", "") for k, v in parser[s].items()} for s in parser.sections() if parser[s]}
