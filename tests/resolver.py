@@ -6,6 +6,8 @@ Offline: no guest, no network, no loopback listener, no helm, no root. The role 
 connection against stub systemctl, ip, networkctl and resolvectl commands, in check mode and for real, writing its
 drop-in into a temporary directory.
 """
+import concurrent.futures
+import functools
 import json
 import os
 import re
@@ -172,40 +174,44 @@ def end_to_end():
     expected = ["[Network]", "DNS=", "DNS=192.168.0.70", "DNS=192.168.0.71"]
 
     # Check mode on a fresh guest (review finding 3): a diff, no failure, nothing written, networkd not reloaded.
-    with tempfile.TemporaryDirectory() as d:
-        base = guest(d)
-        output, recap = ansible(base, check=True)
-        assert "would be:" in output and "DNS=192.168.0.70" in output and not (base / "network" / dropin).exists()
-        assert "networkctl reload" not in log(base) and recap["failed"] == "0" and recap["changed"] == "2", recap
-        assert "Wait for networkd to finish configuring the link" in output and not [c for c in log(base) if c.startswith("resolvectl")]
+    def check_mode_on_a_fresh_guest():
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d)
+            output, recap = ansible(base, check=True)
+            assert "would be:" in output and "DNS=192.168.0.70" in output and not (base / "network" / dropin).exists()
+            assert "networkctl reload" not in log(base) and recap["failed"] == "0" and recap["changed"] == "2", recap
+            assert "Wait for networkd to finish configuring the link" in output and not [c for c in log(base) if c.startswith("resolvectl")]
 
     # For real: the drop-in, one reload, then the checks of the list, the address and the default route; a second run
     # changes nothing. Check mode afterwards shows no difference.
-    with tempfile.TemporaryDirectory() as d:
-        base = guest(d)
-        output, recap = ansible(base)
-        lines = [line for line in (base / "network" / dropin).read_text().splitlines() if line and not line.startswith("#")]
-        assert lines == expected, lines
-        assert log(base).count("networkctl reload") == 1 and recap["changed"] == "3" and recap["failed"] == "0", recap
-        calls = log(base)
-        assert calls.index("networkctl reload") > calls.index("ip -o -4 addr show dev eth0"), "the address is read before"
-        # The stand-in answers "configuring" twice after the reload: the role waits, then reads the list (finding 1).
-        after = calls[calls.index("networkctl reload"):]
-        assert after.count("networkctl status --no-pager eth0") == 3 and after.index("resolvectl dns eth0") > after.index("networkctl status --no-pager eth0")
-        assert "resolvectl dns" in after and "ip -o -4 route show default" in after, after
-        (base / "log").write_text("")
-        output, recap = ansible(base)
-        assert "networkctl reload" not in log(base) and recap["changed"] == "0", recap
-        output, recap = ansible(base, check=True)
-        assert recap["changed"] == "0", recap
+    def for_real_then_idempotent():
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d)
+            output, recap = ansible(base)
+            lines = [line for line in (base / "network" / dropin).read_text().splitlines() if line and not line.startswith("#")]
+            assert lines == expected, lines
+            assert log(base).count("networkctl reload") == 1 and recap["changed"] == "3" and recap["failed"] == "0", recap
+            calls = log(base)
+            assert calls.index("networkctl reload") > calls.index("ip -o -4 addr show dev eth0"), "the address is read before"
+            # The stand-in answers "configuring" twice after the reload: the role waits, then reads the list (finding 1).
+            after = calls[calls.index("networkctl reload"):]
+            assert after.count("networkctl status --no-pager eth0") == 3 and after.index("resolvectl dns eth0") > after.index("networkctl status --no-pager eth0")
+            assert "resolvectl dns" in after and "ip -o -4 route show default" in after, after
+            (base / "log").write_text("")
+            output, recap = ansible(base)
+            assert "networkctl reload" not in log(base) and recap["changed"] == "0", recap
+            output, recap = ansible(base, check=True)
+            assert recap["changed"] == "0", recap
 
     # The reload did not leave the pair alone on the link, or the address changed: the run fails, after the reload.
     # A link that never reaches the configured state, or a public server left globally: the same, with what did not hold
     # and how to look at it.
-    for marker, content, failed in (("dns-stuck", "", "Wait for the link to list the internal pair only"),
-                                    ("address-after", "2: eth0    inet 192.168.0.99/24 scope global eth0\n", "Check that the interface keeps its addresses"),
-                                    ("never-configured", "", "Wait for networkd to finish configuring the link"),
-                                    ("global", "9.9.9.9", "Check that no link and no global setting lists another server")):
+    failures = (("dns-stuck", "", "Wait for the link to list the internal pair only"),
+                ("address-after", "2: eth0    inet 192.168.0.99/24 scope global eth0\n", "Check that the interface keeps its addresses"),
+                ("never-configured", "", "Wait for networkd to finish configuring the link"),
+                ("global", "9.9.9.9", "Check that no link and no global setting lists another server"))
+
+    def failure_after_the_reload(marker, content, failed):
         with tempfile.TemporaryDirectory() as d:
             base = guest(d)
             (base / marker).write_text(content)
@@ -214,7 +220,9 @@ def end_to_end():
             assert "Rollback: rm" in output and log(base).count("networkctl reload") == 1
 
     # A DHCPv4 link, in the unit or in networkctl's status: refused before any change (finding 2).
-    for kwargs, extra in (({"dhcp": "DHCP=ipv4\n"}, None), ({}, "        DHCPv4 Client ID: IAID:0x1/DUID\n")):
+    dhcp_links = (({"dhcp": "DHCP=ipv4\n"}, None), ({}, "        DHCPv4 Client ID: IAID:0x1/DUID\n"))
+
+    def dhcp_refused(kwargs, extra):
         with tempfile.TemporaryDirectory() as d:
             base = guest(d, **kwargs)
             if extra:
@@ -223,25 +231,39 @@ def end_to_end():
             assert "uses DHCPv4" in output and not any((base / "network").iterdir()) and "networkctl reload" not in log(base), output[-800:]
 
     # A guest without systemd-networkd (a container): reported, nothing read beyond that, nothing written.
-    with tempfile.TemporaryDirectory() as d:
-        base = guest(d, networkd="inactive")
-        output, recap = ansible(base)
-        assert "systemd-networkd is not running" in output and "systemctl is-active systemd-networkd" in log(base)
-        assert not [c for c in log(base) if c.startswith(("networkctl", "resolvectl", "ip -o"))], log(base)
-        assert recap["changed"] == "0" and not any((base / "network").iterdir())
+    def without_networkd():
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d, networkd="inactive")
+            output, recap = ansible(base)
+            assert "systemd-networkd is not running" in output and "systemctl is-active systemd-networkd" in log(base)
+            assert not [c for c in log(base) if c.startswith(("networkctl", "resolvectl", "ip -o"))], log(base)
+            assert recap["changed"] == "0" and not any((base / "network").iterdir())
 
     # Refused before any change: two interfaces with a default route; a DNS guest by group or by address; a public server.
-    with tempfile.TemporaryDirectory() as d:
-        base = guest(d, routes="default via 192.168.0.1 dev eth0\ndefault via 10.0.0.1 dev eth1\n")
-        output, _ = ansible(base, expect_ok=False)
-        assert "one interface with a default route" in output and not any((base / "network").iterdir())
-    for kwargs in ({"host": "dns-01"}, {"host_vars": {"ansible_host": "192.168.0.71"}},
-                   {"task_vars": {"internal_resolvers_servers": ["192.168.0.70", "9.9.9.9"]}}):
+    def two_default_routes():
+        with tempfile.TemporaryDirectory() as d:
+            base = guest(d, routes="default via 192.168.0.1 dev eth0\ndefault via 10.0.0.1 dev eth1\n")
+            output, _ = ansible(base, expect_ok=False)
+            assert "one interface with a default route" in output and not any((base / "network").iterdir())
+
+    dns_guests = ({"host": "dns-01"}, {"host_vars": {"ansible_host": "192.168.0.71"}},
+                  {"task_vars": {"internal_resolvers_servers": ["192.168.0.70", "9.9.9.9"]}})
+
+    def never_on_a_dns_guest(kwargs):
         with tempfile.TemporaryDirectory() as d:
             base = guest(d)
             output, _ = ansible(base, expect_ok=False, **kwargs)
             assert "never on a DNS guest" in output and not [c for c in log(base) if c != "ip link"], kwargs
 
+    # Every case has its own stub guest in its own directory: they run side by side.
+    cases = [check_mode_on_a_fresh_guest, for_real_then_idempotent, without_networkd, two_default_routes]
+    cases += [functools.partial(failure_after_the_reload, *item) for item in failures]
+    cases += [functools.partial(dhcp_refused, *item) for item in dhcp_links]
+    cases += [functools.partial(never_on_a_dns_guest, item) for item in dns_guests]
+    jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(cases), (os.cpu_count() or 2) // 2)))
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for future in [pool.submit(case) for case in cases]:
+            future.result()
 
 def syntax_and_make():
     result = subprocess.run([ANSIBLE, "--syntax-check", "-i", "ansible/inventories/homelab.yml", "ansible/playbooks/configure-resolver.yml"],

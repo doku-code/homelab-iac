@@ -6,6 +6,7 @@ alerts and the textfile collector that feeds them, the restore drill's guards, t
 No infrastructure, no network, no loopback listener, no helm: templates render with ansible-playbook on localhost,
 the script runs in this process with its commands replaced, Make runs with an empty environment.
 """
+import concurrent.futures
 import datetime
 import fcntl
 import importlib.util
@@ -31,6 +32,11 @@ MEMBERS = {"pg-01": "192.168.0.61", "pg-02": "192.168.0.62", "pg-03": "192.168.0
 SYNTHETIC = {"PG_SUPERUSER_PASSWORD": "s" * 40, "PG_REPLICATION_PASSWORD": "r" * 40, "PG_REWIND_PASSWORD": "w" * 40,
              "PG_RESTAPI_PASSWORD": "a" * 40, "DOKU_PG_BACKUP_ACCESS_KEY_ID": "GKsynthetic0000000000000000",
              "DOKU_PG_BACKUP_SECRET_ACCESS_KEY": "synthetic-secret-" + "k" * 40, "PG_BACKUP_CIPHER_PASS": "synthetic-pass-" + "p" * 40}
+
+
+def parallel_jobs():
+    """Side by side at most: TEST_JOBS, or half the processors (at most 8)."""
+    return int(os.environ.get("TEST_JOBS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
 
 
 def load_yaml(path):
@@ -1166,98 +1172,125 @@ def test_restart_pending():
     def leader_of(state):
         return [m["name"] for m in state["cluster"]["members"] if m["role"] == "leader"]
 
+    # Every scenario has its own directory and state file: all of them run side by side first (each an
+    # ansible-playbook process), and the assertions below read their results in the order written.
+    failback = {"pg-01": {"role": "leader", "state": "running"}, "pg-02": {"role": "replica", "state": "streaming", "lag": 0}}
+    primary_turn = "Read the cluster again"
+    fast = [[0, {"state": "streaming", "lag": 0}]]
+    slow = [[0, {"state": "running", "lag": 3 * 1048576}], [25, {"state": "streaming", "lag": 0}]]
+    standby_wait = ["Wait until /cluster shows this member streaming again", "Stop unless this member streams again"]
+    late_standby = {"pg-01": fast, "pg-02": fast, "pg-03": slow}
+    primary_wait = ["Wait until /cluster shows the old primary streaming as a replica", "Stop unless the old primary streams as a replica"]
+    late_primary = {"pg-01": slow, "pg-02": fast, "pg-03": fast}
+    scenarios = [
+        lambda: restart_play(cluster()),  # 0
+        lambda: restart_play(cluster(**{"pg-02": {"tags": {"nofailover": True}}})),  # 1
+        lambda: restart_play(cluster(), switchover="keeps-pending"),  # 2
+        lambda: restart_play(cluster(), switchover="keeps-pending", on_task={"Read the old primary's role before restarting it": {"now": failback}}),  # 3
+        lambda: restart_play(cluster(), switchover="refuse"),  # 4
+        lambda: restart_play(cluster(), switchover="hang"),  # 5
+        lambda: restart_play(cluster(**{n: {"tags": {"nofailover": True}} for n in ("pg-02", "pg-03")})),  # 6
+        lambda: restart_play(cluster(), in_place=True),  # 7
+        lambda: restart_play(cluster(**{"pg-03": {"state": "running"}})),  # 8
+        lambda: restart_play(cluster(), on_task={"Wait until /cluster shows this member streaming again": {"now": {"pg-03": {"state": "starting"}}}}),  # 9
+        lambda: restart_play(cluster(), on_task={primary_turn: {"now": {"pg-03": {"lag": 2 * 1048576}}}}, after_restart=AFTER_RESTART[:2]),  # 10
+        lambda: restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}}}}),  # 11
+        lambda: restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}}, "later": [[3, "pg-03", {"lag": 0}]]}}),  # 12
+        lambda: restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}}}}, after_restart=AFTER_RESTART[:2]),  # 13
+        lambda: restart_play(cluster(), after_restart=[[0, {"state": "running", "lag": 3 * 1048576}]]),  # 14
+        lambda: restart_play(cluster(), after_switchover=AFTER_SWITCHOVER[:3]),  # 15
+        lambda: restart_play(cluster(), after_restart=late_standby),  # 16
+        lambda: restart_play(cluster(), after_restart=late_standby, drop=standby_wait),  # 17
+        lambda: restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary),  # 18
+        lambda: restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary, drop=primary_wait),  # 19
+        lambda: restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]}),  # 20
+    ]
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        results = [pool.submit(scenario) for scenario in scenarios]
+
+    def ran(index):
+        return results[index].result()
+
     # The switchover: standbys one at a time, then leadership to the first qualified standby by name, on the next
     # timeline; the demoted primary needs no restart of its own; applications see one switchover.
-    rc, out, state = restart_play(cluster())
+    rc, out, state = ran(0)
     assert rc == 0, out[-3000:]
     assert state["calls"] == ["restart doku-pg pg-02 --pending --force", "restart doku-pg pg-03 --pending --force",
                               "switchover doku-pg --leader pg-01 --candidate pg-02 --force"], state["calls"]
     assert leader_of(state) == ["pg-02"] and {m["timeline"] for m in state["cluster"]["members"]} == {4}
     # The candidate: not one tagged nofailover; pg-03 then.
-    rc, out, state = restart_play(cluster(**{"pg-02": {"tags": {"nofailover": True}}}))
+    rc, out, state = ran(1)
     assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", state["calls"]
     # The demoted primary still pending: restarted as a replica after the switchover.
-    rc, out, state = restart_play(cluster(), switchover="keeps-pending")
+    rc, out, state = ran(2)
     assert rc == 0 and state["calls"][-2:] == ["switchover doku-pg --leader pg-01 --candidate pg-02 --force",
                                                "restart doku-pg pg-01 --pending --force"], state["calls"]
     # A failback between the switchover and the old primary's restart: refused, never an in-place restart.
-    failback = {"pg-01": {"role": "leader", "state": "running"}, "pg-02": {"role": "replica", "state": "streaming", "lag": 0}}
-    rc, out, state = restart_play(cluster(), switchover="keeps-pending",
-                                  on_task={"Read the old primary's role before restarting it": {"now": failback}})
+    rc, out, state = ran(3)
     assert rc != 0 and "pg-01 leads again" in out and "not restarted in place" in out, out[-2000:]
     assert not any(c.startswith("restart doku-pg pg-01") for c in state["calls"]), state["calls"]
     # Refused by the leader's API (patronictl exits 0): the play stops, nothing in place.
-    rc, out, state = restart_play(cluster(), switchover="refuse")
+    rc, out, state = ran(4)
     assert rc != 0 and "did not complete" in out and "Nothing was restarted in place" in out and "412" in out
     # A refusal stops at once: any_errors_fatal sends every host to the rescue, so the run_once wait never runs.
     assert "TASK [Wait until the candidate leads" not in out and "TASK [Stop with the cluster as it is]" in out, out[-3000:]
     assert state["calls"][-1].startswith("switchover") and leader_of(state) == ["pg-01"], state["calls"]
     # Accepted but never completed: the wait times out, same stop.
-    rc, out, state = restart_play(cluster(), switchover="hang")
+    rc, out, state = ran(5)
     assert rc != 0 and "did not complete" in out and "pg-02 is not the running leader" in out
     assert not any(c.startswith("restart doku-pg pg-01") for c in state["calls"])
     # No qualified standby: refused before any switchover.
-    rc, out, state = restart_play(cluster(**{n: {"tags": {"nofailover": True}} for n in ("pg-02", "pg-03")}))
+    rc, out, state = ran(6)
     assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
     assert "pg-02 streaming, lag 0, nofailover; pg-03 streaming, lag 0, nofailover)" in " ".join(out.split()), out[-2000:]
     # The lesser path, only by name: in place, the same timeline.
-    rc, out, state = restart_play(cluster(), in_place=True)
+    rc, out, state = ran(7)
     assert rc == 0, out[-3000:]
     assert state["calls"][-1] == "restart doku-pg pg-01 --pending --force" and not any("switchover" in c for c in state["calls"])
     assert leader_of(state) == ["pg-01"] and {m["timeline"] for m in state["cluster"]["members"]} == {3}
     # An unhealthy cluster: nothing at all.
-    rc, out, state = restart_play(cluster(**{"pg-03": {"state": "running"}}))
+    rc, out, state = ran(8)
     assert rc != 0 and state["calls"] == [] and "pg-03 is not streaming from the leader" in out
     # The health check at the start of every member's turn: pg-03 stops streaming while pg-02 restarts (seen by
     # pg-02's wait): pg-03's turn is refused, nothing after it.
-    rc, out, state = restart_play(cluster(), on_task={"Wait until /cluster shows this member streaming again": {"now": {"pg-03": {"state": "starting"}}}})
+    rc, out, state = ran(9)
     assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
     assert "Stopped before pg-03's turn: pg-03 is not streaming from the leader" in out
     # Before the primary's turn: a standby past maximum_lag_on_failover refuses (after a minute of reads); one with a
     # small lag is only not the candidate.
-    primary_turn = "Read the cluster again"
-    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-03": {"lag": 2 * 1048576}}}},
-                                  after_restart=AFTER_RESTART[:2])  # no later "lag 0" to undo it
+    rc, out, state = ran(10)  # no later "lag 0" to undo it
     assert rc != 0 and "pg-03 lags more than 1048576 bytes" in out and not any("switchover" in c for c in state["calls"])
-    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}}}})
+    rc, out, state = ran(11)
     assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", state["calls"]
     # Lag values in /cluster are up to a loop old: no standby at lag 0 at first, one after a few reads; the candidate
     # selection reads again for up to a minute. Never at 0: refused.
-    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}},
-                                                                     "later": [[3, "pg-03", {"lag": 0}]]}})
+    rc, out, state = ran(12)
     assert rc == 0 and state["calls"][-1] == "switchover doku-pg --leader pg-01 --candidate pg-03 --force", (state["calls"], out[-2000:])
-    rc, out, state = restart_play(cluster(), on_task={primary_turn: {"now": {"pg-02": {"lag": 4096}, "pg-03": {"lag": 8192}}}},
-                                  after_restart=AFTER_RESTART[:2])
+    rc, out, state = ran(13)
     assert rc != 0 and "no standby is restarted, streaming, without lag" in out and not any("switchover" in c for c in state["calls"])
     assert "as /cluster shows them: pg-02 streaming, lag 4096; pg-03 streaming, lag 8192)" in " ".join(out.split()), out[-2000:]
     # A restarted member that never streams: its wait ends with the state it last saw; nothing after it.
-    rc, out, state = restart_play(cluster(), after_restart=[[0, {"state": "running", "lag": 3 * 1048576}]])
+    rc, out, state = ran(14)
     assert rc != 0 and state["calls"] == ["restart doku-pg pg-02 --pending --force"], state["calls"]
     assert ("pg-02 was restarted but did not settle within five minutes: pg-02 is not yet a streaming replica (replica, "
             "running); pg-02 lag 3145728, bound 1048576 bytes") in out, out[-2000:]
     # The demoted primary keeps the old timeline for a few reads (above, the default); one that never follows the new
     # timeline stops in its own settle wait, which only its timeline clause keeps waiting.
-    rc, out, state = restart_play(cluster(), after_switchover=AFTER_SWITCHOVER[:3])
+    rc, out, state = ran(15)
     assert rc != 0 and "pg-01 did not settle as a replica within five minutes: pg-01 is on timeline 3, the leader on 4" in out, out[-2000:]
     # Waits that no later retrying read can stand in for: the last standby settling after 25 reads (more than "Read the
     # cluster again" retries), and the old primary restarted after the switchover (keeps-pending) settling after 25
     # reads (more than the final read retries). Each passes with its wait and fails without it.
-    fast = [[0, {"state": "streaming", "lag": 0}]]
-    slow = [[0, {"state": "running", "lag": 3 * 1048576}], [25, {"state": "streaming", "lag": 0}]]
-    standby_wait = ["Wait until /cluster shows this member streaming again", "Stop unless this member streams again"]
-    late_standby = {"pg-01": fast, "pg-02": fast, "pg-03": slow}
-    rc, out, state = restart_play(cluster(), after_restart=late_standby)
+    rc, out, state = ran(16)
     assert rc == 0 and state["calls"][-1].startswith("switchover"), (state["calls"], out[-2000:])
-    rc, out, state = restart_play(cluster(), after_restart=late_standby, drop=standby_wait)
+    rc, out, state = ran(17)
     assert rc != 0 and "The primary was not touched: pg-03 is not streaming from the leader" in out, out[-2000:]
-    primary_wait = ["Wait until /cluster shows the old primary streaming as a replica", "Stop unless the old primary streams as a replica"]
-    late_primary = {"pg-01": slow, "pg-02": fast, "pg-03": fast}
-    rc, out, state = restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary)
+    rc, out, state = ran(18)
     assert rc == 0 and state["calls"][-1] == "restart doku-pg pg-01 --pending --force", (state["calls"], out[-2000:])
-    rc, out, state = restart_play(cluster(), switchover="keeps-pending", after_restart=late_primary, drop=primary_wait)
+    rc, out, state = ran(19)
     assert rc != 0 and "After the restart: pg-01 is not streaming from the leader" in out, out[-2000:]
     # Nothing pending: nothing called, the final check passes.
-    rc, out, state = restart_play({"members": [{**m, "pending_restart": False} for m in cluster()["members"]]})
+    rc, out, state = ran(20)
     assert rc == 0 and state["calls"] == [], (state["calls"], out[-2000:])
 
 
@@ -1515,17 +1548,50 @@ def test_keys_and_gates():
     assert result.returncode != 0 and "full or diff" in result.stderr
 
 
-def main():
-    test_archive_switch()
-    test_role()
-    metrics_text = test_script()
-    test_alerts(metrics_text)
+def script_and_alerts():
+    test_alerts(test_script())
+
+
+def drill_and_gates():
     test_drill_expect()
     test_drill()
-    test_restart_pending()
-    test_rebuilt_member()
-    test_package_simulation()
     test_keys_and_gates()
+
+
+# Independent groups, the longest first: each in a process of its own (they patch this module and os.environ), each
+# with its own temporary directories.
+GROUPS = (test_restart_pending, test_archive_switch, test_role, test_package_simulation, test_rebuilt_member,
+          script_and_alerts, drill_and_gates)
+
+
+def run_group(group):
+    """(name, seconds, error text or None) of one group run in this process."""
+    import time
+    import traceback
+    started = time.monotonic()
+    try:
+        group()
+        return group.__name__, time.monotonic() - started, None
+    except BaseException:  # noqa: BLE001 - reported by main, which fails
+        return group.__name__, time.monotonic() - started, traceback.format_exc()
+
+
+def main():
+    jobs = min(len(GROUPS), parallel_jobs())
+    if jobs == 1:
+        results = [run_group(group) for group in GROUPS]
+    else:
+        import multiprocessing
+        # fork: the children start from this module as loaded (no forkserver socket in TMPDIR).
+        with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
+            results = list(pool.map(run_group, GROUPS))
+    for name, seconds, error in results:
+        print(f"{'FAIL' if error else 'ok  '} {name} ({seconds:.1f}s)")
+    failed = [(name, error) for name, _, error in results if error]
+    for name, error in failed:
+        print(f"--- {name} ---\n{error}", file=sys.stderr)
+    if failed:
+        sys.exit(f"postgresql-backup: {len(failed)} group(s) failed: {', '.join(name for name, _ in failed)}")
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "
           "scheduled runs on the primary only with a marker; alerts on metrics the script writes and on its failure line; "
