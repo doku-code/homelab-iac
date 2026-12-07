@@ -21,7 +21,8 @@ implements it.
   `TF_DATA_DIR=<repo>/.local/disposable/<name>/tf-data`: one state and one provider cache per lease, no workspaces.
 - Provider `bpg/proxmox` through `modules/headless-vm-disposable` of doku-tofu-modules **v1.2.0** (TASK-057,
   without `prevent_destroy`), sourced as
-  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.2.0`.
+  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=15582e400df366af5116ab06013421ba67064988` (the commit of tag v1.2.0: a tag can move,
+  audit A1-06).
   Endpoint and token from the environment (`PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_API_TOKEN`); no provider credential
   or endpoint variable.
 
@@ -82,7 +83,7 @@ TF_DATA_DIR="$(mktemp -d)" sh -c 'tofu -chdir=terraform/stacks/disposable-vm ini
 ```
 
 Without access to the module repository, run the same in a temporary copy whose module source is rewritten to a
-local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.2.0`); never commit
+local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=15582e400df366af5116ab06013421ba67064988`); never commit
 that rewrite.
 
 `tests/fixtures/disposable-vm/root-plan-create.json` is `tofu show -json` of a create plan of this root for the

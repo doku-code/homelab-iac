@@ -52,13 +52,13 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 SETTINGS = ROOT / "services/pbs/pbs.yaml"
 PBS_HOST = yaml.safe_load(SETTINGS.read_text())["address"]
 JOBS = ROOT / "services/pbs/backup-jobs.yaml"
@@ -274,20 +274,12 @@ def secrets_for(client, encryption, environ, new_secrets=NEW_SECRETS):
             "master-pubkey": pick(encryption["master_pubkey_as"])}
 
 
-class Api:
-    """Read-only Proxmox VE API with the automation token: GET only."""
-
-    def __init__(self, endpoint, token, cafile=None):
-        self.base = endpoint.rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
-        self.context = ssl.create_default_context(cafile=cafile)
+class Api(ProxmoxReader):
+    """Read-only Proxmox VE API with the automation token (scripts/proxmox_read.py): GET only."""
 
     def get(self, api_path, **params):
-        url = self.base + api_path + (("?" + urllib.parse.urlencode(params)) if params else "")
-        request = urllib.request.Request(url, headers=self.headers, method="GET")
         try:
-            with urllib.request.urlopen(request, context=self.context, timeout=20) as response:
-                return json.load(response)["data"]
+            return super().get(api_path, **params)
         except urllib.error.HTTPError as error:
             raise Failure(f"GET {api_path}: HTTP {error.code} {error.reason}") from None
 

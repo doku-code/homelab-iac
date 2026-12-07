@@ -47,6 +47,7 @@ import unicodedata
 from pathlib import Path
 from typing import Callable
 
+import job_metrics
 import plane_api
 import plane_lock
 import plane_projects
@@ -588,7 +589,7 @@ def record_status(state: Path, report: dict) -> None:
 # The alert route (docs/guides/plane.md "Failure visibility"): each timer run pushes its status to VictoriaMetrics
 # on infra-observability-01 (the import API, Prometheus text format; the VM's firewall admits the workstation), and
 # vmalert's group `automation` (services/observability/alerts.yml) alerts through Alertmanager to Discord.
-METRICS_URL = "http://192.168.0.55:8428/api/v1/import/prometheus"
+METRICS_URL = job_metrics.IMPORT_URL  # scripts/job_metrics.py: the one definition
 METRICS_JOB = "plane-broker"
 METRICS_INSTANCE = "mgmt-control-01"
 
@@ -624,19 +625,12 @@ def metrics_text(job: str, instance: str, status: dict) -> str:
 
 def metrics_url() -> str | None:
     """Where the timer's status goes: PLANE_BROKER_METRICS_URL (the lead's setting; `off` disables), else METRICS_URL."""
-    value = os.environ.get("PLANE_BROKER_METRICS_URL")
-    if value == "off":
-        return None
-    return value or METRICS_URL
+    return job_metrics.url_from("PLANE_BROKER_METRICS_URL")
 
 
 def push_metrics(text: str, url: str, timeout: float = 10.0) -> None:
     """POST the text to the import API; OSError (urllib's errors included) when it is not accepted."""
-    import urllib.request
-    request = urllib.request.Request(url, data=text.encode(), method="POST", headers={"Content-Type": "text/plain"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        if not 200 <= response.status < 300:
-            raise OSError(f"{url}: HTTP {response.status}")
+    job_metrics.push(text, url, timeout)
 
 
 def staleness(state: Path, now_at: datetime.datetime | None = None) -> dict | None:

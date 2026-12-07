@@ -36,6 +36,14 @@ keys:
   # OpenProject's attachments (TASK-092): one key, read and write on its bucket, nothing else. The bucket's CORS rule
   # and quota are set through the admin API (below), so no owner key exists for it.
   openproject-attachments: {store: /openproject}
+  # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md), two keys on the one bucket doku-pg-backup.
+  # Store path /postgresql: a bootstrap path of the recovery bundle, so restoring the cluster never needs Phase, whose
+  # own database is in these backups.
+  #   doku-pg-backup        pgBackRest on the members: read, write (write includes delete: pgBackRest expires its
+  #                         own old backups; Garage has no object lock, see the guide's limits)
+  #   doku-pg-backup-read   the restore drill and a restore onto new members' copy: read
+  doku-pg-backup: {store: /postgresql}
+  doku-pg-backup-read: {store: /postgresql}
 
 buckets:
   garage-selftest-a:
@@ -65,3 +73,12 @@ buckets:
       - origins: [https://openproject.doku-lab.net]
         methods: [GET, HEAD]
         max_age: 3600
+  # PostgreSQL (TASK-070). 40 GiB of the 120 GiB data quota, sized in the guide ("Sizing"): two full backups, a week
+  # of differentials and two weeks of WAL, compressed and encrypted, with room for the third full taken before
+  # pgBackRest expires the oldest.
+  doku-pg-backup:
+    grants:
+      doku-pg-backup: [read, write]
+      doku-pg-backup-read: [read]
+    quota:
+      max_size: 42949672960

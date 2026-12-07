@@ -18,3 +18,6 @@
 6dbea7e95ba018a9dbf1fd8579d002a9877c00c7:tests/wiki.py:aws-access-token:251
 # TASK-071: the test's call of make plane-secrets with the approval variable PLANE_SECRETS_APPROVED=yes; no secret (checked by the lead, 2026-12-05)
 9c54d3c94207273286a08bac62c0b18a39b4867c:tests/plane.py:generic-api-key:350
+# TASK-094: the reduced OpenAPI fixture records the SHA-256 of OpenProject's public specification file, and the usage line of its generator names the output file after a ">"; no secret (checked by the lead, 2026-12-07)
+caed06ace26e86e1c75fae859def5d6a39ca99e5:tests/fixtures/openproject/api-v3-reduced.yml:generic-api-key:3
+caed06ace26e86e1c75fae859def5d6a39ca99e5:tests/fixtures/openproject/reduce-spec.py:generic-api-key:4

@@ -1,10 +1,17 @@
 name: Publish CI base image
 
+# Each publication is a new version (TASK-113, audit A2-03): the job refuses a version the registry already holds,
+# so a tag is never pushed twice, and prints the digest the runner labels take (ci_runner_ci_base_image in
+# configure-ci-runner.yml; `make ci-base-digest CI_BASE_VERSION=<version>` reads it again).
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "New ci-base version, MAJOR.MINOR.PATCH, never published before"
+        required: true
 
 env:
-  CI_BASE_IMAGE: git.doku-lab.net/doku-code/ci-base:1.0.0
+  CI_BASE_REPOSITORY: git.doku-lab.net/doku-code/ci-base
   PODMAN_VERSION: "5.4.2"
   PODMAN_REMOTE_SHA256: 74982bdab99befa705bea477cb997b7203ac6b7d4bcc1b4dba7dcab6c359f5f7
 
@@ -36,6 +43,14 @@ jobs:
         uses: https://code.forgejo.org/actions/checkout@v6.0.0
         with:
           persist-credentials: false
+      - name: Require a version that was never published
+        env:
+          CI_BASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          # Anonymous read of the registry; refuses a malformed version, an existing tag and any other answer.
+          scripts/ci-base-digest.sh --absent "$CI_BASE_VERSION"
+          echo "CI_BASE_IMAGE=${CI_BASE_REPOSITORY}:${CI_BASE_VERSION}" >> "$GITHUB_ENV"
       - name: Install verified Podman remote client
         run: |
           set -eu
@@ -46,11 +61,12 @@ jobs:
           tar -xzf "$work/podman.tar.gz" -C "$work"
           install -m 0755 "$work/bin/podman-remote-static-linux_amd64" /usr/local/bin/podman
           podman --version
-      - name: Build and publish versioned image
+      - name: Build and publish the new version
         env:
           REGISTRY_USERNAME: ${{ secrets.REGISTRY_PUBLISH_USERNAME }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_PUBLISH_TOKEN }}
           CONTAINER_HOST: unix:///var/run/docker.sock
+          CI_BASE_VERSION: ${{ inputs.version }}
         run: |
           set -eu
           auth_dir="$(mktemp -d)"
@@ -63,5 +79,13 @@ jobs:
           podman build --pull=always --no-cache --cgroup-parent=ci-jobs.slice --platform linux/amd64 --network host \
             --label "org.opencontainers.image.source=${FORGEJO_SERVER_URL}/${FORGEJO_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${FORGEJO_SHA}" \
+            --label "org.opencontainers.image.version=${CI_BASE_VERSION}" \
             --tag "$CI_BASE_IMAGE" services/ci-images/base
-          podman push --authfile "$auth_dir/auth.json" "$CI_BASE_IMAGE"
+          podman push --authfile "$auth_dir/auth.json" --digestfile "$auth_dir/digest" "$CI_BASE_IMAGE"
+          digest="$(cat "$auth_dir/digest")"
+          echo "Published ${CI_BASE_IMAGE}@${digest}"
+          echo "ci_runner_ci_base_image: ${CI_BASE_IMAGE}@${digest}"
+      - name: Read the published digest back anonymously
+        env:
+          CI_BASE_VERSION: ${{ inputs.version }}
+        run: scripts/ci-base-digest.sh "$CI_BASE_VERSION"
