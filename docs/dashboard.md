@@ -119,6 +119,7 @@ gantt
 | TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
 | TASK-107 | high | M027 | [Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject](../tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md) |
 | TASK-109 | high | M027 | [SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](../tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) |
+| TASK-111 | high | M027 | [Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](../tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) |
 | TASK-112 | high | M027 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
@@ -156,7 +157,6 @@ gantt
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
 | TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
 | TASK-110 | high | M027 | [Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted](../tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md) |
-| TASK-111 | high | M027 | [Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](../tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) |
 | TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |

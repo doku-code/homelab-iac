@@ -19811,7 +19811,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md",
       "tags": [
         "wikijs",

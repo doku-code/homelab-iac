@@ -3,7 +3,7 @@ id: TASK-111
 title: Documentation publication to Wiki.js from every repository and the Forgejo external wiki links
 summary: "One-way publication of Git documentation into owned Wiki.js namespaces with provenance, dry run and freshness checks, navigation by topic, and each repository's Wiki tab pointing at its section"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
@@ -21,7 +21,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 delivered by the worker and reviewed twice (opus, high effort; findings .local/reviews/111-wiki-r2-findings.md): round 1 eleven items, all fixed; round 2 verdict merge, two minors and three nits, fixed (worker head a655fa4c). Offline: the 70 test scripts pass on the candidate that merges it. Not run live yet: windmill-push with the freshness check, wiki-status, the one-time plane-sync apply that restores the descriptions, the external-wiki plan and apply on the repositories (an administrator token of Forgejo is needed), the rollback on one repository. ADR-029 is proposed, the operator''s acceptance is open.'
 program:
   repo: homelab-iac
   stage: planned
