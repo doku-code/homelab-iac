@@ -391,8 +391,20 @@ def uploader_cases():
             code, output = upload()
             assert code == 1 and "no unexpired artifact" in output, output
             state["artifacts"][0]["expired"] = False
+            bomb = io.BytesIO()
+            with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, content in dist.items():
+                    archive.writestr(name, content)
+                archive.writestr("padding.bin", b"\0" * (65 * 1024 * 1024))
+            oversized = io.BytesIO()
+            with zipfile.ZipFile(oversized, "w", zipfile.ZIP_DEFLATED) as archive:
+                wheel_name, sdist_name = sorted(dist)  # "-py3-none-any.whl" sorts before ".tar.gz"
+                archive.writestr(wheel_name, dist[wheel_name] + b"\0" * (65 * 1024 * 1024))
+                archive.writestr(sdist_name, dist[sdist_name])
             for zipped, needle in ((artifact_zip(dist, {"evil.pth": b"x"}), "expected exactly"),
-                                   (artifact_zip(dist, {"sub/x": b"x"}), "unexpected member"),
+                                   (bomb.getvalue(), "expected exactly"),
+                                   (oversized.getvalue(), "once decompressed"),
+                                   (artifact_zip(dist, {"sub/x": b"x"}), "expected exactly"),
                                    (artifact_zip(build({**good_tree, f"src/{MODULE}/cli.py": b"import os\n"}, "0.2.1")),
                                     "differs from the tagged source"),
                                    (b"not a zip", "not a zip archive")):

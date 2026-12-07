@@ -196,8 +196,10 @@ def resolve(base: str, repository: str, tag: str, work: Path) -> tuple[str, byte
     return commit, tree, run
 
 
-def fetch_artifact(base: str, repository: str, run: dict) -> dict[str, bytes]:
+def fetch_artifact(base: str, repository: str, run: dict, distribution: str, version: str) -> dict[str, bytes]:
     api = f"{base}/api/v1/repos/{OWNER}/{repository}/actions"
+    module = distribution.replace("-", "_")
+    expected = {f"{module}-{version}-py3-none-any.whl", f"{module}-{version}.tar.gz"}
     artifacts = [a for a in get_json(f"{api}/runs/{int(run['id'])}/artifacts?name={ARTIFACT}") if a.get("name") == ARTIFACT]
     if len(artifacts) != 1 or artifacts[0].get("expired"):
         raise Stop(f"{repository}: run {run['id']} has no unexpired artifact {ARTIFACT!r} (kept one day: run the tag's release again)")
@@ -205,9 +207,14 @@ def fetch_artifact(base: str, repository: str, run: dict) -> dict[str, bytes]:
     dist = {}
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            for member in bundle.infolist():
-                if member.is_dir():
-                    continue
+            # Before anything is decompressed: exactly the two expected names, together at most MAX_BYTES.
+            members = [m for m in bundle.infolist() if not m.is_dir()]
+            names = sorted(m.filename for m in members)
+            if names != sorted(expected):
+                raise Stop(f"artifact: holds {names}, expected exactly {sorted(expected)}")
+            if sum(m.file_size for m in members) > MAX_BYTES:
+                raise Stop(f"artifact: more than {MAX_BYTES} bytes once decompressed")
+            for member in members:
                 name = member.filename
                 if "/" in name or "\\" in name or name in ("", ".", "..") or not check.zip_member_is_file(member):
                     raise Stop(f"artifact: unexpected member {name!r}")
@@ -263,7 +270,7 @@ def run(args: argparse.Namespace) -> int:
         commit, tree, release_run = resolve(base, args.repository, args.tag, work)
         print(f"{args.repository} {args.tag}: commit {commit} on the default branch; "
               f"run {release_run['id']} ({release_run.get('html_url', '')}) succeeded")
-        dist = fetch_artifact(base, args.repository, release_run)
+        dist = fetch_artifact(base, args.repository, release_run, distribution, version)
         try:
             hashes = check.check(dist, check.Source.from_tar(tree), distribution, args.tag)
         except check.Refused as error:
