@@ -678,6 +678,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -2482,6 +2486,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-028",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -3144,6 +3152,7 @@
       ],
       "relations": {
         "related": [
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "ADR-020",
@@ -3157,13 +3166,18 @@
           "TASK-077",
           "TASK-078",
           "TASK-079",
-          "TASK-081"
+          "TASK-081",
+          "TASK-113"
         ],
         "related_milestones": [
           "M024"
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-028",
+          "field": "related"
+        },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
@@ -3333,6 +3347,61 @@
         {
           "from": "TASK-098",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-028",
+      "title": "Package and image publication credentials live in Phase and are used from the workstation",
+      "summary": "No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md",
+      "tags": [
+        "ci",
+        "security",
+        "packages",
+        "supply-chain"
+      ],
+      "component": "ci",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Package and image publication credentials live in Phase and are used from the workstation",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-008",
+          "ADR-021",
+          "ADR-025",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa"
+        ],
+        "related_tasks": [
+          "TASK-113"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
         }
       ]
     },
@@ -4701,7 +4770,7 @@
     {
       "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
+      "summary": "Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -4712,7 +4781,13 @@
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
         "scripts/ci-runner-pool-preflight.py",
-        "tests/ci-runner.py"
+        "scripts/ci-base-digest.sh",
+        "scripts/sdk-release-upload.py",
+        "scripts/sdk_release_check.py",
+        "services/ci-images/base/Dockerfile",
+        ".forgejo/workflows/publish-ci-base.yml",
+        "tests/ci-runner.py",
+        "tests/sdk-release.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4734,7 +4809,13 @@
       "headings": [
         "CI runners: the pool, the publication process, rebuild and capacity expansion",
         "What runs where",
+        "Trust model (Forgejo 17.0.1, forgejo-runner 13.0.0)",
+        "SDK releases (TASK-113, audit A2-01)",
+        "Image publication: the same cure, proposed (design only)",
         "First deployment (TASK-078), in order",
+        "A new ci-base version (TASK-113, audit A2-03)",
+        "SDK releases: first setup (TASK-113)",
+        "An SDK release",
         "Rebuild a runner",
         "Add capacity",
         "Clean-up and limits"
@@ -4742,6 +4823,7 @@
       "relations": {
         "related": [
           "ADR-025",
+          "ADR-028",
           "ADR-008",
           "ADR-014",
           "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
@@ -4753,12 +4835,22 @@
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
           "scripts/ci-runner-pool-preflight.py",
-          "tests/ci-runner.py"
+          "scripts/ci-base-digest.sh",
+          "scripts/sdk-release-upload.py",
+          "scripts/sdk_release_check.py",
+          "services/ci-images/base/Dockerfile",
+          ".forgejo/workflows/publish-ci-base.yml",
+          "tests/ci-runner.py",
+          "tests/sdk-release.py"
         ]
       },
       "backrefs": [
         {
           "from": "ADR-025",
+          "field": "related"
+        },
+        {
+          "from": "ADR-028",
           "field": "related"
         },
         {
@@ -6198,6 +6290,9 @@
         "services/openproject/structure.yaml",
         "services/openproject/permissions-18.0.1.yaml",
         "scripts/openproject_checklist.py",
+        "scripts/openproject-admin.py",
+        "scripts/openproject_web.py",
+        "tests/openproject-admin.py",
         "scripts/openproject_api.py",
         "scripts/openproject_config.py",
         "scripts/openproject-structure.py",
@@ -6232,6 +6327,7 @@
         "Live checklist (the lead)",
         "Permission checks with each role's token",
         "Transition checks",
+        "Administration",
         "Administration checklist",
         "Not verified against a live instance"
       ],
@@ -6239,6 +6335,7 @@
         "related": [
           "GUIDE-openproject-migration",
           "REF-openproject-api-v3",
+          "REF-openproject-18-admin-forms",
           "ADR-021",
           "ADR-022",
           "ARCH-dokulab-program",
@@ -6249,6 +6346,9 @@
           "services/openproject/structure.yaml",
           "services/openproject/permissions-18.0.1.yaml",
           "scripts/openproject_checklist.py",
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/openproject-admin.py",
           "scripts/openproject_api.py",
           "scripts/openproject_config.py",
           "scripts/openproject-structure.py",
@@ -6259,6 +6359,10 @@
       "backrefs": [
         {
           "from": "GUIDE-openproject-migration",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
           "field": "related"
         },
         {
@@ -11207,6 +11311,63 @@
       ]
     },
     {
+      "id": "REF-openproject-18-admin-forms",
+      "title": "OpenProject 18.0.1 administration pages and forms the administration tool submits",
+      "summary": "The 18.0.1 routes, form fields, data attributes and API v3 calls scripts/openproject-admin.py relies on, file by file, and what the source did not settle.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-admin-forms.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "administration"
+      ],
+      "component": null,
+      "technology": "OpenProject Community Edition (Rails, Primer forms, Turbo), API v3",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1",
+      "version": "OpenProject 18.0.1 (tag v18.0.1)",
+      "headings": [
+        "OpenProject 18.0.1 administration pages and forms",
+        "Session, sign-in, version",
+        "Statuses (checklist B)",
+        "Types (checklist C)",
+        "Custom fields and form configurations (checklist D)",
+        "Roles (checklist E)",
+        "Workflows (checklist F)",
+        "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
+        "Accounts and API tokens (the live checklist's account step)",
+        "Boards",
+        "What the source did not settle"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject-structure",
+          "REF-openproject-api-v3"
+        ],
+        "related_implementations": [
+          "scripts/openproject-admin.py",
+          "scripts/openproject_web.py",
+          "tests/fixtures/openproject/fake_openproject_web.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-openproject-api-v3",
       "title": "OpenProject 18.0.1 API v3 and administration for the structure and the migration",
       "summary": "OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.",
@@ -11267,6 +11428,10 @@
         },
         {
           "from": "GUIDE-openproject-structure",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-admin-forms",
           "field": "related"
         }
       ]
@@ -19673,6 +19838,14 @@
       },
       "backrefs": [
         {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-028",
+          "field": "related_tasks"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
           "field": "related_tasks"
         },
@@ -19746,6 +19919,7 @@
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -19790,7 +19964,8 @@
       "ADR-024",
       "ADR-025",
       "ADR-026",
-      "ADR-027"
+      "ADR-027",
+      "ADR-028"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -20017,6 +20192,9 @@
     "adguard": [
       "TASK-022"
     ],
+    "administration": [
+      "REF-openproject-18-admin-forms"
+    ],
     "adoption": [
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "TASK-109"
@@ -20150,6 +20328,7 @@
       "ADR-008",
       "ADR-014",
       "ADR-025",
+      "ADR-028",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
@@ -20321,6 +20500,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
@@ -20660,6 +20840,7 @@
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "TASK-092",
       "TASK-093",
@@ -20706,6 +20887,7 @@
     ],
     "packages": [
       "ADR-021",
+      "ADR-028",
       "ARCH-dokulab-program",
       "M016"
     ],
@@ -20920,6 +21102,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
@@ -21015,6 +21198,7 @@
     "security": [
       "ADR-008",
       "ADR-025",
+      "ADR-028",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
@@ -21066,6 +21250,7 @@
       "ADR-001"
     ],
     "supply-chain": [
+      "ADR-028",
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "TASK-113"
     ],

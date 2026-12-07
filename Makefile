@@ -763,7 +763,7 @@ CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID C
 CI_RUNNER_PUBLISH ?= disabled
 CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
-.PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure
+.PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure ci-base-digest
 
 # Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
 # pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
@@ -819,6 +819,40 @@ ci-runner-configure:
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
 	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
+
+# Read-only, anonymous: the digest of a published ci-base version, as the line ci_runner_ci_base_image takes
+# (configure-ci-runner.yml). Refuses a version the registry does not hold.
+#   make ci-base-digest CI_BASE_VERSION=1.1.0
+ci-base-digest:
+	@test -n "$(CI_BASE_VERSION)" || (echo "Set CI_BASE_VERSION=<published version>, e.g. 1.1.0" >&2; exit 1)
+	@scripts/ci-base-digest.sh "$(CI_BASE_VERSION)"
+
+# ─────────────────────────────────────────────
+# SDK releases (TASK-113): the upload runs here, never on a runner. The SDK's release.yml (tag push) tests and builds
+# without any credential and leaves the files as the run's artifact; this target checks them against `git archive` of
+# the tag (scripts/sdk_release_check.py: the SDK's code is only read) and uploads them with hash-locked twine.
+# Without the approval it is a plan (everything but the upload, anonymous reads only, no credential needed):
+#   make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2
+#   scripts/secrets.py run /forgejo-packages -- make sdk-release-upload SDK=doku-netbox-sdk TAG=v0.2.2 SDK_RELEASE_UPLOAD_APPROVED=yes
+# Store path /forgejo-packages: PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN (a token with write:package only).
+SDK_RELEASE_CREDENTIAL := PACKAGE_UPLOAD_USER PACKAGE_UPLOAD_TOKEN
+SDK_UPLOAD_VENV := .local/sdk-upload-venv
+
+.PHONY: sdk-release-upload
+sdk-release-upload:
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-plane-sdk" >&2; exit 1;; esac
+	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
+	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
+	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \
+	  for v in $(SDK_RELEASE_CREDENTIAL); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /forgejo-packages)" >&2; exit 1; }; done; \
+	  lock="$$(sed -n 's/.*--python-version \([0-9]*\.[0-9]*\).*/\1/p' requirements-sdk-upload.txt | head -n 1)"; \
+	  have="$$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"; \
+	  test -n "$$lock" && test "$$lock" = "$$have" || { echo "requirements-sdk-upload.txt is locked for Python $$lock, python3 is $$have: regenerate it (docs/guides/ci-runners.md, SDK releases: first setup)" >&2; exit 1; }; \
+	  python3 -m venv --clear "$(SDK_UPLOAD_VENV)"; \
+	  "$(SDK_UPLOAD_VENV)/bin/python" -m pip install --quiet --isolated --require-hashes --only-binary :all: --no-deps -r requirements-sdk-upload.txt; \
+	fi
+	@SDK_RELEASE_UPLOAD_APPROVED="$(SDK_RELEASE_UPLOAD_APPROVED)" python3 -I scripts/sdk-release-upload.py --repository "$(SDK)" --tag "$(TAG)" \
+	  $(if $(filter yes,$(SDK_RELEASE_UPLOAD_APPROVED)),--upload --twine "$(SDK_UPLOAD_VENV)/bin/twine")
 
 # ─────────────────────────────────────────────
 # General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
@@ -2739,14 +2773,14 @@ wiki-status:
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
 # through API v3 (projects, users, memberships, versions, labels, saved queries). The token is the lead's
 # administrator API token, OPENPROJECT_ADMIN_TOKEN in the secret store at /openproject; never an argument. Statuses,
-# types, roles, workflows and custom fields are entered by a person in the administration interface from
-# `make openproject-structure-checklist`; the plan verifies what the API can read and refuses to go on while it differs. Never deletes; a foreign object
-# with one of our names is reported and stops apply.
+# types, roles, workflows and custom fields are entered by `make openproject-admin-apply` below (the human-readable
+# statement and fallback: `make openproject-structure-checklist`); the plan verifies what the API can read and refuses
+# to go on while it differs. Never deletes; a foreign object with one of our names is reported and stops apply.
 # ─────────────────────────────────────────────
 
 OPENPROJECT_URL ?= https://openproject.doku-lab.net
 OPENPROJECT_STRUCTURE_REPORT := .local/openproject/structure-plan.json
-OPENPROJECT_STRUCTURE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
+OPENPROJECT_STRUCTURE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-structure.py
 
 .PHONY: openproject-structure-check openproject-structure-plan openproject-structure-apply openproject-structure-checklist
 
@@ -2769,6 +2803,38 @@ openproject-structure-apply:
 	@test "$(OPENPROJECT_STRUCTURE_APPROVED)" = yes || (echo "Writing the structure to OpenProject needs OPENPROJECT_STRUCTURE_APPROVED=yes (look at openproject-structure-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_STRUCTURE) apply $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX))
 
+# The administration checklist as a tool (TASK-094, docs/guides/openproject-structure.md "Administration"): signs in to
+# the web interface of OpenProject 18.0.1 as the instance administrator (OPENPROJECT_ADMIN_PASSWORD at /openproject,
+# OPENPROJECT_ADMIN_LOGIN if not "admin") and submits the administration forms as a browser does; API v3 for reading,
+# boards, memberships and the demonstration projects. Plan reads only (exit 0 nothing to do, 2 changes, 1 problem or
+# DIFFERENT); apply writes what is missing, reads back each write, and stores the API tokens it mints through
+# scripts/secrets.py set. OPENPROJECT_ADMIN_CORRECT="roles workflows": correct those DIFFERENT classes (guide table).
+# OPENPROJECT_DEBUG_DIR=.local/openproject/debug: keep a failed page's HTML, every value blanked (mode 600).
+OPENPROJECT_ADMIN = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-admin.py
+OPENPROJECT_ADMIN_FLAGS = $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
+  $(foreach c,$(OPENPROJECT_ADMIN_CORRECT),--correct $(c)) $(if $(OPENPROJECT_DEBUG_DIR),--debug-dir $(OPENPROJECT_DEBUG_DIR))
+
+.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply
+
+openproject-admin-check:
+	$(VENV)/bin/python tests/openproject-admin.py
+
+openproject-admin-plan:
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) plan $(OPENPROJECT_ADMIN_FLAGS)
+
+openproject-admin-apply:
+	@test "$(OPENPROJECT_ADMIN_APPROVED)" = yes || (echo "Changing OpenProject's administration needs OPENPROJECT_ADMIN_APPROVED=yes (look at openproject-admin-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_ADMIN_APPROVED=$(OPENPROJECT_ADMIN_APPROVED) $(OPENPROJECT_ADMIN) apply $(OPENPROJECT_ADMIN_FLAGS)
+
+# The seeded demonstration projects (docs/guides/openproject.md, live checklist step 6): demo-project and
+# your-scrum-project, by exact identifier, once every DokuLab project exists; anything else is reported and kept.
+openproject-admin-demo-plan:
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) demo-plan
+
+openproject-admin-demo-apply:
+	@test "$(OPENPROJECT_DEMO_REMOVAL_APPROVED)" = yes || (echo "Deleting the demonstration projects needs OPENPROJECT_DEMO_REMOVAL_APPROVED=yes (look at openproject-admin-demo-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_DEMO_REMOVAL_APPROVED=$(OPENPROJECT_DEMO_REMOVAL_APPROVED) $(OPENPROJECT_ADMIN) demo-apply
+
 # The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
 # OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
@@ -2779,7 +2845,7 @@ OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-exp
 OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
 OPENPROJECT_MIGRATE_FLAGS ?=
-OPENPROJECT_MIGRATE = OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
+OPENPROJECT_MIGRATE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
 # The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
 OPENPROJECT_NO_PLANE_EXPORT ?=
 # OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
@@ -2984,13 +3050,12 @@ plane-objects-mirror-files:
 # `openproject`, shared PostgreSQL, attachments on Garage, the chart's memcached. Installed and kept in sync by Argo CD
 # (services/argocd/apps/openproject.yaml pins the chart). Local accounts only: single sign-on is an Enterprise feature
 # of OpenProject (exception to ADR-017, docs/guides/openproject.md). Order of a first installation (the guide's
-# "Deployment"): openproject-check, openproject-secrets-init, postgresql-configure, garage-buckets-apply, dns-apply,
+# "Deployment"): openproject-check, openproject-secrets-init, postgresql-configure, garage-buckets-apply, dns-configure,
 # argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
 
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
-OPENPROJECT_URL := https://openproject.doku-lab.net
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
 # and /postgresql (the database role's password).
 OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \
@@ -3202,6 +3267,7 @@ WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py
 # Offline: renders the pinned chart with our values (needs the chart download) and checks the scripts of windmill/.
 windmill-k3s-check:
 	$(VENV)/bin/python tests/windmill-k3s.py
+	$(VENV)/bin/python tests/windmill-netbox.py
 
 # Writes the database connection string (environment only, never printed), then hands Windmill to Argo CD.
 #   scripts/secrets.py run /postgresql -- make windmill-deploy WINDMILL_DEPLOY_APPROVED=yes

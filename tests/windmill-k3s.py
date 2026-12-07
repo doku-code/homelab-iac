@@ -7,11 +7,11 @@ Compose deployment.)
 """
 import ast
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 import yaml
+from chart_render import ChartUnavailable, template
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/windmill"
@@ -28,11 +28,9 @@ def make_var(name):
 
 
 def chart():
-    result = subprocess.run(["helm", "template", "windmill", "windmill", "--repo", make_var("WINDMILL_K3S_REPO"), "--version",
-                             make_var("WINDMILL_K3S_CHART_VERSION"), "--namespace", "windmill", "-f", str(DIR / "values.yaml")],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    rendered = template(["windmill", "windmill", "--repo", make_var("WINDMILL_K3S_REPO"), "--version",
+                         make_var("WINDMILL_K3S_CHART_VERSION"), "--namespace", "windmill", "-f", str(DIR / "values.yaml")])
+    docs = [d for d in yaml.safe_load_all(rendered) if d]
     kinds = [d["kind"] for d in docs]
     assert "Secret" not in kinds and "StatefulSet" not in kinds and "Ingress" not in kinds, "no bundled database, no secret, no chart ingress"
     deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
@@ -86,7 +84,13 @@ def scripts():
         imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {
             node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module and not node.level}
         third_party = {name for name in imported if name not in sys.stdlib_module_names}
+        # DokuLab's own packages come from the DokuLab index, hash-pinned inside the script (tests/windmill-netbox.py),
+        # never from the header: Windmill would resolve a header line against pypi.org (dependency confusion).
+        if "doku_netbox" in third_party:
+            assert "DOKU_NETBOX = " in text and "--require-hashes" in text, f"{source}: doku-netbox without its pinned install"
+            third_party.discard("doku_netbox")
         if header:
+            assert not any(line.startswith("# doku") for line in header.group(1).splitlines()), f"{source}: a DokuLab package in the header"
             pins = dict(line[2:].split("==") for line in header.group(1).splitlines())
             assert all(re.fullmatch(r"[0-9]+(\.[0-9]+)+", version) for version in pins.values()), f"{source}: every requirement pinned"
             assert third_party <= {REQUIREMENT_OF.get(name.lower(), name) for name in pins}, f"{source}: imports {sorted(third_party)}, lists {sorted(pins)}"
@@ -120,7 +124,10 @@ def admin_tool():
 
 
 def main():
-    chart()
+    try:
+        chart()
+    except ChartUnavailable as reason:  # the scripts' checks below need no chart
+        print(f"SKIPPED: the chart rendering ({reason}); run tests/windmill-k3s.py where helm and the chart download are")
     admin_tool()
     access_and_database()
     scripts()

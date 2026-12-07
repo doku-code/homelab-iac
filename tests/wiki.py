@@ -540,11 +540,15 @@ def registry_and_repositories():
     """The SDK repositories come from the registry (public, with a release tag) and are published from that tag with
     their provenance; links inside one stay inside it, other files lead to Forgejo at the tag."""
     entries = {name: (tag, pinned) for name, tag, pinned in export.registry()}
-    assert entries["doku-automation/doku-netbox-sdk"][0] == "v0.2.1" and entries["doku-automation/doku-tofu-modules"][0] == "v1.0.0"
+    # Which tag each row names is the registry's to say (it changes with every release); what is checked here is that
+    # every published repository is public, tagged and pinned, and that the two special rows are treated as intended.
+    assert {"doku-automation/doku-secrets-sdk", "doku-automation/doku-netbox-sdk", "doku-automation/doku-tofu-modules",
+            "doku-automation/doku-ansible-collection"} <= set(entries), "the published packages of the registry"
+    assert all(re.fullmatch(r"v\d+\.\d+\.\d+", tag) for tag, _ in entries.values())
     assert all(re.fullmatch(r"[0-9a-f]{40}", pinned) for _, pinned in entries.values()), "every published tag is pinned to its full commit"
     published, skipped = export.read_registry()
-    assert export.REPOSITORY not in entries and dict(skipped)["doku-automation/doku-secrets-sdk"] == "no release tag", "skipped and named"
-    assert dict(skipped)["doku-platform/dokulab-sandbox"] == "not public" and "doku-automation/doku-plane-sdk" in dict(skipped)
+    assert export.REPOSITORY not in entries and export.REPOSITORY not in dict(skipped), "this repository is the export's own source"
+    assert dict(skipped)["doku-platform/dokulab-sandbox"] == "not public", "skipped and named"
     with tempfile.TemporaryDirectory(prefix="wiki-registry-") as directory:
         table = ("# R\n\n## Registry\n\n| Repository | Purpose | Package | Version | Consumers | Status | Task |\n|---|---|---|---|---|---|---|\n"
                  "| `o/a` | p | x | v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active | T |\n"

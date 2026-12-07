@@ -16,8 +16,9 @@ locals {
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }
 
+# doku-tofu-modules v1.2.0, pinned by commit because a tag can move (audit A1-06).
 module "vm" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.2.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=15582e400df366af5116ab06013421ba67064988" # v1.2.0
 
   profile = {
     node           = var.node

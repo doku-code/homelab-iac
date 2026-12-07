@@ -142,7 +142,7 @@ def verify_project_seed(client, config, plan: Plan, project: dict, seeded: dict,
         for key, spec in config["custom_fields"].items():
             if spec["name"] not in names:
                 plan.block("field", f"{ident}/{name}/{spec['name']}", "missing in the work package schema (checklist section D, "
-                           "and step H2 when the field is not for all projects)")
+                           "the form configuration of each type, then step H1)")
                 continue
             prop = schema[names[spec["name"]]]
             # The 18.0.1 schema documents minLength/maxLength for text properties, nothing for a regular expression:
@@ -436,8 +436,9 @@ def plan_boards(client, config, plan: Plan, projects: dict):
         if named:
             plan.add("board", f"{ident}/{config['boards']['name']}", "present")
         else:
-            plan.add("board", f"{ident}/{config['boards']['name']}", "missing (manual, guide \"Boards\")")
-            plan.manual.append(f"board {ident}: create {config['boards']['name']!r} by hand (guide \"Boards\")")
+            plan.add("board", f"{ident}/{config['boards']['name']}", "missing (make openproject-admin-apply, guide \"Boards\")")
+            plan.manual.append(f"board {ident}: {config['boards']['name']!r} is created by make openproject-admin-apply "
+                               "(guide \"Boards\")")
 
 
 def make_plan(client: op.Client, config: dict, root: Path) -> Plan:

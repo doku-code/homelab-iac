@@ -284,7 +284,7 @@ def make_targets():
     assert "tests/openproject.py" in recipe("openproject-check")
     order = re.search(r"Order of a first installation.*?: (.*?)\.\n# ─", (ROOT / "Makefile").read_text(), re.S).group(1)
     named = re.findall(r"[a-z]+(?:-[a-z]+)+", order)
-    assert named[:7] == ["openproject-check", "openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "dns-apply",
+    assert named[:7] == ["openproject-check", "openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "dns-configure",
                          "argocd-access", "openproject-deploy"], named
     guide = (ROOT / "docs/guides/openproject.md").read_text()
     steps = guide[guide.index("## Deployment"):guide.index("## Live checklist")]

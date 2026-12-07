@@ -12,9 +12,11 @@
 #   ci-runner-01  the trusted runner: the private Homelab repositories (cem, forgejo-custom-theme, oss-archive), whose
 #                 code only their collaborators write, and the publication process. No registration that a fork
 #                 pull request can reach.
-#   pool          ci-runner-02, …: every registration of a public repository or organization (homelab-iac,
+#   pool          ci-runner-02, …: every validation registration of a public repository or organization (homelab-iac,
 #                 doku-automation, doku-platform), fork pull requests included. No publication material, no host path.
-# A registration marked `public` never lands on a runner that holds a publication registration (asserted below).
+# A registration marked `public` never lands on a runner that holds a publication registration (asserted below). The
+# trusted label (homelab-publish) is never a validation label: a job that asks for it is served only by its
+# off-by-default process on ci-runner-01, never by the pool.
 #
 # Two runner processes, separated by what a job may mount:
 #   main     the validation registrations of this host; valid_volumes are only the named work caches of the
@@ -24,7 +26,12 @@
 #            rootful Podman socket (publish-ci-base.yml). Off unless asked for (-e ci_runner_publish_enabled=true,
 #            `make ci-runner-configure CI_RUNNER_PUBLISH=enabled`): when off, its service is stopped and disabled and its
 #            configuration (the registration) is removed from the VM.
-# No runner of this group holds an infrastructure, deployment or publication credential (ADR-008, ADR-014).
+# No runner configuration of this group holds an infrastructure, deployment or publication credential (ADR-008,
+# ADR-014; package uploads run from the workstation, `make sdk-release-upload`). Its jobs can still receive Forgejo
+# secrets: Forgejo hands every secret of a repository and its owner to every non-fork job of that repository, on
+# whichever runner serves it. homelab-iac's image publication credential is such a secret (publish-ci-base.yml), so
+# any job of a homelab-iac writer's branch can read it; what keeps a pushed image away from the runners is that every
+# label names its image by digest, changed only by a reviewed commit (docs/guides/ci-runners.md, "Trust model").
 - name: Configure the CI runners
   hosts: ci_runner
   become: true
@@ -37,6 +44,16 @@
     forgejo_runner_registry_username: "{{ lookup('ansible.builtin.env', 'REGISTRY_USERNAME') }}"
     forgejo_runner_registry_token: "{{ lookup('ansible.builtin.env', 'REGISTRY_READ_TOKEN') }}"
 
+    # The job image of every ci-base label, by digest (TASK-113, audit A2-03): a tag can be pushed again, a digest
+    # cannot. After a publication of publish-ci-base.yml, `make ci-base-digest CI_BASE_VERSION=<version>` prints the
+    # line to put here; the configure refuses any label image without @sha256 (below) except those listed in
+    # ci_runner_tag_images_accepted. Today: the hand-built 1.0.0, the image every label already runs.
+    ci_runner_ci_base_image: git.doku-lab.net/doku-code/ci-base:1.0.0@sha256:955bc9c5b143f83119c510c016fccc8349f79879d2acd6dd0aafce2a88a1bedb
+    # Label images still referenced by tag, each with its reason; the list only shrinks. cem-ci belongs to the private
+    # cem repository, whose registry entry an anonymous client cannot read: the lead reads its digest with a token.
+    ci_runner_tag_images_accepted:
+      - git.doku-lab.net/cem/cem-ci:1.0.3
+
     # Validation registrations: name -> env (prefix of its UUID/token pair), the runners that hold one, its labels,
     # whether a fork pull request can reach it (a public repository or organization: Forgejo 17.0.1 on 2026-12-05),
     # and the named work caches its jobs may mount.
@@ -47,8 +64,8 @@
         public: true
         hosts: [ci-runner-02]
         labels:
-          - homelab-iac:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
-          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "homelab-iac:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
       cem:
         env: CEM
         scope: repos/Homelab/cem
@@ -62,8 +79,8 @@
         public: false
         hosts: [ci-runner-01]
         labels:
-          - forgejo-theme:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
-          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "forgejo-theme:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
       oss-archive:
         env: OSS_ARCHIVE
         scope: repos/Homelab/oss-archive
@@ -71,8 +88,8 @@
         hosts: [ci-runner-01]
         volumes: [oss-archive-cache]
         labels:
-          - oss-archive:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
-          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "oss-archive:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
       # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
       doku-automation:
         env: DOKU_AUTOMATION
@@ -80,16 +97,16 @@
         public: true
         hosts: [ci-runner-02]
         labels:
-          - doku-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
-          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "doku-ci:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
       doku-platform:
         env: DOKU_PLATFORM
         scope: orgs/doku-platform
         public: true
         hosts: [ci-runner-02]
         labels:
-          - doku-platform-ci:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
-          - validation:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "doku-platform-ci:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
     # Trusted publication: one repository registration, one label, one runner. Its workflows run on push or
     # dispatch by the repository's writers; never give this label a pull_request workflow.
     ci_runner_publish_connections:
@@ -97,7 +114,7 @@
         env: PUBLISH_HOMELAB_IAC
         hosts: [ci-runner-01]
         labels:
-          - homelab-publish:docker://git.doku-lab.net/doku-code/ci-base:1.0.0
+          - "homelab-publish:docker://{{ ci_runner_ci_base_image }}"
     # Off by default: the lead turns it on for a dispatch of publish-ci-base.yml and off again (ADR-025, the guide).
     ci_runner_publish_enabled: false
 
@@ -214,11 +231,16 @@
     forgejo_runner_instances: >-
       {{ [ci_runner_main_instance] + ([ci_runner_publish_instance] if ci_runner_host_publish | length > 0 else []) }}
 
+    # Every label of this runner, and the image each one runs.
+    ci_runner_host_labels: >-
+      {{ (ci_runner_host_connections.values() | list + ci_runner_host_publish.values() | list)
+         | map(attribute='labels') | flatten | list }}
+    ci_runner_host_label_images: "{{ ci_runner_host_labels | map('regex_replace', '^[^:]+:docker://', '') | unique | sort }}"
     # The nightly clean-up keeps the images of this runner's labels (and, where publication runs, its base image)
-    # and the named volumes a job may mount.
+    # and the named volumes a job may mount. An image pulled by name:tag@digest is recorded by Podman as name@digest
+    # (no tag), so the kept names drop the tag of a digest reference.
     ci_runner_prune_keep_images: >-
-      {{ ((ci_runner_host_connections.values() | list + ci_runner_host_publish.values() | list)
-          | map(attribute='labels') | flatten | map('regex_replace', '^[^:]+:docker://', '') | list
+      {{ (ci_runner_host_label_images | map('regex_replace', ':[^:/@]+@', '@') | list
           + ([ci_runner_publish_base_image | regex_replace(':[^:/@]+@', '@')] if ci_runner_host_publish | length > 0 else []))
          | unique | sort }}
     ci_runner_prune_keep_volumes: "{{ ci_runner_host_volumes }}"
@@ -239,6 +261,12 @@
         ci_runner_needed_envs: >-
           {{ ci_runner_host_connections.values() | map(attribute='env') | list
              + (ci_runner_host_publish.values() | map(attribute='env') | list if ci_runner_publish_enabled | bool else []) }}
+        # The trusted labels (any runner's) and the validation labels (any runner's), by name.
+        ci_runner_trusted_label_names: >-
+          {{ ci_runner_publish_connections.values() | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '')
+             | unique | list }}
+        ci_runner_validation_label_names: >-
+          {{ ci_runner_connections.values() | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '') | unique | list }}
 
     - name: Require registrations for this runner, trusted placement and the publication label on ci-runner-01 only
       ansible.builtin.assert:
@@ -249,11 +277,22 @@
           - ci_runner_host_connections.values() | rejectattr('public', 'defined') | list | length == 0
           - ci_runner_host_volumes | select('search', '/') | list | length == 0
           - (inventory_hostname in ci_runner_pool_hosts) == (ci_runner_host_connections.values() | selectattr('public') | list | length > 0)
+          - ci_runner_trusted_label_names | intersect(ci_runner_validation_label_names) | length == 0
         fail_msg: >-
           {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication registration
           it must not hold, a public registration beside the publication process, a registration without `public`, a
           host path among its work caches, or is listed in ci_runner_pool_hosts (the egress filter's hosts) although
-          it holds no public registration, or the other way round.
+          it holds no public registration, or the other way round; or a trusted label
+          ({{ ci_runner_trusted_label_names | join(', ') }}) is also a validation label.
+
+    - name: Require every label image by digest (a tag can be pushed again)
+      ansible.builtin.assert:
+        that:
+          - item is search('@sha256:[0-9a-f]{64}$') or item in ci_runner_tag_images_accepted
+        fail_msg: >-
+          {{ item }} is referenced by tag. Put the digest in the label (make ci-base-digest CI_BASE_VERSION=<version>
+          for ci-base) or, with a reason, in ci_runner_tag_images_accepted.
+      loop: "{{ ci_runner_host_label_images }}"
 
     - name: Read each registration's visibility from Forgejo, anonymously
       ansible.builtin.uri:
