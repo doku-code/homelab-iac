@@ -321,6 +321,60 @@ hit = [x for x in lines(out, "form       ") if "PROBLEM" in x]
 check(code == 1 and hit and "status[excluded_from_totals] is rendered disabled" in hit[0],
       f"plan: an unexpected disabled control is a form PROBLEM ({code}; {hit})")
 
+# -- live run 3: the matrix's array-scheme boxes, the pre-checked pairs of status_ids[], the editor's row keys ---------
+f = fw.Fake(CONFIG)
+wid = next(iter(f.workflows))
+f.workflows[wid][(1, "always")] = {(1, 2), (2, 1)}
+session = web.Session(URL, transport=f)
+login = session.get("t", "/login").form("t", "/login", "POST")
+session.submit("t", login, [("username", "admin"), ("password", fw.SENTINEL_PASSWORD)], secret=True, expect=(200, 302, 303))
+
+
+def matrix_page(query, headers=None):
+    return session.get("t", f"/workflows/{wid}/matrix?{query}", expect=(200, 500),
+                       headers={"Turbo-Frame": "workflow-table"} if headers is None else headers)
+
+
+page = matrix_page("tab=always&role_ids%5B%5D=1")
+check('name="status[1][2][]"' in page.html and 'value="always"' in page.html,
+      "fake: matrix boxes are status[old][new][] with the tab as value (matrix_table_component.html.erb:170-175)")
+check(adm.checked_matrix(page, tab="always") == {("1", "2"), ("2", "1")}, "a matrix with a saved set is read as that set")
+fresh = matrix_page("tab=always&role_ids%5B%5D=2&status_ids%5B%5D=1&status_ids%5B%5D=2")
+check(fresh.html.count(" checked") == 4, "fake: status_ids[] pre-checks every pair of a status the role has not saved")
+check(adm.checked_matrix(matrix_page("tab=always&role_ids%5B%5D=2"), tab="always") == set(),
+      "a role with nothing saved is read as empty (no status_ids[])")
+for bad in ('<input type="checkbox" checked name="status[1][2]" value="always">',
+            '<input type="checkbox" checked name="status[1][2][]" value="1">'):
+    try:
+        adm.checked_matrix(web.Page(200, "/m", bad.encode(), []), tab="always")
+        check(False, f"a matrix box named or valued otherwise is a form difference ({bad})")
+    except web.FormMismatch:
+        pass
+check(matrix_page("tab=always&role_ids%5B%5D=1", headers={}).status == 500,
+      "fake: the matrix without the Turbo-Frame header answers 500, as live")
+r = Run()
+code, out, err = r("apply")
+check(r.fake.matrix_keys and all(k.endswith("][]") for k in r.fake.matrix_keys),
+      "apply sends status[old][new][] as the browser does")
+code, out, err = r("plan")
+flows = lines(out, "workflow   ")
+check(flows and all(re.search(r": \d+ transitions$", x) for x in flows),
+      f"a second plan after an apply shows every workflow ok ({[x for x in flows if not x.endswith(' transitions')][:2]})")
+details = next(g for g in r.fake.forms[r.fake.type_named("Task")["form"]]["groups"] if g["key"] == "details")
+check(sum(k.startswith("custom_field_") for k in details["items"]) == 2 and "PROBLEM" not in out,
+      "the editor's custom_field_<id> rows are found and moved into Details")
+r = Run()   # run 3's state: of the DokuLab roles' transitions only Task's Lead/always is saved
+r("apply")
+dokulab = {r.fake.role_named(n)[0] for n in ("DokuLab Lead", "DokuLab Worker", "DokuLab Migration", "DokuLab Reader")}
+task_flow, lead = r.fake.type_named("Task")["workflow"], r.fake.role_named("DokuLab Lead")[0]
+for w, saved in r.fake.workflows.items():
+    for key in [k for k in saved if k[0] in dokulab and (w, k) != (task_flow, (lead, "always"))]:
+        del saved[key]
+code, out, err = r("plan")
+check(re.search(r"\(Task[^)]*\)/DokuLab Lead/always: 132 transitions$", out, re.M)
+      and re.search(r"\(Feature\)/DokuLab Lead/always: set 132 transitions$", out, re.M),
+      f"run 3's state: Task's Lead/always ok, the others set ({lines(out, 'Lead/always')})")
+
 # every other state reader: a control rendered disabled where 18.0.1 renders none is a form PROBLEM in the plan, before
 # any write (a disabled control would otherwise read as unchecked)
 def disabled_reader(label, spoil, field):

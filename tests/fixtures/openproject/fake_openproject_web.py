@@ -49,6 +49,7 @@ class Fake:
         self.ignored: list[tuple[str, re.Pattern]] = []
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
+        self.matrix_keys: list[str] = []             # the box names every matrix PATCH sent
         self.matrix_readonly = False                 # a variant: every matrix box disabled (a read-only matrix)
         self.disabled: dict[str, set[str]] = {}       # a variant: controls a page renders disabled (path → names)
         self.consent_required = False
@@ -518,26 +519,34 @@ class Fake:
         m = re.fullmatch(r"/workflows/(\d+)/matrix", path)
         if m:
             wid = int(m.group(1))
+            if wid not in self.workflows:   # live: an unknown workflow answers 500
+                return self.page(500, "<h1>Internal error</h1>", session)
             if verb == "GET":
-                if not frame:
-                    return self.redirect(f"/workflows/{wid}/edit", session)
+                if not frame:               # live: without the Turbo-Frame header, 500 (run 3)
+                    return self.page(500, "<h1>Internal error</h1>", session)
                 rid, tab = int(query["role_ids[]"][0]), query.get("tab", ["always"])[0]
-                shown = [int(s) for s in query.get("status_ids[]", [])] or list(self.statuses)
                 have = self.workflows[wid].get((rid, tab), set())
+                # matrix_context.rb: the axes are the role's saved statuses on the tab plus the requested ones; a pair
+                # touching a requested status not saved (added_status_ids) is rendered checked (newly_added?)
+                saved = sorted({s for pair in have for s in pair})
+                added = [int(s) for s in query.get("status_ids[]", []) if int(s) not in saved]
+                shown = saved + added
                 off = " disabled" if self.matrix_readonly else ""   # matrix_table_component.html.erb:176
-                boxes = "".join(f'<input type="checkbox"{off} name="status[{a}][{b}]" value="1"'
-                                f'{" checked" if (a, b) in have else ""}>'
-                                for a in shown for b in shown if a != b)
+                boxes = "".join(f'<input id="status_{a}_{b}" data-checkable-target="checkbox" type="checkbox"{off} '
+                                f'value="{tab}"{" checked" if (a, b) in have or a in added or b in added else ""} '
+                                f'name="status[{a}][{b}][]">'
+                                for a in shown for b in shown)
                 return ok(f'<turbo-frame id="workflow-table">{boxes}</turbo-frame>', full=False)
             if verb == "PATCH":
                 rids, tab = [int(r) for r in form.get("role_ids[]", [])], form.get("tab", [""])[0]
                 if tab not in ("always", "author", "assignee") or not rids:
                     return self.page(422, '<p class="flash error">Unsuccessful update</p>', session, False)
                 pairs = set()
-                for key in form:
-                    mm = re.fullmatch(r"status\[(\d+)\]\[(\d+)\]", key)
+                for key in form:   # matrix_update_service.rb#matrix: only the keys count (both forms work)
+                    mm = re.fullmatch(r"status\[(\d+)\]\[(\d+)\](\[\])?", key)
                     if mm:
                         pairs.add((int(mm.group(1)), int(mm.group(2))))
+                        self.matrix_keys.append(key)
                 for rid in rids:
                     self.workflows[wid][(rid, tab)] = pairs
                 return ok('<turbo-stream action="update"></turbo-stream>', full=False)
@@ -667,7 +676,7 @@ class Fake:
         conf = self.forms[fid]
         placed = {k for g in conf["groups"] for k in g["items"]}
         for cf in self.fields:     # reconcile_editor_records: a new custom field starts inactive
-            key = f"custom_field{cf}"
+            key = f"custom_field_{cf}"   # CustomField#attribute_name, as the live editor shows it
             if key not in placed and key not in conf["inactive"]:
                 conf["inactive"].append(key)
         out = []
