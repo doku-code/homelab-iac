@@ -231,11 +231,20 @@ def load_snapshots(seed):
 
 
 def load_iac(seed):
-    """VMs as the roots define them, from `tofu output -json ansible_inventory` of each root."""
+    """VMs as the roots define them, from `tofu output -json ansible_inventory` of each root. A root marked
+    `unapplied: true` (in the repository, never applied: no state anywhere) is skipped without calling tofu; the mark
+    beside a state file is refused, so it cannot hide machines that exist. An unmarked root whose output fails stays
+    fatal: a state missing on this machine must not read as "no machines"."""
     tofu = os.environ.get("TOFU", "tofu")
     config = package_config(seed)
     machines = []
     for entry in seed["iac_roots"]:
+        if entry.get("unapplied"):
+            if (ROOT / "terraform/stacks" / entry["root"] / "terraform.tfstate").exists():
+                die(f"root {entry['root']}: marked `unapplied` in {SEED.name} but has a terraform.tfstate: "
+                    "it has been applied, remove the mark")
+            print(f"netbox-sync: root {entry['root']}: not applied yet (marked `unapplied`), skipped", file=sys.stderr)
+            continue
         result = subprocess.run([tofu, f"-chdir={ROOT / 'terraform/stacks' / entry['root']}", "output", "-json", "ansible_inventory"],
                                 capture_output=True, text=True, env=session_env())
         if result.returncode != 0:

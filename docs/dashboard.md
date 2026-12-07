@@ -113,6 +113,7 @@ gantt
 | TASK-102 | high | M026 | [Authentik integration audit and remediation: applications, providers, outposts and flows against deployed services, Forgejo sign-in, documented exceptions](../tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md) |
 | TASK-103 | high | M026 | [Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](../tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) |
 | TASK-105 | high | M023 | [Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](../tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) |
+| TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
 | TASK-037 | medium | M010 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) |
@@ -147,7 +148,6 @@ gantt
 | TASK-096 | high | M025 | [Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](../tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) |
 | TASK-097 | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) |
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
-| TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
 | TASK-012 | medium | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) |
