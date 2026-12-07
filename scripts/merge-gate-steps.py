@@ -536,8 +536,22 @@ def check_workflow_set(root: Path) -> None:
             raise PlanError(f"{path.name}: may only run on {', '.join(rule['triggers'])}, not {sorted(_triggers(data))}")
 
 
+def check_skips_next():
+    """A SKIPS_NEXT entry stands for its own step only: the same workflow and step name as the SKIPS key it maps to,
+    and that key reviewed in SKIPS. Checked here, by the trusted copy, not only by the candidate's tests."""
+    for new, old in SKIPS_NEXT.items():
+        if not (isinstance(new, tuple) and isinstance(old, tuple) and len(new) == len(old) == 3):
+            raise PlanError(f"SKIPS_NEXT: {new!r} -> {old!r}: both sides are (workflow, step name, sha256)")
+        if new[:2] != old[:2]:
+            raise PlanError(f"SKIPS_NEXT: {new[0]} step {new[1]!r} maps to {old[0]} step {old[1]!r}: a new text keeps "
+                            "its workflow and step name")
+        if old not in SKIPS:
+            raise PlanError(f"SKIPS_NEXT: {new[0]} step {new[1]!r} maps to a key that is not in SKIPS (sha256 {old[2]})")
+
+
 def plan(root: Path) -> list[dict]:
     """Every step of the gated workflows in order: {workflow, job, name, action: run|skip|maps, ...}."""
+    check_skips_next()
     check_workflow_set(root)
     steps = []
     for workflow in GATED:

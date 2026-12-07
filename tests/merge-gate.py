@@ -650,6 +650,26 @@ def check_parser(tmp: Path):
             assert isinstance(pins, tuple) and 1 <= len(pins) <= 2 and len(set(pins)) == len(pins), (name, pins)
             assert all(re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins), (name, pins)
             assert M._on_digest(M.load(ROOT, name)) in pins, f"{name}: its `on:` is none of its pins"
+    # The parser itself refuses a SKIPS_NEXT entry keyed under another workflow or step name than its SKIPS key, or
+    # whose key is not in SKIPS: a mis-keyed entry would give a run step the checkout's skip.
+    skipped = next(iter(M.SKIPS))
+    run_step = next(s for j in M.load(ROOT, "validate.yml")["jobs"].values() for s in j["steps"] if "run" in s)
+    run_key = ("validate.yml", str(run_step.get("name") or run_step["run"]).splitlines()[0], M.step_digest(run_step))
+    saved_next = M.SKIPS_NEXT
+    try:
+        for entries, words in (({run_key: skipped}, "a new text keeps its workflow and step name"),
+                               ({(skipped[0], "Other name", "1" * 64): skipped}, "a new text keeps its workflow and step name"),
+                               ({skipped[:2] + ("2" * 64,): skipped[:2] + ("3" * 64,)}, "a key that is not in SKIPS")):
+            M.SKIPS_NEXT = {**saved_next, **entries}
+            try:
+                M.plan(ROOT)
+            except M.PlanError as error:
+                assert words in str(error), (entries, error)
+            else:
+                raise AssertionError(f"SKIPS_NEXT {entries} was accepted")
+    finally:
+        M.SKIPS_NEXT = saved_next
+    M.plan(ROOT)
     # A skipped step's reviewed new text on its way (SKIPS_NEXT): the workflows with it plan the same skip; any other
     # text of that step is still refused.
     for new, old in M.SKIPS_NEXT.items():
