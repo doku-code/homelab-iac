@@ -92,6 +92,7 @@ gantt
 | TASK-049 | critical | M017 | [Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](../tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) |
 | TASK-066 | critical | M023 | [Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](../tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) |
 | TASK-092 | critical | M025 | [OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations](../tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md) |
+| TASK-113 | critical | M027 | [Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators](../tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md) |
 | TASK-022 | high | M010 | [Edge migration: certificates, Caddy sites on Traefik, AdGuard as code](../tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md) |
 | TASK-041 | high | M004 | [Cilium replaces Flannel and kube-proxy on the k3s cluster, with Hubble](../tasks/TASK-041-cilium-replaces-flannel-and-kube-proxy-on-the-k3s-cluster-wi.md) |
 | TASK-042 | high | M015 | [Edge proxy pair outside k3s: infra-edge-01 and infra-edge-02 with a shared address](../tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md) |
@@ -117,6 +118,8 @@ gantt
 | TASK-105 | high | M023 | [Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](../tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) |
 | TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
 | TASK-107 | high | M027 | [Engineering audit baseline of 2026-12: repositories, SDK adoption, duplicates, packaging, documentation, CI performance, workflows and OpenProject](../tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md) |
+| TASK-109 | high | M027 | [SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](../tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) |
+| TASK-112 | high | M027 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
 | TASK-037 | medium | M010 | [TrueNAS under management: metrics in Grafana, apps as code, housekeeping](../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) |
@@ -145,7 +148,6 @@ gantt
 
 | ID | Priority | Milestone | Title |
 |----|----------|-----------|-------|
-| TASK-113 | critical | M027 | [Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators](../tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md) |
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-005 | high | M010 | [Migration order and bootstrap credential requirements](../tasks/TASK-005-migration-order-and-bootstrap-credentials.md) |
 | TASK-079 | high | M024 | [CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](../tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md) |
@@ -153,10 +155,8 @@ gantt
 | TASK-097 | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) |
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
 | TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
-| TASK-109 | high | M027 | [SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](../tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) |
 | TASK-110 | high | M027 | [Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted](../tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md) |
 | TASK-111 | high | M027 | [Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](../tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) |
-| TASK-112 | high | M027 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) |
 | TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |

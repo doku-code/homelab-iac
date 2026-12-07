@@ -3,7 +3,7 @@ id: TASK-109
 title: "SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired"
 summary: "Each reusable package runs as a published artifact in an operational path of its consumer; local copies are reconciled into the library and retired or justified, with a check against reappearance"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
@@ -19,7 +19,9 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 delivered by a worker (claude-opus-5-5, medium) and reviewed (opus, high; minors fixed): deploy-runner on the published headless-vm module pinned by commit, Windmill''s NetBox scripts on the hash-pinned doku-netbox, one GET-only Proxmox client (scripts/proxmox_read.py), one metrics push (scripts/job_metrics.py), a test against new copies (tests/collection-adoption.py), the secrets wrapper on exported names. Merged to main in 4c7c79a6 through the gate (08:26Z), CI watched.'
+- '2026-12-07 08:40Z live (lead): make deploy-runner-plan with the published module: No changes, 1 machine of the plan agrees with NetBox. make windmill-push: the three f/netbox scripts updated, nothing else changed. In Windmill: f/netbox/inventory_summary and f/netbox/next_free (role storage: VM id 351, 192.168.0.51/24) answer with the library installed from the registry by its pinned hashes; f/netbox/list_roles failed with KeyError ansible_group, a fault older than this task (the role home-assistant has no Ansible group): corrected with a test on the following candidate, to run again after its merge. Not yet shown live: a plan of the two roots whose module pin moved from a tag to its commit (disposable-vm, ci-runner-pool), and doku-secrets 0.1.1 with the exported helpers (branch ready, not released).'
 program:
   repo: homelab-iac
   stage: planned

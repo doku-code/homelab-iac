@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - openproject
 - workflow
@@ -28,6 +28,8 @@ evidence:
 - '2026-12-05: started with the brief for TASK-094 and TASK-095 (client, structure file, plan and apply, migration tool); no delivery yet'
 - '2026-12-05 delivered with TASK-095 (worker/task-094-structure ebf910a30): structure.yaml, the seed, plan and apply through API v3, the migration tool; tests pass on the workstation; nothing has run against an OpenProject. Operator''s requirements of 2026-12-05 for the review: the seeding mechanism for statuses, types, roles and workflows reviewed independently; supported, reproducible, upgrade-safe mechanisms only, no direct database manipulation to get around a missing API operation.'
 - '2026-12-05 independent review (opus, high) of ebf910a30 with TASK-095: six majors, four minors. Decisions (lead, on the operator''s instruction of the same day): the seed creates and changes nothing: statuses, types, custom fields, roles and workflows are entered in the administration interface from a checklist generated from structure.yaml and verified by the plan and by a permission and transition table under non-administrator accounts; the role DokuLab Lead gets an explicit permission list; migrate and verify run as a non-administrator account; https only. With the worker (.local/reviews/094-095-findings.md).'
+- '2026-12-07: make openproject-admin-plan and -apply (scripts/openproject-admin.py with scripts/openproject_web.py) script the administrator checklist: sign-in, version guard, statuses, types, roles, custom fields, form configurations, workflows, accounts with their API tokens into the store, boards, the demonstration projects behind their own approval. Reviewed in three rounds (opus, high): one blocker and nine majors over the rounds, all fixed; merged to main in 4c7c79a6.'
+- '2026-12-07 08:30Z first live plan (lead): signs in as admin, OpenProject 18.0.1, the 12 statuses planned as create; stops at the type creation because the live wizard serves its form at the step details and not on its first page. Nothing written. Form structure read with the tool''s library and sent to the worker (no value kept); the worker also makes the plan report every differing form in one run.'
 program:
   repo: homelab-iac
   stage: review
