@@ -25,6 +25,10 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
 PATRONI = ROOT / "ansible/roles/patroni_postgresql"
 ROLE = ROOT / "ansible/roles/pgbackrest"
 ALLOY = ROOT / "ansible/roles/alloy_agent"
@@ -1963,7 +1967,7 @@ def test_keys_and_gates():
     recovery = tomllib.loads((ROOT / "doku-secrets.toml").read_text())["recovery"]
     assert "/postgresql" in recovery["bootstrap_paths"]
 
-    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "TMPDIR": os.environ["TMPDIR"]}
     for target, variable in (("postgresql-backup-secrets", "POSTGRESQL_BACKUP_SECRETS_APPROVED"),
                              ("postgresql-backup-configure", "POSTGRESQL_BACKUP_CONFIGURE_APPROVED"),
                              ("postgresql-restart-pending", "POSTGRESQL_RESTART_APPROVED"),

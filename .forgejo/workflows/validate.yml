@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: https://code.forgejo.org/actions/checkout@v6.0.0
+        uses: https://code.forgejo.org/actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -291,6 +291,14 @@ jobs:
       # Offline: loopback HTTP servers only; no Proxmox, no VictoriaMetrics.
       - name: Test the scripts' shared Proxmox read client and job-metrics push offline
         run: .venv/bin/python tests/shared-clients.py
+
+      # Offline: an in-process stand-in for Forgejo's Actions API in the shapes read live; no listener, no network.
+      - name: Test the CI collector against a stand-in Forgejo API offline
+        run: .venv/bin/python tests/ci-collector.py
+
+      # Offline: the tests' temporary directories are removed on success, failure, a signal and in forked children.
+      - name: Test that the tests leave no temporary files
+        run: .venv/bin/python tests/tempdirs.py
 
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).

@@ -88,13 +88,36 @@ whose subject, name, custom field value or formatted `raw` text did not:
   `|`, and only if the per-paragraph pairing equals the per-line pairing on every line (else nothing in the
   paragraph is protected); (iii) nothing else. A bare URL becomes an explicit `<url>` autolink only when it is
   strict (http or https; no `*`, `_`, `~`, `,`, `<`, `>`, backtick, quote, backslash or whitespace; trailing
-  punctuation left out); any other URL-looking text is escaped. A link (text, destination, optional title) keeps its destination
+  punctuation left out) and its text holds no link form, mention or macro as neutral() finds them (OpenProject
+  18.0.1 runs its link matcher over an autolink's text: `<https://x-#12>` became a link to `https://x-` and a work
+  package link `#12`; `https://x.example/a.#12` stayed whole but is not kept either); an explicit `<url>` is judged
+  the same; any other URL-looking text is escaped. A link (text, destination, optional title) keeps its destination
   only if it is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` that does not start with
-  `//` or with `/` and a backslash (no backtick in the link, no reference definition in the document); text and
-  title are escaped; otherwise the `[` is escaped and the construct is text. A kept URL or destination holds no
+  `//` or with `/` and a backslash (no backtick in the link, no reference definition in the document), and only if
+  it is inert like a kept URL, its title has no backslash before its closing quote and its line holds no unescaped
+  `|`: when CommonMark reads no link the destination is text (review round 1, 18.0.1: `[x](#12 "a\")` and the
+  table row `| [a|b](#12) |` linked work package 12; OpenProject's renderer takes the longest title it can, so
+  any backslash there may stretch the title to a later quote). A relative destination starting with `www.`, in any
+  case, is never kept: as text it autolinks (review round 2, 18.0.1: a link to `www.x.example` whose title ended in `\\"` became a
+  link to `http://www.x.example`). So a relative `#12` or `user#4` is never kept, nor a strict URL holding a form
+  after punctuation (`[a](https://x.example/#12)`, `[k](https://x.example/a.#3)` in `t-auto-3`), nor a link in a
+  table row; the cost: such a link shows as its Markdown text, with `!#12` for `#12`. Text and title are escaped; otherwise
+  the `[` is escaped and the construct is text. A form after `_` gets its `!` as after other punctuation (an
+  unescaped `_` may vanish as emphasis: `_#12_` linked #12), and so does `r12` before `_` or any other non-letter;
+  the visible `!` is the accepted cost, also where OpenProject leaves it (it consumes `!` only where a form would
+  link: `==x==!#12`, `[^1]!#12` and `&amp;!#12` show the `!`, 18.0.1, `t-word-1`). A kept URL or destination holds no
   character reference: an `&` only as a query separator directly followed by a name of `[A-Za-z0-9_.-]` and `=`.
   An image is never kept, whatever its destination (a remote image would load for every reader): its `[` is
-  escaped and it stays text. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
+  escaped and it stays text. What stays text must not become a link another way (OpenProject 18.0.1, 2026-12-07):
+  every `](` and `]:` that does not belong to a kept link is escaped (`\](`), so a construct the link rule does not
+  recognise (a pointy destination `<x`, a backtick in a destination or title) is no inline link or reference
+  definition; every `http:`, `https:`, `ftp:` and `www.` left as text gets a WORD JOINER after the scheme or
+  `www`, because OpenProject autolinks bare URLs in text, a backslash escape notwithstanding; and every `@` gets
+  one after it (the e-mail autolink took `a@-x.example`, `b@.x.example` and `c@\_x.example`, also from neutral()).
+  The joiner's costs: a URL, address or `{{…}}` copied from the page carries the invisible U+2060; search misses
+  the text; a manual edit in the editor may strip it, leaving the text live (verify's SHA-256 covers the joiner,
+  so the next run reports that change). Whether storage and the editor keep U+2060 is not observed: read
+  `description.raw` of the text check's work package through the API, or compare the dump's `gfm` and `html`. The cost is accepted: a visible `!` or `&lt;` in a code span or link the rule does not
   protect. gfm() is defence in depth for Git text, which is reviewed before it is merged; the offline tests (the
   corpus `tests/fixtures/openproject/text-corpus.yaml`, CommonMark's code span examples, generated combinations)
   show only that gfm() follows rule A. That OpenProject agrees is shown by `make openproject-text-check` (step 1b of
@@ -107,7 +130,8 @@ whose subject, name, custom field value or formatted `raw` text did not:
   - OpenProject's link forms (`#12`, `##12`, `###12`, `version#3`, `version:"…"`, `project#`, `user#4`, `user:"…"`,
     `meeting#`, `document#`, `message#`, `attachment:`, `commit:`, `source:`, `r43`, the `workPackageValue:` and
     `projectLabel:` macros, …) get the `!` prefix;
-  - `{{macro}}`, double-bracket wiki links and `@name` get a WORD JOINER (U+2060) between their characters.
+  - `{{macro}}`, double-bracket wiki links and every `@` get a WORD JOINER (U+2060) between their characters, and
+    `http:`, `https:`, `ftp:` and `www.` one after the scheme or `www` (no autolink).
 
 The tests run a corpus of hostile strings through it and check both the Markdown and what it renders to. A key line
 (`plane-comment:…`, `plane-decision:…`) counts only as the last line of a note whose author, read through the API,
@@ -237,30 +261,90 @@ fields, labels and users are the instance's, shared with the real run; versions 
    `make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`.
 
    1b. **The text check**, before any real plan:
-   `make openproject-text-check OPENPROJECT_TEXT_CHECK_APPROVED=yes OPENPROJECT_PREFIX=scratch-`. As the lead
-   (`OPENPROJECT_LEAD_TOKEN`; an administrator is refused, and so is a run without the scratch prefix) it creates one
-   work package `gfm() text check` in `scratch-dokulab-sandbox`, sets its description to gfm() of each entry of
-   `tests/fixtures/openproject/text-corpus.yaml` in turn and reads back OpenProject's `description.html`. It deletes
-   nothing (the work package goes with the scratch hierarchy in step 8). gfm() for Git text is defence in depth for
-   input that is reviewed before it is merged; this check, not the offline tests, is what shows that OpenProject's
-   renderer agrees with gfm()'s rule. Expected, exit 0:
+   `make openproject-text-check OPENPROJECT_TEXT_CHECK_APPROVED=yes OPENPROJECT_PREFIX=scratch- OPENPROJECT_TEXT_DUMP=.local/openproject/text-check-<date>.json`.
+   As the lead (`OPENPROJECT_LEAD_TOKEN`; an administrator is refused, and so is a run without the scratch prefix) it
+   creates one work package `gfm() text check` in `scratch-dokulab-sandbox`, sets its description to each entry of
+   `tests/fixtures/openproject/text-corpus.yaml` in turn (gfm() of the source; neutral() for kind `plane`, Plane
+   text, and a second time for `plane-01` to `plane-14` as `<id>-as-plane`; quoted() for kind `quoted`) and reads
+   back OpenProject's `description.html`. Plane text may render only paragraphs, line breaks and block quotes. It deletes nothing (the work package goes with the scratch
+   hierarchy in step 8). gfm() for Git text is defence in depth for input that is reviewed before it is merged; this
+   check, not the offline tests, is what shows that OpenProject's renderer agrees with gfm()'s rule. Expected, exit 0:
 
    ```text
    work package #<n> in scratch-dokulab-sandbox (left there; nothing is deleted)
    ok   plane-01
-   …                                   (one `ok` line per adversarial entry)
-   info benign-fence: "<pre><code …>make openproject-migrate-plan TASK=&lt;id&gt; …</code></pre>"
+   …                                   (one `ok` line per adversarial, plane or quoted entry)
+   info benign-fence: "<pre …>make openproject-migrate-plan TASK=&lt;id&gt; …</pre>"
    …                                   (one `info` line per benign entry: read them, the cosmetic cost shows here)
-   text-check: 48 entr(ies), 42 adversarial, 0 rendered more than plain Markdown
+   text-check: 83 entr(ies), 77 adversarial, plane or quoted, 0 rendered more than plain Markdown
+   dump: .local/openproject/text-check-<date>.json
    ```
 
-   A `FAIL <id>: …` line names what OpenProject rendered beyond plain Markdown (an element outside p, a, code, pre,
-   lists, table parts, em/strong, del, headings, br, hr, blockquote and a task list checkbox; a class; an attribute; a
-   link to a target gfm() did not keep), exit 2. `a-1` to `a-3` probe the gaps closed after round 5 (images,
-   a protocol-relative destination, an entity in a URL): they must pass like the others. A FAIL
-   naming only `rel`, `target` or a class on a link to a URL the entry spelled may mean OpenProject decorates plain
-   links: record what it emits and extend `ATTRIBUTES` in `scripts/openproject_text_check.py` only after reading the
-   HTML. Any other FAIL: stop, gfm() and OpenProject disagree; no real plan until rule A is changed.
+   **The decoration.** OpenProject wraps plain Markdown in its user-content markup. The check allows it exactly, per
+   element, as observed on 18.0.1 on 2026-12-07 (`CLASSES` and the rules beside it in
+   `scripts/openproject_text_check.py`; the evidence is `tests/fixtures/openproject/rendered-18.0.1.json`):
+
+   | Element | Allowed |
+   |---|---|
+   | `p`, `blockquote`, `code`, `li`, `ol`, `table`, `thead`, `tr`, `td`, `input` | class `op-uc-p`, `op-uc-blockquote`, `op-uc-code`, `op-uc-list--item`, `op-uc-list`, `op-uc-table`, `op-uc-table--head`, `op-uc-table--row`, `op-uc-table--cell`, `op-uc-list--task-checkbox` |
+   | `ul` | class `op-uc-list`, and `op-uc-list_task-list` for a task list |
+   | `th` | class `op-uc-table--cell op-uc-table--cell_head` |
+   | `h1` … `h6` | class `op-uc-hN`; `id` only `op-frag-…` |
+   | permalink `a` in a heading | exactly the classes `op-uc-link_permalink icon-link op-uc-link`, `aria-hidden="true"`, `rel`, and `href` = `#` + its heading's id; no other attribute |
+   | `a` | class `op-uc-link`; `rel` only `noopener noreferrer nofollow`, `target` only `_top`; `title`; the `href` must be a target gfm() kept |
+   | `figure`, `div` | only as the table wrapper: `<figure class="op-uc-figure">` holding only `<div class="op-uc-figure--content">` holding only the table |
+   | `pre` | class `op-uc-code-block`, with `lang="<l>"` also `highlight` and `highlight-<l>` |
+   | `span` | only inside a `pre`, exactly one highlighter token class (a lower-case letter and at most two lower-case letters or digits: `nv`, `o`, `s2`), no other attribute |
+
+   Nothing is allowed by prefix. A work package link (`issue work_package`, the hover-card `data-` attributes,
+   `aria-label`), a mention and a macro keep failing.
+
+   A `FAIL <id>: …` line names what OpenProject rendered beyond that, exit 2. Two kinds read differently:
+
+   - a **decoration FAIL** names only markup: `<p> with class 'op-uc-p-new'`, `<span> other than a highlighter token
+     in <pre> ('…')`, `<a> rel '…'`, `<figure> other than the table wrapper`. The text is what gfm() meant; a new
+     OpenProject version may decorate differently. Read the HTML in the dump, and extend the allow-list only for
+     markup that carries no link, mention or macro, naming the version and the date;
+   - a **disagreement** names a link or an element: `link to '/u%60', not a target gfm() kept`, `<a> with class
+     'issue work_package'`, `element <mention>`. gfm() and OpenProject disagree: stop, no real plan until rule A is
+     changed and the check passes again.
+
+   Keep the dump (`OPENPROJECT_TEXT_DUMP`, `--dump <file>`: a new file under `.local/` only, never overwritten,
+   written also when the run stops, then with `"complete": false`) as the run's evidence. It holds no text of the
+   instance: the text of every link OpenProject made (work package, user, version, project), mention and macro, and
+   every `aria-label`, `title` and `data-*` value (hover-card URLs) are replaced. Its `openproject_pinned` field
+   is the image tag pinned in Git that the Make target passes (`--openproject-version`), not what the instance runs
+   (API v3 shows `coreVersion` to administrators only, so the lead's runs of 2026-12-07 wrote "unknown"). A dump
+   that cannot be written is reported (`dump not written`) without hiding the error that stopped a run. The
+   redaction covers links, mentions, macros, `opce-*` elements and those attributes only: read a dump before it
+   becomes a fixture. For a new OpenProject
+   version it becomes the fixture `tests/fixtures/openproject/rendered-<version>.json`: check it holds nothing of
+   the instance but ids, then add the decoration it shows and a test like `test_rendered_fixture` in
+   `tests/openproject-structure.py`, which runs today's verdict over 18.0.1's HTML.
+
+   On 18.0.1 (2026-12-07, gfm() before TASK-095's fix) the run failed every adversarial entry on decoration alone,
+   and once the decoration is allowed six entries disagree; the fixture keeps their HTML and the test requires that
+   it keeps failing: `r5-11` (`#12` linked inside the autolink `<https://x-#12>`), `r4-2` (`[a](<x …)` a link
+   to `%3Cx`), `r5-1` and `r5-2` (a link with a backtick in its destination or title), `a-3` and `a-1`
+   (OpenProject's own autolink of a URL gfm() left as text). Expected after the fix, each `ok`: `r5-11`, `t-url-1`,
+   `t-url-2` (no URL with a form kept); `r4-2`, `r5-1`, `r5-2`, `t-link-1` to `t-link-4` (`](` and `]:` escaped);
+   `a-1`, `a-3`, `t-auto-1` to `t-auto-3` (a WORD JOINER after the scheme); `plane-15` to `plane-17` (the same
+   classes through neutral()).
+
+   The lead's probe of 2026-12-07 18:26Z (gfm() of 36581f0b) found five more, now in the fixture too: `t-dest-1`
+   (a title ending in `\"`: `#12` linked), `t-dest-2` (a table row split at `|`: `#12` linked), `t-em-1` (`#12`
+   after an emphasis `_`), `t-auto-4` and `plane-18` (mailto: links of `a@-x.example`, `b@.x.example`,
+   `c@\_x.example`). Expected after review round 1's fix, each `ok`: those five, `t-code-1` and `t-url-3` (ok
+   already: code links nothing, a bare URL with `#12` after a letter is one link), `plane-01-as-plane` to
+   `plane-14-as-plane` (ok in the probe), `quoted-1` and `quoted-2`.
+
+   The lead's rerun of 2026-12-07 18:50Z (gfm() of 59794424, work package 164, 18.0.1): `text-check: 83
+   entr(ies), 77 adversarial, plane or quoted, 0 rendered more than plain Markdown`. The probe of 18:56Z
+   (review round 2's inputs): a link to `www.x.example` whose title ended in `\\"` rendered an autolink of the destination left as
+   text (now `t-title-1`, fixed); the four-column table, `t-word-1` and `t-auto-5` rendered plain; `r12_` stayed
+   text only because the scratch project has no repository (`t-r-1` proves its `!` offline only). Expected now:
+   `text-check: 87 entr(ies), 81 adversarial, plane or quoted, 0 rendered more than plain Markdown`. The fixture
+   keeps `t-dest-2` as 18.0.1 rendered it, with two columns; the corpus entry has four.
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
    only to try the tool before an export exists). The counts follow the task records of the checkout and grow with
    them: N records (`ls tasks/*.md | wc -l`), P of them with a program block, D `depends_on` entries. At commit
@@ -416,15 +500,20 @@ owns ending the freeze.
   - `createdAt` refused without an administrator and the setting "Write access to read-only attributes";
   - the relation type read back after a posted `blocked`: the fake stores `blocks` with the ends swapped; the
     tools accept both forms, and the tests run both.
-- Whether OpenProject's link and macro processing honours the `!` prefix after Markdown escaping (`\!\#12`), skips
-  code spans, or turns a plain `@login` into a mention; and whether the word joiner keeps `{{…}}` and double-bracket wiki links inert.
-  Check in the scratch run with the corpus of `tests/openproject-migrate.py` (HOSTILE) posted as one note.
-- For `gfm()`: whether OpenProject's renderer agrees with rule A, by `make openproject-text-check` (scratch run step
-  1b), which writes the shared corpus; that a strict bare URL rewritten as `<url>` keeps a `#12` in its fragment as
-  part of the link; that four leading spaces still make a code block (`gfm()` escapes inside indented code too: the
-  `!` would show there); and
-  that a description survives storage byte for byte apart from line ends and trailing white space (verify compares
-  its SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
+- Observed on 18.0.1 on 2026-12-07 (the lead's text check runs and probe 3, `.local` dumps; not open any more): the
+  `!` prefix after `\#` is honoured; the WORD JOINER stops autolinks after a scheme, `www` and `@` and keeps
+  `{{…}}`, double-bracket wiki links and `@name` inert; `\](` makes no link; code spans and unindented fences link
+  nothing; a bare `https://x.example/a#12` is one link to that URL; the rerun after the decoration allow-list gave
+  60 entries, 54 judged, 0 failing, with version "unknown" (no `coreVersion` for the lead). Plane text through
+  neutral() (`plane-01` to `plane-14`) rendered no link.
+- Observed after review round 1 (18:50Z, work package 164): the text check passed, 83 entries, 77 judged, 0
+  failing; the probe of 18:56Z showed the relative `www.` destination of `t-title-1` autolinked once it became text.
+- For `gfm()`: whether OpenProject's renderer agrees with rule A after review round 2's changes, by `make
+  openproject-text-check` (expected summary in step 1b); a revision link `r12` (the scratch project has no
+  repository); that four leading spaces still make a code block (`gfm()`
+  escapes inside indented code too: the `!` would show there); that storage and the editor keep U+2060; and that a
+  description survives storage byte for byte apart from line ends and trailing white space (verify compares its
+  SHA-256). Check in the scratch run: TASK-050 (`PR #1`) and the GFM corpus of `tests/openproject-migrate.py`.
 - Whether OpenProject detects mentions for notifications from the raw source (`user#N`, `<mention>`) rather than
   from the rendered HTML (review round 5): if from the source, an escaped `!user#4` or `&lt;mention` must not count,
   and a protected code span holding `user#4` might. The migration and the text check write with `notify=false`, so

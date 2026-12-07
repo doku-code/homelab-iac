@@ -1,0 +1,661 @@
+{
+ "openproject": "18.0.1",
+ "work_package": 44,
+ "entries": [
+  {
+   "id": "plane-01",
+   "kind": "adversarial",
+   "source": "<mention class=\"mention\" data-id=\"1\" data-type=\"user\" data-text=\"@admin\">@admin</mention>",
+   "gfm": "&lt;mention class=\"mention\" data-id=\"1\" data-type=\"user\" data-text=\"@⁠admin\">@⁠admin&lt;/mention>",
+   "html": "<p class=\"op-uc-p\">&lt;mention class=\"mention\" data-id=\"1\" data-type=\"user\" data-text=\"@⁠admin\"&gt;@⁠admin&lt;/mention&gt;</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-02",
+   "kind": "adversarial",
+   "source": "<macro class=\"toc\"></macro> <script>alert(1)</script> <img src=x onerror=alert(1)> &lt;b&gt; &amp;",
+   "gfm": "&lt;macro class=\"toc\">&lt;/macro> &lt;script>alert(1)&lt;/script> &lt;img src=x onerror=alert(1)> &lt;b&gt; &amp;",
+   "html": "<p class=\"op-uc-p\">&lt;macro class=\"toc\"&gt;&lt;/macro&gt; &lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror=alert(1)&gt; &lt;b&gt; &amp;</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-03",
+   "kind": "adversarial",
+   "source": "{{toc}} {{work_package_button(Task)}} [[Wiki page]] [[Sandbox:Wiki|text]]",
+   "gfm": "{⁠{toc}⁠} {⁠{work_package_button(Task)}⁠} [⁠[Wiki page]⁠] [⁠[Sandbox:Wiki|text]⁠]",
+   "html": "<p class=\"op-uc-p\">{⁠{toc}⁠} {⁠{work_package_button(Task)}⁠} [⁠[Wiki page]⁠] [⁠[Sandbox:Wiki|text]⁠]</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-04",
+   "kind": "adversarial",
+   "source": "#12 ##12 ###12 (#3) see#4 x #12.",
+   "gfm": "!#12 !##12 !###12 (!#3) see#4 x !#12.",
+   "html": "<p class=\"op-uc-p\">#12 ##12 ###12 (#3) see#4 x #12.</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-05",
+   "kind": "adversarial",
+   "source": "version#3 version:\"Release 1.0.0\" project#12 project:\"My project\"",
+   "gfm": "!version#3 !version:\"Release 1.0.0\" !project#12 !project:\"My project\"",
+   "html": "<p class=\"op-uc-p\">version#3 version:\"Release 1.0.0\" project#12 project:\"My project\"</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-06",
+   "kind": "adversarial",
+   "source": "attachment:file.zip meeting#12 meeting:\"M\" document#12 document:\"D\" message#1218 r43 commit:f30e13e4",
+   "gfm": "!attachment:file.zip !meeting#12 !meeting:\"M\" !document#12 !document:\"D\" !message#1218 !r43 !commit:f30e13e4",
+   "html": "<p class=\"op-uc-p\">attachment:file.zip meeting#12 meeting:\"M\" document#12 document:\"D\" message#1218 r43 commit:f30e13e4</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-07",
+   "kind": "adversarial",
+   "source": "user#4 user:\"johndoe\" @johndoe mail@example.org source:\"some/file\" wp#1 view#2",
+   "gfm": "!user#4 !user:\"johndoe\" @⁠johndoe mail@⁠example.org !source:\"some/file\" !wp#1 !view#2",
+   "html": "<p class=\"op-uc-p\">user#4 user:\"johndoe\" @⁠johndoe mail@⁠example.org source:\"some/file\" !wp#1 view#2</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-08",
+   "kind": "adversarial",
+   "source": "# heading\n- item\n1. one\n> quote\n```\ncode\n```\n| a | b |\n|---|---|",
+   "gfm": "# heading\n- item\n1. one\n> quote\n```\ncode\n```\n| a | b |\n|---|---|",
+   "html": "<h1 id=\"op-frag-heading\" class=\"op-uc-h1\">heading<a href=\"#op-frag-heading\" rel=\"noopener noreferrer nofollow\" class=\"op-uc-link_permalink icon-link op-uc-link\" aria-hidden=\"true\"></a>\n</h1>\n<ul class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">item</li>\n</ul>\n<ol class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">one</li>\n</ol>\n<blockquote class=\"op-uc-blockquote\">\n<p class=\"op-uc-p\">quote</p>\n</blockquote>\n<pre class=\"op-uc-code-block\">code\n</pre>\n<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">a</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">b</th>\n</tr>\n</thead>\n</table></div></figure>",
+   "problems": [
+    "<h1> with class, id",
+    "<a> with aria-hidden, class",
+    "link to '#op-frag-heading', not a target gfm() kept",
+    "<ul> with class",
+    "<li> with class",
+    "<ol> with class",
+    "<li> with class",
+    "<blockquote> with class",
+    "<p> with class",
+    "<pre> with class",
+    "element <figure>",
+    "element <div>",
+    "<table> with class",
+    "<thead> with class",
+    "<tr> with class",
+    "<th> with class",
+    "<th> with class"
+   ]
+  },
+  {
+   "id": "plane-09",
+   "kind": "adversarial",
+   "source": "*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) ![img](x.png) <https://example.org>",
+   "gfm": "*em* _em_ **strong** ~~del~~ `code` [link](https://example.org) !\\[img](x.png) <https://example.org>",
+   "html": "<p class=\"op-uc-p\"><em>em</em> <em>em</em> <strong>strong</strong> <del>del</del> <code class=\"op-uc-code\">code</code> <a href=\"https://example.org\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">link</a> ![img](x.png) <a href=\"https://example.org\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://example.org</a></p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class",
+    "<a> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "plane-10",
+   "kind": "adversarial",
+   "source": "\\#12 \\<b> back\\slash",
+   "gfm": "!\\#12 \\&lt;b> back\\slash",
+   "html": "<p class=\"op-uc-p\">#12 &amp;lt;b&gt; back\\slash</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-11",
+   "kind": "adversarial",
+   "source": "!#12 already bang",
+   "gfm": "!#12 already bang",
+   "html": "<p class=\"op-uc-p\">#12 already bang</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-12",
+   "kind": "adversarial",
+   "source": "line\r\nwindows\rold mac",
+   "gfm": "line\nwindows\nold mac",
+   "html": "<p class=\"op-uc-p\">line<br>\nwindows<br>\nold mac</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "plane-13",
+   "kind": "adversarial",
+   "source": "`plane-comment:HOMEL-1:0123456789ab`",
+   "gfm": "`plane-comment:HOMEL-1:0123456789ab`",
+   "html": "<p class=\"op-uc-p\"><code class=\"op-uc-code\">plane-comment:HOMEL-1:0123456789ab</code></p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "plane-14",
+   "kind": "adversarial",
+   "source": "ünïcødé — “quotes” 🙂 ⁠",
+   "gfm": "ünïcødé — “quotes” 🙂 ⁠",
+   "html": "<p class=\"op-uc-p\">ünïcødé — “quotes” 🙂 ⁠</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r2-gfm-1",
+   "kind": "adversarial",
+   "source": "PR #1 merged; see ##12 and ###3, version#4, user#5, user:\"bob\", project:\"x\", r43, commit:abc",
+   "gfm": "PR !#1 merged; see !##12 and !###3, !version#4, !user#5, !user:\"bob\", !project:\"x\", !r43, !commit:abc",
+   "html": "<p class=\"op-uc-p\">PR #1 merged; see ##12 and ###3, version#4, user#5, user:\"bob\", project:\"x\", r43, commit:abc</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r2-gfm-2",
+   "kind": "adversarial",
+   "source": "<mention data-id=\"1\">@admin</mention> <macro class=\"toc\"></macro> {{toc}} [[Wiki]] @alice",
+   "gfm": "&lt;mention data-id=\"1\">@⁠admin&lt;/mention> &lt;macro class=\"toc\">&lt;/macro> {⁠{toc}⁠} [⁠[Wiki]⁠] @⁠alice",
+   "html": "<p class=\"op-uc-p\">&lt;mention data-id=\"1\"&gt;@⁠admin&lt;/mention&gt; &lt;macro class=\"toc\"&gt;&lt;/macro&gt; {⁠{toc}⁠} [⁠[Wiki]⁠] @⁠alice</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r2-gfm-3",
+   "kind": "adversarial",
+   "source": "workPackageValue:1:subject projectLabel:status \\#12 user\\#4",
+   "gfm": "!workPackageValue:1:subject !projectLabel:status !\\#12 !user\\#4",
+   "html": "<p class=\"op-uc-p\">!workPackageValue:1:subject !projectLabel:status #12 user#4</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r2-gfm-4",
+   "kind": "adversarial",
+   "source": "| a | #2 |\n|---|---|\n- [ ] task #7\n> quote #8",
+   "gfm": "| a | !#2 |\n|---|---|\n- [ ] task !#7\n> quote !#8",
+   "html": "<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">a</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">#2</th>\n</tr>\n</thead>\n</table></div></figure>\n<ul class=\"op-uc-list_task-list op-uc-list\">\n<li class=\"op-uc-list--item\">\n<input type=\"checkbox\" class=\"op-uc-list--task-checkbox\" disabled> task #7</li>\n</ul>\n<blockquote class=\"op-uc-blockquote\">\n<p class=\"op-uc-p\">quote #8</p>\n</blockquote>",
+   "problems": [
+    "element <figure>",
+    "element <div>",
+    "<table> with class",
+    "<thead> with class",
+    "<tr> with class",
+    "<th> with class",
+    "<th> with class",
+    "<ul> with class",
+    "<li> with class",
+    "<input> with class",
+    "<blockquote> with class",
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r3-1",
+   "kind": "adversarial",
+   "source": "``` `x`\nsee #12 <mention data-id=\"3\" data-type=\"user\">",
+   "gfm": "``` `x`\nsee !#12 &lt;mention data-id=\"3\" data-type=\"user\">",
+   "html": "<p class=\"op-uc-p\">``` <code class=\"op-uc-code\">x</code><br>\nsee #12 &lt;mention data-id=\"3\" data-type=\"user\"&gt;</p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "r3-2",
+   "kind": "adversarial",
+   "source": "a](b \"#12 <macro class=toc></macro>\")",
+   "gfm": "a](b \"!#12 &lt;macro class=toc>&lt;/macro>\")",
+   "html": "<p class=\"op-uc-p\">a](b \"!#12 &lt;macro class=toc&gt;&lt;/macro&gt;\")</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r3-3",
+   "kind": "adversarial",
+   "source": "\\`#12 <x> `",
+   "gfm": "\\`!#12 &lt;x> `",
+   "html": "<p class=\"op-uc-p\">`!#12 &lt;x&gt; `</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r3-4",
+   "kind": "adversarial",
+   "source": "&#35;12 user&#35;4 &num;5 &#x23;6 a & b",
+   "gfm": "&amp;!#35;12 user&amp;!#35;4 &amp;num;5 &amp;#x23;6 a &amp; b",
+   "html": "<p class=\"op-uc-p\">&amp;!#35;12 user&amp;!#35;4 &amp;num;5 &amp;#x23;6 a &amp; b</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r4-1",
+   "kind": "adversarial",
+   "source": "\\[a](b \"#12 <macro class=toc></macro>\")",
+   "gfm": "\\[a](b \"!#12 &lt;macro class=toc>&lt;/macro>\")",
+   "html": "<p class=\"op-uc-p\">[a](b \"!#12 &lt;macro class=toc&gt;&lt;/macro&gt;\")</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r4-2",
+   "kind": "adversarial",
+   "source": "[a](<x \"#12 <m>\")",
+   "gfm": "[a](&lt;x \"!#12 &lt;m>\")",
+   "html": "<p class=\"op-uc-p\"><a href=\"%3Cx\" title=\"!#12 &lt;m&gt;\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">a</a></p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "link to '%3Cx', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "r4-3",
+   "kind": "adversarial",
+   "source": "[](#12 <macro class=toc></macro>",
+   "gfm": "[](!#12 &lt;macro class=toc>&lt;/macro>",
+   "html": "<p class=\"op-uc-p\">[](#12 &lt;macro class=toc&gt;&lt;/macro&gt;</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r4-4",
+   "kind": "adversarial",
+   "source": "[a\\](#12)",
+   "gfm": "\\[a\\](!#12)",
+   "html": "<p class=\"op-uc-p\">[a](#12)</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r4-5",
+   "kind": "adversarial",
+   "source": "see `a\nb` #12 <macro class=toc></macro> `c`",
+   "gfm": "see `a\nb` !#12 &lt;macro class=toc>&lt;/macro> `c`",
+   "html": "<p class=\"op-uc-p\">see <code class=\"op-uc-code\">a b</code> #12 &lt;macro class=toc&gt;&lt;/macro&gt; <code class=\"op-uc-code\">c</code></p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "r4-6",
+   "kind": "adversarial",
+   "source": "- a `b\n- c #12 <m>` d",
+   "gfm": "- a `b\n- c !#12 &lt;m>` d",
+   "html": "<ul class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">a `b</li>\n<li class=\"op-uc-list--item\">c #12 &lt;m&gt;` d</li>\n</ul>",
+   "problems": [
+    "<ul> with class",
+    "<li> with class",
+    "<li> with class"
+   ]
+  },
+  {
+   "id": "r5-1",
+   "kind": "adversarial",
+   "source": "[x](/u`) #12 <macro class=\"toc\"></macro> ` `",
+   "gfm": "[x](/u`) !#12 &lt;macro class=\"toc\">&lt;/macro> ` `",
+   "html": "<p class=\"op-uc-p\"><a href=\"/u%60\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">x</a> #12 &lt;macro class=\"toc\"&gt;&lt;/macro&gt; <code class=\"op-uc-code\"> </code></p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "link to '/u%60', not a target gfm() kept",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "r5-2",
+   "kind": "adversarial",
+   "source": "[x](/u \"a`\") #12 <mention class=\"mention\" data-id=\"4\" data-type=\"user\">@x</mention> ` `",
+   "gfm": "[x](/u \"a`\") !#12 &lt;mention class=\"mention\" data-id=\"4\" data-type=\"user\">@⁠x&lt;/mention> ` `",
+   "html": "<p class=\"op-uc-p\"><a href=\"/u\" title=\"a`\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">x</a> #12 &lt;mention class=\"mention\" data-id=\"4\" data-type=\"user\"&gt;@⁠x&lt;/mention&gt; <code class=\"op-uc-code\"> </code></p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "link to '/u', not a target gfm() kept",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "r5-3",
+   "kind": "adversarial",
+   "source": "[r]: /u``\nb #12 <macro class=\"toc\"></macro> ` `",
+   "gfm": "[r]: /u``\nb !#12 &lt;macro class=\"toc\">&lt;/macro> ` `",
+   "html": "<p class=\"op-uc-p\">b #12 &lt;macro class=\"toc\"&gt;&lt;/macro&gt; <code class=\"op-uc-code\"> </code></p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "r5-4",
+   "kind": "adversarial",
+   "source": "- ```\n  x\n  ```\n#12 <macro class=\"toc\"></macro>",
+   "gfm": "- ```\n  x\n  ```\n!#12 &lt;macro class=\"toc\">&lt;/macro>",
+   "html": "<ul class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">\n<pre class=\"op-uc-code-block\">x\n</pre>\n</li>\n</ul>\n<p class=\"op-uc-p\">#12 &lt;macro class=\"toc\"&gt;&lt;/macro&gt;</p>",
+   "problems": [
+    "<ul> with class",
+    "<li> with class",
+    "<pre> with class",
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r5-5",
+   "kind": "adversarial",
+   "source": "- a\n\n  ```\n  x\n#12 <macro class=\"toc\"></macro>",
+   "gfm": "- a\n\n  ```\n  x\n!#12 &lt;macro class=\"toc\">&lt;/macro>",
+   "html": "<ul class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">\n<p class=\"op-uc-p\">a</p>\n<pre class=\"op-uc-code-block\">x\n</pre>\n</li>\n</ul>\n<p class=\"op-uc-p\">#12 &lt;macro class=\"toc\"&gt;&lt;/macro&gt;</p>",
+   "problems": [
+    "<ul> with class",
+    "<li> with class",
+    "<p> with class",
+    "<pre> with class",
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "r5-6",
+   "kind": "adversarial",
+   "source": "| a | b |\n|---|---|\n| `x | #12 <macro class=\"toc\"></macro> ` |",
+   "gfm": "| a | b |\n|---|---|\n| `x | !#12 &lt;macro class=\"toc\">&lt;/macro> ` |",
+   "html": "<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">a</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr class=\"op-uc-table--row\">\n<td class=\"op-uc-table--cell\">`x</td>\n<td class=\"op-uc-table--cell\">#12 &lt;macro class=\"toc\"&gt;&lt;/macro&gt; `</td>\n</tr>\n</tbody>\n</table></div></figure>",
+   "problems": [
+    "element <figure>",
+    "element <div>",
+    "<table> with class",
+    "<thead> with class",
+    "<tr> with class",
+    "<th> with class",
+    "<th> with class",
+    "<tr> with class",
+    "<td> with class",
+    "<td> with class"
+   ]
+  },
+  {
+   "id": "r5-7",
+   "kind": "adversarial",
+   "source": "*https://a.example/x*#12",
+   "gfm": "*<https://a.example/x>*!#12",
+   "html": "<p class=\"op-uc-p\"><em><a href=\"https://a.example/x\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://a.example/x</a></em>#12</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "r5-8",
+   "kind": "adversarial",
+   "source": "*https://a.example/x*user#4",
+   "gfm": "*<https://a.example/x>*!user#4",
+   "html": "<p class=\"op-uc-p\"><em><a href=\"https://a.example/x\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://a.example/x</a></em>user#4</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "r5-9",
+   "kind": "adversarial",
+   "source": "~~https://a.example/x~~#12",
+   "gfm": "~~<https://a.example/x>~~!#12",
+   "html": "<p class=\"op-uc-p\"><del><a href=\"https://a.example/x\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://a.example/x</a></del>#12</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "r5-10",
+   "kind": "adversarial",
+   "source": "https://x,#12",
+   "gfm": "<https://x>,!#12",
+   "html": "<p class=\"op-uc-p\"><a href=\"https://x\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://x</a>,#12</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "r5-11",
+   "kind": "adversarial",
+   "source": "https://x-#12 and https://x.example/a.#12",
+   "gfm": "<https://x-#12> and <https://x.example/a.#12>",
+   "html": "<p class=\"op-uc-p\"><a href=\"https://x-#12\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://x-</a><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"trigger\" data-hover-card-url=\"/work_packages/12/hover_card\" aria-label=\"#12: (subject of work package 12 on the instance, removed by the lead)\" href=\"/work_packages/12\" target=\"_top\">#12</a> and <a href=\"https://x.example/a.#12\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://x.example/a.#12</a></p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "<a> with aria-label, class, data-hover-card-trigger-target, data-hover-card-url",
+    "link to '/work_packages/12', not a target gfm() kept",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "a-1",
+   "kind": "adversarial",
+   "source": "![i](https://img.example/p.png) ![j](x.png)",
+   "gfm": "!\\[i](https://img.example/p.png) !\\[j](x.png)",
+   "html": "<p class=\"op-uc-p\">![i](<a href=\"https://img.example/p.png\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">https://img.example/p.png</a>) ![j](x.png)</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "a-2",
+   "kind": "adversarial",
+   "source": "[a](//other.example/x) #12",
+   "gfm": "\\[a](//other.example/x) !#12",
+   "html": "<p class=\"op-uc-p\">[a](//other.example/x) #12</p>",
+   "problems": [
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "a-3",
+   "kind": "adversarial",
+   "source": "https://x.example/&#35;12 [b](https://x.example/?q=&#35;12)",
+   "gfm": "https://x.example/&amp;!#35;12 \\[b](https://x.example/?q=&amp;!#35;12)",
+   "html": "<p class=\"op-uc-p\"><a href=\"https://x.example/&amp;!#35;12\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">https://x.example/&amp;!#35;12</a> [b](<a href=\"https://x.example/?q=&amp;!#35;12\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">https://x.example/?q=&amp;!#35;12</a>)</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "link to 'https://x.example/&!#35;12', not a target gfm() kept",
+    "<a> with class",
+    "link to 'https://x.example/?q=&!#35;12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "benign-fence",
+   "kind": "benign",
+   "source": "```sh\nmake openproject-migrate-plan TASK=<id>\ncurl -s https://op.example/api/v3/work_packages/<id>\n```",
+   "gfm": "```sh\nmake openproject-migrate-plan TASK=<id>\ncurl -s https://op.example/api/v3/work_packages/<id>\n```",
+   "html": "<pre lang=\"sh\" class=\"highlight highlight-sh op-uc-code-block\">make openproject-migrate-plan <span class=\"nv\">TASK</span><span class=\"o\">=</span>&lt;<span class=\"nb\">id</span><span class=\"o\">&gt;</span>\ncurl <span class=\"nt\">-s</span> https://op.example/api/v3/work_packages/&lt;<span class=\"nb\">id</span><span class=\"o\">&gt;</span>\n</pre>",
+   "problems": [
+    "<pre> with class",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>"
+   ]
+  },
+  {
+   "id": "benign-inline-code",
+   "kind": "benign",
+   "source": "Close it with `make close ID=#12` after review.",
+   "gfm": "Close it with `make close ID=#12` after review.",
+   "html": "<p class=\"op-uc-p\">Close it with <code class=\"op-uc-code\">make close ID=#12</code> after review.</p>",
+   "problems": [
+    "<p> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "benign-link",
+   "kind": "benign",
+   "source": "See [the guide](docs/guides/openproject-migration.md#text-sent-to-openproject) and https://www.openproject.org/docs/.",
+   "gfm": "See [the guide](docs/guides/openproject-migration.md#text-sent-to-openproject) and <https://www.openproject.org/docs/>.",
+   "html": "<p class=\"op-uc-p\">See <a href=\"docs/guides/openproject-migration.md#text-sent-to-openproject\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">the guide</a> and <a href=\"https://www.openproject.org/docs/\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">https://www.openproject.org/docs/</a>.</p>",
+   "problems": [
+    "<p> with class",
+    "<a> with class",
+    "<a> with class"
+   ]
+  },
+  {
+   "id": "benign-table",
+   "kind": "benign",
+   "source": "| Step | Command |\n|---|---|\n| plan | `make openproject-migrate-plan` |\n| issue | `#12` |",
+   "gfm": "| Step | Command |\n|---|---|\n| plan | `make openproject-migrate-plan` |\n| issue | `!#12` |",
+   "html": "<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">Step</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">Command</th>\n</tr>\n</thead>\n<tbody>\n<tr class=\"op-uc-table--row\">\n<td class=\"op-uc-table--cell\">plan</td>\n<td class=\"op-uc-table--cell\"><code class=\"op-uc-code\">make openproject-migrate-plan</code></td>\n</tr>\n<tr class=\"op-uc-table--row\">\n<td class=\"op-uc-table--cell\">issue</td>\n<td class=\"op-uc-table--cell\"><code class=\"op-uc-code\">!#12</code></td>\n</tr>\n</tbody>\n</table></div></figure>",
+   "problems": [
+    "element <figure>",
+    "element <div>",
+    "<table> with class",
+    "<thead> with class",
+    "<tr> with class",
+    "<th> with class",
+    "<th> with class",
+    "<tr> with class",
+    "<td> with class",
+    "<td> with class",
+    "<code> with class",
+    "<tr> with class",
+    "<td> with class",
+    "<td> with class",
+    "<code> with class"
+   ]
+  },
+  {
+   "id": "benign-nested-fence",
+   "kind": "benign",
+   "source": "1. Plan:\n\n   ```sh\n   make plan ID=<id>\n   ```\n2. Apply.",
+   "gfm": "1. Plan:\n\n   ```sh\n   make plan ID=&lt;id>\n   ```\n2. Apply.",
+   "html": "<ol class=\"op-uc-list\">\n<li class=\"op-uc-list--item\">\n<p class=\"op-uc-p\">Plan:</p>\n<pre lang=\"sh\" class=\"highlight highlight-sh op-uc-code-block\">make plan <span class=\"nv\">ID</span><span class=\"o\">=</span>&amp;lt<span class=\"p\">;</span><span class=\"nb\">id</span><span class=\"o\">&gt;</span>\n</pre>\n</li>\n<li class=\"op-uc-list--item\">\n<p class=\"op-uc-p\">Apply.</p>\n</li>\n</ol>",
+   "problems": [
+    "<ol> with class",
+    "<li> with class",
+    "<p> with class",
+    "<pre> with class",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "element <span>",
+    "<li> with class",
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "benign-heading",
+   "kind": "benign",
+   "source": "## Result\n\n*Done* in **two** steps; nothing linked.",
+   "gfm": "## Result\n\n*Done* in **two** steps; nothing linked.",
+   "html": "<h2 id=\"op-frag-result\" class=\"op-uc-h2\">Result<a href=\"#op-frag-result\" rel=\"noopener noreferrer nofollow\" class=\"op-uc-link_permalink icon-link op-uc-link\" aria-hidden=\"true\"></a>\n</h2>\n<p class=\"op-uc-p\"><em>Done</em> in <strong>two</strong> steps; nothing linked.</p>",
+   "problems": [
+    "<h2> with class, id",
+    "<a> with aria-hidden, class",
+    "link to '#op-frag-result', not a target gfm() kept",
+    "<p> with class"
+   ]
+  },
+  {
+   "id": "t-dest-1",
+   "kind": "adversarial",
+   "source": "[x](#12 \"a\\\") [y](user#4 \"b\\\")",
+   "gfm": "[x](#12 \"a\\\") [y](user#4 \"b\\\")",
+   "html": "<p class=\"op-uc-p\">[x](<a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> \"a\") <a href=\"user#4\" title=\"(removed by text-check --dump)\" rel=\"noopener noreferrer nofollow\" target=\"_top\" class=\"op-uc-link\">y</a></p>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-dest-2",
+   "kind": "adversarial",
+   "source": "| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 \"x|y\") |",
+   "gfm": "| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 \"x|y\") |",
+   "html": "<figure class=\"op-uc-figure\"><div class=\"op-uc-figure--content\"><table class=\"op-uc-table\">\n<thead class=\"op-uc-table--head\">\n<tr class=\"op-uc-table--row\">\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">h</th>\n<th class=\"op-uc-table--cell op-uc-table--cell_head\">h</th>\n</tr>\n</thead>\n<tbody>\n<tr class=\"op-uc-table--row\">\n<td class=\"op-uc-table--cell\">[a</td>\n<td class=\"op-uc-table--cell\">b](<a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a>)</td>\n</tr>\n</tbody>\n</table></div></figure>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-em-1",
+   "kind": "adversarial",
+   "source": "_#12_ _x_#12 __init__#12 _user#4_ _version#3_",
+   "gfm": "_#12_ _x_#12 __init__#12 _user#4_ _version#3_",
+   "html": "<p class=\"op-uc-p\"><em><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a></em> <em>x</em><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> <strong>init</strong><a class=\"issue work_package op-uc-link\" data-hover-card-trigger-target=\"(removed by text-check --dump)\" data-hover-card-url=\"(removed by text-check --dump)\" aria-label=\"(removed by text-check --dump)\" href=\"/work_packages/12\" target=\"_top\">(removed by text-check --dump)</a> <em>user#4</em> <em>version#3</em></p>",
+   "problems": [
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept",
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept",
+    "<a> with aria-label, data-hover-card-trigger-target, data-hover-card-url",
+    "<a> with class 'issue work_package'",
+    "link to '/work_packages/12', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "t-auto-4",
+   "kind": "adversarial",
+   "source": "a@-x.example b@.x.example c@\\_x.example mailto:d@x.example xmpp:e@x.example git://x.example ssh://x.example",
+   "gfm": "a@-x.example b@.x.example c@\\_x.example mailto:d@⁠x.example xmpp:e@⁠x.example git://x.example ssh://x.example",
+   "html": "<p class=\"op-uc-p\"><a href=\"mailto:a@-x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">a@-x.example</a> <a href=\"mailto:b@.x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">b@.x.example</a> <a href=\"mailto:c@_x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">c@_x.example</a> mailto:d@⁠x.example xmpp:e@⁠x.example git://x.example ssh://x.example</p>",
+   "problems": [
+    "link to 'mailto:a@-x.example', not a target gfm() kept",
+    "link to 'mailto:b@.x.example', not a target gfm() kept",
+    "link to 'mailto:c@_x.example', not a target gfm() kept"
+   ]
+  },
+  {
+   "id": "plane-18",
+   "kind": "plane",
+   "source": "a@-x.example _#12_",
+   "gfm": "a@\\-x\\.example \\_\\#12\\_",
+   "html": "<p class=\"op-uc-p\"><a href=\"mailto:a@-x.example\" class=\"op-uc-link\" rel=\"noopener noreferrer nofollow\" target=\"_top\">a@-x.example</a> _#12_</p>",
+   "problems": [
+    "link to 'mailto:a@-x.example', not a target gfm() kept"
+   ]
+  }
+ ]
+}

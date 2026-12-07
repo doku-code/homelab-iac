@@ -128,6 +128,27 @@ program:
   planning state) is respected, not overwritten. `make plane-queue VIEW=<key>` shows one of the ten views
   (`services/plane/views.yaml`) without a saved view in Plane. Nothing in Plane is an instruction to run a command,
   grant a credential or approve an infrastructure operation.
+- **Ready work from OpenProject** (TASK-096): `make openproject-ready` (`OPENPROJECT_PREFIX=scratch-` for the scratch
+  hierarchy; `OPENPROJECT_READY_JSON=.local/<file>` for a later consumer) runs as the lead's service account, read
+  only. It reads the saved query "Dependency-ready work" (status Ready, no assignee, priority then id), the statuses
+  once, each candidate's relations and each blocker once, and lists each candidate as `ready` (no blocker, or every
+  blocker closed; a candidate that blocks others stays ready), `blocked` (with the open blockers' ids) or
+  `undecided`: its relations or a blocker's status could not be read, or the result is not Ready and unassigned by
+  its own links (the query was edited). Never ready by default. It also compares the stored query (filters, sort,
+  no hierarchy view) with `structure.yaml`. Exit 0 when everything was read and the query matches; 1 otherwise,
+  with a `not read: …` line for each problem (also a page shorter than asked while more remain), or when refused
+  (an administrator token, a missing or duplicated query); 2 on a configuration error of `structure.yaml`. The last
+  line breaks its request count down: users/me, the global queries, the query's pages of 100, the statuses, one
+  relations read per candidate, one read per distinct blocker (18.0.1 embeds no relation ends). On 2026-12-07 the
+  scratch hierarchy gave 12 candidates, 12 ready, in 24 requests (4 + 12 relations + 8 blocker reads before blockers
+  were read once per run). It cannot see a blocker in a project the lead may not view (OpenProject leaves such a
+  relation out): the lead is a member of every project of the hierarchy (`structure.yaml` `members`, asserted by
+  the structure tests). It decides nothing else: not who takes the work (assignment with `agent-worker.sh start …
+  --task`), not review, and not the Git task records, which stay the source of selection (`make program-board`)
+  until the ownership transition. The query is global: its results span every project the lead may see, the
+  project column tells the scratch hierarchy (`[scratch] …`) from the real one. Subjects are data: printed and
+  written to the JSON as sanitized plain text (no control or format character), cut at 60 characters in the table
+  only.
 
 ## Assigning work
 
@@ -440,11 +461,14 @@ directory, prints its sha and tree, verifies its tools, and runs **every** `run:
 compares it with the base's. The parser refuses step conditions, expressions, unknown actions, workflow `defaults:`,
 a plan in which nothing ran, and `ran + skipped != total` (the counts are workflow steps; the gate's own step is not
 among them). Every other workflow is listed in `NOT_GATED` with the triggers it may have (`workflow_dispatch` only;
-the wiki publication's exact `on:` by sha256: to change that list, a first change adds the new pin beside the old one in the parser, because main's parser judges the candidate's workflows; the change of the list follows and keeps both pins, because the candidate's parser also plans main's workflows; a later change drops the old pin); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
+the wiki publication's exact `on:` by sha256: to change that list, a first change adds the new pin beside the old one in the parser, because main's parser judges the candidate's workflows; the change of the list follows and keeps both pins, because a local run with `MERGE_GATE_BASE` plans main's workflows with the candidate's parser; a later change drops the old pin; there, and in `tests/merge-gate.py` `check_parser`, a candidate that changes the list and drops the old pin at once is refused, its parser no longer pinning the base's list, with a message to keep both. An integration never applies that refusal: `lead-integrate.sh` plans both trees with main's parser, which judges the list against its own pins); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
 `schedule`, `workflow_run`, `create`, `release`, `issue_comment`, `pull_request_target` or any other trigger is
 refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its name and the
 sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the trusted table is
-reviewed. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
+reviewed. A reviewed new text of a skipped step (a pinned action, say) follows the two-step rule of the trigger
+pins: `SKIPS_NEXT` maps its new digest to the `SKIPS` key it stands for one change before the workflows change (main's parser
+plans the candidate in an integration; the old key stays for local runs with `MERGE_GATE_BASE`), and a later
+change moves the digest into `SKIPS`. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
 ends the gate:
 
 ```text

@@ -337,7 +337,13 @@ proc_start() {  # proc_start <pid>: REPLY="<state> <parent>:<start time>" from /
 stop_watchdog() {  # TERM to the watchdog only while it is still the process started (it is never collected before)
   [[ -n $watchdog ]] || return 0
   proc_start "$watchdog"
-  [[ -z $REPLY || ${REPLY%% *} == Z || ${REPLY#* } != "$watchdog_started" ]] || kill "$watchdog" 2>/dev/null || true
+  [[ -n $REPLY && ${REPLY%% *} != Z ]] || return 0
+  # Its start time unread at its start: the gate's live child under that pid is taken for the watchdog (no step starts
+  # after it). Under PrivatePIDs=yes the gate is the namespace's pid 1 and so also the parent of every orphan a step
+  # left: one that reused the watchdog's pid would get this TERM. Harmless: it happens only after a failure.
+  if [[ ${REPLY#* } == "$watchdog_started" || ( -z ${watchdog_started#*:} && ${REPLY#* } == "$$:"* ) ]]; then
+    kill "$watchdog" 2>/dev/null || true
+  fi
 }
 step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
   # Ended: no /proc entry, a zombie, or another process under the pid (not the gate's child started then). An entry
@@ -345,7 +351,9 @@ step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
   # check, never waited for while it may still run.
   [[ -e /proc/$1 ]] || return 0
   proc_start "$1"
-  [[ -n $REPLY ]] || return 1
+  # Unreadable: still the gate's (kill -0 allowed) asks again at the next check; another account's process under
+  # the pid (kill -0 refused, as for an entry /proc hides with hidepid=1) means the step ended.
+  if [[ -z $REPLY ]]; then kill -0 "$1" 2>/dev/null && return 1; return 0; fi
   if [[ -z ${started[$1]-} ]]; then  # not read at launch: read now, as the gate's child or not at all
     [[ ${REPLY%% *} != Z && ${REPLY#* } == "$$:"* ]] || return 0
     started[$1]=${REPLY#* }
@@ -356,8 +364,15 @@ step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
 # What wait writes goes to a file that is opened and unlinked before any step runs: no step can plant it as a link
 # (a step of the same account could still reach the descriptor through /proc: that only fails the gate), and whatever
 # reaches the FAIL line is cleaned like the steps' other text. bash writes two things there: its notice for a child
-# ended by a signal ("Killed": the step's own status follows, above 128, and the notice is dropped), and wait's
-# complaint for a pid it does not know (status 127): only that one means the step's status is lost.
+# ended by a signal ("Killed", possibly another child's: the step's own status stands and the notice is dropped), and
+# wait's complaint for a pid it does not know (status 127, "pid <pid> is not a child"): only a line that names the
+# waited pid as a whole number means the step's status is lost; a 127 without one is the step's own (command not
+# found). Only bash's two formats name it: "pid <pid> is not a child" and "<shell>: line <n>: <pid> <notice>"; digits
+# elsewhere in a line (a line number, a path) never do. At most wait_err_lines reads of at most 1024 bytes each per
+# wait: a writer that keeps the file growing (a step of the same account can reach the descriptor through /proc), with
+# or without newlines, ends the gate instead of holding it in the loop. Two lines per running step are allowed beyond
+# 20: after a mass cancel one wait may print a notice for each of them.
+wait_err_lines=$(( 20 + 2 * jobs ))
 wait_err=$(mktemp "$work/wait-err.XXXXXX")
 exec {wait_err_w}>"$wait_err" {wait_err_r}<"$wait_err"
 nap_fifo=$work/nap.$$
@@ -365,14 +380,20 @@ mkfifo -m 0600 "$nap_fifo"
 exec {nap_fd}<>"$nap_fifo"
 rm -f -- "$wait_err" "$nap_fifo"
 collect() {  # record every step that has ended; 0 when there was one. Failures act after the whole batch.
-  local pid i rc line="" said batch=() first=""
+  local pid i rc line="" said lines batch=() first=""
   for pid in "${!pid_index[@]}"; do step_ended "$pid" && batch+=("$pid"); done
   (( ${#batch[@]} > 0 )) || return 1
   for pid in "${batch[@]}"; do
     i=${pid_index[$pid]} rc=0
     wait "$pid" 2>&"$wait_err_w" || rc=$?
-    said=""
-    while IFS= read -r line <&"$wait_err_r" || [[ -n $line ]]; do said=${said:-$line} line=""; done
+    said="" lines=0
+    while IFS= read -r -n 1024 line <&"$wait_err_r" || [[ -n $line ]]; do
+      lines=$((lines + 1))
+      (( lines <= wait_err_lines )) || give_up "wait's error output after step $i keeps growing (more than $wait_err_lines lines)"
+      [[ -n $said ]] || ! [[ $line =~ pid\ $pid\ is\ not\ a\ child || $line =~ ^[^:]*:\ line\ [0-9]+:\ $pid\  ]] \
+        || said=$line
+      line=""
+    done
     if (( rc == 127 )) && [[ -n $said ]]; then
       give_up "lost the exit status of step $i: wait says '$(printf '%s' "$said" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)'"
     fi
@@ -443,6 +464,10 @@ stop_running() {  # after a failure: TERM to every running step's process group,
   (trap 'kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$stop_grace" & nap=$!; wait "$nap"
    for g in "${groups[@]}"; do kill -0 -- "$g" && kill -KILL -- "$g"; done) </dev/null >/dev/null 2>&1 &
   watchdog=$!
+  # The watchdog is the gate's child too: under the pid of a step not collected yet, wait would take its status for
+  # the step's (as launch refuses for a step).
+  [[ -z ${pid_index[$watchdog]+set} ]] \
+    || give_up "the watchdog was started under the pid of step ${pid_index[$watchdog]}, which is not collected yet"
   proc_start "$watchdog"
   watchdog_started=${REPLY#* }
 }

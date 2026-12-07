@@ -300,6 +300,10 @@ class Client:
             yield from elements
             seen += len(elements)
             total = page.get("total")
+            if elements and len(elements) < page_size and isinstance(total, int) and seen < total:
+                # a server that caps the page size: the collection ends here as before, and the path is recorded
+                # for a caller that must not take a partial answer for a whole one (openproject_ready)
+                self.short_pages = getattr(self, "short_pages", []) + [path]
             if not elements or (isinstance(total, int) and seen >= total) or len(elements) < page_size:
                 return
             offset += 1
@@ -341,11 +345,12 @@ def from_environment(token_env: str, **kwargs) -> Client:
     return Client(token_env=token_env, **kwargs)
 
 
-def identity(client: Client, *, admin: bool) -> dict:
-    """users/me, refused unless the account is (admin=True) or is not (admin=False) an administrator."""
+def identity(client: Client, *, admin: bool, want: str | None = None) -> dict:
+    """users/me, refused unless the account is (admin=True) or is not (admin=False) an administrator. `want` names the
+    account the refusal asks for (default: the administrator, or the migration's account)."""
     me = client.get("users/me") or {}
     if bool(me.get("admin")) != admin:
-        want = "the administrator token (OPENPROJECT_ADMIN_TOKEN)" if admin else \
-            "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN, role DokuLab Migration)"
+        want = want or ("the administrator token (OPENPROJECT_ADMIN_TOKEN)" if admin else
+                        "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN, role DokuLab Migration)")
         raise OpenProjectError("GET", f"{API}/users/me", 200, detail=f"{me.get('login') or '?'}: this tool runs with {want}")
     return me

@@ -219,7 +219,61 @@ def services():
     return b
 
 
-BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services}
+def ci():
+    """CI (TASK-112): what scripts/ci-collector.py pushes (one sample per finished run or job, at its end, so the
+    *_over_time functions give exact percentiles and counts per window) and the merge gate's own push."""
+    b = Board("ci", "CI: Forgejo Actions and the merge gate", ["ci", "forgejo"],
+              [("repository", "Repository", "label_values(homelab_ci_collector_repository_ok, repository)")])
+    r = 'repository=~"$repository"'
+    b.row("Now")
+    b.stat("Jobs waiting for a runner", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), ("yellow", 1), ("red", 4)],
+           description="Jobs in status waiting (not blocked on their needs) of the collected repositories only, at the collector's last run "
+                       "(every 5 minutes). Another repository's jobs on a shared label are not counted.")
+    b.stat("Jobs running", "sum(last_over_time(homelab_ci_runner_jobs_running[10m]))")
+    b.stat("Failed runs, 24 h", f'sum(count_over_time(homelab_ci_run_conclusion{{conclusion="failure",{r}}}[24h])) or vector(0)',
+           steps=[("green", None), ("yellow", 1), ("red", 5)])
+    b.stat("Failure rate, 7 days", f'100 * (sum(count_over_time(homelab_ci_run_conclusion{{conclusion="failure",{r}}}[7d])) or vector(0)) / '
+           f'sum(count_over_time(homelab_ci_run_conclusion{{conclusion=~"success|failure",{r}}}[7d]))', "percent",
+           [("green", None), ("yellow", 10), ("red", 25)], description="Failed among the runs that succeeded or failed; cancelled and skipped runs are left out.")
+    b.stat("Merge gate, last run", 'max(last_over_time(homelab_merge_gate_duration_seconds{job="merge-gate"}[7d]))', "s",
+           [("green", None), ("yellow", 600), ("red", 900)], description="scripts/merge-gate-report.py's push when an integration ends.")
+    b.stat("Collector last ran", "time() - max(last_over_time(homelab_ci_collector_last_run_timestamp_seconds[7d]))", "s",
+           [("green", None), ("yellow", 900), ("red", 1800)], description="Over 30 minutes: CiCollectorNotRunning (make ci-collector-install).")
+    b.row("Queue time")
+    b.graph("Run queue time, p90 per workflow (6 h windows)", [(f"quantile_over_time(0.9, homelab_ci_run_queue_seconds{{{r}}}[6h])", "{{repository}} {{workflow}}")], "s",
+            w=24, description="From a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not "
+            "say when a job began to wait; the waiting gauges under Runners show the queue.")
+    b.row("Durations")
+    b.graph("Run duration, median per workflow (successful, 1 day windows)",
+            [(f'quantile_over_time(0.5, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s")
+    b.graph("Run duration, p90 per workflow (successful, 1 day windows)",
+            [(f'quantile_over_time(0.9, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s")
+    b.table("Slowest jobs, p90 over 7 days (successful)", f'topk(15, quantile_over_time(0.9, homelab_ci_job_duration_seconds{{conclusion="success",{r}}}[7d]))', "s",
+            steps=[("text", None), ("yellow", 300), ("red", 900)])
+    b.row("Failures")
+    b.graph("Failure rate per workflow (1 day windows)",
+            [(f'100 * (sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{conclusion="failure",{r}}}[1d])) or '
+              f'0 * sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{{r}}}[1d]))) / '
+              f'sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{conclusion=~"success|failure",{r}}}[1d]))', "{{repository}} {{workflow}}")],
+            "percent", maximum=100)
+    b.graph("Finished runs per day, by conclusion", [(f"sum by (conclusion) (count_over_time(homelab_ci_run_conclusion{{{r}}}[1d]))", "{{conclusion}}")], stack=True)
+    b.table("Jobs that failed, 7 days", f'sum by (repository, workflow, job) (count_over_time(homelab_ci_job_conclusion{{conclusion="failure",{r}}}[7d])) > 0',
+            steps=[("text", None), ("yellow", 1), ("red", 3)])
+    b.row("Runners")
+    b.graph("Jobs running per label", [("last_over_time(homelab_ci_runner_jobs_running[10m])", "{{runner}}")], stack=True, w=8)
+    b.graph("Jobs waiting per label", [("last_over_time(homelab_ci_runner_jobs_waiting[10m])", "{{runner}}")], stack=True, w=8)
+    b.graph("Saturation: share of time a job waited (1 h)", [("100 * avg_over_time((last_over_time(homelab_ci_runner_jobs_waiting[10m]) > bool 0)[1h:5m])", "{{runner}}")], "percent", w=8, maximum=100,
+            description="Share of the collector's samples in the hour with at least one job waiting on that label: every runner of the label was busy.")
+    b.row("The merge gate")
+    b.graph("Gate duration per integration", [('homelab_merge_gate_duration_seconds{job="merge-gate"}', "{{result}}")], "s", w=8)
+    b.graph("The ten slowest gate steps (1 day windows)", [('topk(10, max_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[1d]))', "{{workflow}}: {{job}}")], "s", w=16,
+            description="From the gate's reports in .local/merge-gate; job is the step's name.")
+    b.table("Gate steps: each step's latest duration within 7 days, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
+            steps=[("text", None), ("yellow", 120), ("red", 300)])
+    return b
+
+
+BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci}
 
 
 def main():
