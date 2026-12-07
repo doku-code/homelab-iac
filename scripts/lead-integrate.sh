@@ -615,7 +615,8 @@ copy_gate() {  # copy_gate <commit>: gate_dir= a lead-owned, read-only (2550/044
   if [[ -f $private/gitleaksignore ]]; then
     install -m 0640 -T "$private/gitleaksignore" "$gate_dir/gitleaksignore"
   fi
-  steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2>&1 || die "main's parser cannot write the plan"
+  steps "${plan_args[@]}" --emit "$gate_dir/plan" > /dev/null 2> >(clean | tail -n 3 >&2) \
+    || die "the parser of $1 cannot write the plan (its last lines are above)"
   steps --unit-network "$gate_dir/net" > "$private/unit-network" 2> >(clean >&2) \
     || die "main's parser cannot write the steps unit's network (resolv.conf, hosts, properties)"
   printf '%s\n' "$sha" > "$gate_dir/plan/sha"
