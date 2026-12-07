@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-11-12
-updated: 2026-12-06
+updated: 2026-12-07
 tags: [architecture, platform, rebuild]
 component: platform
 topics: [proxmox, cluster, k3s, headlamp, argocd, windmill, storage, nvme, csi, ceph, truenas, postgresql, patroni, phase, forgejo, runner, opentofu, ansible]
@@ -101,7 +101,8 @@ physical devices and for everything a person validated, the Proxmox API for what
 
 ### Hosts
 
-Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmox-cluster-inventory.md).
+Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmox-cluster-inventory.md) (a snapshot of
+2026-11-16 with four nodes; since 2026-11-24 the cluster has five: `pve-compute` .14 joined, as the table shows).
 
 | Host | Now | Target |
 |------|-----|--------|
@@ -113,7 +114,7 @@ Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmo
 | `pve-k8s-01/02` | Legacy | Reclaimed after migration |
 | TrueNAS SCALE | Serves Forgejo and datasets | Backup destination; current apps stay until replaced |
 
-Two hosts are named `pve-lab`: always use the IP. Four votes give quorum 3 (one node may fail); one
+Two hosts are named `pve-lab`: always use the IP. Five nodes since 2026-11-24: with one vote each, quorum is 3 (`pvecm status` shows the live votes); one
 corosync link and one SSD per node mean no physical HA is claimed (M011).
 
 ### Repository layout

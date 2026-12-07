@@ -28,6 +28,10 @@ The fork pull-request gate: [Forgejo 17 reference](../reference/external/forgejo
 | ci-runner-02, VM 304, .34 — **pool** | `terraform/stacks/ci-runner-pool` | `forgejo-runner` (main) | `validation`, `homelab-iac`, `doku-ci`, `doku-platform-ci` (public repositories, fork pull requests) | `/forgejo-runner/ci-runner-02`: `CI_RUNNER_02_<ENV>_CONNECTION_UUID/_TOKEN` |
 | deploy-runner-01, VM 302 | `terraform/stacks/deploy-runner` | host mode | `homelab-deploy` | `/deploy-runner` (ADR-014) |
 
+This table is the configuration in Git (TASK-078, merged 2026-12-05). Live, ci-runner-02 does not exist yet:
+TASK-078 is blocked on the operator's decisions (egress filter, node), so ci-runner-01 still serves every
+registration, the public ones included ([handoff](../handoff.md)).
+
 All runners read the registry login from `/forgejo-runner/registry`. Slots are computed per runner from its vCPU and
 memory (4 vCPU / 5 GiB gives 2, 6 GiB gives 3). Which registration lives where is `ci_runner_connections` in
 `configure-ci-runner.yml` (`hosts`, `public`); the playbook refuses a public registration on a runner that holds the
