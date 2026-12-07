@@ -138,8 +138,9 @@ For each line `<TASK> <slug> <branch>` of step 2, its work package number from `
 make openproject-assign WP=<n> SESSION=<slug> BRANCH=<branch>   # last line: assigned #<n> to the worker account #<id>: Implementation; dokulab-cycle: assign session=<slug> …
 ```
 
-Then `scripts/agent-worker.sh send <slug> …` tells the worker that its work package is `#<n>` and that it reports
-there (MCP). A refusal `#<n> is not ready (…)` (an open blocker): leave the session stopped at its checkpoint and the
+Then `scripts/agent-worker.sh send <slug> …` tells the worker that its work package is `#<n>` and how it reports (over
+MCP as the worker account if the lead has given worker sessions its token, TASK-096; else in its session, the lead
+posting it). A refusal `#<n> is not ready (…)` (an open blocker): leave the session stopped at its checkpoint and the
 work package as it is; it is scheduled like any other. Stop on any other refusal.
 
 ### 8. Disable Plane's write synchronization and broker
