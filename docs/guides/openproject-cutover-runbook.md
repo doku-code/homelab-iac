@@ -26,8 +26,8 @@ prints (stderr included); `<…>` is a value to read, not to type.
 
 `task/task-097-cutover` holds, in this order: ADR-030; the Plane write switch (OFF: `writes: enabled`); `make
 openproject-export`; this runbook; the options for `tasks/` and `harness status`; the demonstration checklist. These
-change nothing before the cutover and merge as usual. The last commits, each with a first line that starts with
-`cutover:`, describe the state after the cutover (AGENTS.md, the orchestration guide, the program document, the
+change nothing before the cutover and merge as usual. The last commits, each with the scope `cutover` in its first line
+(`docs(cutover): …`), describe the state after the cutover (AGENTS.md, the orchestration guide, the program document, the
 handoff) and merge **only at step 6**. Step 8 is one more commit of one line.
 
 ## Before the freeze
@@ -120,7 +120,7 @@ an `undecided` line, a count that differs, or a `not read:` line.
 
 ### 6. Switch the orchestration provider
 
-Integrate the `cutover:` commits of `task/task-097-cutover` (ADR-030's state: AGENTS.md, the orchestration guide, the
+Integrate the `docs(cutover)` commits of `task/task-097-cutover` (ADR-030's state: AGENTS.md, the orchestration guide, the
 program document, the handoff), with CLAUDE.md's project notes changed in the same integration:
 
 ```sh
@@ -145,7 +145,7 @@ work package as it is; it is scheduled like any other. Stop on any other refusal
 ### 8. Disable Plane's write synchronization and broker
 
 One commit of one line, `services/plane/projects.yaml`: `writes: enabled` becomes `writes: disabled`, message
-`cutover: Plane takes no writes (TASK-097)`. After its integration:
+`feat(cutover): Plane takes no writes (TASK-097)`. After its integration:
 
 ```sh
 make plane-sync-plan    # last line: plane-sync: reconcile disabled: Plane takes no writes since the cutover to OpenProject (TASK-097, ADR-030): services/plane/projects.yaml says writes: disabled; nothing read, nothing written
@@ -202,7 +202,7 @@ From step 6, back to Git task records mirrored to Plane:
 
 1. Freeze OpenProject (announce it; the lead stops assigning) and take `make openproject-export`: **the rollback
    export**. Every work package and comment created after T is in it (`createdAt` after T).
-2. Revert the step 8 line (`writes: enabled`) and the `cutover:` commits (`git revert`, integrated as usual), so the
+2. Revert the step 8 line (`writes: enabled`) and the `docs(cutover)` commits (`git revert`, integrated as usual), so the
    documents say Git and Plane again. `make plane-sync-plan` prints a normal dry run again.
 3. Carry back, by hand and reviewed, as the lead, into `tasks/` (Git is the authority again):
    - each work package created after T: a task record (`harness new task`) with its subject, description,
@@ -245,8 +245,34 @@ lines) and by the documents of the cutover. B is the step to take if a Git-side 
 C only if the operator wants Git to hold a full readable copy of the backlog, which `make openproject-export` already
 gives outside Git.
 
-What all three share, and the only part implemented on this branch (in the `cutover:` commits: AGENTS.md outside the
+What all three share, and the only part implemented on this branch (in the `docs(cutover)` commits: AGENTS.md outside the
 managed block, the orchestration guide, the program document, the handoff): from the cutover the records in `tasks/`
 and `milestones/` are history; nobody edits them by hand as a backlog or creates one by hand; where the harness's
 conventions say "task", the work package in OpenProject is meant; `harness status` shows the records as they stood at
 the cutover. Nothing of A's hook line, B's command or C's generator is written.
+
+## The demonstration checklist (acceptance criterion 3)
+
+After step 10, on real work, with two worker sessions A and B. The lead fills in the last two columns as each step
+happens and copies the table into TASK-097's evidence. The steps are the clauses of TASK-097's criterion, in its
+order and words; the repository holds no other list. The record calls it the fifteen-step scenario of the directive,
+but its sentence names thirteen clauses (the "and" and "or" pairs counted apart): the directive's own step list is not
+in the repository, so the two missing steps are the lead's to add from it, not this table's to invent.
+
+Before it: the operator's personal account exists (structure guide, the operator's steps); steps 11 and 12 need it.
+
+| # | The record's clause | What is recorded | Where | When (UTC) | Result, ids |
+|---|---|---|---|---|---|
+| 1 | a work package created in OpenProject | its number, author, `createdAt`, project, priority | `make openproject-export` (its entry); the WP in OpenProject | | |
+| 2 | discovered by the lead | the `make openproject-cycle` lines that show it (ready work or the notification `workPackageCreated` with its actor) | the cycle's output, saved under `.local/reviews/`; TASK-097 evidence | | |
+| 3 | assigned by priority and dependency | the ready table's order and its `blocked` lines; the `assigned #<n> …` line with the session | `make openproject-ready`, `make openproject-assign`; the assign line as an activity of the WP | | |
+| 4 | worker A reports | A's comment: activity id, author (the worker account), time | the WP's activities (MCP), the cycle's unread notifications | | |
+| 5 | (worker A) registers a real prerequisite | the prerequisite's WP number and the `blocks` relation's id, and who wrote each (the worker's relation POST is refused by its role, permission row 29: then the lead writes it from A's comment) | OpenProject; `make openproject-export` (relations); `make openproject-ready` shows A's WP blocked | | |
+| 6 | worker B implements it | B's assignment line, branch, commits | `make openproject-assign`; Git (branch, commit SHAs) | | |
+| 7 | review evidence in OpenProject | the review's comment on B's WP: the review file or pull request, the verdict | the WP's activities; the pull request | | |
+| 8 | CI evidence in OpenProject | the CI run and its commit in a comment; the status Waiting for CI and after | the WP's activities; Forgejo's run | | |
+| 9 | A resumes | the prerequisite closed, A's WP no longer blocked, A's next report | `make openproject-ready` / `make openproject-cycle`; A's comment | | |
+| 10 | completion only after operational verification | the status Integration / Operational Verification, the verification's comment, then Done, with times | the WP's activities; `make openproject-export` | | |
+| 11 | an operator-created task recognized without a terminal instruction | the operator's WP (author: the operator's account) and the first cycle that lists it, with no message from the operator to the lead's terminal in between | `make openproject-cycle` (actor classified as the operator); the lead's session transcript | | |
+| 12 | (or) a priority change recognized without a terminal instruction | the operator's priority change and the cycle line that shows it; the ready order after it | `make openproject-cycle`, `make openproject-ready` | | |
+| 13 | session recovery without duplicate execution | the interrupted session (a worker session stopped, or the lead resumed), the cycle's reconciliation after it, the refusal of a second assign (`#<n> carries the lead's assignment line for session …`), one branch and one set of commits for the WP | `make openproject-cycle`, `make openproject-assign`; `scripts/agent-worker.sh list`; Git | | |
