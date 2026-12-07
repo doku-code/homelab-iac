@@ -927,13 +927,11 @@ def test_alerts(metrics_text):
                  "pgbackrest-backup@full.service: Main process exited, code=exited, status=75/TEMPFAIL",
                  "pgbackrest-backup@full.service: Failed with result 'exit-code'."):
         assert not alerts(line), line
-    # The Make target shows the unit's last lines whatever the start returned, and keeps its exit status.
-    env = {**os.environ, "POSTGRESQL_BACKUP_NOW_APPROVED": "yes"}
-    recipe = subprocess.run(["make", "--no-print-directory", "-n", "postgresql-backup-now", "POSTGRESQL_BACKUP_TYPE=full"],
-                            cwd=ROOT, capture_output=True, text=True, env=env).stdout
-    start, journal = recipe.index("state=started"), recipe.index("journalctl -u pgbackrest-backup@full.service")
-    assert start < journal and '|| status=$?' in recipe[start:journal] and recipe.rstrip().endswith('exit "$status"'), recipe
-    assert "set -euo pipefail" in recipe, "the inventory step stays strict"
+    # The Make target shows the unit's last lines whatever the start returned, and keeps its exit status: the members
+    # playbook (test_member_targets) reads the journal after a start that may fail, then fails for it.
+    tasks = [t["name"] for t in load_yaml("ansible/playbooks/postgresql-backup-members.yml")[0]["tasks"]]
+    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read the backup unit's last lines") \
+        < tasks.index("Stop when the backup did not succeed")
 
     # The textfile collector reads the role's directory on the PostgreSQL members only.
     groups = {"postgresql": {"vars": {"ansible_connection": "local"}, "hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
@@ -1066,6 +1064,99 @@ def test_drill_members():
         return name
     with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
         assert len(list(pool.map(ran, scenarios))) == len(scenarios)
+
+
+def test_member_targets():
+    """make postgresql-backup-now, -expire, -size, -info (postgresql-backup-members.yml) and postgresql-status with a
+    member down: the work is done, one line names the member, exit 0; no member answering is said and fails."""
+    plays = load_yaml("ansible/playbooks/postgresql-backup-members.yml")
+    assert not any("any_errors_fatal" in play for play in plays), "with it, a play ends at an unreachable member"
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    after = {"pg-02": three, "pg-03": three}
+    unit = ["systemctl", "started", "pgbackrest-backup@full.service"]
+    journal = ["journalctl", "-u", "pgbackrest-backup@full.service", "-n", "5", "--no-pager", "-o", "cat"]
+    expire = "/usr/local/sbin/pgbackrest-run expire 1"
+    scenarios = (
+        # name, action, Patroni per member, down, extra state, exit 0, the calls (member, words) or a text
+        ("info, one down", {"pg_action": "info"}, after, ("pg-01",), {}, True,
+         [["pg-02", "pgbackrest", "--stanza=doku-pg", "info"], ["pg-03", "pgbackrest", "--stanza=doku-pg", "info"]]),
+        ("size, one down", {"pg_action": "size"}, after, ("pg-02",), {}, True, ["pg-01", "pg-03"]),
+        ("info, all answer", {"pg_action": "info"}, {}, (), {}, True, ["pg-01", "pg-02", "pg-03"]),
+        ("info, none answers", {"pg_action": "info"}, {}, ("pg-01", "pg-02", "pg-03"), {}, False, "No member of doku-pg answered"),
+        ("now, the old primary down", {"pg_action": "now", "pg_backup_type": "full"}, after, ("pg-01",), {}, True,
+         [["pg-03"] + unit, ["pg-03"] + journal]),
+        ("now, a member's Patroni stopped", {"pg_action": "now", "pg_backup_type": "full"},
+         {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), {}, True, [["pg-01"] + unit, ["pg-01"] + journal]),
+        ("now, the unit fails: its lines, then the failure", {"pg_action": "now", "pg_backup_type": "full"}, after, ("pg-01",),
+         {"fails": ["systemctl started"]}, False, [["pg-03"] + unit, ["pg-03"] + journal]),
+        ("now, the named primary down", {"pg_action": "now", "pg_backup_type": "full"}, {"pg-02": one, "pg-03": one}, ("pg-01",),
+         {}, False, "or the primary itself did not answer"),
+        ("now, two primaries named", {"pg_action": "now", "pg_backup_type": "full"}, {"pg-01": one, "pg-02": three, "pg-03": three},
+         (), {}, False, "name 2 primary"),
+        ("expire, one down", {"pg_action": "expire", "pg_expire_keep": "1"}, after, ("pg-01",), {}, True, ["pg-03 " + expire]),
+        ("an unknown action", {"pg_action": "drop"}, after, (), {}, False, "pg_action is now"),
+    )
+
+    def ran(scenario):
+        name, extra, patroni, down, state_extra, passes, expected = scenario
+        rc, out, state = member_play([dict(play) for play in plays], patroni, down=down, extra_vars=extra, **state_extra)
+        flat = " ".join(out.split())
+        assert (rc == 0) == passes, (name, rc, out[-3000:])
+        if isinstance(expected, str):
+            assert expected in flat, (name, out[-3000:])
+            assert all("expire" not in " ".join(c) and "systemctl" not in c for c in state["calls"]), (name, state["calls"])
+        elif expected and isinstance(expected[0], str) and " " in expected[0]:
+            assert [" ".join(c[:1] + c[-3:]) for c in state["calls"]] == expected, (name, state["calls"])
+        elif expected and isinstance(expected[0], str):
+            assert sorted(c[0] for c in state["calls"]) == expected, (name, state["calls"])
+        else:
+            assert state["calls"] == expected, (name, state["calls"])
+        if passes and down:
+            assert f"Could not reach {', '.join(down)}: passed over; the other members answered." in flat, (name, out[-2000:])
+        if "unit fails" in name:
+            assert "pgbackrest-run: backup succeeded" in flat and "did not succeed" in flat, "its lines, then the failure"
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
+
+    # The four targets run that playbook; the status target names a member it cannot reach and fails when none answers.
+    recipes = {}
+    for target, approval in (("postgresql-backup-now", "POSTGRESQL_BACKUP_NOW_APPROVED=yes"),
+                             ("postgresql-backup-expire", "POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes"), ("postgresql-backup-size", ""),
+                             ("postgresql-backup-info", "")):
+        recipes[target] = subprocess.run(["make", "--no-print-directory", "-n", target, *filter(None, [approval]),
+                                          "POSTGRESQL_BACKUP_EXPIRE_KEEP=1"], cwd=ROOT, capture_output=True, text=True).stdout
+    assert recipes["postgresql-backup-now"].rstrip().endswith("postgresql-backup-members.yml -e pg_action=now -e pg_backup_type=full")
+    assert recipes["postgresql-backup-expire"].rstrip().endswith("-e pg_action=expire -e pg_expire_keep=1")
+    assert recipes["postgresql-backup-size"].rstrip().endswith("-e pg_action=size")
+    assert recipes["postgresql-backup-info"].rstrip().endswith("-e pg_action=info")
+    assert all("bin/ansible postgresql" not in recipe and "set -euo pipefail" in recipe for recipe in recipes.values())
+    with tempfile.TemporaryDirectory() as directory:
+        bin_dir = Path(directory)
+        inventory = {"all": {"children": {"postgresql": {"vars": {"patroni_virtual_ip": "192.168.0.60"}, "hosts": {
+            name: {"ansible_user": "admin", "ansible_host": address} for name, address in MEMBERS.items()}}}}}
+        (bin_dir / "tofu").write_text("#!/bin/sh\ncat " + str(bin_dir / "inventory.json") + "\n")
+        (bin_dir / "inventory.json").write_text(json.dumps(inventory))
+        # ssh: refused for the addresses in STANDIN_DOWN; patronictl list and the virtual IP answered otherwise.
+        (bin_dir / "ssh").write_text("""#!/bin/sh
+for arg; do case "$arg" in admin@*) target="${arg#admin@}";; esac; last="$arg"; done
+case " $STANDIN_DOWN " in *" $target "*) echo "ssh: connect to host $target port 22: No route to host" >&2; exit 255;; esac
+case "$last" in *patronictl*) echo "+ Cluster: doku-pg (list from $target)";; esac
+exit 0
+""")
+        for name in ("tofu", "ssh"):
+            (bin_dir / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
+
+        def status(*down):
+            result = subprocess.run(["make", "--no-print-directory", "postgresql-status", f"TOFU={bin_dir / 'tofu'}"], cwd=ROOT,
+                                    capture_output=True, text=True, env={**env, "STANDIN_DOWN": " ".join(MEMBERS[n] for n in down)})
+            return result.returncode, result.stdout + result.stderr
+        rc, out = status("pg-01")
+        assert rc == 0 and "pg-01: unreachable" in out and "list from 192.168.0.62" in out, out
+        assert out.count("unreachable") == 1, out
+        rc, out = status("pg-01", "pg-02", "pg-03")
+        assert rc != 0 and "no member answered patronictl list" in out, out
 
 
 def ansible_eval(cases, hosts="localhost", host_vars=None):
@@ -1781,6 +1872,7 @@ def drill_and_gates():
     test_drill_expect()
     test_drill()
     test_drill_members()
+    test_member_targets()
     test_keys_and_gates()
 
 

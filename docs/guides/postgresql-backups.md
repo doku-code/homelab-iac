@@ -165,7 +165,7 @@ it is the primary. When the API does not answer (the timer's catch-up at boot, `
 
 A member that knows it is the primary and cannot back up always alerts (`backup FAILED`); a member that cannot know
 leaves the alert to Patroni's own series and to the age of the newest backup. `make postgresql-backup-now` and
-`make postgresql-backup-expire` act on the primary named by the members themselves (below), so their run decides as
+`make postgresql-backup-expire` act on the primary named by the members themselves ("With a member down"), so their run decides as
 in the first row.
 
 ### Dropped WAL
@@ -326,6 +326,23 @@ rebuilt from scratch, in order, each limited to that member (`POSTGRESQL_CONFIGU
 3. `make postgresql-configure` again: Patroni starts, the member clones from the primary.
 
 A whole new cluster takes step 2 once more after step 3, so that the primary creates the stanza.
+
+## With a member down
+
+A member that cannot be reached (its node down) or whose Patroni is stopped changes nothing about where backups go:
+the scheduled run decides on each member for itself (Monitoring, "Which member backs up"), and every target that has
+to find the primary asks each member that answers who it is and takes the one they all name, which must answer itself
+(`ansible/roles/pgbackrest/tasks/primary.yml`; the restore drill uses the same rule). Never the first member of the
+inventory.
+
+- `make postgresql-backup-now`, `-expire`, `-size`, `-info`: the members that answer do the work (the primary for a
+  backup or an expire, each member for a read), and one line at the end names the member that could not be reached
+  (`Could not reach pg-0N: passed over; the other members answered.`), exit 0. No member answering: `No member of
+  doku-pg answered`, exit non-zero. Members that name different primaries, or a primary that does not answer: nothing
+  is started, exit non-zero (read `make postgresql-status`).
+- `make postgresql-status`: lists the cluster from the first member that answers and names each member it cannot reach
+  (`pg-0N: unreachable`); none answering: `no member answered patronictl list`, exit non-zero.
+- `make postgresql-restore-drill`: as above; the drill passes with a member down or with its Patroni stopped.
 
 ## Limits
 
