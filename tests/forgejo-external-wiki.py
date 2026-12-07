@@ -264,6 +264,14 @@ def command_line_and_token():
             assert "another origin" in str(refused) and TOKEN not in str(refused)
         else:
             raise AssertionError(f"redirect to {elsewhere} followed")
+    # A Location with a port that is not a number is refused, not a traceback.
+    for malformed in ("https://git.doku-lab.net:http/x", "https://git.doku-lab.net:99999/x"):
+        try:
+            handler.redirect_request(request, None, 302, "Found", {}, malformed)
+        except tool.ForgejoError as refused:
+            assert "not a number" in str(refused) and TOKEN not in str(refused), refused
+        else:
+            raise AssertionError(f"redirect to {malformed} followed")
     assert "FORGEJO_URL" not in (ROOT / "scripts/forgejo-external-wiki.py").read_text()
     makefile = (ROOT / "Makefile").read_text()
     recipe = re.search(r"^forgejo-external-wiki-apply:.*\n((?:\t.*\n)+)", makefile, re.M).group(1)

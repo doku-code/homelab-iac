@@ -52,8 +52,13 @@ def die(message, code=1):
 
 
 def origin(url):
+    """(scheme, host, port) of url; a port that is not a number (urlsplit raises ValueError) is refused."""
     parts = urllib.parse.urlsplit(url)
-    return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower()))
+    try:
+        port = parts.port
+    except ValueError:
+        raise ForgejoError(f"refused: {parts.hostname or 'a URL'} with a port that is not a number") from None
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), port or {"https": 443, "http": 80}.get(parts.scheme.lower()))
 
 
 class SameOrigin(urllib.request.HTTPRedirectHandler):
