@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -234,6 +235,32 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
             plan.manual.append(f"user {login}: does not exist and is not created by this tool (an administrator's account)")
             plan.add("user", login, "missing (manual)")
     return users
+
+
+# -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
+def plan_operator(client, config, plan: Plan, environ) -> dict:
+    """The configuration with the operator's account in `users` and its login in `members` when its address is set
+    (create it, invited, not an administrator, no password), with its login in `members` only when the account
+    exists already (its memberships stay checked), unchanged otherwise. Its address and names are never printed: the
+    plan says that the address is set."""
+    account = config.get("operator_account")
+    if not account:
+        return config
+    login, role = account["login"], account["role"]
+    spec, problem = oc.operator_spec(config, environ)
+    if problem:
+        plan.block("operator", login, problem)
+        return config
+    members = {**config["members"], role: [*config["members"].get(role, []), login]}
+    if spec:
+        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is set (the address and names are not shown)")
+        return {**config, "users": {**config["users"], "operator": spec}, "members": members}
+    found = [u for u in client.collection("users", [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
+    if found:
+        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is not set: the existing account's memberships are checked")
+        return {**config, "members": members}
+    plan.add("operator", login, f"not planned: {oc.OPERATOR_EMAIL_ENV} is not set (guide \"The operator's account\")")
+    return config
 
 
 def check_principals(client, ident: str, memberships: list[dict], plan: Plan, seen: dict):
@@ -457,7 +484,7 @@ def plan_boards(client, config, plan: Plan, projects: dict):
                                "(guide \"Boards\")")
 
 
-def make_plan(client: op.Client, config: dict, root: Path) -> Plan:
+def make_plan(client: op.Client, config: dict, root: Path, environ=None) -> Plan:
     plan = Plan()
     problems = oc.record_problems(config, oc.task_records(root))
     for problem in problems:
@@ -468,8 +495,9 @@ def make_plan(client: op.Client, config: dict, root: Path) -> Plan:
     fields: dict = {}
     for key, project in projects.items():
         verify_project_seed(client, config, plan, project, seeded, fields)
-    users = plan_users(client, config, plan)
-    plan_memberships(client, config, plan, projects, users, seeded["roles"])
+    with_operator = plan_operator(client, config, plan, os.environ if environ is None else environ)
+    users = plan_users(client, with_operator, plan)
+    plan_memberships(client, with_operator, plan, projects, users, seeded["roles"])
     labels = plan_labels(client, config, plan)
     versions = plan_versions(client, config, plan, projects, root)
     plan_queries(client, config, plan, projects, me, seeded, labels, fields)
@@ -496,11 +524,11 @@ def run_action(client: op.Client, action: dict):
                                              f"ignored them): {', '.join(dropped)}")
 
 
-def apply(client: op.Client, config: dict, root: Path, out) -> int:
+def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int:
     done = 0
     uncertain: str | None = None  # the action whose POST failed uncertainly in the last round
     for _ in range(ROUNDS):
-        plan = make_plan(client, config, root)
+        plan = make_plan(client, config, root, environ)
         if plan.blocking:
             for line in plan.lines:
                 print(line, file=out)
@@ -532,7 +560,7 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
 
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
-         role_clients: dict | None = None) -> int:
+         role_clients: dict | None = None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready"),
                         default="plan")
@@ -578,8 +606,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
         op.identity(client, admin=True)
         if args.command == "apply":
-            return apply(client, config, root, out)
-        plan = make_plan(client, config, root)
+            return apply(client, config, root, out, environ)
+        plan = make_plan(client, config, root, environ)
     except (op.OpenProjectError, op.NoToken, oc.MappingError) as error:
         print(f"error: {error}", file=out)
         return 1

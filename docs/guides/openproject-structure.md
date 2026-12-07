@@ -546,14 +546,43 @@ E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; 
      - Manage versions (manage_versions)
    Public, no check box (every role holds them): view_project.
    Create.
+E5. Name "DokuLab Operator"; Global role: unchecked; Copy workflow from: none; check exactly these 25 permissions and no other:
+     - View members (view_members)
+     - View project attributes (view_project_attributes)
+     - Manage versions (manage_versions)
+     - View work packages (view_work_packages)
+     - Add work packages (add_work_packages)
+     - Edit work packages (edit_work_packages)
+     - Move work packages (move_work_packages)
+     - Duplicate work packages (copy_work_packages)
+     - Export work packages (export_work_packages)
+     - Add comments (add_work_package_comments)
+     - Edit own comments (edit_own_work_package_comments)
+     - Moderate comments (edit_work_package_comments)
+     - Add attachments (add_work_package_attachments)
+     - Manage work package relations (manage_work_package_relations)
+     - Manage work package hierarchies (manage_subtasks)
+     - Assign versions (assign_versions)
+     - Change work package status (change_work_package_status)
+     - Become assignee/responsible (work_package_assigned)
+     - View watchers list (view_work_package_watchers)
+     - Add watchers (add_work_package_watchers)
+     - Delete watchers (delete_work_package_watchers)
+     - Save views (save_queries)
+     - Manage public views (manage_public_queries)
+     - View boards (show_board_views)
+     - Manage boards (manage_board_views)
+   Public, no check box (every role holds them): view_project, search_project, view_project_activity.
+   Create.
 
 F. Workflows (Administration → Work packages → Workflows → <workflow> → Edit)
-F1. Each type uses a named workflow (Types → <type> → Workflow names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). Do F2 to F5 in every workflow used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision".
+F1. Each type uses a named workflow (Types → <type> → Workflow names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). Do F2 to F6 in every workflow used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision".
 F2. Role "DokuLab Lead", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
 F3. Role "DokuLab Worker": check only these transitions; Save:
      - Implementation → Review (tab User is assignee)
 F4. Role "DokuLab Reader": no transition in any workflow (leave every box unchecked).
 F5. Role "DokuLab Migration", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
+F6. Role "DokuLab Operator", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
 
 G. Check
 G1. make openproject-admin-plan: nothing to do, no DIFFERENT line (it reads every value above, the regular expressions and transitions included); make openproject-structure-plan: no BLOCKING line for a status, type or custom field.
