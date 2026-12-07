@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [d1f89aaf3ec0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d1f89aaf3ec03fefd877bfe3c95c11d84ceeb374/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [4c034bf277f8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4c034bf277f84d032ac8283d9f0b2ccd429583cb/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr)
 
@@ -90,7 +90,8 @@ The package upload credential is in Phase (`/forgejo-packages`) and is used only
 `make sdk-release-upload`; no runner and no Forgejo secret holds it.
 
 1. **CI builds, nothing more.** Each SDK's `release.yml` (identical in the three, only `env:` differs) runs on a tag
-   push, on `validation` (the pool), with the read-only job token only: it releases only a SemVer tag on the run's
+   push, on `doku-ci` (the label the organization's runner serves today; `validation` only once the pool's
+   registrations are live there, read on 2026-12-07: `doku-ci` alone), with the read-only job token only: it releases only a SemVer tag on the run's
    own commit, on `main`, equal to `__version__`; lints, tests, builds; checks both files against `git archive` of the
    tag (`.forgejo/scripts/sdk_release_check.py`, a copy of homelab-iac's); keeps them as the artifact `dist` for one day
    and prints their sha256 and the upload command.
