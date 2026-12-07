@@ -16,7 +16,7 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a0fbd7422437](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0fbd74224377bdd48d44b9de830f6e33cf56634/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [477031d8e82b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/477031d8e82b07192b8b4906aedf79ec66f4d305/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -30,6 +30,16 @@ something, change it where it is owned, then run the reconciliation and this tar
 - state, size and hardware: read from the machines (`make netbox-discover`, `make netbox-discover-hardware`).
 
 Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a record nobody has checked.
+
+While a Proxmox node is down, Proxmox still lists its guests but cannot describe them (no name, state `unknown`,
+no size). The reconciliation treats them as not observed: it plans and writes nothing about them (record, ports,
+disks, addresses, tunnel ends), reports none of them as gone or as differing from Git, and NetBox keeps what it
+holds. The same goes for a guest Proxmox reports in state `unknown` on a node that is up. `make netbox-plan` and the
+15-minute autosync print one line per node instead, for example `review: doku-lab: Proxmox node pve-core is offline:
+5 guest(s) not observed (306 ts-router-01, 311 k3s-server-02, …); NetBox keeps what it holds for them, …`. Everything
+else is applied, and the run succeeds, so `AutomationJobStale` stays quiet; the node's own alerts report the outage.
+Once the node is back and the next discovery describes its guests, they are compared again as before. A guest
+missing from the list of a node that is up is still reported as gone (`Not on Proxmox`).
 
 <!-- netbox:generated:start -->
 ## Devices

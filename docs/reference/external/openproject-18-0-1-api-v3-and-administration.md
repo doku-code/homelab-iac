@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [21f1223ea7f1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/21f1223ea7f12ab5e9824acaa57dcbf5477f1f2a/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [695ae31036b9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/695ae31036b92e17566556cc86ec0721825bbbf1/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -165,3 +165,22 @@ status and this identifier.
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-05 | read the v18.0.1 sources (specification, paths, models, seeders, permissions, docs) | as above; not yet verified against a live call |
+
+## Native MCP endpoint (read without credentials on 2026-12-07)
+
+Facts read from the deployed 18.0.1 (Community edition), before any token was used; what an authenticated session
+offers is not verified yet (TASK-096).
+
+| Read | Answer |
+|---|---|
+| `POST /mcp` with a JSON-RPC `initialize`, no token | `401`, body `unauthorized`, header `WWW-Authenticate: Bearer realm="OpenProject API", resource_metadata="…/.well-known/oauth-protected-resource", scope="mcp"` |
+| `GET /mcp` | `500` (the endpoint takes `POST` only) |
+| `GET /api/mcp`, `GET /mcp/sse` | `404` |
+| `GET /.well-known/oauth-protected-resource` | `scopes_supported`: `api_v3`, `scim_v2`, `mcp`, `bcf_v2_1`; `bearer_methods_supported`: `header`; the authorization server is the instance itself |
+| `GET /.well-known/oauth-authorization-server` | `authorization_endpoint` `/oauth/authorize`, `token_endpoint` `/oauth/token`, grant types `authorization_code`, `client_credentials`, `refresh_token`; no `registration_endpoint` (no dynamic client registration) |
+
+So the endpoint is a streamable-HTTP MCP server behind the instance's own OAuth server with a scope of its own.
+Open, to be read with the lead's service account once it has its credentials: whether the Community edition serves
+the tools or only the endpoint, whether an API token is accepted as the bearer or only an OAuth access token with
+the `mcp` scope, whether a client-credentials application can be bound to one service account (one application per
+identity: lead, worker, read-only), the tool list and what each tool may write.

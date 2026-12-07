@@ -17,6 +17,7 @@ editor: markdown
 |----------|--------|---------|
 | [Adding a service](/docs/guides/adding-a-service) | current | Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet |
 | [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) | current | The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment. |
+| [Alerts: what fires, what to read first](/docs/guides/alerts) | current | What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test. |
 | [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
 | [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) | current | Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries. |
 | [Disposable VM](/docs/guides/disposable-vm) | current | How make disposable-vm-up\|down\|list\|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery. |

@@ -18,15 +18,15 @@ editor: markdown
 | [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 24 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 11 |
 | [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 16 |
-| [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 20 |
-| [Platform services](/domains/services) | The services people use and how each is integrated. | 29 |
+| [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 21 |
+| [Platform services](/domains/services) | The services people use and how each is integrated. | 30 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 17 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 11 |
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 19 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 24 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retiring Plane, and how the agents of the program are coordinated. | 17 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 33 |
-| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 24 |
-| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 12 |
+| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 25 |
+| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 13 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 19 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 30 |
