@@ -343,6 +343,16 @@ inventory.
 - `make postgresql-status`: lists the cluster from the first member that answers and names each member it cannot reach
   (`pg-0N: unreachable`); none answering: `no member answered patronictl list`, exit non-zero.
 - `make postgresql-restore-drill`: as above; the drill passes with a member down or with its Patroni stopped.
+- `make postgresql-backup-configure` **refuses** a run with a member it cannot reach, on purpose: a configuration change
+  that reaches two members leaves the third with the older one. To apply one while a member is down, name the others:
+  `scripts/secrets.py run /postgresql -- make postgresql-backup-configure POSTGRESQL_BACKUP_CONFIGURE_APPROVED=yes
+  POSTGRESQL_BACKUP_CONFIGURE_ARGS="--limit pg-02,pg-03"` (the members that are up). The stanza is created or checked
+  on the primary those members name; when the primary is not among them, the run says so and skips it. When the member
+  is back, run the target once without `--limit`: it gets the configuration, units and timers of the others, and the
+  stanza is checked again.
+- `make postgresql-configure`, `make postgresql-restart-pending` and `make postgresql-upgrade` also refuse a degraded
+  cluster, by design: their health checks require every member (a restart or an upgrade with a member missing has no
+  standby to fall back on).
 
 ## Limits
 

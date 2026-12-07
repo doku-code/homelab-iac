@@ -1245,29 +1245,52 @@ def test_rebuilt_member():
     archiving into a repository without the stanza, read only."""
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t["name"] for t in tasks]
-    ask = names.index("Ask this member's Patroni for the cluster")
+    ask = names.index("Find the primary (each member of this run that answers says who it is)")
+    assert tasks[ask]["ansible.builtin.include_tasks"] == "primary.yml", "the restore drill's rule"
     for written in ("Install pgBackRest {{ pgbackrest_version }}", "Write pgBackRest's configuration",
                     "Write the repository's key and passphrase", "Install the backup and metrics units"):
         assert names.index(written) < ask, written
     assert ask < names.index("Create or check the stanza (on the primary)")
     by_name = {t["name"]: t for t in tasks}
-    assert by_name["Ask this member's Patroni for the cluster"]["failed_when"] is False
-    leader_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_leader_expr"]
-    answers_expr = by_name["Name the primary from any member that answers"]["vars"]["pgbackrest_answers_expr"]
-    silent = {"msg": "Status code was -1: Connection refused", "status": -1}
-    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
-    answers = {"pg-01": {"pgbackrest_cluster": cluster}, "pg-02": {"pgbackrest_cluster": cluster}, "pg-03": {"pgbackrest_cluster": silent}}
-    # The rebuilt member alone (--limit), Patroni not running there: no answer, no leader, the stanza skipped.
-    alone = ansible_eval([(answers_expr, {}), (leader_expr, {})], hosts="pg-03", host_vars=answers)
-    assert alone == [{"pg-03": []}, {"pg-03": ""}], alone
-    # The whole cluster, the rebuilt member silent: the leader from the others, on every member.
-    whole = ansible_eval([(leader_expr, {})], hosts="postgresql", host_vars=answers)
-    assert whole == [{"pg-01": "pg-01", "pg-02": "pg-01", "pg-03": "pg-01"}], whole
-    skipped = by_name["Say why the stanza step is skipped"]
-    assert skipped["when"] == "pgbackrest_answers | length == 0" and "A rebuilt member needs nothing more" in skipped["ansible.builtin.debug"]["msg"]
-    assert by_name["Require one running primary where Patroni answers"]["when"] == "pgbackrest_answers | length > 0"
     for stanza_task in ("Create or check the stanza (on the primary)", "Read whether WAL archiving is in effect"):
-        assert "pgbackrest_leader" in str(by_name[stanza_task]["when"]), stanza_task
+        assert "inventory_hostname == pgbackrest_leader" in str(by_name[stanza_task]["when"]), stanza_task
+    # The configuration play refuses a degraded cluster on purpose (a member left out would keep an older
+    # configuration): any_errors_fatal stays, and a run with a member down names the others with --limit.
+    configure = load_yaml("ansible/playbooks/configure-postgresql-backup.yml")[0]
+    assert configure["any_errors_fatal"] is True and configure["gather_facts"] is True
+
+    # The role's own tasks from the lookup to the stanza, run for real with stand-ins (member_play): the leader is the
+    # one the members of this run name alike, never the first in the inventory; one that is not in the run (--limit)
+    # or no answer at all skips the stanza with a message; disagreement refuses.
+    steps = tasks[ask:names.index("Create or check the stanza (on the primary)") + 1]
+    play = {"name": "The role's primary and stanza steps", "hosts": "postgresql", "gather_facts": False,
+            "vars": {"pgbackrest_stanza": "doku-pg"}, "tasks": [dict(t) for t in steps]}
+    play["tasks"][0] = {**play["tasks"][0], "ansible.builtin.include_tasks": "../roles/pgbackrest/tasks/primary.yml"}
+    one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    scenarios = (
+        # name, Patroni per member, --limit, exit 0, the member that creates the stanza, a text
+        ("whole cluster, the rebuilt member silent", {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, None, True, "pg-01", ""),
+        ("after a failover: the third member leads", {"pg-01": three, "pg-02": three, "pg-03": three}, None, True, "pg-03", ""),
+        ("the rebuilt member alone, Patroni not running", {"pg-03": "stopped"}, "pg-03", True, None,
+         "No member of this run has a running Patroni (pg-03)"),
+        ("a member down, left out with --limit", {"pg-02": three, "pg-03": three}, "pg-02,pg-03", True, "pg-03", ""),
+        ("the primary left out with --limit", {"pg-02": one, "pg-03": one}, "pg-02,pg-03", True, None,
+         "The primary pg-01 is not in this run (--limit)"),
+        ("members disagree", {"pg-01": one, "pg-02": one, "pg-03": three}, None, False, None, "name 2 leader(s) (pg-01, pg-03"),
+        ("no leader", {"pg-01": {"members": [{"name": n, "role": "replica", "state": "running"} for n in MEMBERS]}}, None,
+         False, None, "name 0 leader(s) (none"),
+    )
+
+    def ran(scenario):
+        name, patroni, limit, passes, creator, text = scenario
+        rc, out, state = member_play([dict(play)], patroni, limit=limit)
+        assert (rc == 0) == passes, (name, rc, out[-3000:])
+        stanza = [c[0] for c in state["calls"] if "stanza-create" in c]
+        assert stanza == ([creator] if creator else []), (name, state["calls"])
+        assert text in " ".join(out.split()), (name, out[-3000:])
+        return name
+    with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
+        assert len(list(pool.map(ran, scenarios))) == len(scenarios)
 
     # The Patroni role: the stanza, not only the files.
     patroni = tasks_of("ansible/roles/patroni_postgresql/tasks/main.yml")
@@ -1677,7 +1700,7 @@ elif words[0] == "journalctl":
     stdout = "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)"
 else:
     stdout = "read on " + member
-module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines())
+module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
 """,
 }
 
