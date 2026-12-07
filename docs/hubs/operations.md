@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-07
 tags: [map, operations]
 nav_order: 10
 related: [GUIDE-handoff]
@@ -51,6 +51,7 @@ The commands in use and the current state are in the [handoff](../handoff.md) ("
 
 ## Investigations
 
-[New cluster inventory](../investigations/new-proxmox-cluster-inventory.md),
+[New cluster inventory](../investigations/new-proxmox-cluster-inventory.md) (snapshot of 2026-11-16, four nodes;
+five since 2026-11-24, `pve-compute` .14 joined),
 [legacy inventory](../investigations/legacy-inventory.md),
 [bootstrap of pve-management](../investigations/pve-management-bootstrap.md).
