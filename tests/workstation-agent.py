@@ -108,8 +108,16 @@ def collected(rules: list[dict], fields: dict[str, str]) -> bool:
 
 # (what, journal fields, collected?) — field names as journald writes them; the relabel sees them lower-cased.
 ENTRIES = [
-    ("kernel: the OOM killer", {"_TRANSPORT": "kernel"}, True),
-    ("kernel: a filesystem error", {"_TRANSPORT": "kernel", "SYSLOG_IDENTIFIER": "kernel"}, True),
+    ("kernel: the OOM killer", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0", "SYSLOG_IDENTIFIER": "kernel"}, True),
+    ("kernel: a filesystem error", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0", "SYSLOG_IDENTIFIER": "kernel"}, True),
+    # user space through /dev/kmsg (review 120, finding 1; the lead's 30-day count: these three pairs besides 0/kernel)
+    ("systemd's 'Started <unit> - <description>' through kmsg", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "systemd", "_PID": "1"}, False),
+    ("journald through kmsg", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "5", "SYSLOG_IDENTIFIER": "systemd-journald"}, False),
+    ("systemd-shutdown through kmsg", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "systemd-shutdown"}, False),
+    ("facility 0 without the kernel's identifier", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0", "SYSLOG_IDENTIFIER": "systemd"}, False),
+    ("the kernel's identifier at another facility", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "1", "SYSLOG_IDENTIFIER": "kernel"}, False),
+    ("an allowed unit's name through kmsg", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope"}, False),
+    ("an identifier with the separator in it", {"_TRANSPORT": "stdout", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "x;ssh.service", "_SYSTEMD_UNIT": "cron.service", "_UID": "0"}, False),
     ("ssh: a login", {"_TRANSPORT": "syslog", "_SYSTEMD_UNIT": "ssh.service", "_UID": "0", "SYSLOG_IDENTIFIER": "sshd"}, True),
     ("unattended upgrades", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "unattended-upgrades.service", "_UID": "0"}, True),
     ("journald itself", {"_TRANSPORT": "driver", "_SYSTEMD_UNIT": "systemd-journald.service", "_UID": "0"}, True),

@@ -222,11 +222,14 @@ loki.relabel "journal" {
     action        = "drop"
   }
 
-  // The kernel's own messages, the system units listed, systemd's state changes; nothing else.
+  // The kernel's own messages, the system units listed, systemd's state changes; nothing else. _TRANSPORT=kernel only
+  // says a line came through /dev/kmsg: user space writes there too (systemd, when journald is slow, its "Started
+  // <unit> - <description>" lines). The kernel itself writes with facility 0, which it never leaves to user space, so
+  // a kernel line is kept only with facility 0 and identifier kernel; the units listed never through kmsg.
   rule {
-    source_labels = ["__journal__transport", "__journal__systemd_unit"]
+    source_labels = ["__journal__transport", "__journal_syslog_facility", "__journal_syslog_identifier", "__journal__systemd_unit"]
     separator     = ";"
-    regex         = {{ ('kernel;.*|[^;]*;(' ~ ((alloy_agent_journal_units | map('regex_escape') | list) + alloy_agent_journal_unit_patterns + ['init[.]scope']) | join('|') ~ ')') | to_json }}
+    regex         = {{ ('kernel;0;kernel;[^;]*|(journal|syslog|stdout|driver);[^;]*;[^;]*;(' ~ ((alloy_agent_journal_units | map('regex_escape') | list) + alloy_agent_journal_unit_patterns + ['init[.]scope']) | join('|') ~ ')') | to_json }}
     action        = "keep"
   }
 

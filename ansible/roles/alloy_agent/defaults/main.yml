@@ -40,7 +40,11 @@ alloy_agent_workstation: "{{ 'mgmt_control' in group_names }}"
 #     2000 entries, read 2026-12-07);
 #   - the kernel's audit records (AppArmor's "audit: type=1400 ... name=<path>"): the paths a desktop program touched;
 # and then keeps only
-#   - the kernel's own messages (_TRANSPORT=kernel): the OOM killer, disk, filesystem and hardware errors;
+#   - the kernel's own messages: the OOM killer, disk, filesystem and hardware errors. _TRANSPORT=kernel alone is not
+#     enough: it means "through /dev/kmsg", where user space writes too; systemd does when journald is slow or
+#     restarting (1631 such lines of systemd in 30 days on the workstation, 580 of them "Started <unit> -
+#     <description>", which can be a command line). So only SYSLOG_FACILITY 0 with SYSLOG_IDENTIFIER kernel: the
+#     kernel turns facility 0 into LOG_USER for anything user space writes;
 #   - the system units listed here, their own lines: ssh, the package manager, journald, systemd-oomd (Ubuntu's
 #     desktop kills whole slices under memory pressure), smartd, filesystem checks and trims, and Alloy itself;
 #   - systemd's own state changes (init.scope), rebuilt from their structured fields only: the unit's name, the job and
