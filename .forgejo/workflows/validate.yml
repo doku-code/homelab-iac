@@ -444,6 +444,10 @@ jobs:
       - name: Test the OpenProject migration offline
         run: .venv/bin/python tests/openproject-migrate.py
 
+      # The durable export of the work packages (TASK-097): complete or nothing written, against the fake.
+      - name: Test the OpenProject export offline
+        run: .venv/bin/python tests/openproject-export.py
+
       # plane_api.py and plane_broker.py against the pinned doku-plane release (--require-hashes, anonymous read of the
       # DokuLab index) and the SDK's fake Plane from the pinned sdist (hash checked); loopback only, no credential.
       - name: Contract test of the Plane adapter against the pinned doku-plane release

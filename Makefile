@@ -3002,6 +3002,21 @@ openproject-migrate-apply:
 openproject-migrate-verify:
 	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(OPENPROJECT_MIGRATE_SOURCES)
 
+# The durable export of the work packages (TASK-097; it replaces make plane-export from the cutover), read-only:
+# the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'
+# digests, to .local/openproject-export/openproject-export-<UTC>.json and .md. As the lead (OPENPROJECT_LEAD_TOKEN at
+# /openproject-lead), or OPENPROJECT_EXPORT_ROLE=reader (OPENPROJECT_READER_TOKEN at /openproject-checks); never the
+# administrator's token (refused). A run that cannot read a collection whole writes nothing (exit 1).
+OPENPROJECT_EXPORT_ROLE ?= lead
+OPENPROJECT_EXPORT_STORE = $(if $(filter reader,$(OPENPROJECT_EXPORT_ROLE)),/openproject-checks,/openproject-lead)
+.PHONY: openproject-export openproject-export-check
+openproject-export-check:
+	$(VENV)/bin/python tests/openproject-export.py
+
+openproject-export:
+	@[[ "$(OPENPROJECT_EXPORT_ROLE)" =~ ^(lead|reader)$$ ]] || { echo "OPENPROJECT_EXPORT_ROLE is lead or reader" >&2; exit 1; }
+	$(DOKU_SECRETS) run $(OPENPROJECT_EXPORT_STORE) -- env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-export.py --as $(OPENPROJECT_EXPORT_ROLE)$(OPENPROJECT_CYCLE_PREFIX)
+
 # ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce
 # rendered by kustomize with patches, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO. Installed and kept
