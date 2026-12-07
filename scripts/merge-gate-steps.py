@@ -300,8 +300,8 @@ CONCURRENT_REVIEWED = {
         "tofu fmt, init, validate and test with TF_DATA_DIR in its own mktemp",
     ("validate.yml", "Check the hash-pinned DokuLab packages", "bb8020d8ec442d60d64c7756aa74b2f1e60ad15efba0f5e1eef7be529bbe3722"):
         "reads the installed versions of the controller venv",
-    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "d46f8b946c4621002716fcadee6eb70a5b12816a7cb95c56db54c9cf0d0da35f"):
-        "tests/wiki.py and an export into its own mktemp",
+    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "6f7d0c7ceb14985917239faa34e2f3a8a83bf79576e7e25c9fe125ff2abc81b5"):
+        "tests/wiki.py, tests/forgejo-external-wiki.py (a fake Forgejo in the process, no listener) and an export into its own mktemp",
     ("validate.yml", "Parse configuration and check script syntax", "f337964301be9cf2ebb34c9ad55d7bdc87bc97b32599792c27e6a1ff8cd3d2ea"):
         "scripts/check-quality.py parses files and writes nothing",
 }
