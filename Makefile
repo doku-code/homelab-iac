@@ -2936,6 +2936,34 @@ openproject-text-check:
 openproject-ready:
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ready$(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')$(if $(OPENPROJECT_READY_JSON), --json '$(OPENPROJECT_READY_JSON)')
 
+# The lead's cycle on OpenProject (TASK-096, docs/guides/engineering-orchestration.md "The cycle on OpenProject"), as
+# the lead (OPENPROJECT_LEAD_TOKEN at /openproject-lead; an administrator is refused). openproject-cycle only reads
+# (ready work, active assignments, unread notifications, the reconciliation); openproject-ack marks the named
+# notifications read; openproject-assign and openproject-release change one work package (compare-and-set) and write
+# one comment line. Exit 3: OpenProject did not answer. OPENPROJECT_PREFIX=scratch- works on the scratch hierarchy.
+OPENPROJECT_CYCLE_PREFIX = $(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')
+.PHONY: openproject-cycle openproject-ack openproject-assign openproject-release
+openproject-cycle:
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) cycle$(OPENPROJECT_CYCLE_PREFIX)
+openproject-ack:
+	@test -n "$(IDS)" || (echo "openproject-ack needs IDS=\"<notification id> ...\" (from make openproject-cycle)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ack --ids '$(IDS)'$(OPENPROJECT_CYCLE_PREFIX)
+openproject-assign:
+	@test -n "$(WP)" && test -n "$(SESSION)" || (echo "openproject-assign needs WP=<id> SESSION=<slug> [REPO=<repository>] [BRANCH=<branch>]" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) assign --wp '$(WP)' --session '$(SESSION)'$(if $(REPO), --repo '$(REPO)')$(if $(BRANCH), --branch '$(BRANCH)')$(OPENPROJECT_CYCLE_PREFIX)
+openproject-release:
+	@test -n "$(WP)" && test -n "$(SESSION)" && test -n "$(STATUS)" || (echo "openproject-release needs WP=<id> SESSION=<slug> STATUS=<status, e.g. Ready>" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) release --wp '$(WP)' --session '$(SESSION)' --status '$(STATUS)'$(OPENPROJECT_CYCLE_PREFIX)
+
+# The lead's own notification settings (structure.yaml lead_notifications) through my_preferences, with the lead's
+# token: plan, then apply with OPENPROJECT_NOTIFICATIONS_APPROVED=yes; read back; idempotent.
+.PHONY: openproject-notifications-plan openproject-notifications-apply
+openproject-notifications-plan:
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) notifications
+openproject-notifications-apply:
+	@test "$(OPENPROJECT_NOTIFICATIONS_APPROVED)" = yes || (echo "Writing the lead's notification settings needs OPENPROJECT_NOTIFICATIONS_APPROVED=yes (look at openproject-notifications-plan first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) notifications --apply
+
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
 openproject-migrate-check:

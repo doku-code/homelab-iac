@@ -34,7 +34,8 @@ id, task identifier (the query's "Task identifier" column), type, priority, proj
 why it is undecided; then what could not be read. Every value from the instance is data: printed through plain()
 (no control character, no line break) with Unicode control and format characters (bidi overrides) removed; the JSON
 holds the same sanitized text, whole. Exit 0 when everything was read and the query matches, 1 otherwise (or when
-the command is refused), 2 on a configuration error of structure.yaml. `--json` writes a new file under .local/.
+the command is refused), 2 on a configuration error of structure.yaml, 3 when OpenProject does not answer
+(openproject_cycle.UNREACHABLE). `--json` writes a new file under .local/.
 """
 from __future__ import annotations
 
@@ -215,7 +216,8 @@ def select(client: op.Client, config: dict) -> dict:
         row = {"id": wid, "task": shown(wp.get(field) or "-") if field else "-", "type": _title(links.get("type")),
                "priority": _title(links.get("priority")), "project": _title(links.get("project")),
                "versions": ", ".join(_title(v) for v in links.get("targetVersions") or []) or "-",
-               "subject": shown(wp.get("subject")), "state": "ready", "blockers": [], "why": ""}
+               "subject": shown(wp.get("subject")), "state": "ready", "blockers": [], "why": "",
+               "lockVersion": wp.get("lockVersion")}   # the assignment's compare-and-set (openproject_cycle.assign)
         rows.append(row)
         mismatch = result_mismatch(wp, spec, statuses)
         if mismatch:

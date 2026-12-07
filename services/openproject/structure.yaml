@@ -254,6 +254,29 @@ users:
   worker: {login: dokulab-worker, first_name: DokuLab, last_name: Worker, email: dokulab-worker@agents.invalid}
   reader: {login: dokulab-reader, first_name: DokuLab, last_name: Reader, email: dokulab-reader@agents.invalid}
   migration: {login: dokulab-migration, first_name: DokuLab, last_name: Migration, email: dokulab-migration@agents.invalid}
+# The lead's own notification settings (TASK-096; docs/guides/engineering-orchestration.md "The cycle on OpenProject"):
+# the global entry (`_links.project.href` null) of GET/PATCH /api/v3/my_preferences, written with the lead's token by
+# `make openproject-notifications-apply`; no other account's settings. Global and not per project: the lead is a
+# member of the hierarchy only (and of its scratch copy), a project entry overrides the global one for its project and
+# would have to follow every new subproject. OpenProject never notifies an account of its own changes, so these are
+# the comments, status changes (processed), priority changes and creations of the others. The names are those 18.0.1
+# showed the lead (2026-12-07): `assignee` and `responsible` where the specification's example says `involved`.
+lead_notifications:
+  watched: true
+  assignee: true
+  responsible: true
+  mentioned: true
+  shared: true
+  workPackageCreated: true
+  workPackageCommented: true
+  workPackageProcessed: true
+  workPackagePrioritized: true
+  workPackageScheduled: false
+# The operator's personal OpenProject account(s), by user id (the profile URL /users/<id>): the cycle marks their
+# comments as the operator's. The lead cannot read logins (API v3 user_model.yml: login is shown to oneself and to
+# administrators only); a role account is recognized by its role in the memberships. Empty: every author that is
+# neither the lead nor holds exactly one DokuLab role is flagged unknown.
+operator_user_ids: []
 # Memberships in the parent and every subproject: role key → logins.
 members:
   lead: [dokulab-lead]

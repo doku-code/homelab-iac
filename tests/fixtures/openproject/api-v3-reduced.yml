@@ -202,3 +202,22 @@ paths:
     delete:
       operationId: remove_watcher
       summary: Remove watcher
+  /api/v3/notifications:
+    get:
+      operationId: list_notifications
+      summary: Get notification collection
+  /api/v3/notifications/{id}:
+    get:
+      operationId: get_notification
+      summary: Get the notification
+  /api/v3/notifications/{id}/read_ian:
+    post:
+      operationId: read_notification
+      summary: Read notification
+  /api/v3/my_preferences:
+    get:
+      operationId: get_my_preferences
+      summary: Show my preferences
+    patch:
+      operationId: update_my_preferences
+      summary: Update my preferences
