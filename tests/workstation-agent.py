@@ -442,6 +442,23 @@ def test_workstation_filesystems(head):
     assert not re.search(other["fs_types_exclude"], "fuse.sshfs") and not re.search(other["mount_points_exclude"], "/home/x")
 
 
+def test_alloy_groups(head):
+    # review 120, finding 7: on the workstation the alloy account is in systemd-journal only, not adm (auth.log)
+    import jinja2
+    tasks = yaml.safe_load((ROOT / "ansible/roles/alloy_agent/tasks/main.yml").read_text())
+    task = next(t for t in tasks if t.get("name") == "Let Alloy read the systemd journal")["ansible.builtin.user"]
+    assert isinstance(task["groups"], str) and isinstance(task["append"], str), f"the alloy account's groups are not chosen per host: {task}"
+    env = jinja2.Environment()
+    env.filters["bool"] = lambda value: str(value).lower() in ("true", "1", "yes")
+
+    def evaluate(expression, workstation):
+        return env.from_string(f"{{{{ ({expression.strip()[2:-2]}) | tojson }}}}").render(alloy_agent_workstation=workstation)
+    assert json.loads(evaluate(task["groups"], True)) == ["systemd-journal"] and json.loads(evaluate(task["append"], True)) is False
+    assert json.loads(evaluate(task["groups"], False)) == ["systemd-journal", "adm"] and json.loads(evaluate(task["append"], False)) is True
+    # nothing on the workstation reads a file that adm would open
+    assert not re.search(r"loki\.source\.file|local\.file", head[WORKSTATION])
+
+
 def test_workstation_write_path(head):
     text = head[WORKSTATION]
     assert 'url = "http://192.168.0.55:8428/api/v1/write"' in text and 'url = "http://192.168.0.55:3100/loki/api/v1/push"' in text
@@ -468,6 +485,7 @@ def main():
     test_workstation_journal(head)
     test_workstation_process(head)
     test_workstation_filesystems(head)
+    test_alloy_groups(head)
     test_no_process_collection(head)
     test_workstation_write_path(head)
     test_playbook_and_make()
