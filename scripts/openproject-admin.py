@@ -218,16 +218,22 @@ def form_lists(page: web.Page) -> dict[str, dict]:
     return {"attributes": attrs, "groups": groups}
 
 
-def token_rows(page: web.Page) -> list[tuple[str, str]]:
-    """(token id, the row's text) of each API token on /my/access_tokens: the text between two revoke paths
-    (18.0.1 my/access_token/api/row_component.rb: the name column precedes the revoke action)."""
+def token_rows(page: web.Page) -> list[tuple[str, str | None]]:
+    """(token id, its name) of each API token on /my/access_tokens. 18.0.1 my/access_token/api/table_component.rb
+    makes token_name the main column, which op_primer/border_box_row_component.html.erb renders first in the row as
+    the cell with role="rowheader"; the revoke path follows in the row's action cell. The name is that cell's text
+    (None when the row has no such cell), compared exactly, never searched for in the row."""
+    import html as html_lib
     import re
 
-    out, start = [], 0
-    for match in re.finditer(r"/my/access_tokens/(\d+)/revoke_api_key", page.html):
-        chunk = re.sub(r"<[^>]+>", " ", page.html[start:match.start()])
-        out.append((match.group(1), " ".join(chunk.split())))
-        start = match.end()
+    out, name = [], None
+    pattern = r'<div\b[^>]*\brole="rowheader"[^>]*>(.*?)</div>|/my/access_tokens/(\d+)/revoke_api_key'
+    for match in re.finditer(pattern, page.html, re.S):
+        if match.group(2) is None:
+            name = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", match.group(1))).split())
+            continue
+        out.append((match.group(2), name))
+        name = None
     return out
 
 
@@ -661,7 +667,7 @@ class Admin:
         back; the token's value is never part of the message."""
         before = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
         before_rows = token_rows(before)
-        old = [tid for tid, text in before_rows if TOKEN_NAME in text]
+        old = [tid for tid, name in before_rows if name == TOKEN_NAME]
         dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
                        headers={"Accept": web.TURBO}, secret=True)
         form = dialog.form(f"token {login}: new token dialog", "/my/access_tokens/generate_api_key", "POST")
@@ -697,7 +703,7 @@ class Admin:
         for tid in old:
             self.revoke(s, login, tid)
             self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked")
-        others = [tid for tid, text in after_rows if TOKEN_NAME not in text]
+        others = [tid for tid, name in after_rows if name != TOKEN_NAME]
         if others:
             self.r.ok("token", login, f"{len(others)} other API token(s) of {login} kept (not named {TOKEN_NAME!r})")
 

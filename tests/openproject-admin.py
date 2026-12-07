@@ -187,10 +187,16 @@ old = run.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")]
 lead_id = next(u["id"] for u in run.fake.users.values() if u["login"] == "dokulab-lead")
 stale = next(tid for tid, t in run.fake.tokens.items() if t["value"] == old)
 run.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")] = "not-a-token"
+spare = next(run.fake.counter)   # a token whose name only contains TOKEN_NAME: never revoked (names compare exactly)
+run.fake.tokens[spare] = {"user": lead_id, "value": "SENTINELAPITOKENSPARE0123456789abcdef0123456789",
+                          "name": f"{adm.TOKEN_NAME} (spare)"}
 code, out, err = run("apply")
 check(code == 0 and stale not in run.fake.tokens and run.store.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN",
                                                                     "dokulab-lead") == "valid",
       f"a stored token that does not answer is replaced and the older named token revoked (got {code}; {err.strip()})")
+check(spare in run.fake.tokens and "1 other API token(s) of dokulab-lead kept" in out,
+      "a token named only like TOKEN_NAME is kept and reported (the name cell is compared exactly)")
+del run.fake.tokens[spare]
 check(sum(t["user"] == lead_id for t in run.fake.tokens.values()) == 1, "the lead keeps exactly one token")
 check(not run.leaked(), "no secret in the output of a token replacement")
 

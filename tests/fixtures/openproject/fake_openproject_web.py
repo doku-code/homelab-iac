@@ -302,9 +302,13 @@ class Fake:
             return self.redirect("/login", None)
         # access tokens (any signed-in user, their own)
         if path == "/my/access_tokens":
-            rows = "".join(f'<div class="row"><span>{esc(t["name"]) if self.token_names_shown else ""}</span>'
-                           f'<a href="/my/access_tokens/{tid}/revoke_api_key"'
-                           f' data-turbo-method="delete">Revoke</a></div>'
+            # op_primer/border_box_row_component.html.erb: the main column (token_name) first, as the row header
+            rows = "".join(f'<div class="Box-row"><div class="op-border-box-grid__row-item token_name" '
+                           f'role="{"rowheader" if self.token_names_shown else "cell"}" aria-colindex="1">'
+                           f'{esc(t["name"])}</div><div class="op-border-box-grid__row-item created_at" role="cell" '
+                           f'aria-colindex="2">12/07/2026 10:00 AM</div><div class="op-border-box-grid__row-action" '
+                           f'role="cell"><a href="/my/access_tokens/{tid}/revoke_api_key"'
+                           f' data-turbo-method="delete">Revoke</a></div></div>'
                            for tid, t in self.tokens.items() if t["user"] == self.user["id"])
             return ok(f"<h1>Access tokens</h1>{rows}")
         if path == "/my/access_tokens/dialog":

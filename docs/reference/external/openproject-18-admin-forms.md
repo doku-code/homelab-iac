@@ -123,6 +123,7 @@ dependency of one of its permissions.
 | `app/controllers/users_controller.rb#update`, `app/models/permitted_params.rb#user_create_as_admin` | an administrator sets another user's password without confirming its own (`Users::BaseContract#password_writable?`). A password for an *invited* user activates the account, sets `force_password_change` and mails the password; for an active user the form's `force_password_change` applies. |
 | `app/controllers/my/access_tokens_controller.rb`, `config/routes.rb` (`namespace :my`) | `GET /my/access_tokens/dialog?token_type=api`; `POST /my/access_tokens/generate_api_key` with `token_api[token_name]`, `token_api[expiry]` (`never` = no expiry); `DELETE /my/access_tokens/:id/revoke_api_key` (the owner revokes their own) |
 | `app/components/my/access_token/new_access_token_form.rb`, `access_token_created_dialog_component.html.erb`, `api/row_component.rb` | the created dialog shows the token once in an input named `openproject_api_access_token`; each row of the list shows the token's name and its revoke path |
+| `app/components/my/access_token/api/table_component.rb`, `app/components/op_primer/border_box_row_component.html.erb` | `token_name` is the main column: rendered first in its row as the cell with `role="rowheader"`; the revoke link sits in the row's action cell after it. The tool reads the name from that cell and compares it exactly |
 
 ## Boards
 
@@ -156,7 +157,7 @@ In the order the lead meets them. First administration plan and apply (live chec
 8. **Token dialog.**
    - The dialog answers a GET with the form inside a turbo stream.
    - The created-token input's `value` attribute is the plain token.
-   - Every row of the token list shows its name before its revoke path.
+   - Every row of the token list shows its name in the `rowheader` cell before its revoke path.
 9. **Secret store** (first met when the administrator's token is stored).
    - `scripts/secrets.py set <path>` adds or updates the given key and keeps the path's other keys
      (`OPENPROJECT_ADMIN_PASSWORD` at `/openproject`; the worker's and the reader's tokens share
