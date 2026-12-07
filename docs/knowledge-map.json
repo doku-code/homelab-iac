@@ -4757,6 +4757,11 @@
         "5. Discord, within 30 s (group_wait): \"[FIRING:1] HostOomKill warning\" with \"The kernel of alert-delivery-test killed 1 process(es) ...\"",
         "6. Removal: the synthetic series and the ALERTS series vmalert wrote for it.  expected: 204",
         "7. Within about 6 minutes (next evaluation, then group_interval): \"[RESOLVED] HostOomKill\" in Discord, and  expected: 0",
+        "1. Loaded.                                                                    expected: 1",
+        "2. Three samples a minute apart (the rule wants two evaluations in a row).    expected: 204 three times",
+        "3. vmalert fires it, Alertmanager holds it.                                   expected: firing, then: EtcdNoLeader critical active",
+        "4. Discord: \"[FIRING:1] EtcdNoLeader critical\", \"The etcd member on alert-delivery-test has no leader ...\"",
+        "5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0",
         "Not verified until read live"
       ],
       "relations": {

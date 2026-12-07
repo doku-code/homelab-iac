@@ -237,6 +237,386 @@ def balanced(expr):
     return depth == 0
 
 
+class PromQL:
+    """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
+    where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, label_replace, time. Staleness: an
+    instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
+    TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
+                       r'|(?P<op>==|!=|<=|>=|=~|!~|[-+*/<>(){}\[\],=])|(?P<id>[A-Za-z_:][A-Za-z0-9_:]*))')
+    COMPARE = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: a < b,
+               ">": lambda a, b: a > b, "<=": lambda a, b: a <= b, ">=": lambda a, b: a >= b}
+    ARITH = {"+": lambda a, b: a + b, "-": lambda a, b: a - b, "*": lambda a, b: a * b, "/": lambda a, b: a / b if b else float("nan")}
+    AGGREGATIONS = {"count": len, "sum": sum, "max": max, "min": min}
+    STALENESS = 300
+
+    def __init__(self, expr):
+        self.tokens, position = [], 0
+        while position < len(expr.rstrip()):
+            match = self.TOKEN.match(expr, position)
+            assert match and match.end() > position, f"cannot read {expr[position:]!r}"
+            kind = match.lastgroup
+            self.tokens.append((kind, match.group(kind)))
+            position = match.end()
+        self.at = 0
+        self.tree = self.binary(0)
+        assert self.at == len(self.tokens), f"unread: {self.tokens[self.at:]}"
+
+    # Parsing, lowest precedence first: or; and, unless; comparisons; + -; * /.
+    LEVELS = [("or",), ("and", "unless"), ("==", "!=", "<", ">", "<=", ">="), ("+", "-"), ("*", "/")]
+
+    def peek(self):
+        return self.tokens[self.at][1] if self.at < len(self.tokens) else None
+
+    def take(self, expected=None):
+        kind, value = self.tokens[self.at]
+        assert expected is None or value == expected, f"expected {expected}, read {value}"
+        self.at += 1
+        return value
+
+    def labels(self):
+        self.take("(")
+        names = []
+        while self.peek() != ")":
+            names.append(self.take())
+            if self.peek() == ",":
+                self.take(",")
+        self.take(")")
+        return names
+
+    def binary(self, level):
+        if level == len(self.LEVELS):
+            return self.primary()
+        left = self.binary(level + 1)
+        while self.peek() in self.LEVELS[level]:
+            op, on, group = self.take(), None, None
+            if self.peek() == "on":
+                self.take()
+                on = self.labels()
+            if self.peek() == "group_left":
+                self.take()
+                group = self.labels() if self.peek() == "(" else []
+            left = ("binary", op, left, self.binary(level + 1), on, group)
+        return left
+
+    def duration(self):
+        text = self.take()
+        return int(text[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[text[-1]]
+
+    def primary(self):
+        kind, value = self.tokens[self.at]
+        if kind == "num":
+            self.take()
+            return ("num", float(value))
+        if value == "(":
+            self.take("(")
+            inner = self.binary(0)
+            self.take(")")
+            return inner
+        if value in self.AGGREGATIONS:
+            self.take()
+            by = self.labels() if self.peek() == "by" and self.take() else None
+            self.take("(")
+            inner = self.binary(0)
+            self.take(")")
+            return ("aggregate", value, by, inner)
+        if value in ("absent", "vector", "count_over_time", "label_replace", "time"):
+            self.take()
+            self.take("(")
+            args = []
+            while self.peek() != ")":
+                args.append(self.take()[1:-1] if self.tokens[self.at][0] == "str" else self.binary(0))
+                if self.peek() == ",":
+                    self.take(",")
+            self.take(")")
+            return ("call", value, args)
+        name = self.take() if value != "{" else None
+        matchers = [("__name__", "=", name)] if name else []
+        if self.peek() == "{":
+            self.take("{")
+            while self.peek() != "}":
+                label, op, text = self.take(), self.take(), self.take()
+                matchers.append((label, op, text[1:-1]))
+                if self.peek() == ",":
+                    self.take(",")
+            self.take("}")
+        window = None
+        if self.peek() == "[":
+            self.take("[")
+            window = self.duration()
+            self.take("]")
+        offset = 0
+        if self.peek() == "offset":
+            self.take()
+            offset = self.duration()
+        return ("selector", matchers, window, offset)
+
+    # Evaluation: a vector is a list of (labels, value); labels a dict with __name__ until an operation drops it.
+    @staticmethod
+    def matches(labels, matchers):
+        for label, op, text in matchers:
+            value = labels.get(label, "")
+            hit = re.fullmatch(text, value) is not None if op in ("=~", "!~") else value == text
+            if hit != (op in ("=", "=~")):
+                return False
+        return True
+
+    @staticmethod
+    def key(labels, on):
+        return tuple(sorted((k, v) for k, v in labels.items() if k != "__name__" and (on is None or k in on)))
+
+    def evaluate(self, series, at):
+        return self.eval(self.tree, series, at)
+
+    def eval(self, node, series, at):
+        kind = node[0]
+        if kind == "num":
+            return node[1]
+        if kind == "selector":
+            _, matchers, window, offset = node
+            result, end = [], at - offset
+            for labels, samples in series:
+                if not self.matches(labels, matchers):
+                    continue
+                if window is None:
+                    recent = [v for t, v in samples if end - self.STALENESS < t <= end]
+                    if recent:
+                        result.append((dict(labels), recent[-1]))
+                else:
+                    inside = [v for t, v in samples if end - window < t <= end]
+                    if inside:
+                        result.append((dict(labels), inside))
+            return result
+        if kind == "aggregate":
+            _, name, by, inner = node
+            groups = {}
+            for labels, value in self.eval(inner, series, at):
+                groups.setdefault(self.key(labels, by or []), []).append(value)
+            return [(dict(k), float(self.AGGREGATIONS[name](values))) for k, values in groups.items()]
+        if kind == "call":
+            _, name, args = node
+            if name == "time":
+                return float(at)
+            if name == "vector":
+                return [({}, self.eval(args[0], series, at))]
+            if name == "count_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
+            if name == "absent":
+                if self.eval(args[0], series, at):
+                    return []
+                inner = args[0]
+                equal = {l: t for l, op, t in inner[1] if op == "=" and l != "__name__"} if inner[0] == "selector" else {}
+                return [(equal, 1.0)]
+            if name == "label_replace":
+                vector, target, replacement, source, regex = args[0], *args[1:]
+                result = []
+                for labels, value in self.eval(vector, series, at):
+                    match = re.fullmatch(regex, labels.get(source, ""))
+                    labels = dict(labels)
+                    if match:
+                        labels[target] = re.sub(r"\$(\d+)", lambda m: match.group(int(m.group(1))), replacement)
+                    result.append((labels, value))
+                return result
+        _, op, left_node, right_node, on, group = node
+        left, right = self.eval(left_node, series, at), self.eval(right_node, series, at)
+        if op in ("and", "or", "unless"):
+            right_keys = {self.key(l, on) for l, _ in right}
+            left_keys = {self.key(l, on) for l, _ in left}
+            if op == "and":
+                return [(l, v) for l, v in left if self.key(l, on) in right_keys]
+            if op == "unless":
+                return [(l, v) for l, v in left if self.key(l, on) not in right_keys]
+            return left + [(l, v) for l, v in right if self.key(l, on) not in left_keys]
+        function = self.COMPARE.get(op) or self.ARITH[op]
+        compare = op in self.COMPARE
+        if not isinstance(left, list) and not isinstance(right, list):
+            return function(left, right)
+        if not isinstance(right, list) or not isinstance(left, list):
+            vector, scalar, flipped = (left, right, False) if isinstance(left, list) else (right, left, True)
+            result = []
+            for labels, value in vector:
+                outcome = function(scalar, value) if flipped else function(value, scalar)
+                if compare:
+                    if outcome:
+                        result.append((labels, value))
+                else:
+                    result.append(({k: v for k, v in labels.items() if k != "__name__"}, outcome))
+            return result
+        index = {}
+        for labels, value in right:
+            index.setdefault(self.key(labels, on), []).append((labels, value))
+        result = []
+        for labels, value in left:
+            partners = index.get(self.key(labels, on), [])
+            assert len(partners) <= 1, f"many-to-many match on {on}"
+            if not partners:
+                continue
+            other_labels, other = partners[0]
+            outcome = function(value, other)
+            if compare:
+                if outcome:
+                    result.append((labels, value))
+                continue
+            merged = {k: v for k, v in labels.items() if k != "__name__"}
+            for name in group or []:
+                if name in other_labels:
+                    merged[name] = other_labels[name]
+            result.append((merged, outcome))
+        return result
+
+
+def firing(rule, series, at):
+    """The label sets vmalert has firing at `at`: active at every one-minute evaluation over the rule's `for`."""
+    wait = PromQL.TOKEN.match(rule["for"]).group("dur")
+    seconds = int(wait[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[wait[-1]]
+    query = PromQL(rule["expr"])
+    active = None
+    for step in range(at - seconds, at + 1, 60 if seconds <= 3600 else seconds // 60):  # coarser past an hour
+        now = {PromQL.key(labels, None) for labels, _ in query.evaluate(series, step)}
+        active = now if active is None else active & now
+    return active
+
+
+def inhibited(alerts, rules):
+    """Alertmanager's inhibition: a target is held while a different firing alert matches the rule's source matchers
+    and has the same values (absent is empty) for every `equal` label."""
+    def match(alert, matchers):
+        for matcher in matchers:
+            label, op, text = re.fullmatch(r'(\w+)(=~|!~|!=|=)"([^"]*)"', matcher).groups()
+            if not PromQL.matches(alert, [(label, op, text)]):
+                return False
+        return True
+    held = []
+    for target in alerts:
+        for rule in rules:
+            if match(target, rule["target_matchers"]) and any(
+                    source is not target and match(source, rule["source_matchers"])
+                    and all(source.get(l, "") == target.get(l, "") for l in rule.get("equal", []))
+                    for source in alerts):
+                held.append(target)
+                break
+    return held
+
+
+def series_of(start, end, labels, value=1.0, gaps=(), step=30):
+    """One series sampled every `step` seconds from start to end, without the samples inside each (from, to) gap;
+    value may be a function of the time."""
+    samples = [(t, value(t) if callable(value) else value) for t in range(start, end + 1, step)
+               if not any(a <= t < b for a, b in gaps)]
+    return (labels, samples)
+
+
+def hm(text):
+    """Seconds of 2026-12-07 UTC for an HH:MM[:SS] time of the outage."""
+    parts = [int(p) for p in text.split(":")] + [0]
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+# Counts and sums compared to a number, and what makes them fire with nothing to count (the empty case), or why
+# empty is right for them. tests: every count(/sum( comparison of alerts.yml is in one of the two.
+EMPTY_FIRES = {"PostgresNoPrimary", "PostgresMemberMissing", "PostgresSingleMember", "KubernetesControlPlaneDegraded",
+               "KubernetesNodesLost", "EtcdMembersMissing", "EtcdQuorumAtRisk", "PBSWeeklyBackupSeriesMissing",
+               "KubernetesMetricsSourceMissing"}
+EMPTY_IS_SILENT = {
+    "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
+    "EtcdWalFsyncSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
+    "EtcdWalFsyncVerySlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
+    "EtcdBackendCommitSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
+    "PodNotReady": "a count of bad pods per pod: none is the healthy case",
+    "KubernetesMemoryNotN1": "a demand: no request series is KubernetesMetricsSourceMissing (kube-state-metrics)",
+    "CiliumPolicyDrops": "a rate of drops: none is the healthy case",
+}
+
+
+def fixture_rules():
+    """Point 6 of the lead's review and the 2026-12-07 sequences, evaluated: counts of nothing fire; the etcd sequence
+    that EtcdNoLeader never saw is EtcdQuorumAtRisk's; a second failure on another host reaches the channel while
+    the silent Proxmox host holds only the redundancy warnings."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    counted = {name for name, r in rules.items() if re.search(r"\b(count|sum)(\s+by\s*\([^)]*\))?\s*\(", r["expr"])}
+    assert counted == EMPTY_FIRES | set(EMPTY_IS_SILENT), sorted(counted ^ (EMPTY_FIRES | set(EMPTY_IS_SILENT)))
+    noon = hm("12:00")
+    for name in sorted(EMPTY_FIRES):
+        assert firing(rules[name], [], noon), f"{name} is silent when nothing reports"
+    # ... and quiet when all is well: three members, three Ready servers reporting, one primary, the k3s backups,
+    # every in-cluster source.
+    healthy = [series_of(0, noon, {"__name__": "up", "job": "etcd", "node": f"k3s-server-0{n}"}) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "node_load1", "instance": f"k3s-server-0{n}"}) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "kube_node_status_condition", "condition": "Ready", "status": "true",
+                                    "node": f"k3s-server-0{n}"}) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "patroni_postgres_running", "instance": f"pg-0{n}"}) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "patroni_primary", "instance": f"pg-0{n}"}, 1.0 if n == 1 else 0.0) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "pbs_snapshot_vm_last_timestamp", "job": "pbs", "namespace": "doku-lab/k3s",
+                                    "vm_id": str(n)}) for n in (1, 2, 3)]
+    healthy += [series_of(0, noon, {"__name__": "up", "job": job}) for job in ("kube-state-metrics", "cilium")]
+    healthy += [series_of(0, noon, {"__name__": name}) for name in ("kubelet_running_pods", "container_memory_working_set_bytes")]
+    for name in sorted(EMPTY_FIRES):
+        assert not firing(rules[name], healthy, noon), f"{name} fires when all is well"
+    # A source gone names itself: kube-state-metrics' scrape failing, the kubelet's series absent.
+    gone = [s for s in healthy if s[0].get("job") != "kube-state-metrics" and s[0]["__name__"] != "kubelet_running_pods"]
+    gone.append(series_of(0, noon, {"__name__": "up", "job": "kube-state-metrics"}, 0.0))
+    assert firing(rules["KubernetesMetricsSourceMissing"], gone, noon) == {(("job", "kube-state-metrics"),), (("job", "kubelet"),)}
+
+    # 2026-12-07 (lead's reading of VictoriaMetrics): pve-core, with k3s-server-02, down 11:13-13:38; k3s-server-03's
+    # scrapes failed 13:19-13:34 (stalled); k3s on k3s-server-01 down 13:18:11-13:35:39; every has_leader collected read 1.
+    def etcd_day(failed_scrape_is_absent):
+        day = []
+        outages = {"k3s-server-01": [(hm("13:18:11"), hm("13:35:39"))], "k3s-server-02": [(hm("11:13"), hm("13:38"))],
+                   "k3s-server-03": [(hm("13:19"), hm("13:34"))]}
+        for node, gaps in outages.items():
+            labels = {"job": "etcd", "node": node}
+            day.append(series_of(hm("10:00"), hm("14:00"), {"__name__": "etcd_server_has_leader", **labels}, gaps=gaps))
+            if failed_scrape_is_absent:
+                day.append(series_of(hm("10:00"), hm("14:00"), {"__name__": "up", **labels}, gaps=gaps))
+            else:
+                day.append(series_of(hm("10:00"), hm("14:00"), {"__name__": "up", **labels},
+                                     lambda t, g=gaps: 0.0 if any(a <= t < b for a, b in g) else 1.0))
+        return day
+    for absent in (False, True):
+        day = etcd_day(absent)
+        minutes = range(hm("11:00"), hm("13:59"), 60)
+        assert not any(firing(rules["EtcdNoLeader"], day, t) for t in minutes), "EtcdNoLeader saw nothing that day"
+        quorum = [t for t in minutes if firing(rules["EtcdQuorumAtRisk"], day, t)]
+        # up 0 counts out at once; a series that ends counts out when its last sample is 5 minutes old.
+        assert quorum and hm("13:20") <= quorum[0] <= hm("13:28" if absent else "13:23") and hm("13:34") <= quorum[-1] <= hm("13:40"), [t // 60 for t in quorum[:1] + quorum[-1:]]
+        assert firing(rules["EtcdMembersMissing"], day, hm("12:00")), "one member missing from 11:13"
+        old = dict(rules["EtcdQuorumAtRisk"], expr='count(up{job="etcd"} == 1) < 2')
+        assert not firing(old, day, hm("13:25")), "the count of nothing: the old rule was silent with no member up"
+    # The second failure on another host: KubernetesNodesLost from the agents alone (kube-state-metrics was away).
+    agents = [series_of(hm("10:00"), hm("14:00"), {"__name__": "node_load1", "instance": f"k3s-server-0{n}"}, gaps=gaps)
+              for n, gaps in ((1, []), (2, [(hm("11:13"), hm("13:38"))]), (3, [(hm("13:19"), hm("13:34"))]))]
+    lost = [t for t in range(hm("11:00"), hm("13:59"), 60) if firing(rules["KubernetesNodesLost"], agents, t)]
+    assert lost and hm("13:24") <= lost[0] <= hm("13:30") and lost[-1] <= hm("13:40"), [t // 60 for t in lost[:1] + lost[-1:]]
+
+    # What reaches the channel at 13:28 that day, and with a second PostgreSQL member lost on another host.
+    inhibit = yaml.safe_load(render_vm("alertmanager.yml.j2"))["inhibit_rules"]
+
+    def alert(name, **labels):
+        return {"alertname": name, "severity": rules[name]["labels"]["severity"], **labels}
+    day = [alert("ProxmoxHostSilent", instance="pve-core")]
+    day += [alert("HostSilent", instance=g) for g in ("k3s-server-02", "pg-01", "dns-01", "infra-edge-02", "ts-router-01", "k3s-server-03")]
+    day += [alert("KubernetesNodeNotReady", node="k3s-server-02", status="unknown"), alert("KubernetesNodeNotReady", node="k3s-server-01", status="unknown"),
+            alert("KubernetesControlPlaneDegraded"), alert("KubernetesNodesLost"), alert("EtcdMembersMissing"), alert("EtcdQuorumAtRisk"),
+            alert("LanDnsNotRedundant", job="integrations/blackbox/dns-01"), alert("EdgeNotRedundant", job="integrations/blackbox/edge-02"),
+            alert("CiliumNodeUnreachable", node="k3s-server-01"), alert("CiliumAgentDown", node="k3s-server-02"),
+            alert("PostgresMemberMissing"), alert("PodNotReady", namespace="monitoring", pod="kube-state-metrics-x"),
+            alert("MemoryThrashing", instance="k3s-server-03"), alert("MemoryStalling", instance="k3s-server-03"),
+            alert("HostOomKill", instance="k3s-server-03"), alert("KubernetesApiDown"), alert("K3sServiceNotActive", instance="k3s-server-01")]
+    held = {(a["alertname"], a.get("instance") or a.get("node") or a.get("job", "")) for a in inhibited(day, inhibit)}
+    assert held == {("LanDnsNotRedundant", "integrations/blackbox/dns-01"), ("EdgeNotRedundant", "integrations/blackbox/edge-02"),
+                    ("CiliumNodeUnreachable", "k3s-server-01"), ("KubernetesControlPlaneDegraded", ""), ("EtcdMembersMissing", ""),
+                    ("MemoryStalling", "k3s-server-03"), ("CiliumAgentDown", "k3s-server-02")}, sorted(held)
+    second = [alert("ProxmoxHostSilent", instance="pve-core"), alert("HostSilent", instance="pg-01"), alert("HostSilent", instance="pg-02"),
+              alert("PostgresMemberMissing"), alert("PostgresSingleMember")]
+    reached = {(a["alertname"], a.get("instance", "")) for a in second if a not in inhibited(second, inhibit)}
+    assert reached == {("ProxmoxHostSilent", "pve-core"), ("HostSilent", "pg-01"), ("HostSilent", "pg-02"), ("PostgresSingleMember", "")}, sorted(reached)
+    # A Proxmox host never holds an alert that names a guest, a node, a pod or a member, nor a critical.
+    proxmox = next(i for i in inhibit if i["source_matchers"] == ['alertname="ProxmoxHostSilent"'])
+    held_names = re.search(r'"([^"]+)"', proxmox["target_matchers"][0]).group(1).split("|")
+    assert all(rules[n]["labels"]["severity"] == "warning" for n in held_names)
+    assert not {"HostSilent", "PostgresMemberMissing", "KubernetesNodeNotReady", "CiliumAgentDown", "PodNotReady"} & set(held_names)
+
+
 # The outage of 2026-12-07 (docs/guides/alerts.md): rule -> severity, for, and the fragments that make its shape.
 OUTAGE_RULES = {
     "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300']),
@@ -251,11 +631,16 @@ OUTAGE_RULES = {
     "K3sServiceRestarted": ("warning", "0m", ['increase(node_systemd_service_restart_total{name="k3s.service"}[15m]) > 0']),
     "K3sServiceNotActive": ("warning", "3m", ['node_systemd_unit_state{name="k3s.service", state="active"} == 0']),
     "KubernetesNodeNotReady": ("warning", "3m", ['kube_node_status_condition{condition="Ready", status!="true"} == 1']),
-    "KubernetesControlPlaneDegraded": ("warning", "5m", ['count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) < 3']),
+    "KubernetesControlPlaneDegraded": ("warning", "5m", ['(count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) or vector(0)) < 3']),
     "EtcdNoLeader": ("critical", "1m", ['etcd_server_has_leader{job="etcd"} == 0']),
     "EtcdLeaderChangesFrequent": ("warning", "5m", ['increase(max(etcd_server_leader_changes_seen_total{job="etcd"})[15m:1m]) >= 4']),
-    "EtcdMembersMissing": ("warning", "5m", ['count(up{job="etcd"} == 1) < 3']),
-    "EtcdQuorumAtRisk": ("critical", "3m", ['count(up{job="etcd"} == 1) < 2']),
+    "EtcdMembersMissing": ("warning", "5m", ['(count(up{job="etcd"} == 1) or vector(0)) < 3']),
+    "EtcdQuorumAtRisk": ("critical", "3m", ['(count(up{job="etcd"} == 1) or vector(0)) < 2']),
+    "KubernetesNodesLost": ("critical", "3m", ['(count(count_over_time(node_load1{instance=~"k3s-server-.+", lifecycle!="disposable"}[5m])) or vector(0)) < 2',
+                                               'or count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) < 2']),
+    "PostgresNoPrimary": ("critical", "2m", ["(sum(patroni_primary) or vector(0)) != 1"]),
+    "PostgresMemberMissing": ("warning", "10m", ["(count(patroni_postgres_running == 1) or vector(0)) < 3"]),
+    "PostgresSingleMember": ("critical", "3m", ["(count(patroni_postgres_running == 1) or vector(0)) < 2"]),
     "EtcdWalFsyncSlow": ("warning", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket", ") > 0.5"]),
     "EtcdWalFsyncVerySlow": ("critical", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket", ") > 1"]),
     "EtcdBackendCommitSlow": ("warning", "10m", ["histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket", ") > 0.25"]),
@@ -350,12 +735,14 @@ def outage_rules():
     alerting = yaml.safe_load(render_vm("alertmanager.yml.j2"))
     inhibit = alerting["inhibit_rules"]
     never_held = {"KubernetesApiDown", "EtcdNoLeader", "EtcdQuorumAtRisk", "EdgeDown", "LanDnsDown", "PostgresNoPrimary",
-                  "ServiceNotAnswering", "HostOomKill", "MemoryAvailableCritical", "MemoryThrashing", "K3sServiceRestarted", "ProxmoxHostSilent"}
+                  "ServiceNotAnswering", "HostOomKill", "MemoryAvailableCritical", "MemoryThrashing", "K3sServiceRestarted", "ProxmoxHostSilent",
+                  "KubernetesNodesLost", "PostgresSingleMember", "HostSilent", "KubernetesNodeNotReady"}
     for item in inhibit:
         assert set(item) <= {"source_matchers", "target_matchers", "equal"}
         names = []
         for side in ("source_matchers", "target_matchers"):
-            (matcher,) = item[side]
+            matcher, *others = item[side]
+            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) for o in others), others
             match = re.fullmatch(r'alertname(=~?)"([^"]+)"', matcher)
             assert match, matcher
             side_names = match.group(2).split("|") if match.group(1) == "=~" else [match.group(2)]
@@ -364,8 +751,8 @@ def outage_rules():
         source, target = names
         assert not set(source) & set(target) and not set(target) & never_held, (source, target)
     proxmox = next(i for i in inhibit if i["source_matchers"] == ['alertname="ProxmoxHostSilent"'])
-    assert "equal" not in proxmox and {"HostSilent", "PodNotReady", "CiliumAgentDown", "PostgresMemberMissing"} <= set(
-        re.search(r'"([^"]+)"', proxmox["target_matchers"][0]).group(1).split("|"))
+    assert "equal" not in proxmox and set(re.search(r'"([^"]+)"', proxmox["target_matchers"][0]).group(1).split("|")) == {
+        "LanDnsNotRedundant", "EdgeNotRedundant", "CiliumNodeUnreachable", "KubernetesControlPlaneDegraded", "EtcdMembersMissing"}
     assert alerting["route"]["group_by"] == ["alertname", "severity"]
 
     # The jobs AutomationJobUnobserved expects are the ones that push.
@@ -375,11 +762,17 @@ def outage_rules():
     assert 'job="wiki-publication"' in (ROOT / "windmill/f/wiki/freshness.py").read_text()
     # The delivery test pushes node_vmstat_oom_kill{instance="alert-delivery-test"}: HostOomKill must not filter it out.
     assert "{" not in by_name["HostOomKill"]["expr"] and 'instance="alert-delivery-test"' in guide
+    # The critical one pushes etcd_server_has_leader{job="etcd",node="alert-delivery-test"}: EtcdNoLeader takes it, and
+    # neither synthetic metric is on a dashboard (they never show on a panel).
+    assert by_name["EtcdNoLeader"]["expr"] == 'etcd_server_has_leader{job="etcd"} == 0' and 'node="alert-delivery-test"} 0' in guide
+    boards = " ".join(p.read_text() for p in (OBS / "dashboards").glob("*.json")) + (ROOT / "scripts/grafana-dashboards.py").read_text()
+    assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
 
 
 def main():
     resolver_probe()
     outage_rules()
+    fixture_rules()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:

@@ -34,6 +34,22 @@ not answering for a while. `MemoryPressure` wanted under 8 % for 15 minutes; kub
 the rules built on it were silent while it was away; `ProxmoxHostSilent` and `HostSilent` stopped an hour into the
 outage (their one-hour look-back window emptied).
 
+What VictoriaMetrics holds of the etcd sequence (the lead's reading): every collected `etcd_server_has_leader` read 1,
+and so did `up{job="apiserver"}`; k3s-server-03's scrapes failed from 13:19 to 13:34 (the node was stalled) and
+k3s-server-01's k3s was down 13:18:11-13:35:39, so from 13:19 no member answered at all. `EtcdNoLeader` (a member
+answering 0) would not have fired. `EtcdQuorumAtRisk` covers it: fewer than two members with a successful scrape
+(`up == 1`) for 3 minutes, from 13:22, as long as the count of nothing reads 0 (next section). A failed scrape
+writes `up 0`; a target that is gone leaves no series and counts out once its last sample is 5 minutes old (from
+13:26 in that case; `KubernetesNodesLost`, from the agents alone, from 13:27); both are tested (`tests/observability.py`, `fixture_rules`).
+
+**A count of nothing is silent.** `count(...)` and `sum(...)` over no series give no sample, not 0, so a rule such as
+`count(up{job="etcd"} == 1) < 2` stopped exactly when no member was left. Every count of healthy members now reads
+`(count(...) or vector(0))`: `PostgresNoPrimary`, `PostgresMemberMissing`, `PostgresSingleMember`,
+`KubernetesControlPlaneDegraded`, `KubernetesNodesLost`, `EtcdMembersMissing`, `EtcdQuorumAtRisk` (and
+`PBSWeeklyBackupSeriesMissing`, which already did). `KubernetesMetricsSourceMissing` has `absent()` companions. The
+other sums are not counts of something healthy (latencies, drops, pods not ready, the N-1 demand, the rise of
+TrueNAS alerts): empty is the healthy case or the source alerts say it. The test lists each of them.
+
 ## The new alerts
 
 | Alert | Severity | Means | Read first |
@@ -49,6 +65,8 @@ outage (their one-hour look-back window emptied).
 | `K3sServiceNotActive` | warning | `k3s.service` not active for 3 minutes (starting, failed, stopped) | `systemctl status k3s`; a start that hits its timeout shows here |
 | `KubernetesNodeNotReady` | warning | a node not Ready (False or Unknown) for 3 minutes | `kubectl describe node`; the host's own alerts |
 | `KubernetesControlPlaneDegraded` | warning | fewer than 3 k3s servers Ready for 5 minutes: no further loss survives | which server, and why (`KubernetesNodeNotReady`) |
+| `KubernetesNodesLost` | critical | fewer than 2 k3s servers send metrics (their agents, 5 minutes) or are Ready, for 3 minutes: the second failure | `HostSilent` and `KubernetesNodeNotReady` name them; `EtcdQuorumAtRisk` |
+| `PostgresSingleMember` | critical | one PostgreSQL member running (or none), for 3 minutes: the second failure | `make postgresql-status`; the hosts of the missing members |
 | `EtcdNoLeader` | critical | an etcd member has had no leader for 1 minute: no write succeeds, k3s exits when it lasts | `journalctl -u k3s -g leader` on the servers; the memory and fsync alerts |
 | `EtcdLeaderChangesFrequent` | warning | 4 or more leader changes in 15 minutes | fsync latency, memory pressure, the network between servers |
 | `EtcdMembersMissing` | warning | fewer than 3 members report metrics for 5 minutes | the server that is missing |
@@ -65,10 +83,23 @@ outage (their one-hour look-back window emptied).
 | `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the workstation; the Windmill schedule |
 
 Changed: `MemoryPressure` (under 8 % for 15 minutes) is replaced by the two available-memory levels. `HostSilent`
-and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire for as long as the host is silent (up
-to a week; a host retired on purpose alerts until silenced). `PodRestarting` is unchanged: more than 3 restarts in
-30 minutes, a crash loop; a single restart is `PodContainerRestarted`. Pending pods stay with `PodNotReady` (15
-minutes).
+and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire for as long as the host is silent, up
+to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a crash loop; a single restart is
+`PodContainerRestarted`. Pending pods stay with `PodNotReady` (15 minutes). `PostgresNoPrimary`,
+`PostgresMemberMissing` and the counting rules also fire when nothing reports (below).
+
+**A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
+A guest rebuilt under the same name: `HostSilent` resolves at the first evaluation after its first new sample (the
+gap stays in the history, `lag()` reads the newest sample). A guest renamed or retired keeps its old name in alert
+for up to seven days: silence it from mgmt-control-01 (expected: `{"silenceID":"..."}`):
+
+```bash
+curl -sS -X POST -H 'Content-Type: application/json' http://192.168.0.55:9093/api/v2/silences -d '{
+  "matchers": [{"name": "alertname", "value": "HostSilent", "isRegex": false, "isEqual": true},
+               {"name": "instance", "value": "OLD-NAME", "isRegex": false, "isEqual": true}],
+  "startsAt": "'"$(date -u +%FT%TZ)"'", "endsAt": "'"$(date -u -d '+7 days' +%FT%TZ)"'",
+  "createdBy": "operator", "comment": "OLD-NAME retired"}'
+```
 
 **Thresholds.** Memory: on 2026-12-07 k3s-server-03 sat at 13-15 % for almost two hours before thrashing; 15 %
 averaged warns early enough to move a workload, 10 % is where, without swap, reclaiming the page cache becomes the
@@ -80,26 +111,34 @@ minutes, `etcdHighCommitDurations` 0.25 s, `etcdInsufficientMembers` under a quo
 **N-1 memory.** Demand is the memory requested by every Pending or Running pod
 (`kube_pod_container_resource_requests` times `kube_pod_status_phase`), plus the working set
 (`container_memory_working_set_bytes`) of each container that requests nothing; capacity is
-`sum(kube_node_status_allocatable) - max(kube_node_status_allocatable)` (memory). It cannot see memory used outside
-pods (k3s, etcd and the OS: k3s reserves none, so allocatable counts it as free), placement (the sum may fit while no
-single node does), limits above requests, or pods that cannot move (local volumes, node affinity).
+`sum(kube_node_status_allocatable) - max(kube_node_status_allocatable)` (memory). The capacity is allocatable, not
+the node's memory: it follows the kubelet's reserved memory and eviction threshold by itself (TASK-115; the servers
+are 8, 12 and 8 GiB since 2026-12-07 14:19 UTC, so the largest one lost is the 12 GiB server). Until the
+reservation is set, memory used outside pods (k3s, etcd, the OS) counts as free. It cannot see placement (the sum
+may fit while no single node does), limits above requests, or pods that cannot move (local volumes, node affinity).
 
 ## One cause, one alert
 
 Alerts of one name already go out as one Discord message. Alertmanager's `inhibit_rules` hold the consequences of a
 cause that is already alerting; held alerts stay visible in Alertmanager and are sent if they outlast the cause:
 
-- `ProxmoxHostSilent` holds, everywhere while it fires: `HostSilent`, `KubernetesNodeNotReady`,
-  `KubernetesControlPlaneDegraded`, `KubernetesApiServerNotAnswering`, `EtcdMembersMissing`, `CiliumAgentDown`,
-  `CiliumNodeUnreachable`, `PodNotReady`, `PodTerminatingStuck`, `WorkloadReplicasUnavailable`,
-  `PostgresMemberMissing`, `LanDnsNotRedundant`, `EdgeNotRedundant`. No label says which guest runs on which host,
-  so the hold is not limited to the silent host's guests: a second, unrelated guest failure meanwhile shows in
-  Alertmanager but not in Discord until the host is back. Never held: `KubernetesApiDown`, `EtcdNoLeader`,
-  `EtcdQuorumAtRisk`, `EdgeDown`, `LanDnsDown`, `PostgresNoPrimary`, `ServiceNotAnswering`, the memory, OOM and
-  `k3s.service` alerts.
+- `ProxmoxHostSilent` holds only the pure redundancy warnings, while any Proxmox host is silent:
+  `LanDnsNotRedundant`, `EdgeNotRedundant`, `CiliumNodeUnreachable`, `KubernetesControlPlaneDegraded`,
+  `EtcdMembersMissing`. The hold cannot be scoped to the silent host's guests: the hosts export no series that names
+  their guests (their agent reads the host's own kernel), a down host sends nothing, and a static label would go
+  stale when a guest moves. So it holds only what has a never-held critical for the second failure on another host:
+  `LanDnsDown`, `EdgeDown`, `KubernetesNodesLost`, `EtcdQuorumAtRisk`. Never held: every alert that names a guest, a
+  node, a pod or a member (`HostSilent`, `KubernetesNodeNotReady`, `PostgresMemberMissing`, `CiliumAgentDown`, the
+  pod alerts; five `HostSilent` for five guests are one message) and every critical. On 2026-12-07 at 13:28 this lets
+  through `HostSilent` for k3s-server-03, `KubernetesNodesLost`, `EtcdQuorumAtRisk` and the memory alerts of
+  k3s-server-03 while pve-core is down (`tests/observability.py`, `fixture_rules`).
 - The critical level holds the warning of the same thing: `MemoryAvailableCritical` holds `MemoryAvailableLow` and
   `MemoryThrashing` holds `MemoryStalling` (same `instance`), `EtcdWalFsyncVerySlow` holds `EtcdWalFsyncSlow` (same
-  `node`), `EtcdQuorumAtRisk` holds `EtcdMembersMissing`, `EtcdNoLeader` holds `EtcdLeaderChangesFrequent`.
+  `node`), `EtcdQuorumAtRisk` holds `EtcdMembersMissing`, `KubernetesNodesLost` holds
+  `KubernetesControlPlaneDegraded`, `PostgresSingleMember` holds `PostgresMemberMissing`, `EtcdNoLeader` holds
+  `EtcdLeaderChangesFrequent`.
+- `KubernetesMetricsSourceMissing` for `kube-state-metrics` holds `KubernetesControlPlaneDegraded` (no Ready series
+  reads 0 of 3: the source alert says why).
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.
@@ -115,7 +154,8 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `K3sServiceRestarted` | yes (each server's agent) |
 | `K3sServiceNotActive` | yes (agent) |
 | `KubernetesNodeNotReady` | no |
-| `KubernetesControlPlaneDegraded` | no |
+| `KubernetesControlPlaneDegraded` | no (held by the source alert, which says why) |
+| `KubernetesNodesLost` | partly: the agents' half works, the Ready half is blind |
 | `EtcdNoLeader` | yes (etcd, scraped by the cluster's collector) |
 | `EtcdLeaderChangesFrequent` | yes (etcd) |
 | `EtcdMembersMissing` | yes (etcd) |
@@ -214,6 +254,31 @@ curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=instance="alert-de
 
 If step 4 shows the alert but Discord stays silent, the route is broken (`docker compose logs alertmanager` on the
 VM); if step 1 prints 0, the rules are not deployed.
+
+**The critical path.** A critical alert takes Alertmanager's `severity="critical"` sub-route (repeated every hour).
+The same test with `EtcdNoLeader` (`for: 1m`): a member that does not exist, `node="alert-delivery-test"`, reporting
+no leader. `job="etcd"` is needed because the rule selects it; no other rule reads `etcd_server_has_leader`, and
+`EtcdNoLeader` holds only `EtcdLeaderChangesFrequent` (a real one would wait the few minutes of the test).
+
+```bash
+VM=http://192.168.0.55
+# 1. Loaded.                                                                    expected: 1
+curl -sS "$VM:8880/api/v1/rules" | jq '[.data.groups[].rules[] | select(.name == "EtcdNoLeader")] | length'
+# 2. Three samples a minute apart (the rule wants two evaluations in a row).    expected: 204 three times
+for i in 1 2 3; do curl -sS -o /dev/null -w '%{http_code}\n' --data-binary 'etcd_server_has_leader{job="etcd",node="alert-delivery-test"} 0' "$VM:8428/api/v1/import/prometheus"; sleep 60; done
+# 3. vmalert fires it, Alertmanager holds it.                                   expected: firing, then: EtcdNoLeader critical active
+curl -sS "$VM:8880/api/v1/alerts" | jq -r '.data.alerts[] | select(.labels.node == "alert-delivery-test") | .state'
+curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delivery-test"' | jq -r '.[] | .labels.alertname + " " + .labels.severity + " " + .status.state'
+# 4. Discord: "[FIRING:1] EtcdNoLeader critical", "The etcd member on alert-delivery-test has no leader ..."
+# 5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0
+curl -sS -o /dev/null -w '%{http_code}\n' "$VM:8428/api/v1/admin/tsdb/delete_series" --data-urlencode 'match[]={node="alert-delivery-test"}'
+curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delivery-test"' --data-urlencode 'active=true' | jq length
+```
+
+**Kept out of dashboards.** No dashboard reads `node_vmstat_oom_kill` or `etcd_server_has_leader`
+(`tests/observability.py` fails if one starts to), so the synthetic series never appears on a panel; they carry
+`instance` or `node` `alert-delivery-test` (a name no host has) and `job="delivery-test"` where the rule allows it,
+and `delete_series` removes them from the history as well, with the `ALERTS` series vmalert wrote for them.
 
 ## Not verified until read live
 
