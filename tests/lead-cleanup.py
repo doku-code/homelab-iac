@@ -143,6 +143,10 @@ def test_worktrees_and_branches():
     w.git("worktree", "lock", str(locked))
     gone = w.worktree("gone")
     shutil.rmtree(gone)
+    # a worktree outside .local/integrate whose directory is gone too: not the cleanup's, its registration stays
+    gone_elsewhere = w.base / "gone-elsewhere"
+    w.git("worktree", "add", "-q", "--detach", str(gone_elsewhere), "main")
+    shutil.rmtree(gone_elsewhere)
     target = w.base / "venv-target"
     target.mkdir()
     (target / "keep.txt").write_text("the link's target stays")
@@ -193,6 +197,7 @@ def test_worktrees_and_branches():
     assert (target / "keep.txt").read_text() == "the link's target stays"
     listed = w.git("worktree", "list", "--porcelain")
     assert "/integrate/gone" not in listed, "the gone directory was not pruned"
+    assert str(gone_elsewhere) in listed, "a missing worktree outside .local/integrate was pruned"
     branches = w.git("branch", "--format=%(refname:short)").split("\n")
     assert "cand/done" not in branches and "cand/held" in branches and "cand/open" in branches, branches
     assert "task/other" in branches and "main" in branches

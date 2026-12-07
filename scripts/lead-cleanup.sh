@@ -14,7 +14,8 @@
 # review/*, gate/*, worker/*. A worktree is removed (`git worktree remove`, never --force) only when it is clean (no
 # uncommitted, untracked or ignored entry except a .venv link, which goes first: the link, never its target), not
 # locked, and its HEAD is contained in main or the lead names it with --name; a commit git cannot read is "not
-# merged", never merged. A directory already gone is pruned (`git worktree prune`). A branch goes with `git branch -d`
+# merged", never merged. A directory already gone loses its registration (`git worktree remove` of that path, never
+# `git worktree prune`, which would take every missing worktree of the repository). A branch goes with `git branch -d`
 # only, only when it is contained in main and no remaining worktree has it checked out.
 #
 # Part 2 (`workers`, needs `sudo -n -u claude-worker`; part 1 never does): as the worker, never as the lead's own
@@ -68,7 +69,6 @@ row() {  # row <what> <state> <bytes|-> <action>
   rows+=("$(printf '%-72s  %-44s  %9s  %s' "$(show "$1")" "$(show "$2")" "$(human "$3")" "$4")")
 }
 counted() { [[ $1 =~ ^[0-9]+$ ]] && total=$((total + $1)); count=$((count + 1)); }
-verb() { if ((apply)); then echo "$1"; else echo "would $2"; fi; }
 
 # --- The gate: nothing while an integration or a gate runs ------------------------------------------------------
 gate_check() {
@@ -128,14 +128,20 @@ worktrees_part() {
     [[ -n ${wt_branch[i]} ]] && checked_out[${wt_branch[i]}]=${wt_path[i]}
   done
 
-  local path base dirty st entries merged unpushed age size action prune=0 key
+  local path base dirty st entries merged unpushed age size action key
   local -a fields
   for ((i = 0; i < ${#wt_path[@]}; i++)); do
     path=${wt_path[i]}
     [[ ${path%/*} == "$integrate" || ${path%/*} == "$integrate_real" ]] || continue
     base=${path##*/}; seen[$base]=1
     if ((wt_prunable[i])); then
-      row "$path" "directory gone" - "$(verb pruned 'be pruned')"; prune=1; continue
+      if ((apply)); then
+        if g worktree remove -- "$path" 2>/dev/null; then action=pruned; count=$((count + 1))
+        else action="FAILED: git refused the removal"; failed=1; fi
+      else
+        action="would be pruned"; count=$((count + 1))
+      fi
+      row "$path" "directory gone" - "$action"; continue
     fi
     # contained in main? an error (a commit git cannot read) is "not merged", never merged
     if [[ -z ${wt_head[i]} ]]; then merged=unknown
@@ -199,7 +205,6 @@ worktrees_part() {
       [[ -n ${named[$base]:-} ]] && { rows[-1]+=" (REFUSED, named)"; named_refused=1; }
     done < <(find "$integrate" -mindepth 1 -maxdepth 1 -print0)
   fi
-  if ((prune && apply)); then g worktree prune || failed=1; fi
 
   # candidate branches
   local name sha when holder
