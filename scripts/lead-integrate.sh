@@ -126,6 +126,11 @@ stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/li
 write_set=${MERGE_GATE_WRITE_SET:-/tmp /var/tmp /dev/shm}  # an override for the offline tests
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
+# The kernel keyrings (TASK-124): systemd's default KeyringMode=private gives each unit a session keyring of its own, but
+# the gate account's user keyring and persistent keyring are shared by all its units and no search between units sees
+# them. No step uses keyrings, so both units refuse the three calls that reach them (EPERM, not a SIGSYS kill): no unit
+# can leave a key there for a later one. A deny-list keeps every other call as it was (systemd.exec(5)).
+keyring_calls="add_key keyctl request_key"
 # The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
 # memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
 memory_high=6G
@@ -919,6 +924,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   gate_argv=(systemd-run --wait --pipe --collect --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
+    -p SystemCallFilter="~$keyring_calls" -p SystemCallErrorNumber=EPERM
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
     -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p TasksMax="$tasks_max"
@@ -1162,6 +1168,7 @@ stamp=$stamps/$sha.ok
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
+  printf 'syscall_deny=%s (EPERM, both units)\n' "$keyring_calls"
   [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
   [[ ${#env_overrides[@]} == 0 ]] || printf 'env_override=%s\n' "${env_overrides[@]}"
   printf '%s' "$maps_stat"

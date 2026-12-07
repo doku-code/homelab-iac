@@ -533,6 +533,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RemoveIPC=yes
      checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
              /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
+     -p "SystemCallFilter=~add_key keyctl request_key" -p SystemCallErrorNumber=EPERM   (both units; TASK-124)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
      -p PrivatePIDs=yes   (the service manager, `systemctl show -p Version`, must be 257 or later: otherwise, or
                            unreadable, refused, unless MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1: then a NOTE and
@@ -560,7 +561,12 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    The unit's environment is exactly that list; nothing of the lead's session reaches it, not even stdin. Only its
    run directory (0700, the gate's) is writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are
    private, other processes are invisible (and, with `PrivatePIDs=`, in another PID namespace), the D-Bus socket directory is inaccessible (`-`: no error where it does not
-   exist), IPC objects go with it, and the whole cgroup is killed when it ends. The Docker socket is not needed:
+   exist), IPC objects go with it, and the whole cgroup is killed when it ends. **Kernel keyrings:** each unit gets a session
+   keyring of its own (`KeyringMode=private`, systemd's default for a service), but the gate account's user keyring and
+   its persistent keyring are shared by all its units and no search below sees them; no step uses keyrings, so both
+   units refuse `add_key`, `keyctl` and `request_key` with `EPERM` (a `~` list denies only those calls, every other
+   call stays allowed; without `SystemCallErrorNumber=` a denied call would kill the process with SIGSYS), and the
+   stamp says so (`syscall_deny=`). A unit therefore cannot leave a key behind for a later candidate's unit. The Docker socket is not needed:
    `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
    of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp
    /dev/shm /run -xdev -user claude-gate`). **No run can read an earlier one**: each run directory is removed right
