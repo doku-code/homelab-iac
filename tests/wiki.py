@@ -923,6 +923,9 @@ def live_order():
     places = [guide.find(step) for step in steps]
     assert -1 not in places and places == sorted(places), list(zip(steps, places))
     assert "PLANE_SYNC_LOCAL" not in guide, "the apply checks the schedule itself"
+    # the deployed freshness script calls the exporter's removed --freshness: its push is the step after the export
+    assert guide.find("1. **Export.**") < guide.find("2. **Freshness check, right after the merge.**") < guide.find("3. **Plane descriptions.**")
+    assert "AutomationJobFailing" in guide
     migration = (ROOT / "docs/guides/openproject-migration.md").read_text().split("## The real run", 1)[1]
     steps = ["`f/plane/reconcile_every_15min` is still disabled", "`make plane-sync-plan`", "`make plane-sync-apply",
              "Then run `make plane-export` once", "2. The order is"]

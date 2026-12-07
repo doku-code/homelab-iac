@@ -273,7 +273,7 @@ fields, labels and users are the instance's, shared with the real run; versions 
    task records, which are no longer pages; plane-sync now renders them without, so its plan shows one description
    update per synced task and this migration's plan flags each as a description conflict. In this order:
    `make plane-sync-plan` (one description update per synced task and nothing else; how to recognise that:
-   [wiki guide](wiki.md#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 2), `make plane-sync-apply
+   [wiki guide](wiki.md#live-checklist-one-exporter-and-the-wiki-tabs-task-111), step 3), `make plane-sync-apply
    PLANE_SYNC_APPROVED=yes` once, then the final export below, then `make plane-sync-plan` shows 0
    operations. Check first that the Windmill schedule `f/plane/reconcile_every_15min` is still disabled.
    Then run `make plane-export` once: that file is the final export, used by plan, apply and verify alike.

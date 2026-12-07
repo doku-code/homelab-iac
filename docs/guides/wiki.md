@@ -200,7 +200,7 @@ checks homelab-iac's).
 ## Live checklist: one exporter and the Wiki tabs (TASK-111)
 
 Before the merge: check in Windmill that the schedule `f/plane/reconcile_every_15min` is still disabled (it is
-committed disabled): a scheduled reconciliation would write the changed Plane descriptions of step 2 on its own.
+committed disabled): a scheduled reconciliation would write the changed Plane descriptions of step 3 on its own.
 
 The lead, in this order, after the change is on `main`:
 
@@ -210,7 +210,15 @@ The lead, in this order, after the change is on `main`:
    what later commits add) after the next pull (5 minutes); the removed pages (tasks, milestones, `agents`, the
    knowledge map, the dashboard) answer "page not found". Rollback: revert the commit; the next export brings the
    pages back (the wiki applies the diff).
-2. **Plane descriptions.**
+2. **Freshness check, right after the merge.** The deployed script still downloads main's exporter and calls its
+   `--freshness`, which this change removes: from the merge until this push every run fails, and after three
+   failed runs (about 45 minutes) `AutomationJobFailing` fires; that alert is expected if this step is late, and
+   clears with the next good run. `scripts/secrets.py run /windmill -- make windmill-push`: expect
+   `f/wiki/freshness: updated (<hash>)`. Wait a minute, then
+   `scripts/secrets.py run /windmill -- .venv/bin/python scripts/windmill-admin.py run f/wiki/freshness`: expect
+   `"current": true` and `"pages": 147` (or the newer count). The schedule stays enabled. Rollback: push the previous
+   version of `windmill/f/wiki/freshness.py` the same way.
+3. **Plane descriptions.**
    The task records' Wiki.js links leave every description plane-sync renders (task records are no longer pages), so every description plane-sync wrote before no longer equals Git's
    rendering. Run, in this order, before anything reads plane-sync's report (the OpenProject migration's plan does):
    `make plane-sync-plan`. Expect one description update per synced task and
@@ -224,11 +232,6 @@ The lead, in this order, after the change is on `main`:
    the final `make plane-export`, then `make plane-sync-plan` again: `0 operation(s)`. Only then the OpenProject
    migration's plan (docs/guides/openproject-migration.md, "The real run"); before this, it flags every one of these
    descriptions as a conflict.
-3. **Freshness check.** `scripts/secrets.py run /windmill -- make windmill-push`: expect
-   `f/wiki/freshness: updated (<hash>)`. Wait a minute, then
-   `scripts/secrets.py run /windmill -- .venv/bin/python scripts/windmill-admin.py run f/wiki/freshness`: expect
-   `"current": true` and `"pages": 147` (or the newer count). The schedule stays enabled. Rollback: push the previous
-   version of `windmill/f/wiki/freshness.py` the same way.
 4. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines
    `<repository>: built-in wiki -> external https://wiki.doku-lab.net/…`, homelab-iac's with
    `(built-in wiki: 236 page(s), 236 generated)` (more if the old publication ran again meanwhile, still all
