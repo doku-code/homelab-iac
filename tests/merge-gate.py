@@ -1325,6 +1325,58 @@ def check_gate_signals(tmp: Path):
             assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
 
 
+TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
+# Steps that end in the same instant (SYNC_AT, nanoseconds since the epoch); "oom" kills its own process group as the
+# kernel's OOM killer would (exit 137, never sent by the gate).
+together-%-check:
+\t@while [ "$$(date +%s%N)" -lt "$(SYNC_AT)" ]; do sleep 0.01; done; \\
+\t  if [ "$*" = oom ]; then kill -KILL 0; fi
+"""
+TOGETHER_STEPS = "\n".join(f"      - name: together-{n}\n        run: make together-{n}-check" for n in ("a", "oom", "b"))
+
+
+def check_gate_collect(tmp: Path):
+    """TASK-112, bash 5.2: the gate never depends on which child `wait -n` hands out. Steps that end in the same instant
+    are each recorded with their own exit status; a step that failed on its own (137, not sent by the gate) is a FAIL
+    and the first failure, never "cancelled" by a later one; fail-fast still holds."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-collect"
+    write_files(repo, toy_gate_files(marks) | {"Makefile": TOGETHER_MAKEFILE, ".forgejo/workflows/validate.yml":
+                CONCURRENT_VALIDATE.format(marks=marks, middle=TOGETHER_STEPS)})
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: three checks that end together, one killed")
+    gate = repo / "scripts/merge-gate.sh"
+    for name, function in (("bash", None),):
+        run_env = dict(env, MERGE_GATE_JOBS="4", SYNC_AT=str(time.time_ns() + 3_000_000_000))
+        if function:
+            run_env["BASH_FUNC_wait%%"] = f"() {{ {function}; }}"
+        result = run(["bash", str(gate), ".", "HEAD"], repo, run_env, check=False)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, (name, out)
+        # a and b end 0 in the same instant, or a few milliseconds after oom: then the gate's TERM for oom's failure
+        # may reach them first, and "cancel ... stopped" is right. Either way each has a result of its own.
+        for step in ("4/9 validate\\.yml: together-a", "6/9 validate\\.yml: together-b"):
+            assert re.search(rf"^merge-gate: (ok    {step} |cancel  {step} \(stopped after )", out, re.M), (name, step, out)
+        assert re.search(r"^merge-gate: FAIL step 5/9 validate\.yml: together-oom \(exit 137, ", out, re.M), (name, out)
+        assert out.count("merge-gate: FAIL step") == 1, (name, out)
+        assert re.search(r"^merge-gate: cancel  7/9 validate\.yml: after \(not started: step 5 failed\)$", out, re.M), (name, out)
+        assert "cancel  5/" not in out and "lost" not in out, (name, out)
+        for kept in tmp.glob("merge-gate.*"):
+            shutil.rmtree(kept)
+
+    # The oldest bash the gate supports: the header names it and anything older is refused with one line (the check
+    # as the script writes it, run with older version numbers).
+    text = gate.read_text()
+    assert "# bash 5.2 or later" in text
+    check = re.search(r"^\(\( BASH_VERSINFO\[0\] > 5 .*\)\)", text, re.M).group(0)
+    for version, refused in (("5 1", True), ("4 4", True), ("5 2", False), ("5 3", False), ("6 0", False)):
+        probe = run(["bash", "-c", f"v=({version}); BASH_VERSION=x; " + check.replace("BASH_VERSINFO", "v") +
+                     ' || { echo "refused"; exit 2; }; echo accepted'], tmp, env, check=False)
+        assert probe.stdout.strip() == ("refused" if refused else "accepted"), (version, probe.stdout, probe.stderr)
+
+
 REPORT = ROOT / "scripts/merge-gate-report.py"
 SHA_A, SHA_B, TREE = "a" * 40, "b" * 40, "c" * 40
 
@@ -3630,7 +3682,7 @@ def run_isolated(check) -> tuple[str, float, str]:
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
 # check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
 # this process, as before.
-CHECKS = ("check_integration", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+CHECKS = ("check_integration", "check_gate_collect", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
