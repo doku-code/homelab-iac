@@ -5,6 +5,10 @@ Everything happens in temporary repositories and a fake workers' area under the 
 area, the worker's home, the gate root and the integration lock are overridable roots; `sudo` (it only runs the
 program after `--`, as this account, and logs what it was asked), `systemctl` and `agent-worker.sh list` are stubs.
 No real sudo, nothing under /srv, no unit is listed for real. A lock is held for real (flock) on a file of the run.
+
+Not covered: the other-filesystem guard (the device comparison and `find -xdev`, `du -x`, `rm --one-file-system`),
+which needs a mount; and what the stub sudo hides: here the removals run as the test's own account, so the worker's
+permissions bounding the damage, and real sudo's secure_path and environment reset, are not exercised.
 """
 from __future__ import annotations
 
@@ -153,6 +157,19 @@ def test_worktrees_and_branches():
     venv = w.worktree("venv")
     (venv / ".venv").symlink_to(target)
     odd = w.worktree("-dash\nnewline")
+    # an ignored entry is dirty: `git worktree remove` without --force would delete ignored files
+    (w.repo / ".git/info/exclude").write_text("build/\n")
+    ignored = w.worktree("ignored")
+    (ignored / "build").mkdir()
+    (ignored / "build/out").write_text("an ignored build product")
+    # worktrees on branches outside the candidate prefixes: the branch goes with -d when merged, never otherwise
+    w.git("branch", "task/merged-here")
+    on_merged = w.repo / ".local/integrate/on-merged"
+    w.git("worktree", "add", "-q", str(on_merged), "task/merged-here")
+    w.git("branch", "task/open-here")
+    on_open = w.repo / ".local/integrate/on-open"
+    w.git("worktree", "add", "-q", str(on_open), "task/open-here")
+    w.git("commit", "-q", "--allow-empty", "-m", "not merged", cwd=on_open)
     # a HEAD git cannot read: the commit's object is gone ("Not a valid commit name")
     lost = w.worktree("lost", commit=True)
     sha = w.git("rev-parse", "HEAD", cwd=lost)
@@ -166,7 +183,7 @@ def test_worktrees_and_branches():
 
     before = w.listing()
     refs = w.git("for-each-ref")
-    dry = w.run("--name", "named", check_rc=0)
+    dry = w.run("--name", "named", "--name", "on-open", check_rc=0)
     assert w.listing() == before, "the dry run changed files"
     assert w.git("for-each-ref") == refs, "the dry run changed refs"
     out = dry.stdout
@@ -178,21 +195,25 @@ def test_worktrees_and_branches():
     assert "would be pruned" in line_of(out, "/integrate/gone ")
     assert "would remove" in line_of(out, "/integrate/venv ")
     assert "would remove" in line_of(out, "/integrate/-dash?newline ")
+    assert "kept: dirty (1)" in line_of(out, "/integrate/ignored ")
+    assert "would delete (-d)" in line_of(out, "branch task/merged-here ")
+    assert "kept: not contained in main" in line_of(out, "branch task/open-here ")
     lost_row = line_of(out, "/integrate/lost ")
     assert "merged=unknown" in lost_row and "kept" in lost_row, lost_row
     assert "would delete (-d)" in line_of(out, "branch cand/done ")
     assert "kept: checked out in" in line_of(out, "branch cand/held ")
     assert "kept: not contained in main" in line_of(out, "branch cand/open ")
-    assert "task/other" not in out
+    assert "branch task/other" not in out
     assert "dry run: nothing changed" in out
     assert re.search(r"free space on \S+: before [0-9.]+[KMGTP]?B, after [0-9.]+[KMGTP]?B", out), out
 
-    applied = w.run("--apply", "--name", "named", check_rc=0)
+    applied = w.run("--apply", "--name", "named", "--name", "on-open", check_rc=0)
     out = applied.stdout
-    for gone_path in (merged, named, venv, odd):
+    for gone_path in (merged, named, venv, odd, on_merged, on_open):
         assert not gone_path.exists(), f"{gone_path} still there\n{out}"
-    for kept in (unmerged, dirty, locked, lost):
+    for kept in (unmerged, dirty, locked, lost, ignored):
         assert kept.exists(), f"{kept} removed\n{out}"
+    assert (ignored / "build/out").exists()
     assert (dirty / "notes.txt").exists()
     assert (target / "keep.txt").read_text() == "the link's target stays"
     listed = w.git("worktree", "list", "--porcelain")
@@ -201,6 +222,7 @@ def test_worktrees_and_branches():
     branches = w.git("branch", "--format=%(refname:short)").split("\n")
     assert "cand/done" not in branches and "cand/held" in branches and "cand/open" in branches, branches
     assert "task/other" in branches and "main" in branches
+    assert "task/merged-here" not in branches and "task/open-here" in branches, branches
     assert not w.sudo_log.exists(), "part 1 used sudo"
 
     # a named worktree that is dirty, or not found: refused, the rest goes on, exit 1
