@@ -329,6 +329,11 @@ class Fake:
         if path == "/my/access_tokens/generate_api_key" and verb == "POST":
             if form.get("token_api[expiry]", [""])[0] != "never" or not form.get("token_api[token_name]", [""])[0]:
                 return self.page(400, "<p class=\"flash error\">Name can't be blank</p>", session, False)
+            name = form["token_api[token_name]"][0]
+            if any(t["user"] == self.user["id"] and t["name"] == name for t in self.tokens.values()):
+                # api_tokens/create_contract.rb#token_name_is_unique
+                return self.page(400, '<div class="FormControl-inlineValidation">Name is already in use.</div>',
+                                 session, False)
             tid = next(self.counter)
             value = f"SENTINELAPITOKEN{tid:06d}0123456789abcdef0123456789abcdef0123456789"
             self.secrets_issued.append(value)

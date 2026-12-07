@@ -691,12 +691,23 @@ class Admin:
 
     # API tokens --------------------------------------------------------------------------------------------------
     def mint(self, s: web.Session, login: str, path: str, var: str):
-        """Mint an API token as the signed-in account, verify it, store it, revoke the account's older tokens named
-        TOKEN_NAME. The token stays in this function's locals. Fail closed: from the generate call to the store's read
-        back, any failure revokes the new token (the one id the tokens page gained) and says whether that was read
-        back; the token's value is never part of the message."""
+        """Revoke the account's older tokens named TOKEN_NAME, then mint an API token as the signed-in account, verify
+        it and store it. 18.0.1 refuses a second token of the same name for one user (APITokens::CreateContract
+        #token_name_is_unique), so the older ones go first; that loses nothing: a token is minted only when the stored
+        one is absent or does not answer, so no older TOKEN_NAME token is the one in use. The token stays in this
+        function's locals. Fail closed: from the generate call to the store's read back, any failure revokes the new
+        token (the one id the tokens page gained) and says whether that was read back; the token's value is never
+        part of the message."""
         before_rows = self.token_list(s, login)
         old = [tid for tid, name in before_rows if name == TOKEN_NAME]
+        for tid in old:
+            self.revoke(s, login, tid)
+        if old:
+            before_rows = self.token_list(s, login, {t for t, _ in before_rows} - set(old))
+            if {tid for tid, _ in before_rows} & set(old):
+                raise Stop(f"token {login}: older {TOKEN_NAME!r} tokens still listed after their revocation")
+            for tid in old:
+                self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked (read back)")
         dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
                        headers={"Accept": web.TURBO}, secret=True)
         form = dialog.form(f"token {login}: new token dialog", "/my/access_tokens/generate_api_key", "POST")
@@ -741,9 +752,6 @@ class Admin:
             raise
         finally:
             token = ""
-        for tid in old:
-            self.revoke(s, login, tid)
-            self.r.ok("token", login, f"older token #{tid} named {TOKEN_NAME!r} revoked")
         others = [tid for tid, name in after_rows if name != TOKEN_NAME]
         if others:
             self.r.ok("token", login, f"{len(others)} other API token(s) of {login} kept (not named {TOKEN_NAME!r})")

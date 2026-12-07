@@ -225,8 +225,11 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `board <project>/Status board: create with 10 columns`.
 
    Exit 0. `make openproject-admin-plan` then ends `plan: nothing to do`. The same command also replaces a token:
-   - it mints one only when the stored token no longer answers as that account;
-   - it revokes the account's older tokens named `homelab-iac`.
+   - it mints one only when the stored token is absent or no longer answers as that account;
+   - it first revokes the account's older tokens named `homelab-iac` (OpenProject refuses a second token of the
+     same name for one user; none of them is the stored one, which does not answer), then mints and stores the new
+     one. If that then fails, the account has no `homelab-iac` token until the next apply, which the store's dead
+     token already meant. Tokens with other names are listed as kept.
 
    | Account | Role | Store path | Variable | Used by |
    |---|---|---|---|---|

@@ -205,6 +205,19 @@ del run.fake.tokens[spare]
 check(sum(t["user"] == lead_id for t in run.fake.tokens.values()) == 1, "the lead keeps exactly one token")
 check(not run.leaked(), "no secret in the output of a token replacement")
 
+# 18.0.1 refuses a second token of the same name: the older one is revoked first, then the new one minted
+r = Run()
+r.fake.structure_apply()
+r("apply")
+lead = next(u for u in r.fake.users.values() if u["login"] == "dokulab-lead")
+first = next(tid for tid, t in r.fake.tokens.items() if t["user"] == lead["id"])
+r.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")] = "not-a-token"
+code, out, err = r("apply")
+names = [t["name"] for t in r.fake.tokens.values() if t["user"] == lead["id"]]
+check(code == 0 and first not in r.fake.tokens and names == [adm.TOKEN_NAME]
+      and f"older token #{first} named {adm.TOKEN_NAME!r} revoked (read back)" in out,
+      f"a replacement revokes the older named token before minting, which the name rule requires ({code}; {err.strip()})")
+
 # -- resume after a failure at each write step ---------------------------------------------------------------------------
 STEPS = [("POST", r"^/statuses$"), ("PATCH", r"^/statuses/\d+$"), ("POST", r"^/types/creation_wizard$"),
          ("POST", r"^/admin/roles$"), ("POST", r"^/admin/settings/work_package_custom_fields$"),
