@@ -53,7 +53,9 @@ supported, reproducible and upgrade-safe mechanisms. An earlier Rails-runner see
 
 The parent project is `dokulab-program`, "DokuLab Engineering — Program Management". It has one subproject per
 repository of the [registry](../architecture/dokulab-program.md#registry), with the repository's name as name and
-identifier. Today that is eight subprojects, `dokulab-sandbox` included. There is no domain project: every task
+identifier. Today that is nine subprojects, `dokulab-sandbox` and `doku-engineering` included: ten projects, each
+with one membership per DokuLab role account (40), and the operator's once its address is set (10 more). There is no
+domain project: every task
 record belongs to a repository or, for work across repositories, to the parent. A domain project is added only for
 records that belong to no repository; `tests/openproject-structure.py` refuses a domain project that would stay
 empty.
@@ -68,7 +70,10 @@ At commit 27996dfd7 (2026-12-07) the 106 records (77 with a program block, 29 ol
 parent 4, doku-tofu-modules 3, doku-netbox-sdk 2, and one each for doku-secrets-sdk, doku-plane-sdk,
 doku-ansible-collection and dokulab-sandbox; the counts grow with the task records (the migration plan prints them). **renovate-config receives
 none**: its only task (TASK-054) also concerns homelab-iac, so it goes to the parent. The project still exists, for
-the repository's future work, as Plane had it.
+the repository's future work, as Plane had it. **doku-engineering receives none either** (2026-12-07): its task,
+TASK-110, has `program.repo: homelab-iac`, and no record names the toolkit's repository yet. Its project exists for
+the repository's own releases and findings (the lead's decision of 2026-12-07); a record routes there once its
+`program.repo` is `doku-platform/doku-engineering`, a spelling `repository_spellings` maps.
 
 ## Statuses
 
@@ -719,7 +724,7 @@ G1. make openproject-admin-plan: nothing to do, no DIFFERENT line (it reads ever
 G2. Role permissions and workflow transitions: after the accounts have tokens, run make openproject-structure-checks (the lead, worker and reader accounts, none an administrator; the administrator holds no role) and record the result in the task.
 
 H. In each DokuLab project, after make openproject-structure-apply created it (verify live)
-H1. Types: in each of the 9 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox), enable "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (Types → <type> → Projects → add the projects, or in a project: Project settings → Work packages → Types → + Type; the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
+H1. Types: in each of the 10 projects (dokulab-program, homelab-iac, doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk, doku-tofu-modules, doku-ansible-collection, renovate-config, dokulab-sandbox, doku-engineering), enable "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision" (Types → <type> → Projects → add the projects, or in a project: Project settings → Work packages → Types → + Type; the 5 types of step C are not enabled in a project by themselves; the seeded ones usually are); Save. The plan's `enable type` lines name each project and type still missing.
 H2. Custom fields: nothing per project. In 18.0.1 a project offers a work package field when a type enabled there has it in its form configuration (D, H1; Project settings → Work packages → Custom fields only shows it). The plan then shows no `missing in the work package schema` line.
 H3. Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the administrator who ran apply is listed (verify live: whether creating a project through the API makes an administrator its member), remove that membership: the plan blocks every administrator member.
 H4. make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.
