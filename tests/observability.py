@@ -241,7 +241,8 @@ class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
     + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
-    between ranks, as Prometheus), label_replace, time, rate (the increase between the first and last sample of the
+    between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
+    evaluation time, as Prometheus), rate (the increase between the first and last sample of the
     window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
     instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
     TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
@@ -322,7 +323,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time", "rate"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
             self.take()
             self.take("(")
             args = []
@@ -399,6 +400,18 @@ class PromQL:
             _, name, args = node
             if name == "time":
                 return float(at)
+            if name == "predict_linear":
+                _, matchers, window, offset = args[0]
+                horizon, result, end = self.eval(args[1], series, at), [], at - offset
+                for labels, samples in series:
+                    inside = [(t - at, v) for t, v in samples if end - window < t <= end]
+                    if self.matches(labels, matchers) and len(inside) >= 2:
+                        n = len(inside)
+                        mean_t, mean_v = sum(t for t, _ in inside) / n, sum(v for _, v in inside) / n
+                        slope = sum((t - mean_t) * (v - mean_v) for t, v in inside) / sum((t - mean_t) ** 2 for t, _ in inside)
+                        intercept = mean_v - slope * mean_t
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, intercept + slope * horizon))
+                return result
             if name == "rate":
                 _, matchers, window, offset = args[0]
                 result, end = [], at - offset
@@ -832,6 +845,7 @@ def workstation_rules():
                 "SwapFilling": ("warning", "30m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.75"),
                 "SwapNearlyFull": ("critical", "10m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.95"),
                 "DiskAlmostFull": ("warning", "15m", "(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85")}
+    # (DiskAlmostFull unchanged by TASK-125; disk_rules replays the new disk warnings)
     for name, (severity, wait, expr) in expected.items():
         assert (rules[name]["labels"]["severity"], rules[name]["for"], rules[name]["expr"]) == (severity, wait, expr), name
     # the collectors the rules read: pressure and meminfo on every agent, filesystem too
@@ -882,6 +896,83 @@ def workstation_rules():
         assert {"source_matchers": [f'alertname="{source}"'], "target_matchers": [f'alertname="{target}"'], "equal": ["instance"]} in inhibit
     guide = (ROOT / "docs/guides/alerts.md").read_text()
     for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+        assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
+
+
+def disk_rules():
+    """Disk warnings (TASK-125), replayed: the workstation's root from 53 % to 76 % of 118 GB, in three days and in six (the
+    record says "the days before 2026-12-07"); the flat k3s roots (56 and 52 %); pve-compute emptied from 71 to 35 %;
+    a Proxmox host at 45 % taking an 8 GB ISO and a 15 GB backup that is freed; a tmpfs /tmp filling in 20 minutes.
+    Fill figures: the lead's read of VictoriaMetrics, 30 days, 2026-12-07."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    filling, full, tmpfs = rules["DiskFillingUp"], rules["DiskAlmostFull"], rules["TmpfsFilling"]
+    assert (filling["labels"]["severity"], filling["for"]) == ("warning", "1h")
+    assert (full["labels"]["severity"], full["for"], full["expr"]) == ("warning", "15m", "(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85")
+    assert (tmpfs["labels"]["severity"], tmpfs["for"]) == ("warning", "10m")
+    day, start, step = 86400, 10 * 86400, 240  # under the 5-minute staleness
+
+    def disk(instance, mountpoint, size, used_at, end, fstype="ext4"):
+        labels = {"instance": instance, "mountpoint": mountpoint, "fstype": fstype}
+        return [series_of(start, end, {"__name__": "node_filesystem_size_bytes", **labels}, size, step=step),
+                series_of(start, end, {"__name__": "node_filesystem_avail_bytes", **labels}, lambda t: size * (1 - used_at(t)), step=step)]
+
+    def first_firing(rule, series, since, until, every=3600):
+        for at in range(since, until + 1, every):
+            if firing(rule, series, at):
+                return at
+        return None
+
+    # The workstation: bursts every 3 hours (sessions, clones, gates), from 53 % to 76 % in `days`, the warning before 76 %.
+    for days, branch in ((3, "predicted"), (6, "over 75 %")):
+        span = days * day
+
+        def used(t, span=span):
+            done = min(1.0, ((t - start) // 10800 * 10800) / span)
+            return 0.53 + 0.23 * done
+        ws = disk("mgmt-control-01", "/", 118e9, used, start + span)
+        at = first_firing(filling, ws, start + day, start + span)
+        assert at is not None, f"DiskFillingUp silent on a {days}-day fill to 76 %"
+        assert used(at) < 0.76, (days, used(at))
+        if branch == "predicted":
+            assert used(at) < 0.75, f"the 3-day fill should warn on its rate, before the static branch: {used(at):.3f}"
+        assert not firing(full, ws, start + span), "76 % is not DiskAlmostFull's"
+        print(f"PASS: the workstation's {days}-day fill to 76 % warns at {used(at):.1%} ({branch}), {(start + span - at) / 3600:.0f} h before it got there")
+    # The other hosts as read: none fires, at any hour of a week.
+    week = start + 7 * day
+    quiet = (disk("k3s-server-01", "/", 40e9, lambda t: 0.56, week) + disk("k3s-server-02", "/", 40e9, lambda t: 0.52, week)
+             + disk("pve-compute", "/", 100e9, lambda t: max(0.35, 0.71 - 0.05 * ((t - start) // 21600) * 21600 / day), week)
+             + disk("pve-core", "/", 100e9, lambda t: 0.45 + (0.08 if t >= start + 2 * day else 0.0)
+                    + (0.15 if start + 4 * day <= t < start + 4 * day + 7200 else 0.0), week))
+    for rule in (filling, full):
+        assert first_firing(rule, quiet, start + day, week, every=3 * 3600) is None, rule["alert"]
+    # tmpfs /tmp: 30 % to full in 20 minutes; its own alert fires, the day-scale rule does not.
+    noon = start + day
+
+    def tmp_used(t):
+        return 0.30 if t < noon else min(1.0, 0.30 + 0.70 * (t - noon) / 1200)
+    tmp = [series_of(start, noon + 3600, {"__name__": n, "instance": "mgmt-control-01", "mountpoint": "/tmp", "fstype": "tmpfs"},
+                     (lambda t: 7.6e9) if n.endswith("size_bytes") else (lambda t: 7.6e9 * (1 - tmp_used(t))), step=60)
+           for n in ("node_filesystem_size_bytes", "node_filesystem_avail_bytes")]
+    assert firing(tmpfs, tmp, noon + 1800) == {(("fstype", "tmpfs"), ("instance", "mgmt-control-01"), ("mountpoint", "/tmp"))}
+    assert not firing(tmpfs, tmp, noon - 60) and not firing(filling, tmp, noon + 3600)
+    steady = [(labels, [(t, v if labels["__name__"].endswith("size_bytes") else 7.6e9 * 0.4) for t, v in samples]) for labels, samples in tmp]
+    assert not firing(tmpfs, steady, noon + 3600)
+    # The runbook: on the workstation the cleanup command, dry run first; elsewhere the text as it was.
+    workstation = '{{ if eq $labels.instance "mgmt-control-01" }}'
+    for rule in (filling, full, tmpfs):
+        summary = rule["annotations"]["summary"]
+        assert summary.count(workstation) == 1 and summary.endswith("{{ end }}"), rule["alert"]
+        inner = summary[summary.index(workstation):]
+        assert inner.index("make lead-cleanup ") < inner.index("make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes"), rule["alert"]
+    assert full["annotations"]["summary"].split(workstation)[0] == "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"
+    make = (ROOT / "Makefile").read_text()
+    assert "\nlead-cleanup:" in make and '$(LEAD_CLEANUP_APPROVED)" = yes' in make
+    # one disk, one message: the higher level holds the lower; the guide explains each
+    inhibit = yaml.safe_load(render_vm("alertmanager.yml.j2"))["inhibit_rules"]
+    for source, target in (("DiskAlmostFull", "DiskFillingUp"), ("TmpfsFilling", "DiskAlmostFull")):
+        assert {"source_matchers": [f'alertname="{source}"'], "target_matchers": [f'alertname="{target}"'], "equal": ["instance", "mountpoint"]} in inhibit
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    for name in ("DiskFillingUp", "DiskAlmostFull", "TmpfsFilling"):
         assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
 
 
@@ -1077,6 +1168,7 @@ def main():
     resolver_probe()
     outage_rules()
     workstation_rules()
+    disk_rules()
     fixture_rules()
     ci_metrics()
     ci_regressions()

@@ -13,11 +13,39 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
+      # Disks (TASK-125). The workstation's root went from about 53 % to 76 % (28 GB of 118 GB free) in the days before
+      # 2026-12-07 and nothing warned: DiskAlmostFull wants 85 %. 30 days of every host (the lead's read of
+      # VictoriaMetrics, 39 real filesystems): 36 never above 50 %, the k3s servers' roots flat at 56 and 52 %,
+      # pve-compute's root 71 % at its peak while it was emptied, none above 85 %. DiskFillingUp warns in time with
+      # two branches, each catching what the other misses on that day:
+      # - full within 4 days at the last day's rate (predict_linear over 1d, 4 days ahead), above 60 %: a fill of
+      #   20 GB in three days warns near 70 %, days before 85 %. A day's window smooths a session's or a gate's burst;
+      #   4 days leave a weekend to act. The 60 % floor keeps a large upload (an ISO on a Proxmox host, a k3s server
+      #   pulling images) quiet on the hosts as they are: the highest today is 56 %. A disk above 60 % may still warn
+      #   during an upload of several GB, which is a fair question to ask of it.
+      # - above 75 %: a fill too slow to predict 4 days ahead (the same 20 GB over a week) still warns, at 75 % and
+      #   not at 76 %. Quiet on all 39 (the highest, 71 %, was pve-compute's past peak, falling).
+      # For an hour: a short spike is not a fill. tmpfs is left to TmpfsFilling (its fill takes minutes, not days).
+      - alert: DiskFillingUp
+        expr: '((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.75) or ((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.60 and predict_linear(node_filesystem_avail_bytes{fstype!="tmpfs"}[1d], 345600) < 0)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full and filling: over 75 %, or full within 4 days at the last day's rate{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+      # Unchanged (TASK-125 kept it): over 85 % for 15 minutes, a warning (one channel; only a critical repeats every
+      # hour). With DiskFillingUp before it, it is the level that says act now; it holds DiskFillingUp of the same disk.
       - alert: DiskAlmostFull
         expr: '(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85'
         for: 15m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+      # A tmpfs /tmp (measured on the workstation only: its 7.6 GB hold the sessions' scratch directories). It fills in
+      # minutes, not days, and a full /tmp fails every session's and the gate's writes at once; its pages are memory
+      # (and swap). Three quarters for 10 minutes leaves under 2 GB. It holds DiskAlmostFull of the same mount.
+      - alert: TmpfsFilling
+        expr: '(1 - node_filesystem_avail_bytes{fstype="tmpfs", mountpoint="/tmp"} / node_filesystem_size_bytes{fstype="tmpfs", mountpoint="/tmp"}) > 0.75'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} /tmp (tmpfs, memory) is {{ $value | humanizePercentage }} full: the sessions' and the gate's writes fail when it is full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
       # Memory (outage of 2026-12-07: k3s-server-03, 6 GiB and no swap, sat at 13-15 % available for two hours, then
       # thrashed and the kernel killed processes; the old rule wanted under 8 % for 15 minutes and never fired).
       # Available memory averaged over 10 minutes so that a short rise does not restart `for`: under 15 % warns
