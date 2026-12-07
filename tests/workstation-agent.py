@@ -425,6 +425,23 @@ def test_no_process_collection(head):
         assert "cmdline" not in code.lower(), f"{host}: a command line is named outside the JSON guard"
 
 
+def test_workstation_filesystems(head):
+    # review 120, finding 3: no mount path chosen by an account becomes a label; the node exporter searches its regexes
+    def excludes(text):
+        found = dict(re.findall(r'^\s*(fs_types_exclude|mount_points_exclude)\s*=\s*(".*")$', text, re.M))
+        return {name: json.loads(value) for name, value in found.items()}
+    workstation, other = excludes(head[WORKSTATION]), excludes(head["storage-01"])
+    for fstype in ("fuse", "fuse.sshfs", "fuse.rclone", "tmpfs", "nfs4"):
+        assert re.search(workstation["fs_types_exclude"], fstype), fstype
+    for fstype in ("ext4", "btrfs", "xfs", "zfs"):
+        assert not re.search(workstation["fs_types_exclude"], fstype), fstype
+    for path in ("/home/ubuntu/remote", "/media/ubuntu/usb-disk", "/srv/agent-work/task-1/mnt", "/run/user/1000", "/mnt/pve/x"):
+        assert re.search(workstation["mount_points_exclude"], path), path
+    for path in ("/", "/home", "/boot/efi", "/srv", "/srv/agent-work", "/var"):
+        assert not re.search(workstation["mount_points_exclude"], path), path
+    assert not re.search(other["fs_types_exclude"], "fuse.sshfs") and not re.search(other["mount_points_exclude"], "/home/x")
+
+
 def test_workstation_write_path(head):
     text = head[WORKSTATION]
     assert 'url = "http://192.168.0.55:8428/api/v1/write"' in text and 'url = "http://192.168.0.55:3100/loki/api/v1/push"' in text
@@ -450,6 +467,7 @@ def main():
     test_other_hosts_unchanged(head, base)
     test_workstation_journal(head)
     test_workstation_process(head)
+    test_workstation_filesystems(head)
     test_no_process_collection(head)
     test_workstation_write_path(head)
     test_playbook_and_make()

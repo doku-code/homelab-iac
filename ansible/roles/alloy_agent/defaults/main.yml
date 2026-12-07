@@ -71,6 +71,12 @@ alloy_agent_journal_units:
 alloy_agent_journal_unit_patterns:
   - "systemd-fsck@[^;]+[.]service"
 alloy_agent_journal_drop_identifiers: [sudo, su, pkexec]
+# The workstation's filesystem collector also leaves out (review 120, finding 3) FUSE mounts (sshfs, rclone: any
+# account may mount one, and a stalled one would stall the scrape, as NFS would) and whatever is mounted below /home,
+# /media and /srv/agent-work: their paths are chosen by whoever mounts them and would become `mountpoint` labels.
+# /home itself, a partition, stays measured. Regular expressions, joined with |.
+alloy_agent_workstation_fs_types_exclude: [fuse, "fuse[.].+"]
+alloy_agent_workstation_mount_points_exclude: [home, media, srv/agent-work]
 # Units of systemd's state-change lines that stay out all the same: the operator's login sessions and user managers.
 alloy_agent_journal_systemd_skip: "(session-[0-9]+[.]scope|user@[0-9]+[.]service|user-runtime-dir@[0-9]+[.]service)"
 # Labels added to every series and log line this host sends, after cluster="doku-lab". A disposable VM of the
