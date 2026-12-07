@@ -72,6 +72,27 @@ administration forms of OpenProject 18.0.1 as a browser does. Everything below w
 |---|---|
 | `config/routes.rb`, `app/controllers/roles_controller.rb` | `GET /admin/roles/new`, `POST /admin/roles`, `GET /admin/roles/:id/edit`, `PATCH /admin/roles/:id` (sets the permissions exactly) |
 | `app/views/roles/_form.html.erb`, `_permissions.html.erb`, `app/models/permitted_params.rb` (`role`) | `role[name]`, `role[permissions][]` (one check box per permission, value = permission name, and a hidden empty value), `global_role`, `copy_workflow_from` |
+| `app/helpers/roles_helper.rb#setable_permissions`, `app/contracts/roles/base_contract.rb#assignable_permissions` | the form's check boxes are the assignable permissions without the public and the hidden ones (`reject { (!keep_public && permission.public?) \|\| permission.hidden? }`), grouped by enabled module |
+| `app/services/roles/set_attributes_service.rb` | every save of a project role adds all public permissions (`model.permissions += OpenProject::AccessControl.public_permissions`); the edit form does not show them |
+| `app/contracts/roles/base_contract.rb#check_permission_prerequisites` | a permission's `dependencies` are validated (an unmet one refuses the save), never added; hidden permissions are exempt |
+| `app/controllers/roles_controller.rb#new` | the new form pre-checks the permissions of the built-in role *Non member*; the tool submits only its own values |
+
+Public project permissions at v18.0.1 (`public: true`), recorded with their line in
+`services/openproject/permissions-18.0.1.yaml` (`tests/fixtures/openproject/reduce-permissions.py`):
+
+| Permission | Declared at |
+|---|---|
+| `view_project` | `config/initializers/permissions.rb:120` |
+| `search_project` | `config/initializers/permissions.rb:128` |
+| `view_news` | `config/initializers/permissions.rb:563` |
+| `view_messages` | `config/initializers/permissions.rb:613` |
+| `view_project_activity` | `config/initializers/permissions.rb:645` |
+
+No project permission of the two files is hidden. `structure.yaml` keeps the public ones it names (`view_project` in
+every role, `search_project` and `view_project_activity` in the lead's) as the statement of what a role can do; the
+tool neither looks for their check boxes nor compares them. A save adds no dependency, so the read back expects
+exactly the file's other permissions; `scripts/openproject_config.py` refuses a role without a non-public
+dependency of one of its permissions.
 
 ## Workflows (checklist F)
 

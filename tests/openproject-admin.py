@@ -118,7 +118,7 @@ statuses = [line for line in out.splitlines() if line.startswith("status ")]
 check(len(statuses) == 12 and all("create" in line for line in statuses), f"plan: 12 statuses to create ({statuses[:3]})")
 check(lines(out, "Backlog")[0].endswith("create (default)"), "plan: Backlog is created as the default")
 check(len([line for line in lines(out, "type ") if line.rstrip().endswith(": create")]) == 5, "plan: 5 types to create")
-check(all(w in out for w in ("role       DokuLab Lead: create with 28 permissions", "field      Task identifier: create",
+check(all(w in out for w in ("role       DokuLab Lead: create with 25 permissions", "field      Task identifier: create",
                              "token      admin: mint")), "plan: roles, fields and the administrator's token")
 check("project    dokulab-program: WAIT" in out and "account    dokulab-lead: WAIT" in out,
       "plan: projects and accounts wait for openproject-structure apply")
@@ -130,8 +130,10 @@ code, out, err = run("apply")
 check(code == 2, f"apply before the projects exist exits 2 (waiting) (got {code}; {err.strip()})")
 check(run.fake.status_named("Backlog")["default"] and not run.fake.status_named("New")["default"],
       "apply: Backlog is the default, the seeded default unmarked")
-check(run.fake.role_named("DokuLab Worker")[1]["permissions"] == set(CONFIG["roles"]["worker"]["permissions"]),
-      "apply: the worker role has exactly its permissions")
+check(run.fake.role_named("DokuLab Worker")[1]["permissions"] == set(CONFIG["roles"]["worker"]["permissions"]) | oc.public_permissions(),
+      "apply: the worker role has exactly its permissions (and the public ones every role gets on save)")
+check(not any(f'value="{p}"' in run.fake.role_form("/admin/roles/new", "/admin/roles", None) for p in oc.public_permissions()),
+      "fake: the role form has no check box for a public permission (18.0.1 assignable_permissions)")
 check(("/openproject", "OPENPROJECT_ADMIN_TOKEN") in run.store.values, "apply: the administrator's token is stored")
 task = run.fake.type_named("Task")
 lead = run.fake.role_named("DokuLab Lead")[0]

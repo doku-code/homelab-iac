@@ -425,12 +425,9 @@ D3. 18.0.1 has no "For all projects" for a work package field: a field is offere
 D4. Form configurations: each type uses a named form configuration (Types → <type> → Form configuration names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). For each form configuration used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision": move "Task identifier" and "Source reference" from the inactive attributes into the Details group (it saves on drop).
 
 E. Roles (Administration → Users and permissions → Roles and permissions → + Role)
-E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check exactly these 28 permissions and no other:
-     - View projects (view_project)
-     - Search project (search_project)
+E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check exactly these 25 permissions and no other:
      - View members (view_members)
      - View project attributes (view_project_attributes)
-     - View project activity (view_project_activity)
      - Manage versions (manage_versions)
      - View work packages (view_work_packages)
      - Add work packages (add_work_packages)
@@ -454,9 +451,9 @@ E1. Name "DokuLab Lead"; Global role: unchecked; Copy workflow from: none; check
      - Manage public views (manage_public_queries)
      - View boards (show_board_views)
      - Manage boards (manage_board_views)
+   Public, no check box (every role holds them): view_project, search_project, view_project_activity.
    Create.
-E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 10 permissions and no other:
-     - View projects (view_project)
+E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; check exactly these 9 permissions and no other:
      - View members (view_members)
      - View work packages (view_work_packages)
      - Add work packages (add_work_packages)
@@ -466,15 +463,15 @@ E2. Name "DokuLab Worker"; Global role: unchecked; Copy workflow from: none; che
      - Change work package status (change_work_package_status)
      - Become assignee/responsible (work_package_assigned)
      - View watchers list (view_work_package_watchers)
+   Public, no check box (every role holds them): view_project.
    Create.
-E3. Name "DokuLab Reader"; Global role: unchecked; Copy workflow from: none; check exactly these 4 permissions and no other:
-     - View projects (view_project)
+E3. Name "DokuLab Reader"; Global role: unchecked; Copy workflow from: none; check exactly these 3 permissions and no other:
      - View members (view_members)
      - View work packages (view_work_packages)
      - View watchers list (view_work_package_watchers)
+   Public, no check box (every role holds them): view_project.
    Create.
-E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; check exactly these 9 permissions and no other:
-     - View projects (view_project)
+E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; check exactly these 8 permissions and no other:
      - View work packages (view_work_packages)
      - Add work packages (add_work_packages)
      - Edit work packages (edit_work_packages)
@@ -483,6 +480,7 @@ E4. Name "DokuLab Migration"; Global role: unchecked; Copy workflow from: none; 
      - Manage work package relations (manage_work_package_relations)
      - Assign versions (assign_versions)
      - Manage versions (manage_versions)
+   Public, no check box (every role holds them): view_project.
    Create.
 
 F. Workflows (Administration → Work packages → Workflows → <workflow> → Edit)

@@ -206,6 +206,19 @@ def test_worker_role_limits():
         broken = copy.deepcopy(cfg)
         broken["roles"]["lead"].update(change)
         assert oc.problems(broken), change
+    # public permissions (18.0.1 `public: true`; permissions-18.0.1.yaml records file and line): no check box, every
+    # project role holds them after a save. They stay in structure.yaml as the statement of what each role can do;
+    # the administration tool neither submits nor compares them.
+    public = oc.public_permissions()
+    assert public == {"view_project", "search_project", "view_news", "view_messages", "view_project_activity"}, public
+    assert catalogue["view_project"]["line"] == "config/initializers/permissions.rb:120"
+    in_file = {key: sorted(set(r["permissions"]) & public) for key, r in cfg["roles"].items()}
+    assert in_file == {"lead": ["search_project", "view_project", "view_project_activity"], "worker": ["view_project"],
+                       "reader": ["view_project"], "migration": ["view_project"]}, in_file
+    # a dependency is validated on save, never added: every role carries its non-public dependencies
+    broken = copy.deepcopy(cfg)
+    broken["roles"]["reader"]["permissions"] = ["view_project", "view_members", "view_work_package_watchers"]
+    assert any("view_work_package_watchers needs view_work_packages" in p for p in oc.problems(broken)), oc.problems(broken)
     # the members of DokuLab's projects get DokuLab roles only
     assert set(cfg["members"]) <= set(cfg["roles"])
 
@@ -529,10 +542,15 @@ def test_checklist():
     for name in cfg["types"]["add"]:
         assert f'+ Type: Name "{name}"' in text
     catalogue = oc.permission_catalogue()
+    public = oc.public_permissions()
     for role in cfg["roles"].values():
-        assert f'Name "{role["name"]}"' in text and f"these {len(role['permissions'])} permissions" in text
-        for perm in role["permissions"]:
+        boxes = [p for p in role["permissions"] if p not in public]
+        assert f'Name "{role["name"]}"' in text and f"these {len(boxes)} permissions" in text
+        for perm in boxes:
             assert f"     - {catalogue[perm]['label']} ({perm})" in text
+        held = [p for p in role["permissions"] if p in public]
+        assert f"   Public, no check box (every role holds them): {', '.join(held)}." in text
+    assert f"({'view_project'})" not in text, "a public permission is never a box to check"
     assert cfg["custom_fields"]["task_id"]["regexp"] in text and "Maximum length 16" in text
     assert "Implementation → Review (tab User is assignee)" in text
     assert re.search(r"Unmark, rename or delete nothing", text)

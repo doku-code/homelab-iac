@@ -19,7 +19,12 @@ import html
 import itertools
 import json
 import re
+import sys
 import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import openproject_config as oc  # noqa: E402
 
 SENTINEL_PASSWORD = "SENTINELPASSWORD-admin-0123456789"
 API = "/api/v3"
@@ -72,8 +77,11 @@ class Fake:
         self.memberships: dict[int, dict] = {}
         self.grids: dict[int, dict] = {}
         self.queries: dict[int, dict] = {}
-        self.permissions = sorted({p for spec in config["roles"].values() for p in spec["permissions"]}
-                                  | {"view_work_packages", "delete_work_packages", "manage_members", "edit_project"})
+        # the role form's boxes: 18.0.1 assignable_permissions, public ones left out; a save adds every public one
+        self.public = oc.public_permissions()
+        self.permissions = sorted(({p for spec in config["roles"].values() for p in spec["permissions"]}
+                                   | {"view_work_packages", "delete_work_packages", "manage_members", "edit_project"})
+                                  - self.public)
 
     # -- model -----------------------------------------------------------------------------------------------------
     def _status(self, name, category, default=False, excluded=False):
@@ -392,7 +400,10 @@ class Fake:
             name = form.get("role[name]", [""])[0]
             if not name or any(r["name"] == name for r in self.roles.values()):
                 return self.page(422, '<div class="errorExplanation">Name has already been taken</div>', session)
-            self.roles[next(self.counter)] = {"name": name, "permissions": {p for p in form.get("role[permissions][]", []) if p}}
+            permissions, unmet = self.role_save(form)
+            if unmet:
+                return self.page(422, f'<div class="errorExplanation">{esc(unmet)}</div>', session)
+            self.roles[next(self.counter)] = {"name": name, "permissions": permissions}
             return self.redirect("/admin/roles", session)
         if path == "/admin/roles":
             return ok("<h1>Roles</h1>")
@@ -402,7 +413,10 @@ class Fake:
             if m.group(2):
                 return ok(self.role_form(path, f"/admin/roles/{m.group(1)}", role))
             if verb == "PATCH":
-                role.update(name=form["role[name]"][0], permissions={p for p in form.get("role[permissions][]", []) if p})
+                permissions, unmet = self.role_save(form)
+                if unmet:
+                    return self.page(422, f'<div class="errorExplanation">{esc(unmet)}</div>', session)
+                role.update(name=form["role[name]"][0], permissions=permissions)
                 return self.redirect("/admin/roles", session, 303)
         # custom fields
         base = "/admin/settings/work_package_custom_fields"
@@ -538,6 +552,16 @@ class Fake:
             ("checkbox", "status[excluded_from_totals]", status["excluded"], None),
             ("select", "status[color_id]", status["color"], ["", "1", "2"])],
             rails_method="patch" if status["name"] else None)
+
+    def role_save(self, form) -> tuple[set[str], str]:
+        """Roles::SetAttributesService adds every public permission; BaseContract refuses an unmet dependency."""
+        permissions = {p for p in form.get("role[permissions][]", []) if p} | self.public
+        catalogue = oc.permission_catalogue()
+        for p in sorted(permissions):
+            for d in (catalogue.get(p) or {}).get("dependencies", []):
+                if d not in permissions:
+                    return permissions, f"Permissions: {p} needs {d}"
+        return permissions, ""
 
     def role_form(self, path, action, role):
         have = role["permissions"] if role else {"view_project"}

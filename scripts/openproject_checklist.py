@@ -37,6 +37,7 @@ def checklist(config: dict) -> str:  # noqa: C901
     fields = config["custom_fields"]
     roles = config["roles"]
     catalogue = oc.permission_catalogue()
+    public = oc.public_permissions()
     lines.append("OpenProject 18.0.1 administration checklist for the DokuLab structure (generated from "
                  "services/openproject/structure.yaml by `make openproject-structure-checklist`; `make "
                  "openproject-admin-apply` does these steps, this text says what it does and is the fallback by hand: "
@@ -85,11 +86,14 @@ def checklist(config: dict) -> str:  # noqa: C901
 
     section("E", "Roles (Administration → Users and permissions → Roles and permissions → + Role)")
     for key, role in roles.items():
-        perms = role["permissions"]
+        perms = [p for p in role["permissions"] if p not in public]
         item(f"Name \"{role['name']}\"; Global role: unchecked; Copy workflow from: none; check exactly these "
              f"{len(perms)} permissions and no other:")
         for perm in perms:
             lines.append(f"     - {catalogue[perm]['label']} ({perm})")
+        held = [p for p in role["permissions"] if p in public]
+        if held:
+            lines.append(f"   Public, no check box (every role holds them): {', '.join(held)}.")
         lines.append("   Create.")
 
     section("F", "Workflows (Administration → Work packages → Workflows → <workflow> → Edit)")

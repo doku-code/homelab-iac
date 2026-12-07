@@ -403,14 +403,17 @@ class Admin:
         new.require("role: new form", "/admin/roles", ["role[name]", "role[permissions][]"],
                     ["global_role", "copy_workflow_from", "role[assignable]"])
         offered = {f.value for f in new.fields if f.name == "role[permissions][]" and f.kind == "checkbox"}
+        # Public permissions (view_project, search_project, view_project_activity, …) have no check box and every
+        # project role holds them after a save: never submitted, never compared (reference, "Roles").
+        public = oc.public_permissions()
         for spec in self.config["roles"].values():
-            missing = sorted(set(spec["permissions"]) - offered)
+            missing = sorted(set(spec["permissions"]) - public - offered)
             if missing:
                 raise web.FormMismatch("role: new form", "GET", "/admin/roles/new", None,
                                        detail=f"no permission checkbox {', '.join(missing)}")
         for spec in self.config["roles"].values():
-            name, wanted = spec["name"], set(spec["permissions"])
-            values = [("role[name]", name)] + [("role[permissions][]", p) for p in spec["permissions"]]
+            name, wanted = spec["name"], set(spec["permissions"]) - public
+            values = [("role[name]", name)] + [("role[permissions][]", p) for p in spec["permissions"] if p in wanted]
             if name not in found:
                 self.r.change("role", name, f"create with {len(wanted)} permissions")
                 if self.apply:
