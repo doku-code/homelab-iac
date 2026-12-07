@@ -456,23 +456,34 @@ class Session:
 
 
 def token_login(base_url: str, token: str, *, transport=None, timeout: float = TIMEOUT) -> str | None:
-    """The login an API token answers `GET /api/v3/users/me` as; None when it does not answer (401, 403, …)."""
+    """The login an API token answers `GET /api/v3/users/me` as; None when it does not answer as anybody."""
+    state, login = token_state(base_url, token, transport=transport, timeout=timeout)
+    return login if state == "answers" else None
+
+
+def token_state(base_url: str, token: str, *, transport=None, timeout: float = TIMEOUT) -> tuple[str, str | None]:
+    """What `GET /api/v3/users/me` says of an API token: ("answers", login); ("refused", None) on 401 or 403, the
+    only answers that say the token does not work; ("unknown", None) for anything else (a 5xx, a timeout, a
+    redirect, a page that is not the user), which says nothing about the token."""
     import base64
     import json
 
     base = (base_url or "").rstrip("/")
     if not _URL.match(base) or not token:
-        return None
+        return "unknown", None
     headers = {"Authorization": "Basic " + base64.b64encode(f"apikey:{token}".encode()).decode(),
                "Accept": "application/hal+json", "User-Agent": "homelab-iac openproject-admin"}
     try:
         status, _, body = (transport or urllib_transport)("GET", base + "/api/v3/users/me", headers, None, timeout)
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
-        return None
+        return "unknown", None
+    if status in (401, 403):
+        return "refused", None
     if status != 200:
-        return None
+        return "unknown", None
     try:
         me = json.loads(body.decode("utf-8"))
     except ValueError:
-        return None
-    return str(me.get("login") or "") or None
+        return "unknown", None
+    login = str(me.get("login") or "")
+    return ("answers", login) if login else ("unknown", None)

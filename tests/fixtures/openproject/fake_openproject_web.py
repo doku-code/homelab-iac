@@ -50,6 +50,7 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.token_auth_fault = None                 # 502, 401, 403 or "timeout" for every API-token request
         self.public_boxes = False                    # a variant: the role form shows the public permissions' boxes too
         self.password_keeps_invited = False          # a fault: a first password does not activate an invited user
         self.expire_after_generate = False           # a fault: the session ends right after a token is generated
@@ -654,6 +655,10 @@ class Fake:
     def api(self, verb, path, query, headers, body):
         user = self.user
         auth = headers.get("authorization", "")
+        if auth.startswith("Basic ") and self.token_auth_fault:   # a fault on every token-authenticated request
+            if self.token_auth_fault == "timeout":
+                raise TimeoutError("timed out")
+            return self.json(self.token_auth_fault, {"_type": "Error", "message": "fault"})
         if auth.startswith("Basic "):
             login, _, value = base64.b64decode(auth[6:]).decode().partition(":")
             token = next((t for t in self.tokens.values() if t["value"] == value), None) if login == "apikey" else None

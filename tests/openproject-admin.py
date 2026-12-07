@@ -54,6 +54,7 @@ class Store:
     def __init__(self, fake):
         self.fake, self.values, self.broken, self.unreadable = fake, {}, False, set()
         self.confirmation = None   # what a probe answers once the value was put (a failing confirmation read)
+        self.by_control = set()    # paths the real store would call absent from the control read only
 
     def probe(self, path, var, login):
         if path in self.unreadable:
@@ -62,8 +63,11 @@ class Store:
             return self.confirmation
         token = self.values.get((path, var))
         if not token:
-            return "absent"
-        return "valid" if web.token_login(URL, token, transport=self.fake) == login else "invalid"
+            return "absent-by-control" if path in self.by_control else "absent"
+        state, found = web.token_state(URL, token, transport=self.fake)
+        if state == "unknown":   # as probe-token's exit 13
+            return "unreadable"
+        return "valid" if found == login else "invalid"
 
     def put(self, path, var, value):
         if self.broken:
@@ -462,6 +466,43 @@ code, out, err = r("apply")
 check(code == 1 and "not a number" in out and not [w for w in r.fake.writes[writes:] if "/../" in w[1]],
       f"a form editor item id that is not a number is a PROBLEM and never put into a path ({code}; {lines(out, 'not a number')[:1]})")
 
+# the token probe: only 401 and 403 say a token does not work; a 5xx or a timeout says nothing
+fake = fw.Fake(CONFIG)
+fake.users[1]["password"] = fw.SENTINEL_PASSWORD
+tid = next(fake.counter)
+fake.tokens[tid] = {"user": 1, "value": "SENTINELAPITOKENPROBE0123456789abcdef0123456789", "name": adm.TOKEN_NAME}
+saved_env = dict(adm.os.environ)
+try:
+    adm.os.environ.update({"OPENPROJECT_URL": URL, "PROBE_VAR": fake.tokens[tid]["value"]})
+    for fault, code in ((None, 10), (401, 12), (403, 12), (502, 13), ("timeout", 13)):
+        fake.token_auth_fault = fault
+        check(adm.probe_token("PROBE_VAR", "admin", transport=fake) == code,
+              f"probe-token with {fault or 'a working token'} answers {code}")
+finally:
+    adm.os.environ.clear()
+    adm.os.environ.update(saved_env)
+for fault in (502, "timeout"):
+    r = Run()
+    r.fake.structure_apply()
+    r("apply")
+    before = dict(r.fake.tokens)
+    r.fake.token_auth_fault = fault
+    code, out, err = r("apply")
+    check(code == 1 and "could not be checked" in out and r.fake.tokens == before,
+          f"a token probe answered by {fault}: a PROBLEM, no token revoked or minted ({code}; {lines(out, 'could not')[:1]})")
+# absent by the control read only, with older homelab-iac tokens: a PROBLEM, nothing revoked
+r = Run()
+r.fake.structure_apply()
+r("apply")
+lead = next(u for u in r.fake.users.values() if u["login"] == "dokulab-lead")
+older = {t for t, v in r.fake.tokens.items() if v["user"] == lead["id"]}
+r.store.values.pop(("/openproject-lead", "OPENPROJECT_LEAD_TOKEN"))
+r.store.by_control.add("/openproject-lead")
+code, out, err = r("apply")
+check(code == 1 and "absent by the control read only" in out and older <= set(r.fake.tokens)
+      and sum(v["user"] == lead["id"] for v in r.fake.tokens.values()) == 1,
+      f"absent by the control read with an older token: a PROBLEM, nothing revoked or minted ({code}; {lines(out, 'dokulab-lead')[:1]})")
+
 # a store that cannot be read is a PROBLEM: no password reset, no mint
 for path, who in (("/openproject", "token      admin"), ("/openproject-checks", "account    dokulab-worker")):
     r = Run()
@@ -470,7 +511,7 @@ for path, who in (("/openproject", "token      admin"), ("/openproject-checks", 
     for command in ("plan", "apply"):
         users_before = {u["login"]: u["password"] for u in r.fake.users.values()}
         code, out, err = r(command)
-        check(code == 1 and f"{who}: PROBLEM the store could not be read at {path}" in out,
+        check(code == 1 and f"{who}: PROBLEM " in out and f" at {path} could not be checked" in out,
               f"{command}: an unreadable store at {path} is a PROBLEM ({code}; {lines(out, path)[:2]})")
         if path == "/openproject":
             check(not any(t["user"] == 1 for t in r.fake.tokens.values()), f"{command}: nothing minted for an unreadable {path}")
@@ -567,7 +608,9 @@ try:
     adm.os.environ["OPENPROJECT_ADMIN_TOKEN"] = "stale-SENTINELSTALE"
     store = adm.Store(URL)
     first = store.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin")
-    check(first == "invalid" and not calls, "the administrator's token is first checked from the run's environment")
+    # the host never answers (example.invalid): no answer says nothing about the token
+    check(first == "unreadable" and not calls,
+          "the administrator's token is first checked from the run's environment (no answer: unreadable)")
     store.put("/openproject", "OPENPROJECT_ADMIN_TOKEN", "SENTINELNEWTOKEN0123456789")
     check(all("SENTINELNEWTOKEN" not in " ".join(c) for c, _ in calls) and calls[0][1] == "OPENPROJECT_ADMIN_TOKEN=SENTINELNEWTOKEN0123456789\n",
           "a token goes to scripts/secrets.py set on stdin, never on the command line")
@@ -577,8 +620,11 @@ try:
     # a failed run of the path: absent when the control read of /openproject succeeds, unreadable when it fails too
     store2 = adm.Store(URL)
     adm.subprocess.run = lambda command, **kwargs: Done(0 if command[3] == "/openproject" else 2)
-    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "absent",
-          "a path the store cannot run while /openproject reads: absent (not created yet)")
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "absent-by-control",
+          "a path the store cannot run while /openproject reads: absent by the control read only")
+    adm.subprocess.run = lambda command, **kwargs: Done(13)
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
+          "probe-token's exit 13 (no answer for the token) is unreadable")
     adm.subprocess.run = lambda command, **kwargs: Done(2)
     check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
           "a path the store cannot run, and /openproject neither: unreadable")

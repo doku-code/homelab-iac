@@ -225,11 +225,14 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `board <project>/Status board: create with 10 columns`.
 
    Exit 0. `make openproject-admin-plan` then ends `plan: nothing to do`. The same command also replaces a token:
-   - it mints one only when the stored token is absent or no longer answers as that account;
-   - it first revokes the account's older tokens named `homelab-iac` (OpenProject refuses a second token of the
-     same name for one user; none of them is the stored one, which does not answer), then mints and stores the new
-     one. If that then fails, the account has no `homelab-iac` token until the next apply, which the store's dead
-     token already meant. Tokens with other names are listed as kept.
+   - it mints one only when the store says the path holds no token ("no secrets at <path>", or the variable is
+     unset) or the stored token is refused (401 or 403, or it answers as another account);
+   - only then does it first revoke the account's older tokens named `homelab-iac` (OpenProject refuses a second
+     token of the same name for one user; none of them is the stored one), then mints and stores the new one. If
+     that then fails, the account has no `homelab-iac` token until the next apply, which the store already meant.
+   - A stored token that gets no answer (a 5xx, a timeout) or a store that cannot be read is a PROBLEM: nothing
+     revoked, nothing minted. A path the store calls absent only by its control read of `/openproject`, while older
+     `homelab-iac` tokens exist, is a PROBLEM too. Tokens with other names are listed as kept.
 
    | Account | Role | Store path | Variable | Used by |
    |---|---|---|---|---|

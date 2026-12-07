@@ -74,8 +74,10 @@ CORRECTABLE = {
 TABS = ("always", "author", "assignee")
 # Only an absent or an invalid stored token leads to a new password and a new token; a store that cannot be read
 # says nothing about the token in it.
-UNREADABLE = ("the store could not be read at {path} (scripts/secrets.py run failed): {var} unknown, nothing minted; "
-              "check the store (.local/secret-store, its login), then run again")
+UNREADABLE = ("{var} at {path} could not be checked (the store could not be read, or OpenProject gave no answer for "
+              "the token: a 5xx, a timeout): nothing revoked, nothing minted; check the store (.local/secret-store, "
+              "its login) and the instance, then run again")
+MINTABLE = ("absent", "invalid", "absent-by-control")
 _RNG = random.SystemRandom()   # `secrets` would be scripts/secrets.py on this path
 CHARS = string.ascii_lowercase + string.ascii_uppercase + string.digits + "-_.,:;!?+*=#%"
 
@@ -94,6 +96,10 @@ class Refused(RuntimeError):
 
 class Stop(RuntimeError):
     """Apply stopped: a read-back differs from what was sent, or a store write failed."""
+
+
+class Held(Stop):
+    """Older TOKEN_NAME tokens exist while the store's answer for the path came from the control read only."""
 
 
 class Unconfirmed(Stop):
@@ -153,16 +159,19 @@ class Store:
             # the run already holds /openproject; after this run wrote the key, only the store has the new value
             if var not in os.environ:
                 return "absent"
-            found = web.token_login(self.base_url, os.environ[var])
+            state, found = web.token_state(self.base_url, os.environ[var])
+            if state == "unknown":
+                return "unreadable"
             return "valid" if found == login else "invalid"
         code, said = self._run(path, [str(Path(__file__).resolve()), "probe-token", var, login])
-        if code in (10, 11, 12):
-            return {10: "valid", 11: "absent", 12: "invalid"}[code]
+        if code in (10, 11, 12, 13):
+            return {10: "valid", 11: "absent", 12: "invalid", 13: "unreadable"}[code]
         # doku_secrets EmptyPathError (and the Infisical branch): "<store>: no secrets at <path>"; a store failure
         # (StoreCommandError) says otherwise. The control read stays the fallback for other wording.
         if f"no secrets at {path}" in said:
             return "absent"
-        return "absent" if self._run(ADMIN_TOKEN[0], ["-c", ""])[0] == 0 else "unreadable"
+        # absent by the control read only: minting may go on, revoking older tokens first may not (mint's hold)
+        return "absent-by-control" if self._run(ADMIN_TOKEN[0], ["-c", ""])[0] == 0 else "unreadable"
 
     def _run(self, path: str, args: list[str]) -> tuple[int, str]:
         """The run's exit code and its standard error (the store's messages name stores, paths and keys only)."""
@@ -180,11 +189,16 @@ class Store:
                        "fix the store (.local/secret-store, the store's login), then run apply again")
 
 
-def probe_token(var: str, login: str) -> int:
+def probe_token(var: str, login: str, transport=None) -> int:
+    """10 answers as login; 11 unset; 12 refused (401, 403) or answers as another account; 13 no answer (a 5xx, a
+    timeout, …): that says nothing about the token, so it is neither revoked nor replaced."""
     token = os.environ.get(var)
     if not token:
         return 11
-    return 10 if web.token_login(os.environ.get(URL_ENV, ""), token) == login else 12
+    state, found = web.token_state(os.environ.get(URL_ENV, ""), token, transport=transport)
+    if state == "unknown":
+        return 13
+    return 10 if found == login else 12
 
 
 # -- reading helpers ----------------------------------------------------------------------------------------------
@@ -690,16 +704,23 @@ class Admin:
                         self.r.ok("workflow", f"{label}/{tab}", f"{len(wanted[tab])} transitions (read back)")
 
     # API tokens --------------------------------------------------------------------------------------------------
-    def mint(self, s: web.Session, login: str, path: str, var: str):
+    def mint(self, s: web.Session, login: str, path: str, var: str, hold_older: bool = False):
         """Revoke the account's older tokens named TOKEN_NAME, then mint an API token as the signed-in account, verify
         it and store it. 18.0.1 refuses a second token of the same name for one user (APITokens::CreateContract
-        #token_name_is_unique), so the older ones go first; that loses nothing: a token is minted only when the stored
-        one is absent or does not answer, so no older TOKEN_NAME token is the one in use. The token stays in this
-        function's locals. Fail closed: from the generate call to the store's read back, any failure revokes the new
+        #token_name_is_unique), so the older ones go first. They are revoked only when the store said the path holds
+        no token ("no secrets at <path>", or the variable unset) or the stored token was refused (401, 403, or it
+        answers as another account): then none of them is the one in use. A token that got no answer (a 5xx, a
+        timeout) or a store that could not be read never comes here; `hold_older` (the path is absent by the control
+        read only) stops with Held instead of revoking any. The token stays in this function's locals. Fail closed:
+        from the generate call to the store's read back, any failure revokes the new
         token (the one id the tokens page gained) and says whether that was read back; the token's value is never
         part of the message."""
         before_rows = self.token_list(s, login)
         old = [tid for tid, name in before_rows if name == TOKEN_NAME]
+        if old and hold_older:
+            raise Held(f"the store did not say {path} is empty (absent by the control read only) and {len(old)} older "
+                       f"{TOKEN_NAME!r} token(s) of {login} exist: none revoked, nothing minted; check {path} in the "
+                       "store, then run again")
         for tid in old:
             self.revoke(s, login, tid)
         if old:
@@ -815,7 +836,7 @@ class Admin:
         if state == "valid":
             self.r.ok("token", self.login, f"{var} in {path} answers as {self.login}")
             return
-        if state not in ("absent", "invalid"):
+        if state not in MINTABLE:
             self.r.problem("token", self.login, UNREADABLE.format(path=path, var=var))
             return
         self.r.change("token", self.login, f"mint, store in {path} as {var} (token in the store: {state})")
@@ -826,7 +847,11 @@ class Admin:
                 "token: new token form", "/my/access_tokens/generate_api_key",
                 ["token_api[token_name]", "token_api[expiry]"], ["token_api[expires_on_date]"])
         if self.apply:
-            self.mint(self.s, self.login, path, var)
+            try:
+                self.mint(self.s, self.login, path, var, hold_older=state == "absent-by-control")
+            except Held as held:
+                self.r.problem("token", self.login, str(held))
+                return
             self.r.ok("token", self.login, f"stored in {path} (read back)")
 
     # H: per project ----------------------------------------------------------------------------------------------
@@ -934,15 +959,18 @@ class Admin:
             if state == "valid":
                 self.r.ok("account", login, f"{user.get('status')}; {var} in {path} answers as {login}")
                 continue
-            if state not in ("absent", "invalid"):
+            if state not in MINTABLE:
                 self.r.problem("account", login, UNREADABLE.format(path=path, var=var))
                 continue
             self.r.change("account", login, f"{user.get('status')}; set a password, mint a token, store it in {path} as "
                           f"{var} (token in the store: {state})")
             if self.apply:
-                self.enable_account(user, path, var)
+                try:
+                    self.enable_account(user, path, var, hold_older=state == "absent-by-control")
+                except Held as held:
+                    self.r.problem("account", login, str(held))
 
-    def enable_account(self, user: dict, path: str, var: str):
+    def enable_account(self, user: dict, path: str, var: str, hold_older: bool = False):
         login, uid = user["login"], user["id"]
         skip = {"send_information", "assign_random_password"}
         # An invited user's first password activates the account, forces a change and is mailed (reference,
@@ -976,7 +1004,7 @@ class Admin:
         try:
             self.sign_in(account, login, password, f"account {login}")
             password = ""
-            self.mint(account, login, path, var)
+            self.mint(account, login, path, var, hold_older=hold_older)
             account.get(f"account {login}: sign out", "/logout")
         finally:
             password = ""
