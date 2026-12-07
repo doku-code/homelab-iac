@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [149daf8db494](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/149daf8db494db6d3c0896d10ced248d1cf1d14e/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [61de114cffe9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/61de114cffe90b13fa1efa1c32b33dabe4791e77/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -86,6 +86,9 @@ IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN re
   `/storage/lab-vms` (2026-11-25); a role on `/storage/core-vms` (pve-core's guest storage since 2026-12-06) is not recorded.
   M003 adds the runner's own `deploy-runner@pve!ci`.
 - Read-only cluster audit outputs: `.local/audit/2026-11-16/`.
+- The lead session runs in Claude Code's Auto Mode with an operator-approved configuration in the account's user
+  settings (2026-12-07; private, outside Git): mechanism, scope, maintenance and recovery in the
+  [orchestration guide](/docs/guides/engineering-orchestration#the-leads-auto-mode-configuration).
 
 ## First steps in the first Ubuntu session
 

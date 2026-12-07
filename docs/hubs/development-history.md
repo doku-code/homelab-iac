@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [1308f65833e8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1308f65833e8c3c98260ee302e907ffc988c82be/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [71bad63576e1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/71bad63576e1c844b8e923bdd9f9dcbadc5b266a/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -92,6 +92,11 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-116 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) | in-progress | M027 | 2026-12-07 |
 | TASK-117 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) | in-progress | M027 | 2026-12-07 |
 | TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-07 |
+| TASK-119 | [Merge gate without public registries at run time: provider and module mirror on the workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | planned | M024 | 2026-12-07 |
+| TASK-120 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | planned | M024 | 2026-12-07 |
+| TASK-121 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | planned | M016 | 2026-12-07 |
+| TASK-122 | [Orphan terraform-provider processes after interrupted validation and test runs](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | planned | M024 | 2026-12-07 |
+| TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones
