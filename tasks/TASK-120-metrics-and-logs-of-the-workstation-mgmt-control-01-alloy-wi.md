@@ -79,8 +79,8 @@ What the repository shows (read 2026-12-07):
 - TASK-118 installed a CPU budget for the gate and the workers (systemd slices) and records per-unit CPU in the gate
   report; it does not ship host metrics.
 - What must not be collected from an operator's desktop: the user's session journal (`--user` units, desktop
-  applications, the terminal's messages), process command lines (a command can carry a secret: `secrets.py run`
-  children, `curl -u`), shell history, the lead's and workers' transcripts and `.local/`. The role's journal source
+  applications, the terminal's messages), process command lines (some carry credentials as arguments, as a child of
+  `secrets.py run` or `curl -u` can), shell history, the lead's and workers' transcripts and `.local/`. The role's journal source
   reads the system journal; whether that journal holds user-session entries on this Ubuntu desktop (journald's
   default merges user units into per-user files) must be checked.
 
