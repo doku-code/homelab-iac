@@ -50,6 +50,7 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.echo_passwords = False                  # a fault: validation messages quote the submitted password
         self.membership_filters_ignored = False      # /api/v3/memberships answers every membership (a fault)
         self.tokens_unauthorized = False             # every API token answers 401 (a verification that fails)
         self.token_names_shown = True                # False: the tokens page shows no token names (other markup)
@@ -71,6 +72,8 @@ class Fake:
         self.roles: dict[int, dict] = {}
         for name in ("Non member", "Anonymous", "Member", "Reader", "Project admin"):
             self.roles[next(self.counter)] = {"name": name, "permissions": {"view_project"}}
+        # roles_controller#new pre-checks the Non member role's permissions: ones no DokuLab role holds
+        self.role_named("Non member")[1]["permissions"] = {"view_project", "delete_work_packages", "manage_members"}
         self.fields: dict[int, dict] = {}
         self.projects: dict[int, dict] = {}
         for ident in ("demo-project", "your-scrum-project"):
@@ -259,7 +262,8 @@ class Fake:
         user = next((u for u in self.users.values() if u["login"] == form.get("username", [""])[0]), None)
         if not user or user["password"] is None or user["password"] != password or user["status"] != "active":
             self.session_csrf = session["csrf"]
-            return self.page(422, '<div class="op-toast--content">Invalid user or password</div>' +
+            quoted = f" ({esc(password)})" if self.echo_passwords else ""
+            return self.page(422, f'<div class="op-toast--content">Invalid user or password{quoted}</div>' +
                              self.form_html("/login", "/login", [("text", "username", "", None),
                                                                 ("password", "password", "", None)]), session)
         if user["force"]:
@@ -510,6 +514,9 @@ class Fake:
                     self.passwords_seen.append(password)
                     if password != form.get("user[password_confirmation]", [""])[0] or len(password) < 10:
                         return self.page(422, '<div class="errorExplanation">Password is invalid</div>', session)
+                    if self.echo_passwords:   # a fault: the validation message quotes the password
+                        return self.page(422, f'<div class="errorExplanation">Password {esc(password)} is too '
+                                         'common</div>', session)
                     user["password"] = password
                     if user["status"] == "invited":   # users_controller#update: activates, forces a change, mails it
                         user["status"] = "active"
@@ -570,7 +577,7 @@ class Fake:
         return permissions, ""
 
     def role_form(self, path, action, role):
-        have = role["permissions"] if role else {"view_project"}
+        have = role["permissions"] if role else self.role_named("Non member")[1]["permissions"]
         fields = [("text", "role[name]", role["name"] if role else "", "required"),
                   ("hidden", "role[permissions][]", "", None),
                   *[("box", "role[permissions][]", p, p in have) for p in self.permissions]]

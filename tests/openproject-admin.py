@@ -549,6 +549,68 @@ check(code == 0 and "board      scratch-homelab-iac/Status board" in out and "do
 check(len([s for s in r.fake.statuses.values() if s["name"] == "Backlog"]) == 1, "--prefix: instance objects are shared")
 check(not r.leaked(), "no secret in the scratch run's output")
 
+# -- the session: redirects, token_login, redaction, pre-checked boxes ----------------------------------------------------
+class Recorder:
+    """A transport answering from a list, recording each request (method, url, headers)."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.calls.append((method, url, dict(headers)))
+        return self.answers.pop(0)
+
+
+for location, label in (("https://elsewhere.example.invalid/x", "another host"),
+                        ("http://openproject.example.invalid/x", "plain http")):
+    t = Recorder([(200, [("Set-Cookie", "_open_project_session=SENTINELCOOKIEREDIRECT0123456789abcdef; path=/")], b"<p>ok</p>"),
+                  (302, [("Location", location)], b"")])
+    session = web.Session(URL, transport=t)
+    session.get("first page", "/")
+    try:
+        session.get("second page", "/my/page")
+        check(False, f"a redirect to {label} is refused")
+    except web.WebError as error:
+        check("redirect to" in str(error) and "refused" in str(error) and "SENTINEL" not in str(error),
+              f"a redirect to {label} is a WebError ({error})")
+    check(len(t.calls) == 2 and all(url.startswith(URL + "/") for _, url, _ in t.calls),
+          f"a redirect to {label} is not followed: the cookie never leaves the origin ({[u for _, u, _ in t.calls]})")
+
+t = Recorder([(302, [("Location", "https://elsewhere.example.invalid/api/v3/users/me")], b"")])
+check(web.token_login(URL, "SENTINELAPITOKENREDIRECT0123456789abcdef0123", transport=t) is None and len(t.calls) == 1,
+      "token_login does not follow a redirect (its Authorization header stays on the origin)")
+check(web._Redirect().redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example.invalid/") is None
+      and any(isinstance(h, web._Redirect) for h in web._OPENER.handlers),
+      "the urllib transport's opener never follows a redirect itself")
+
+# a validation message that quotes a secret: blanked, whatever the secret looks like
+r = Run()
+r.fake.structure_apply()
+r("apply")
+worker = next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")
+r.store.values.pop(("/openproject-checks", "OPENPROJECT_WORKER_TOKEN"))
+r.fake.echo_passwords = True
+code, out, err = r("apply")
+check(code == 1 and "is too common" in err and "Password … is too common" in err,
+      f"a password quoted by a validation message is blanked ({code}; {err.strip()})")
+check(not r.leaked(), f"no generated password in the output when a page quotes it: {r.leaked()[:1]}")
+check(any(not c.isalnum() for c in r.fake.passwords_seen[-1]), "the quoted password has punctuation redact() alone misses")
+r = Run()
+r.fake.echo_passwords = True
+code, out, err = r("plan", password="wrong:pass.word!with,punctuation")
+check(code == 1 and "wrong:pass" not in err and "Invalid user or password" in err,
+      f"a sign-in page quoting the administrator's password: blanked ({err.strip()})")
+
+# the new role form pre-checks the Non member role's permissions: no DokuLab role gets one it does not list
+r = Run()
+r("apply")
+new_form = r.fake.role_form("/admin/roles/new", "/admin/roles", None)
+check(re.search(r'value="delete_work_packages"[^>]*checked', new_form) is not None, "fake: the new role form pre-checks a box")
+for spec in CONFIG["roles"].values():
+    have = r.fake.role_named(spec["name"])[1]["permissions"]
+    check(not have & {"delete_work_packages", "manage_members"} - set(spec["permissions"]),
+          f"{spec['name']}: no pre-checked permission submitted ({sorted(have - set(spec['permissions']) - oc.public_permissions())})")
+
 # -- source boundaries and wiring -------------------------------------------------------------------------------------------
 for reader in ("scripts/openproject-structure.py", "scripts/openproject_checks.py"):
     text = (ROOT / reader).read_text()

@@ -290,7 +290,7 @@ class Admin:
             raise Refused(f"{step}: OpenProject asks {login} for a new password (forced password change); the tool "
                           "does not answer it")
         if page.path.startswith(("/two_factor_authentication", "/login/")) or page.path == "/login":
-            raise web.WebError(f"{step}: sign in", "POST", "/login", page.status, page.messages(),
+            raise web.WebError(f"{step}: sign in", "POST", "/login", page.status, page.messages([password]),
                                detail="still on the login page (wrong password, locked, or a second factor)")
         me = s.api(f"{step}: who am I", "GET", "users/me") or {}
         if me.get("login") != login:

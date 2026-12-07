@@ -276,13 +276,18 @@ class Page:
         rx = re.compile(pattern) if pattern else None
         return [a for _, a in self.elements if name in a and (rx is None or rx.search(a[name]))]
 
-    def messages(self) -> list[str]:
-        """The validation and flash messages a person would read on the page (no input values)."""
+    def messages(self, secrets=()) -> list[str]:
+        """The validation and flash messages a person would read on the page (no input values). `secrets`: values
+        to blank wherever they appear (a password a page echoes need not look like a token)."""
+        known = sorted({s for s in secrets if s and len(s) >= 4}, key=len, reverse=True)
         out = []
         for chunk in re.findall(r'(?is)<(?:div|p|span|li)[^>]*class="[^"]*(?:errorExplanation|flash|op-toast--content|'
                                 r'FormControl-inlineValidation|Banner-title|op-primer-flash)[^"]*"[^>]*>(.*?)</(?:div|p|span|li)>',
                                 self.html):
-            text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", chunk)).split())
+            text = html.unescape(re.sub(r"<[^>]+>", " ", chunk))
+            for value in known:
+                text = text.replace(value, "…")
+            text = " ".join(text.split())
             if text and text not in out:
                 out.append(redact(text)[:300])
         return out[:5]
@@ -369,7 +374,11 @@ class Session:
             self._csrf = page.meta["csrf-token"]
         if status not in expect:
             self._debug(step, page, secret)
-            raise WebError(step, method, page.path, status, page.messages())
+            # what this request sent as a secret, the cookies and the CSRF token are blanked even when a message
+            # echoes them in a form redact() does not recognise
+            sent = [v for _, v in (fields or [])] if secret else []
+            raise WebError(step, method, page.path, status,
+                           page.messages([*sent, *self._cookies.values(), self._csrf or ""]))
         return page
 
     def get(self, step: str, path: str, **kwargs) -> Page:
