@@ -12,4 +12,4 @@
 # Changed only in a commit, in the guide's order: "pgbackrest" needs the backup role applied first (the Patroni role
 # refuses otherwise). Never straight from "pgbackrest" to "off": archive_mode would stay on with an empty
 # archive_command until a restart, and PostgreSQL would keep every WAL segment on the members' data disks.
-postgresql_wal_archive: "off"
+postgresql_wal_archive: "pgbackrest"
