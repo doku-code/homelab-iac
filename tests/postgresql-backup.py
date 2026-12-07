@@ -1024,7 +1024,8 @@ def test_drill():
     assert ask["failed_when"] is False and ask["ansible.builtin.uri"]["timeout"] == 10, "Patroni stopped: passed over, not failed"
     assert "any_errors_fatal" not in read
     one_primary = next(t for t in read["tasks"] if "ansible.builtin.assert" in t)["ansible.builtin.assert"]["that"]
-    assert one_primary == ["pgbackrest_leaders | length == 1", "pgbackrest_leaders[0] in groups['postgresql']",
+    assert one_primary == ["pgbackrest_leaders | length == 1", "pgbackrest_unsure | length == 0",
+                           "pgbackrest_leaders[0] in groups['postgresql']",
                            "pgbackrest_leaders[0] in pgbackrest_answered"], one_primary
     names = [t["name"] for t in read["tasks"]]
     assert names.index(next(n for n in names if n.startswith("Require one primary"))) < names.index(
@@ -1095,6 +1096,14 @@ def test_drill_members():
         ("the named primary's Patroni stopped", {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), False,
          "The members that answered (pg-02, pg-03)"),
         ("nobody answers", {}, ("pg-01", "pg-02", "pg-03"), False, ""),
+        # Every member that answers names exactly one leader, and only a 200 is an answer.
+        ("a member names no leader (a failover in progress)", {"pg-01": one, "pg-02": patroni_answer(None), "pg-03": one}, (),
+         False, "pg-02 named no single leader"),
+        ("an error response carrying members is no answer", {"pg-01": one, "pg-02": {"error": 503, "json": three}, "pg-03": one},
+         (), True, ""),
+        ("a lone member that answers, not the leader", {"pg-02": one}, ("pg-01", "pg-03"), False,
+         "or the primary itself did not answer"),
+        ("a lone member that answers, the leader itself", {"pg-01": one}, ("pg-02", "pg-03"), True, ""),
     )
 
     def ran(scenario):
@@ -1161,7 +1170,11 @@ def test_member_targets():
          "or the primary itself did not answer"),
         ("expire, the named primary's Patroni stopped", keep_one, {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), {},
          False, "The members that answered (pg-02, pg-03)"),
+        ("expire, a member names no leader", keep_one, {"pg-01": one, "pg-02": leaderless, "pg-03": one}, (), {}, False,
+         "pg-02 named no single leader"),
         ("expire, one down", keep_one, after, ("pg-01",), {}, True, ["pg-03 " + expire]),
+        ("now, an error response carrying members is no answer", now,
+         {"pg-01": one, "pg-02": {"error": 500, "json": three}, "pg-03": one}, (), {}, True, backup_calls("pg-01")),
         ("expire, not decided (exit 75)", keep_one, after, ("pg-01",),
          {"answers": {expire: [75, "pgbackrest-run: expire NOT DECIDED: Patroni's API did not answer for 180 s"]}}, False,
          ["pg-03 " + expire]),
@@ -1360,6 +1373,13 @@ def test_rebuilt_member():
         ("members disagree", {"pg-01": one, "pg-02": one, "pg-03": three}, None, False, None, "name 2 leader(s) (pg-01, pg-03"),
         ("no leader", {"pg-01": {"members": [{"name": n, "role": "replica", "state": "running"} for n in MEMBERS]}}, None,
          False, None, "name 0 leader(s) (none"),
+        ("a member names no leader", {"pg-01": one, "pg-02": patroni_answer(None), "pg-03": one}, None, False, None,
+         "pg-02 named no single leader"),
+        ("an error response carrying members is no answer", {"pg-01": {"error": 500, "json": three}, "pg-02": one, "pg-03": one},
+         None, True, "pg-01", ""),
+        # Unlike the drill, a lone replica of the run naming the leader is enough (configure, the primary left out).
+        ("a lone replica of the run names the leader", {"pg-02": one}, "pg-02", True, None,
+         "The primary pg-01 is not in this run (--limit)"),
     )
 
     def ran(scenario):

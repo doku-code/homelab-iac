@@ -4,8 +4,11 @@
 # failed host (2026-12-07: the node of pg-01 was down; a member whose Patroni is stopped answers SSH and refuses
 # :8008). Used by this role, the restore drill and the members' backup targets (postgresql-backup-members.yml); each
 # decides what it requires of the result:
-#   pgbackrest_answered  the members whose Patroni answered with the cluster
+#   pgbackrest_answered  the members whose Patroni answered with the cluster (status 200: an error response that
+#                        carries a member list is not an answer)
 #   pgbackrest_leaders   the leaders they name, each once (one, when they agree)
+#   pgbackrest_unsure    the members that answered without naming exactly one leader (a failover in progress): every
+#                        use refuses while there is one, so "named alike by every member that answered" holds
 - name: Ask this member's Patroni who the primary is
   ansible.builtin.uri:
     url: "http://{{ ansible_host }}:8008/cluster"
@@ -22,8 +25,15 @@
     pgbackrest_leaders: >-
       {{ pgbackrest_answers | map(attribute='pgbackrest_cluster.json.members') | flatten
          | selectattr('role', 'equalto', 'leader') | map(attribute='name') | unique | list }}
+    pgbackrest_unsure: >-
+      {{ pgbackrest_answers | map(attribute='inventory_hostname') | zip(pgbackrest_leader_counts)
+         | rejectattr('1', 'equalto', 1) | map('first') | list }}
   vars:
     pgbackrest_answers: >-
       {{ groups['postgresql'] | map('extract', hostvars) | selectattr('pgbackrest_cluster', 'defined')
+         | selectattr('pgbackrest_cluster.status', 'defined') | selectattr('pgbackrest_cluster.status', 'equalto', 200)
          | selectattr('pgbackrest_cluster.json', 'defined') | selectattr('pgbackrest_cluster.json.members', 'defined') | list }}
+    pgbackrest_leader_counts: >-
+      {{ pgbackrest_answers | map(attribute='pgbackrest_cluster.json.members') | map('selectattr', 'role', 'equalto', 'leader')
+         | map('list') | map('length') | list }}
   run_once: true

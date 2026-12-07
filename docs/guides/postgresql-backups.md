@@ -334,7 +334,12 @@ A member that cannot be reached (its node down) or whose Patroni is stopped chan
 the scheduled run decides on each member for itself (Monitoring, "Which member backs up"), and every target that has
 to find the primary asks each member that answers who it is and takes the one they all name, which must answer itself
 (`ansible/roles/pgbackrest/tasks/primary.yml`; the restore drill uses the same rule). Never the first member of the
-inventory.
+inventory. An answer is Patroni's `/cluster` with status 200 (an error response is no answer, whatever it carries), and
+it must name exactly one leader: one member that answers with no leader or with two (a failover in progress) refuses
+the target. One answering member is enough only when it is the leader itself: a lone replica naming a leader that does
+not answer refuses the drill, `postgresql-backup-now` and `-expire`. `make postgresql-backup-configure` (the role)
+asks the same of the answers but not that the leader answers itself: a lone replica of the run naming the leader is
+enough, and the stanza step then runs on that leader if it is in the run, or is skipped with a message when it is not.
 
 - `make postgresql-backup-now`, `-expire`, `-size`, `-info`: the members that answer do the work (the primary for a
   backup or an expire, each member for a read), and one line at the end names the member that could not be reached
