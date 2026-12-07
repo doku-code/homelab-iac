@@ -22,7 +22,8 @@
 # process, which does not read the work area,
 #   - .venv and .local/tofu-check of a clone <root>/<slug>/ and of its .claude/worktrees/<name>/, for clones with no
 #     listed session that is not finished (`scripts/agent-worker.sh list`; unreadable: refused) and not in --keep;
-#     exact shapes only, anything else is reported and left; a .venv link is removed as a link;
+#     exact shapes only, anything else is reported and left; a .venv link is removed as a link, and a directory that
+#     a link it keeps resolves to (or into) stays;
 #   - <worker home>/.claude/jobs/<id>/tmp of a job whose own state.json (read as the worker, strict JSON, its
 #     sessionId starting with <id>) shows a finished state and that the session list does not show live
 #     (state.json and timeline.jsonl stay); anything unreadable or mismatched is kept, and the jobs part is refused
@@ -378,18 +379,49 @@ for r in rows:
   }
   size_of() { if [[ $1 == l ]]; then echo 0; else as_worker du -sxb -- "$2" 2>/dev/null | cut -f1 || echo '?'; fi; }
 
+  # the clones' caches, decided first: a directory that a kept link (a live clone's .venv) resolves to stays with it
+  local -a c_type=() c_path=() c_why=()
+  local why
   while IFS= read -r -d '' e; do
     t=${e%% *}; e=${e#* }; dev=${e%% *}; path=${e#* }; rel=${path#"$root"/}
-    if [[ $path != "$root"/* || ! $rel =~ $shape_c ]]; then row "$path" "not a cache shape" - "kept (reported)"; continue; fi
-    slug=${BASH_REMATCH[1]}
-    if [[ $dev != "$root_dev" ]]; then row "$path" "another filesystem" - kept; continue; fi
-    if [[ $t != d && ! ($t == l && $rel == */.venv) ]]; then row "$path" "type $t, not the cache shape" - "kept (reported)"; continue; fi
-    if [[ -n ${keep[$slug]:-} ]]; then row "$path" "clone named in --keep" - kept; continue; fi
-    if [[ -n ${live_slug[$slug]:-} ]]; then row "$path" "session ${live_slug[$slug]}" - kept; continue; fi
+    why=remove
+    if [[ $path != "$root"/* || ! $rel =~ $shape_c ]]; then why="not a cache shape"
+    else
+      slug=${BASH_REMATCH[1]}
+      if [[ $dev != "$root_dev" ]]; then why="another filesystem"
+      elif [[ $t != d && ! ($t == l && $rel == */.venv) ]]; then why="type $t, not the cache shape"
+      elif [[ -n ${keep[$slug]:-} ]]; then why="clone named in --keep"
+      elif [[ -n ${live_slug[$slug]:-} ]]; then why="session ${live_slug[$slug]}"
+      fi
+    fi
+    c_type+=("$t") c_path+=("$path") c_why+=("$why")
+  done < "$list/clones"
+  local -a protected=()
+  local target canon i n=${#c_path[@]}
+  for ((i = 0; i < n; i++)); do  # where every kept link points, resolved as the worker
+    [[ ${c_type[i]} == l && ${c_why[i]} != remove ]] || continue
+    target=$(as_worker readlink -e -- "${c_path[i]}" 2>/dev/null) && [[ -n $target ]] && protected+=("$target")
+  done
+  for ((i = 0; i < n; i++)); do
+    path=${c_path[i]} t=${c_type[i]} why=${c_why[i]}
+    if [[ $why == remove && $t == d ]] && ((${#protected[@]})); then
+      if ! canon=$(as_worker readlink -e -- "$path" 2>/dev/null) || [[ -z $canon ]]; then
+        why="could not be resolved"
+      else
+        for target in "${protected[@]}"; do
+          [[ $target == "$canon" || $target == "$canon"/* ]] && { why="a kept link points here"; break; }
+        done
+      fi
+    fi
+    case $why in
+      remove) ;;
+      "not a cache shape"|"type "*) row "$path" "$why" - "kept (reported)"; continue ;;
+      *) row "$path" "$why" - kept; continue ;;
+    esac
     size=$(size_of "$t" "$path")
     remove "$t" "$path" "$size"
     row "$path" "$([[ $t == l ]] && echo 'a link (its target stays)' || echo 'no live session')" "$size" "$action"
-  done < "$list/clones"
+  done
 
   # the job directories: <8 hex>, the first 8 characters of the session id (read on the workstation, 2026-12-07)
   while IFS= read -r -d '' e; do

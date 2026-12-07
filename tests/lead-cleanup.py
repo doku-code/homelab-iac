@@ -31,7 +31,7 @@ SUDO = """#!/bin/bash
 printf '%s\\0' "$@" >> "$FAKE_SUDO_LOG"; printf '\\0' >> "$FAKE_SUDO_LOG"
 [[ $1 == -n && $2 == -u && $3 == "$FAKE_WORKER" && $4 == -- ]] || { echo "fake sudo: unexpected $*" >&2; exit 97; }
 shift 4
-case $1 in find|du|rm|head) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
+case $1 in find|du|rm|head|readlink) ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
 exec "$@"
 """
 SYSTEMCTL = """#!/bin/bash
@@ -361,8 +361,9 @@ def test_workers_area():
     assert ".git/sub" not in out and ".relay" not in out
 
     w.run("workers", "--apply", "--keep", "clone-keep", check_rc=0)
-    for gone in (venv_a, tofu_a, tofu_wt, old_verify, done_tmp, target):
+    for gone in (venv_a, tofu_a, tofu_wt, old_verify, done_tmp):
         assert not gone.exists(), f"{gone} still there"
+    assert (target / "file").exists(), "clone-c's kept tofu-check link points at clone-b's .venv: it stays"
     assert not (wt / ".venv").is_symlink(), "the link stays"
     for kept in (deep, live, keep, dash, newline, new_verify, relay, live_tmp, odd_job, a / "clone-a/.git/sub/.venv"):
         assert kept.exists(), f"{kept} removed"
@@ -374,7 +375,7 @@ def test_workers_area():
     calls = [c.split("\0") for c in w.sudo_log.read_text().split("\0\0") if c]  # one call: its arguments, then an empty one
     assert calls
     for c in calls:
-        assert c[:4] == ["-n", "-u", WORKER, "--"] and c[4] in ("find", "du", "rm", "head"), c
+        assert c[:4] == ["-n", "-u", WORKER, "--"] and c[4] in ("find", "du", "rm", "head", "readlink"), c
         if c[4] == "rm":
             assert c[5:7] in (["-rf", "--one-file-system"], ["-f", "--"]), c
             assert "--" in c[5:8], c
@@ -391,6 +392,25 @@ def test_workers_link_target_stays():
     make_job(w.home / ".claude/jobs", "dddddddd", "idle")
     w.run("workers", "--apply", check_rc=0)
     assert not link.is_symlink() and (target / "file").exists()
+
+
+def test_workers_linked_venv_stays():
+    """A live clone's .venv links to the .venv of a clone with no session: that directory stays, the live clone needs
+    it; a link that is itself removed protects nothing."""
+    w = World("linked")
+    shared = make_dir(w.area / "clone-idle/.venv")
+    inner = make_dir(w.area / "clone-other/.venv")
+    (w.area / "clone-live").mkdir()
+    (w.area / "clone-live/.venv").symlink_to(shared)
+    (w.area / "clone-gone").mkdir()
+    (w.area / "clone-gone/.venv").symlink_to(inner / "file")  # into a directory, from a clone with no session
+    w.sessions.write_text(json.dumps([{"id": "dddddddd", "cwd": str(w.area / "clone-live"), "state": "working"}]))
+    make_job(w.home / ".claude/jobs", "dddddddd", "working")
+    out = w.run("workers", "--apply", check_rc=0).stdout
+    assert (shared / "file").exists(), out
+    assert "a kept link points here" in line_of(out, "clone-idle/.venv ")
+    assert (w.area / "clone-live/.venv").is_symlink()
+    assert not inner.exists() and not (w.area / "clone-gone/.venv").is_symlink(), out
 
 
 def test_workers_session_list_unreadable():
