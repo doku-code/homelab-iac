@@ -138,14 +138,45 @@ def check_probe_cgroups():
         assert not inside(outside), outside
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        (tmp / "pgrep").write_text('#!/usr/bin/env bash\n[ "$1 $2" = "-u claude-worker" ] || exit 64\ncat "$PIDS"\n')
+        (tmp / "pgrep").write_text('#!/usr/bin/env bash\n[ "$1 $2" = "-u claude-worker" ] || exit 64\ncat "$PIDS"\n'
+                                   'exit "${PGREP_RC:-0}"\n')
         (tmp / "pgrep").chmod(0o755)
         sessions = slice_functions("in_workers_slice", "check_sessions")
-        def check(slice_name, pids):
+        def check(slice_name, pids, proc=None, pgrep_rc=None):
             (tmp / "pids").write_text("".join(f"{p}\n" for p in pids))
-            return subprocess.run(["bash", "-c", "WORKER=claude-worker\n" + sessions + "\ncheck_sessions"],
+            # proc: a fake /proc tree in place of the real one (the function's /proc paths moved there, nothing else).
+            text = sessions if proc is None else sessions.replace('"/proc/', f'"{proc}/').replace(" /proc/", f" {proc}/")
+            assert proc is None or "/proc/" not in text.replace(str(proc), ""), "every /proc path moved"
+            return subprocess.run(["bash", "-c", "WORKER=claude-worker\n" + text + "\ncheck_sessions"],
                                   env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "PIDS": str(tmp / "pids"),
-                                       "AGENT_WORKER_SLICE": slice_name}, capture_output=True, text=True)
+                                       "AGENT_WORKER_SLICE": slice_name, **({"PGREP_RC": str(pgrep_rc)} if pgrep_rc else {})},
+                                  capture_output=True, text=True)
+        # Fail closed (review round 2, minor 2 and nit 3): pgrep's error is no "no process"; a /proc that hides other
+        # accounts' processes, or a running process whose cgroup cannot be read, fails; a cgroup name is printed
+        # without control characters.
+        result = check("dokulab-workers.slice", [], pgrep_rc=1)
+        assert result.returncode == 0 and "ok   no running process" in result.stdout, result
+        for rc in (2, 3):
+            result = check("dokulab-workers.slice", [], pgrep_rc=rc)
+            assert result.returncode == 1 and result.stdout == f"FAIL could not list the processes of claude-worker (pgrep exit {rc})\n", result
+        proc = tmp / "proc"
+        workers = "/dokulab.slice/dokulab-workers.slice"
+        for pid, cgroup in ((1, "/init.scope"), (4100, f"{workers}/run-r1.scope"), (4101, "/user.slice/x\x1b[2J\x07.scope")):
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / "cgroup").write_text(f"0::{cgroup}\n")
+        result = check("dokulab-workers.slice", [4100], proc)
+        assert result.returncode == 0 and "the 1 running processes of claude-worker" in result.stdout, result
+        result = check("dokulab-workers.slice", [4100, 4101], proc)
+        assert result.returncode == 1 and result.stdout == (
+            "FAIL running processes of claude-worker outside dokulab-workers.slice: 4101 (/user.slice/x[2J.scope)\n"), result
+        if os.geteuid() != 0:  # root reads a mode-000 file
+            (proc / "4100/cgroup").chmod(0)
+            result = check("dokulab-workers.slice", [4100], proc)
+            assert result.returncode == 1 and result.stdout == "FAIL the cgroup of running processes of claude-worker is not readable: 4100\n", result
+            (proc / "4100/cgroup").chmod(0o644)
+        (proc / "1/cgroup").unlink()  # hidepid: PID 1 (root's) not shown
+        result = check("dokulab-workers.slice", [4100], proc)
+        assert result.returncode == 1 and "FAIL /proc does not show other accounts' processes" in result.stdout, result
         result = check("dokulab-workers.slice", [])
         assert result.returncode == 0 and result.stdout == "ok   no running process of claude-worker: no session to check\n", result
         result = check("dokulab-workers.slice", [2 ** 22 + 1, "junk"])  # ended (no such pid) and not a pid: skipped

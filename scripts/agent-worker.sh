@@ -75,14 +75,24 @@ in_workers_slice() {
 # /proc as the lead (read-only; nothing runs as the worker for it). A session supervisor that was started outside the
 # slice (before the budget, or by another path) shows here; with no process running there is nothing to check.
 check_sessions() {
-  local pid cg count=0 outside=""
+  local pid cg count=0 outside="" pids rc=0 unreadable=""
+  # A /proc that hides other accounts' processes (hidepid) would show no session at all: fail closed.
+  [[ -r /proc/1/cgroup ]] || { echo "FAIL /proc does not show other accounts' processes (hidepid?): the sessions cannot be checked"; return 1; }
+  # pgrep: 0 some, 1 none; anything else is an error, not "no process".
+  pids=$(pgrep -u "$WORKER" 2>/dev/null) || rc=$?
+  (( rc <= 1 )) || { echo "FAIL could not list the processes of $WORKER (pgrep exit $rc)"; return 1; }
   while read -r pid; do
     [[ $pid =~ ^[0-9]+$ ]] || continue
-    cg=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) || cg=""
-    [[ -n $cg ]] || continue  # ended meanwhile, or not readable
+    # The worker can name its own cgroups (a user manager): control characters out before anything is printed.
+    cg=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null | tr -d '\000-\037\177') || cg=""
+    if [[ -z $cg ]]; then
+      [[ ! -d /proc/$pid ]] || unreadable+="${unreadable:+, }$pid"  # still there, but its cgroup not readable
+      continue  # else ended meanwhile
+    fi
     count=$((count + 1))
     in_workers_slice "$cg" || outside+="${outside:+, }$pid ($cg)"
-  done < <(pgrep -u "$WORKER" 2>/dev/null || true)
+  done <<<"$pids"
+  if [[ -n $unreadable ]]; then echo "FAIL the cgroup of running processes of $WORKER is not readable: $unreadable"; return 1; fi
   if [[ -n $outside ]]; then echo "FAIL running processes of $WORKER outside $SLICE: $outside"; return 1; fi
   if [[ $count == 0 ]]; then echo "ok   no running process of $WORKER: no session to check"
   else echo "ok   the $count running processes of $WORKER (its sessions) run in $SLICE"; fi
