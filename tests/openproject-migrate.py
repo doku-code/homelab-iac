@@ -336,7 +336,11 @@ def test_plan_is_a_dry_run():
     assert len(w.writes()) == before, "plan writes nothing to OpenProject"
     assert f"plan: {len(RECORDS)} record(s) (64 with a program block, 27 older)" in out or "with a program block" in out
     assert f"plan: {len(RECORDS)} to create, 0 already in OpenProject" in out
-    assert "88 blocked-by relation(s) (88 depends_on entries in Git)" in out, "raw and kept counts: all 88 kept"
+    # The counts follow the task records of the checkout (91 records and 88 pairs on 2026-12-05; more since): every
+    # depends_on entry of Git is kept, none is lost on the way to a relation.
+    pairs = sum(len(r["raw_depends_on"]) for r in RECORDS)
+    assert pairs >= 88 and pairs == sum(len(r["depends_on"]) for r in RECORDS), "every pair of today's records is valid"
+    assert f"{pairs} blocked-by relation(s) ({pairs} depends_on entries in Git)" in out, "raw and kept counts: all kept"
     assert "CONFLICT" not in out, "the fixture export agrees with Git"
     losses = len(mig.PLANE_FACTS)
     assert out.count("UNSUPPORTED") == losses and out.count("[UNDECIDED]") == losses, out
