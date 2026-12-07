@@ -46,6 +46,7 @@ TEMPORARY_CLEANED_OTHERWISE = {
     "tests/pbs.py": "its one mkdtemp is removed by atexit",
     "tests/merge-gate.py": "only as root: the home of the account the cases run as, removed by atexit",
     "tests/ci-runner.py": "its mkdtemp is inside a TemporaryDirectory's context",
+    "tests/openproject-structure.py": "the text check's dump directories, under the checkout's .local and tests/ as the dump rule needs them, each removed in a finally",
 }
 
 
