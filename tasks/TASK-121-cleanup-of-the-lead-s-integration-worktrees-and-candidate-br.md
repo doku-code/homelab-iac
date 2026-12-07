@@ -32,6 +32,7 @@ verification_commands:
 - make lead-cleanup
 evidence:
 - '2026-12-07 22:50Z-23:04Z: independent security review of the first delivery (ship after two majors: the gate check did not fail closed; the job-directory liveness rested on an unverified mapping) with the lead''s facts read on the workstation (jobs/<8 hex> is the first 8 characters of state.json''s sessionId; one ext4 filesystem); all ten findings fixed in eleven commits ending 245e6377, each with a test that fails without it; the lead read the lock handling and the Make quoting. NOT run live yet: the dry run of both parts (the script refuses while a gate holds the lock).'
+- '2026-12-07 23:40Z-23:48Z: the first gated run with this test (candidate f5974a32) FAILED at step 46 after 420 s, main unchanged: the test''s HeldLock helper read /proc/locks, which the gate''s units do not have (ProcSubset=pid). Fixed in the test (it waits until a non-blocking lock of its own is refused); tests/lead-cleanup.py PASS outside the sandbox and in a transient unit of the lead''s account with ProcSubset=pid, ProtectProc=invisible, PrivatePIDs and PrivateTmp. The script itself does not read /proc/locks.'
 program:
   repo: homelab-iac
   stage: planned
