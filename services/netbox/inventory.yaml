@@ -285,7 +285,8 @@ devices:
     role: nas
     platform: truenas-25-10
     cluster: truenas
-    description: "TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core's former boot disk, one disk: the apps since 2026-12-06), fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), boot-pool (180 GB SATA SSD alone since 2026-12-07, no mirror; the eUSB module stays installed, unused). Not built from this repository"
+    # Details (what each pool holds, the single disks, the unused eUSB module): docs/guides/truenas-metrics-alerts-and-apps-as-files.md. NetBox allows 200 characters.
+    description: "TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM. Pools: tank (2 x 8 TB mirror), fast-pool (1 TB NVMe), fastpool (1 TB USB SSD), backup-pool (1 TB USB), boot-pool (180 GB SATA SSD)"
     ports:
       - {name: bond0, type: lag, members: [enp1s0], address: 192.168.0.13/24, primary: true,
          description: "Aggregate of the 10 Gb port alone since 2026-11-27 (the mainboard port left it); holds the address"}
