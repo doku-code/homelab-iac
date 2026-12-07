@@ -8,7 +8,10 @@ script only supplies the workspace's read-only token. It differs from the copy i
 range of the role in address order (not only the first), matches the role's configuration context by slug or by id,
 refuses provisioning rules without a `vmid_range` [low, high], and leaves out `proxmox_hosts`, `minimum` or
 `opentofu_root` when the rules lack them (returned as null here, so the result keeps its keys) instead of failing; a
-machine without custom fields counts as having no VMID. The result adds `ranges`, the role's address ranges.
+machine without custom fields counts as having no VMID. `free_addresses` counts the free addresses of every range of the
+role (it counted the first range only). The result adds `ranges`, the role's address ranges, and its `note` is the
+library's (it also says that a guest or address missing from NetBox is not seen). It reads one endpoint more,
+`dcim/device-roles` (the role's id), before the configuration contexts.
 
 doku-netbox comes from the DokuLab index only, hash-pinned (the lines below are requirements-doku.txt's, kept equal by
 tests/windmill-netbox.py), installed for this run with --no-deps; never from pypi.org. So the script needs the package

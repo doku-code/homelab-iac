@@ -221,6 +221,9 @@ def next_free():
     assert {method for method, _, _ in requests} == {"GET"}, "the inventory is only read"
     assert all(auth == f"Bearer {TOKEN}" for _, _, auth in requests)
     assert any("offset=" in path for _, path, _ in requests), "pagination followed"
+    read = [urllib.parse.urlsplit(path).path for _, path, _ in requests]
+    assert "/api/dcim/device-roles/" in read and read.index("/api/dcim/device-roles/") < read.index("/api/extras/config-contexts/"), \
+        "the library reads the role's id first (one endpoint more than the former copy)"
 
     # The library's behaviour where the former copy differed (audit A1-04).
     data = copy.deepcopy(DATA)
