@@ -668,7 +668,7 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer cores: the steps unit's `MemoryMax=8G`
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=8G`
 holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
 7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
 anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
@@ -706,6 +706,88 @@ result (its exit status is ignored; a crash of it is tested; it runs after an in
 the skipped cases above: a step can print gate-shaped lines, so only the unit times and exit codes are the lead's own.
 A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
 `scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.
+
+**The execution budget** ([TASK-118](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
+After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
+workers' tests), the gate and the workers run under a budget that systemd enforces. The values are **measured
+hypotheses, not fixed configuration**: they live in the `agent_worker` role's defaults
+(`ansible/roles/agent_worker/defaults/main.yml`, `agent_gate_*` and `agent_worker_slice*`), are changed only there and
+applied with `make agent-worker-configure`, then compared in the gate reports (throttling, process and memory peaks)
+and at the desktop. The role owns exactly two files of `/etc/systemd`:
+
+- `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: every unit named `merge-gate-*` (the units
+  `lead-integrate.sh` starts) gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
+- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
+  `scripts/agent-worker.sh` runs every worker command (sessions included) as `sudo -n systemd-run --quiet --scope
+  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, refuses with one line naming the role when the slice is
+  not installed, and `probe` checks that a worker command's cgroup is below the slice.
+
+A change reloads the service manager, and the play fails unless a probe unit named like a gate unit
+(`merge-gate-budget-probe`) reads back its `cpu.max`, `cpu.weight` and nice value, and a scope in the slice reads
+back its cgroup and the slice's `cpu.max` and `memory.high`. The four-agent limit above counts sessions and stays
+independent of this budget.
+
+**One bound for nested parallelism.** `merge-gate.sh` asks the parser (`merge-gate-steps.py --cpu-budget`, the one
+definition) for:
+
+- the CPUs granted: the processors, lowered by the tightest `cpu.max` of its cgroup and every parent it sees
+  (whole CPUs, at least 1; an inherited `TEST_JOBS` caps them, for a gate run inside another gate's step);
+- the concurrent steps: `MERGE_GATE_JOBS` by hand, else `min(4, CPUs)`;
+- `TEST_JOBS = max(1, CPUs / jobs)`, exported to every step and printed as `merge-gate: budget cpus=… jobs=…
+  test_jobs=… source=…`.
+
+So jobs × TEST_JOBS ≤ CPUs, except when the jobs are set by hand above the CPUs (TEST_JOBS is then 1). Every test that
+pools reads it through `tests/fixtures/budget.py` (TEST_JOBS, else half the granted CPUs). Examples:
+
+| Where | CPUs granted | jobs | TEST_JOBS |
+|---|---|---|---|
+| 12 CPUs, no limit | 12 | 4 | 3 |
+| `CPUQuota=500%` | 5 | 4 | 1 |
+| a CI container with `cpu.max` 200000 100000 | 2 | 2 | 1 |
+
+A worker's own run in the slice counts 4 CPUs and pools 2. In CI the steps run one after another without the gate: each
+pooling test used half of the host's processors (`os.cpu_count()`, blind to the container's limit) and now uses half of
+the container's `cpu.max`. Not under the bound:
+
+- `tests/tempdirs.py`: a fixed pool of 2, the subject of the test;
+- the Go tools' threads (terraform, tofu, gitleaks, kubectl): built with Go 1.25 or later, they size `GOMAXPROCS` from
+  `cpu.max` themselves (the pinned builds' Go versions are not checked here);
+- the toy gates of `tests/merge-gate.py`: they set `MERGE_GATE_JOBS` on purpose to test concurrency and run `sleep`
+  steps; they inherit `TEST_JOBS`, so their own bound is capped.
+
+**Resource figures in the report**, all read on the lead's side, never from a unit's output:
+
+| Figure | Source | What it can be trusted for |
+|---|---|---|
+| CPU time, memory peak | the manager's summary that `systemd-run` prints after the unit ended | complete for the whole unit |
+| throttling, process peak | `lead-integrate.sh` reads the unit's cgroup every `LEAD_INTEGRATE_SAMPLE_SECONDS` (2) while it runs | the kernel's counters, which the unit cannot write; the last reading misses at most one interval, because `--collect` removes the cgroup at the end |
+| the bound | the parser's `--cpu-budget` on the unit's cgroup | what the gate inside derives |
+
+The throttling is `cpu.stat` `throttled_usec` (summed over CPUs, so it can exceed the wall time) and
+`nr_throttled/nr_periods`. The report records each figure per unit and in the header line, and warns when a unit was
+throttled in more than 25 % of its periods: then the budget set the pace, not the candidate. `scripts/ci-collector.py`
+exports them as `homelab_ci_gate_unit_*{repository,job="<label> <mode>"}` (the CI dashboard's row "The merge gate's
+budget"). Older reports and units files still read.
+
+**Memory, a proposal** (15.4 GiB now; not applied, the role's defaults keep the interim values). Keep about 3.5 GiB
+for the desktop, the lead's session and the system. The steps unit keeps `MemoryHigh=6G`, and `MemoryMax` drops from
+8G to 7G until the reports' peaks say otherwise. The workers' slice gets `MemoryHigh=5G` and `MemoryMax=6G`: four
+sessions of about 0.5 GiB and one test run of 1 to 2 GiB. That gives 6 + 5 = 11 GiB of high marks with 4.4 GiB left,
+and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's values are in `lead-integrate.sh` (a gate
+change); the slice's are role variables.
+
+**An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
+unit has no delegation to leave it. If the lead's script is killed without its trap (SIGKILL; a reboot ends
+everything), the transient unit can run on until it ends or reaches `RuntimeMaxSec=2h`. Its code copies
+(`/srv/merge-gate/code.*`, lead-owned) and the private directory stay behind: the trap that removes them never ran, and
+the next run removed only `runs/run.*`. Now one integration per gate tree holds `/srv/merge-gate/.integrate.lock`
+(beside the checkout's lock). Under it, the next run:
+
+1. stops every loaded unit named `merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt>`;
+2. removes the lead's `code.XXXXXX` directories;
+3. removes its `.private.XXXXXX` directories, now beside the stamps.
+
+It says so for each one and touches nothing of another name or owner.
 
 **When this takes effect** (established in the review of TASK-112). The integration of the change that brings
 concurrent steps and the report runs nothing concurrently and writes no report: the gate in its units is main's copy,
