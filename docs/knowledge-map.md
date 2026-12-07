@@ -232,6 +232,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba | cli-reference | current | PBS 4.2-1 ISO (package 4.2.15-1 current), proxmox-backup-client 4.2.15-1, proxmox-auto-install-assistant 9.2.14, pbs-exporter 0.11.0, Proxmox VE 9 (pve-manager, pve-storage, pve-guest-common at HEAD of git.proxmox.com, 2026-12-05) | [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) |
 
+### TrueNAS SCALE JSON-RPC API
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries | api-reference | current | 25.10.7 | [TrueNAS 25.10.7 API: boot pool, apps pool and firmware entries](reference/external/truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries.md) |
+
 ### Wiki.js
 
 | ID | Type | Status | Version | Title |
@@ -386,7 +392,7 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-102
 - **forward-auth**: TASK-027
@@ -465,7 +471,7 @@ _No commit records. Generate with `harness history sync`._
 - **rebuild**: ARCH-platform, DOC-project-overview
 - **recovery**: ADR-020, ADR-024, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **reliability**: ADR-026, GUIDE-name-resolution-on-guests, TASK-091
 - **renovate**: ARCH-dokulab-program
 - **repository**: TASK-001
@@ -491,7 +497,7 @@ _No commit records. Generate with `harness history sync`._
 - **terraform**: ADR-003
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **traefik**: TASK-021, TASK-022, TASK-042, TASK-103
-- **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, TASK-037
+- **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, TASK-037
 - **upgrade**: GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-038
 - **valkey**: ADR-023, ARCH-data-services
 - **vaultwarden**: TASK-032, TASK-044
@@ -535,6 +541,7 @@ _No commit records. Generate with `harness history sync`._
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll
 - **Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API**: REF-plane-external-s3-garage
 - **Proxmox Backup Server**: REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba
+- **TrueNAS SCALE JSON-RPC API**: REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics
 - **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **bpg/proxmox OpenTofu provider, Proxmox VE storage API**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file

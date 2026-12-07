@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-06
+updated: 2026-12-07
 tags: [guide]
 related: [TASK-065]
 ---
@@ -99,7 +99,7 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   parent exists nowhere. Any refusal stops the whole apply before the first change.
 - Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply.
 
-### Pools (2026-12-06)
+### Pools (2026-12-07)
 
 | Pool | Disk | Holds | Resilience |
 |---|---|---|---|
@@ -107,14 +107,34 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
 | `fast-pool` | one NVMe disk, 1 TB (pve-core's former boot disk), single-disk stripe, 928 GiB | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, Forgejo's and Nextcloud's bundled PostgreSQL included), Docker's apps volumes (`fast-pool/ix-apps`, Garage's configuration and metadata snapshots among them), the system dataset | **none**: one disk; a snapshot on it is on the same disk and is not a backup; nothing on it is backed up today |
 | `fastpool` | USB SSD, 1 TB | `fastpool/downloads` (SMB share, qBittorrent; NFS to the media stack) until that disk dies (operator) | none |
 | `backup-pool` | USB disk, 1 TB | PBS's datastore, the installation media | none (below) |
-| `apps-pool` | SATA SSD, 180 GB | emptied on 2026-12-06; the sources of the move are kept until the operator's go | — |
-| `boot-pool` | eUSB module | TrueNAS itself | none |
+| `boot-pool` | SATA SSD, 180 GB, alone since 2026-12-07 | TrueNAS itself | **none**: one disk ([recovery](#boot-disk-recovery)) |
 
-**Planned, not done** (needs the operator's go): `apps-pool` is retired and its SSD joins `boot-pool` as a mirror of
-the eUSB module; the eUSB module is detached once TrueNAS has booted from the SSD alone. `storage.yaml` does not name
-`apps-pool`, so its plan stays clean before and after. `boot-pool` is, as far as the API documentation goes, not
-in `pool.query`'s answer, so not in the exporter's pool metrics (to verify live): a degraded boot mirror would show only
-through TrueNAS's own alert list (`TrueNASNewCriticalAlert`).
+`apps-pool` (the same SATA SSD) was destroyed on 2026-12-06 with the operator's go, the kept copies of the app data
+with it. The SSD then joined `boot-pool` as a mirror of the eUSB module for twenty minutes (resilver without error, one
+boot through the SSD's EFI entry), and the operator detached the eUSB module instead of keeping the mirror: TrueNAS
+25.10.7 booted twice from the SSD, the second time as the only member. The eUSB module is still in the NAS, in no pool,
+not erased: unused until the case is next opened.
+
+`boot-pool` is not in `pool.query`'s answer (confirmed live: `boot.get_state` is its own call), so the exporter's pool
+metrics and `TrueNASPoolUnhealthy` do not cover it: the boot disk's health shows only through TrueNAS's own alerts
+(`TrueNASNewCriticalAlert`).
+
+#### Boot disk recovery
+
+The boot pool has one disk. When it fails, TrueNAS is reinstalled; the pools on the other disks are untouched and come
+back with the configuration:
+
+1. Install the **same TrueNAS version** (25.10.7 as of 2026-12-07; System → Update shows it) on the replacement disk
+   from the official ISO. A newer version can read an older configuration, an older one cannot.
+2. Sign in on the console's address, then System → General Settings → Manage Configuration → **Upload File**: the
+   configuration export (`.tar`) **with its secret seed** (the export option "Export Password Secret Seed"). Without
+   the seed, every stored password, API key and cloud credential is unreadable and must be entered again
+   (`TRUENAS_API_KEY` in `/truenas` among them). The lead keeps exports from before and after the change of
+   2026-12-07 in the workstation's private directory, never in Git; take a new one after any change of the NAS's
+   configuration (Manage Configuration → Download File, with the seed).
+3. TrueNAS reboots with the configuration: the pools are imported, the apps and the PBS VM come back as configured.
+   Then `make truenas-storage-plan`, `make truenas-plan` and `make truenas-vms-plan` must show no change, and the
+   firmware's first boot entry must point at the new disk (System → Boot shows the boot pool's disk).
 
 ### Layout (operator, 2026-12-04; moved 2026-12-06)
 
@@ -124,13 +144,13 @@ through TrueNAS's own alert list (`TrueNASNewCriticalAlert`).
 | `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
-| `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` until 2026-12-06 |
+| `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
 
 backup-pool (899 GiB usable) has 600 GiB reserved or capped, about 300 GiB (33 %) free once the kept copy
 `backup-pool/garage` is removed. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
 no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
-`app.update` of the host paths; the sources (`backup-pool/garage*`, everything on `apps-pool`) are not in the file and
-stay as they are until the operator approves their removal (by hand: the tool never deletes).
+`app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) is not in the file and stays until the
+operator's word (removed by hand: the tool never deletes); `apps-pool`, with the other sources, is gone.
 
 ### Failure domain: one USB disk
 

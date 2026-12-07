@@ -6089,8 +6089,7 @@
         "to attach (order 1000)\", the CD-ROM (1001), the NIC (1002), \"device DISPLAY: to attach (order 1004); password: set",
         "from the environment\", and the datastore disk \"attached after the installation (run again with --installed)\".",
         "For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):",
-        "pbs: exists (id 2, STOPPED)",
-        "autostart: True -> False",
+        "pbs: exists (id 2, STOPPED)     (autostart already False: set by hand on 2026-12-06, no line for it)",
         "device DISK /dev/zvol/fast-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')",
         "device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
         "device DISPLAY: to attach (order 1004); password: set from the environment",
@@ -6323,7 +6322,8 @@
         "Proxmox hosts",
         "Which storage a new guest uses on each node",
         "Monitoring of the disks",
-        "Headless boot on pve-core"
+        "Headless boot on pve-core",
+        "Open observations on pve-core (2026-12-06)"
       ],
       "relations": {
         "related": [
@@ -6467,7 +6467,8 @@
         "Metrics, dashboard and alerts",
         "Apps as files",
         "Storage as files",
-        "Pools (2026-12-06)",
+        "Pools (2026-12-07)",
+        "Boot disk recovery",
         "Layout (operator, 2026-12-04; moved 2026-12-06)",
         "Failure domain: one USB disk",
         "Expansion path: a real backup disk",
@@ -10078,6 +10079,51 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
+      "title": "TrueNAS 25.10.7 API: boot pool, apps pool and firmware entries",
+      "summary": "Observed behaviour of boot.attach, boot.detach, boot.get_state, app.update, docker.update and filesystem.get on TrueNAS 25.10.7 (2026-12-06/07)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries.md",
+      "tags": [
+        "reference",
+        "external",
+        "truenas"
+      ],
+      "component": null,
+      "technology": "TrueNAS SCALE JSON-RPC API",
+      "priority": null,
+      "milestone": null,
+      "source": "https://api.truenas.com/v25.10/",
+      "version": "25.10.7",
+      "headings": [
+        "TrueNAS 25.10.7 API: boot pool, apps pool and firmware entries",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/truenas/storage.yaml",
+          "scripts/truenas-storage.py",
+          "scripts/truenas-apps.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -17454,6 +17500,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-garage-v2-admin-api",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
@@ -17961,6 +18008,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -18491,6 +18539,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -18633,6 +18682,7 @@
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "TASK-037"
     ],
     "upgrade": [

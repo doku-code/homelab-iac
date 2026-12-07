@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
 tags: [guide, proxmox, storage, opentofu]
 topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
 source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
@@ -78,3 +78,10 @@ GRUB_TIMEOUT=5
 followed by `update-grub`. With it, the node boots unattended (four boots observed on 2026-12-06). The file was
 placed by hand: no Ansible role configures the Proxmox hosts' boot loader (the hosts' inventory configures the
 monitoring agent only). Put it back after a reinstall of `pve-core`, and on any node of the same model.
+
+## Open observations on pve-core (2026-12-06)
+
+Not conclusions; the follow-up is the lead's. pve-core froze on 2026-12-06 at 20:12Z: power on, unreachable, its
+journal ends mid-stream with no error logged, temperatures normal. It was power-cycled three hours later and booted
+unattended (above). The cause is unknown. Separately, pve-core logs about 27,000 corosync "Retransmit List" lines per
+day since 2026-12-01, against about ten on the other nodes; not explained yet.

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-06
+updated: 2026-12-07
 tags: [guide, pbs, backup, truenas, proxmox, recovery]
 topics: [pbs, backup, restore-test, truenas-vm, recovery-bundle, monitoring, encryption, key-recovery, capacity]
 related: [TASK-066, TASK-065, TASK-067, TASK-058, ADR-024, ADR-004, ADR-012, ADR-017, ADR-020, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-adding-a-service, GUIDE-disposable-vm]
@@ -24,7 +24,7 @@ it is in the repository; facts about PBS and its tools, with versions and source
 | What | Where |
 |---|---|
 | Name, address | `pbs.doku-lab.net` (edge pair, LAN only) → `https://192.168.0.15:8007`; the previous PBS's address (NetBox: VM `pbs`, cluster `truenas`, reserved) |
-| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart **off until step 5** (on 2026-12-06 the VM started at the NAS's boot and sat in the installer); virtio disks on `fast-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`; `fast-pool` is one NVMe disk, moved from `apps-pool` on 2026-12-06) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/media/template/iso/pbs-installer.iso` |
+| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart **off until step 5** (on 2026-12-06 the VM started at the NAS's boot and sat in the installer; off live since that day); virtio disks on `fast-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`; `fast-pool` is one NVMe disk, moved from `apps-pool` on 2026-12-06) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/media/template/iso/pbs-installer.iso` |
 | Shared values | `services/pbs/pbs.yaml` (address, gateway, DNS, MAC, ISO and checksum, the assistant's container) |
 | Installation | `services/pbs/answer.toml.j2` + `services/pbs/first-boot.sh`, prepared by `scripts/pbs-iso.py` |
 | Configuration | `ansible/roles/pbs`, `ansible/playbooks/configure-pbs.yml`, `ansible/inventories/pbs.yml` |
@@ -690,8 +690,7 @@ scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    to attach (order 1000)", the CD-ROM (1001), the NIC (1002), "device DISPLAY: to attach (order 1004); password: set
 #    from the environment", and the datastore disk "attached after the installation (run again with --installed)".
 #    For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):
-#      pbs: exists (id 2, STOPPED)
-#        autostart: True -> False
+#      pbs: exists (id 2, STOPPED)     (autostart already False: set by hand on 2026-12-06, no line for it)
 #        device DISK /dev/zvol/fast-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')
 #        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)
 #        device DISPLAY: to attach (order 1004); password: set from the environment
