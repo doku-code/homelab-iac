@@ -48,9 +48,22 @@ def load(root: Path) -> list[dict]:
     return [m for m in (frontmatter(p) for p in sorted((root / "tasks").glob("TASK-*.md"))) if m.get("id")]
 
 
+def split_lists(task: dict) -> list[str]:
+    """A list field written from a string (`evidence += "text"` instead of appending it) holds one item per
+    character: twelve records carried up to 929 such items until 2026-12-07, and a work package would have shown
+    each character as its own line."""
+    fields = {**{k: v for k, v in task.items() if isinstance(v, list)},
+              **{f"program.{k}": v for k, v in (task.get("program") or {}).items() if isinstance(v, list)}
+              } if isinstance(task.get("program") or {}, dict) else {}
+    return [f"{task['id']}: {name} holds {sum(1 for x in value if x is None or (isinstance(x, str) and len(x) <= 1))} "
+            "one-character items: a string was added to the list character by character; join them into one entry"
+            for name, value in fields.items()
+            if sum(1 for x in value if x is None or (isinstance(x, str) and len(x) <= 1)) > 3]
+
+
 def problems(task: dict) -> list[str]:
     tid = task["id"]
-    out_plane = []
+    out_plane = split_lists(task)
     if "plane" in task and not (isinstance(task["plane"], str) and PLANE_REF.match(task["plane"])):
         out_plane.append(f"{tid}: plane {task['plane']!r} is not a Plane item reference (PROJECT-n)")
     prog = task.get("program")

@@ -62,6 +62,12 @@ def main():
             assert pb.problems({"id": "T", "status": "planned", "program": {"repo": "x", "workstream": name}}) == [], name
         assert len(pb.WORKSTREAMS) == 8 and "Security and Recovery" in pb.WORKSTREAMS
         assert pb.problems({"id": "T", "status": "planned", "program": {"repo": "x", "agent": "none"}}) == []
+        # A string added to a list field character by character (twelve records until 2026-12-07) is refused,
+        # with or without a program block; ordinary entries and short identifiers are not.
+        assert any("evidence holds 10 one-character items" in e for e in pb.problems({"id": "T", "evidence": list("2026-12: x")}))
+        assert any("program.blockers holds 5" in e for e in pb.problems(
+            {"id": "T", "status": "planned", "program": {"repo": "x", "blockers": list("abcde")}}))
+        assert pb.problems({"id": "T", "evidence": ["2026-12-05: checked", "ok"], "depends_on": ["TASK-001"]}) == []
         assert pb.problems({"id": "T", "status": "completed", "program": {"repo": "x", "stage": "ci"}})
         assert pb.problems({"id": "T", "status": "in-progress", "program": {"repo": "x", "stage": "done"}})
         (root / "tasks" / "TASK-903-d.md").write_text(task("TASK-903", "in-progress", {"stage": "review"}))
