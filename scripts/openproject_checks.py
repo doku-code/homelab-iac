@@ -96,7 +96,46 @@ def load(path: Path = CHECKS, expected: dict | None = None) -> dict:
         elif "readback" in row and (row["method"] not in ("PATCH", "DELETE")
                                     or not re.fullmatch(r"[A-Za-z]+(\.[A-Za-z]+)*", str(row["readback"]))):
             raise ValueError(f"{path.name}: row {n}: a read-back guards a refused PATCH or DELETE (a field name, dotted)")
+        if "echo" in row and (not row.get("body") or any(c >= 300 for c in row["expect"])
+                              or not isinstance(sent_value(json.loads(_PLACEHOLDER.sub("0", row["body"])), str(row["echo"])), str)):
+            raise ValueError(f"{path.name}: row {n}: an echo checks a 2xx row's answer against a text its body sends")
+        if row.get("readback") == "relations":
+            check_relation_control(path, n, row, data["rows"])
     return data
+
+
+def relation_pair(row: dict) -> frozenset | None:
+    """The two placeholders an API v3 relation creation relates ({other} → {wp}), or None for another row."""
+    start = re.fullmatch(r"work_packages/\{([a-z_]+)\}/relations", str(row.get("path", "")))
+    end = re.search(r'"to":\s*\{"href":\s*"/api/v3/work_packages/\{([a-z_]+)\}"', str(row.get("body", "")))
+    if row.get("method") != "POST" or not start or not end or "tool" in row:
+        return None
+    return frozenset((start.group(1), end.group(1)))
+
+
+def check_relation_control(path: Path, n: int, row: dict, rows: list):
+    """18.0.1 refuses a relation with 422 for a missing permission and for a pair already related alike: the refused row
+    needs a pair no earlier lead row relates and a later lead row making the same call that must succeed (its control)."""
+    pair = relation_pair(row)
+    if pair is None:
+        raise ValueError(f"{path.name}: row {n}: the relations read-back needs a body relating to a saved work package")
+    if any(r.get("role") == "lead" and relation_pair(r) == pair for r in rows[:n - 1]):
+        raise ValueError(f"{path.name}: row {n}: an earlier lead row relates the same pair: its 422 would prove nothing")
+    if not any(r.get("role") == "lead" and r.get("method") == row["method"] and r.get("path") == row["path"]
+               and r.get("body") == row.get("body") and r.get("expect") == [201] and "readback" not in r for r in rows[n:]):
+        raise ValueError(f"{path.name}: row {n}: needs a later lead row with the same method, path and body expecting 201 "
+                         "(its control)")
+
+
+def sent_value(body, field: str):
+    """The text a body sends for the answer's `field`: `comment.raw` is sent as `comment` (18.0.1's comment edit takes
+    a string) or as the dotted path itself."""
+    head = field.split(".")[0]
+    if isinstance(body, dict) and isinstance(body.get(head), str):
+        return body[head]
+    for part in field.split("."):
+        body = body.get(part) if isinstance(body, dict) else None
+    return body
 
 
 def check_mcp_row(path: Path, n: int, row: dict, rows: list, expected: dict):
@@ -289,9 +328,14 @@ def read_field(ctx: Context, path: str, field: str):
         value = ctx.lead.get(path) or {}
     except op.OpenProjectError as error:
         return Unreadable(f"unreadable ({error.status})")
+    value = read_path(value, field)
+    return value if value is not None else Unreadable("not in the answer")
+
+
+def read_path(value, field: str):
     for part in field.split("."):
         value = value.get(part) if isinstance(value, dict) else None
-    return value if value is not None else Unreadable("not in the answer")
+    return value
 
 
 def read_back(ctx: Context, path: str, readback: str):
@@ -327,7 +371,9 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
             answer = clients[row["role"]].request(row["method"], path, body)
         status = clients[row["role"]].last_status
     except op.OpenProjectError as error:
-        answer, status = None, error.status
+        answer, status, message = None, error.status, error.message
+    else:
+        message = None
     good = status in row["expect"]
     # a write that succeeds holds what it sent: 18.0.1 answers 200 to a link it does not know and drops it
     # (`version`, 2026-12-07), so a 2xx alone does not prove the row
@@ -346,10 +392,19 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
         if ctx.status_name(answer) != row["status"]:
             good = False
             status = f"{status}, status {ctx.status_name(answer)}"
+    if good and row.get("echo") and isinstance(answer, dict):   # the answer holds the text sent (never printed)
+        if read_path(answer, row["echo"]) != sent_value(body, row["echo"]):
+            good, status = False, f"{status}, {row['echo']} is not the text sent"
+        else:
+            status = f"{status}, {row['echo']} as sent"
     if row.get("readback"):   # a refused edit leaves the object as it was, read by the lead before and after
+        if message:   # the refusal's own words (a 422 for a permission and for a related pair differ only there)
+            status = f"{status} ({mcp.short(message)})"
         after = read_back(ctx, path, row["readback"])
         if isinstance(before, Unreadable):
             good, status = False, f"{status}, read-back blind before the call: {row['readback']} {before}"
+        elif isinstance(after, Unreadable):
+            good, status = False, f"{status}, read-back blind after the call: {row['readback']} {after}"
         elif before != after:
             good, status = False, f"{status}, wrote: {path} {row['readback']} changed"
         else:

@@ -334,7 +334,8 @@ class Fake:
             return self.relation_refused("The selected work package cannot be added because you do not have edit "
                                          "permissions for the selected work package.")
         if refused:
-            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"))
+            return self.error(refused, {403: "MissingPermission", 422: "PropertyIsReadOnly"}.get(refused, "NotFound"),
+                              {403: "You are not authorized to access this resource."}.get(refused, "error"))
         if method == "GET" and head in ("statuses", "types", "roles", "priorities") and len(parts) == 1:
             store = getattr(self, head)
             return self.collection(list(store.values()), query)

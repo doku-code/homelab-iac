@@ -734,8 +734,9 @@ def test_permission_table():
     # control creating the same relation afterwards), no watcher of another, no edit of the lead's comment; its upload
     # succeeds on any work package it sees (add_work_package_attachments is project-wide); the fake refuses it the
     # lead's attachment
-    for line in ("ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422, relations unchanged "
-                 "(expected 403 or 422)",
+    for line in ("ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422 (The selected work "
+                 "package cannot be added because you do not have edit permissions for the selected work package.), "
+                 "relations unchanged (expected 403 or 422)",
                  "ok   30 worker POST work_packages/{other}/watchers (add the lead as watcher): 403",
                  "ok   31 worker DELETE work_packages/{other}/watchers/{user_id:dokulab-lead} (remove the lead as watcher): 403",
                  "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403",
@@ -746,11 +747,15 @@ def test_permission_table():
     # comments stay as written (the candidate's worker role holds no edit_own_work_package_comments): the worker may
     # edit neither the lead's comment nor its own, the reader not the lead's, each refusal read back by the lead; the
     # lead's own edit is the control
-    for line in ("ok   19 reader PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403 or 404)",
-                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403, comment.raw unchanged (expected 403)",
-                 "ok   33 worker PATCH activities/{worker_comment} (edit its own comment): 403, comment.raw unchanged "
-                 "(expected 403)",
-                 "ok   43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200 (expected 200)"):
+    # (each refused line quotes the refusal's message, shortened; the control's answer holds the text it sent)
+    for line in ("ok   19 reader PATCH activities/{comment} (edit the lead's comment): 403 (You are not authorized to access this resource.), comment.raw "
+                 "unchanged (expected 403 or 404)",
+                 "ok   32 worker PATCH activities/{comment} (edit the lead's comment): 403 (You are not authorized to access this resource.), comment.raw "
+                 "unchanged (expected 403)",
+                 "ok   33 worker PATCH activities/{worker_comment} (edit its own comment): 403 (You are not authorized to access this resource.), comment.raw "
+                 "unchanged (expected 403)",
+                 "ok   43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200, comment.raw as sent "
+                 "(expected 200)"):
         assert line in text, (line, text)
     lead_comment = next(a for a in fake.activities.values() if a["comment"]["raw"] == "edited by the lead")
     assert lead_comment["comment"] == {"format": "markdown", "raw": "edited by the lead"}, "the string form, read as raw"
@@ -909,8 +914,8 @@ def test_permission_table():
     out = io.StringIO()
     assert checks(fake, out) == 2
     fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
-    assert fails and fails[0].startswith("FAIL 29 worker POST work_packages/{other}/relations (relate (not its own)): 422, "
-                                         "wrote: work_packages/") and "relations changed" in fails[0], fails
+    assert fails and fails[0].startswith("FAIL 29 worker POST work_packages/{other}/relations (relate (not its own)): 422 (") \
+        and ", wrote: work_packages/" in fails[0] and "relations changed" in fails[0], fails
     # a pair already related: 18.0.1 refuses the worker's relation with 422 too, so the row alone would pass; the
     # lead's control, the same relation afterwards, is refused and fails the run
     fake = seeded_fake()
@@ -922,8 +927,80 @@ def test_permission_table():
     assert checks(fake, out, data) == 2
     lines = lines_by_row(out.getvalue())
     assert lines[3].startswith("ok    3 lead   POST work_packages/{other}/relations (relate early): 201"), lines[3]
-    assert lines[30].startswith("ok   30 worker POST work_packages/{other}/relations") and "422, relations unchanged" in lines[30], lines[30]
+    # (the first message is still the permission's, as 18.0.1 listed it first live: the message alone cannot tell)
+    assert lines[30].startswith("ok   30 worker POST work_packages/{other}/relations") \
+        and "422 (The selected work package cannot be added" in lines[30] and "relations unchanged" in lines[30], lines[30]
     assert lines[45].startswith("FAIL 45 lead   POST work_packages/{other}/relations (relate (the control)): 422"), lines[45]
+    # the order the run above depends on is checked when the file is loaded: the control moved before the worker's
+    # row (the pair related first), the control dropped, or a lead row relating the pair the other way round
+    rows = openproject_checks.load()["rows"]
+    at = next(n for n, r in enumerate(rows) if r.get("why") == "relate (the control)")
+    worker_at = next(n for n, r in enumerate(rows) if r.get("readback") == "relations")
+    reverse = dict(rows[at], path="work_packages/{wp}/relations",
+                   body='{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{other}"}}}')
+    for change, message in ((lambda rs: rs.insert(worker_at, rs.pop(at)), "an earlier lead row relates the same pair"),
+                            (lambda rs: rs.pop(at), "needs a later lead row with the same method, path and body expecting 201"),
+                            (lambda rs: rs.insert(worker_at, reverse), "an earlier lead row relates the same pair"),
+                            (lambda rs: rs[at].update(expect=[200, 201]), "needs a later lead row"),
+                            (lambda rs: rs[at].update(body=rs[at]["body"].replace("relates", "blocks")), "needs a later lead row")):
+        bad = copy.deepcopy(openproject_checks.load())
+        change(bad["rows"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "permission-checks.yaml"
+            path.write_text(yaml.safe_dump(bad))
+            try:
+                openproject_checks.load(path)
+                raise AssertionError(f"refused: {message}")
+            except ValueError as failure:
+                assert message in str(failure), str(failure)
+    # the control's echo: an answer that does not hold the text sent fails it (the text is never printed)
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    route = fake.route
+
+    def lossy(method, path, query, payload, raw, headers):
+        status, answer_headers, answer = route(method, path, query, payload, raw, headers)
+        if method == "PATCH" and path.strip("/").startswith("activities/") and status == 200:
+            data = json.loads(answer)
+            data["comment"]["raw"] = "something else"
+            answer = json.dumps(data).encode()
+        return status, answer_headers, answer
+
+    fake.route = lossy
+    out = io.StringIO()
+    assert checks(fake, out) == 2
+    fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
+    assert fails == ["FAIL 43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200, comment.raw is "
+                     "not the text sent (expected 200)"], fails
+    # the refusal's message is untrusted text: shortened and sanitised as the MCP lines are; a read-back the lead can
+    # make before the call but not after says so (blind after the call), never "changed"
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    refuse, error = fake.denied, fake.error
+    fake.error = lambda status, ident, message="error": error(status, ident, "\x1b[31mrefused\n" + "x" * 200
+                                                             if ident == "MissingPermission" else message)
+
+    def unreadable_after(method, parts, payload):
+        status = refuse(method, parts, payload)
+        if status and parts[0] == "activities" and method == "PATCH" and payload.get("comment") == "edited by the reader":
+            fake.unreadable_activity = int(parts[1])
+        return status
+
+    route = fake.route
+
+    def hide(method, path, query, payload, raw, headers):
+        if method == "GET" and path.strip("/") == f"activities/{getattr(fake, 'unreadable_activity', None)}":
+            fake.unreadable_activity = None
+            return 404, {}, b""
+        return route(method, path, query, payload, raw, headers)
+
+    fake.denied, fake.route = unreadable_after, hide
+    out = io.StringIO()
+    assert checks(fake, out) == 2
+    lines = lines_by_row(out.getvalue())
+    assert lines[19].startswith("FAIL 19 reader PATCH activities/{comment} (edit the lead's comment): 403 (?[31mrefused?"
+                                + "x" * 107 + "), read-back blind after the call: comment.raw unreadable (404)"), lines[19]
+    assert "\x1b" not in out.getvalue() and "x" * 108 not in out.getvalue()
     # a 200 that dropped the link sent fails the row: the table as the first scratch run had it (`version`)
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
@@ -1277,8 +1354,22 @@ def test_mcp_checks():
             except ValueError as failure:
                 assert message in str(failure), str(failure)
     # an API v3 read-back: only on a refused row; `relations` only on a relation creation, a field only on a PATCH or
-    # DELETE
+    # DELETE; an echo only on a 2xx row whose body sends the text
     relate = lambda r: r.get("readback") == "relations"   # noqa: E731
+    echo = lambda r: r.get("echo") == "comment.raw"   # noqa: E731
+    for change, message in ((lambda r: r.update(expect=[200, 403]), "an echo checks a 2xx row's answer"),
+                            (lambda r: r.update(echo="subject"), "an echo checks a 2xx row's answer"),
+                            (lambda r: r.update(body='{"comment": 1}'), "an echo checks a 2xx row's answer")):
+        bad = copy.deepcopy(data)
+        change(next(r for r in bad["rows"] if echo(r)))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "permission-checks.yaml"
+            path.write_text(yaml.safe_dump(bad))
+            try:
+                openproject_checks.load(path, expected=expected)
+                raise AssertionError(f"refused: {message}")
+            except ValueError as failure:
+                assert message in str(failure), str(failure)
     for pick, change, message in ((relate, lambda r: r.update(expect=[201, 422]), "a read-back guards a refused row"),
                                   (relate, lambda r: r.update(path="work_packages/{other}/watchers"),
                                    "the relations read-back guards a POST work_packages/{x}/relations"),

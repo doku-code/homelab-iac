@@ -11,6 +11,11 @@
 # checks the created work package's status. `upload: <file name>` sends a small text file as a multipart attachment
 # instead of a body. Nothing is deleted: the lead may not delete; the administrator removes the scratch work
 # packages by hand (and every work package a failed creation row made: its FAIL line names it).
+# `readback` (a refused row only): the lead reads a field of the object (`comment.raw`, on a PATCH or DELETE) or counts
+# the relations of the work package (`relations`, on a POST work_packages/{x}/relations) before and after the call; the
+# line then quotes the refusal's message, shortened. A `relations` row needs a pair no earlier lead row relates and a
+# later lead row with the same method, path and body expecting 201 (its control), checked when the file is loaded.
+# `echo` (a 2xx row): the answer's field holds the text the body sent (never printed).
 #
 # MCP rows (`tool` instead of `method`, `args` instead of `body`, `expect` ok and/or refused; or `resource`, a resource
 # template read with `args` as its variables, `expect` ok and/or empty): the call runs through POST /mcp with the
@@ -130,7 +135,7 @@ rows:
   # is valid, the lead may make it: edit_work_package_comments) and of the worker's relation row (the same relation,
   # which no relation was in the way of)
   - {role: lead, method: PATCH, path: "activities/{comment}", expect: [200], why: edit its own comment (the control),
-     body: '{"comment": "edited by the lead"}'}
+     echo: comment.raw, body: '{"comment": "edited by the lead"}'}
   - {role: lead, method: POST, path: "work_packages/{other}/relations", expect: [201], why: relate (the control),
      body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{wp}"}}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Review → Done,

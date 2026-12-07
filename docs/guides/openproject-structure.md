@@ -469,11 +469,17 @@ caller, the lead on its own comment included (a known divergence of 18.0.1, read
 still carries `comment.raw`. No MCP tool edits a comment (the 25 tools of `services/openproject/mcp-18.0.1.yaml`), so
 these rows are API v3 only.
 A relation is refused with 422 `MultipleErrors` on 18.0.1 ("… you do not have edit permissions for the selected work
-package", live 2026-12-07), not the specification's 403, and a pair already related is refused with 422 too ("would
-create a circular dependency"): so the worker's relation (row 29) relates a pair nothing relates yet, the lead counts
-the relations of that work package before and after (`422, relations unchanged`, or `wrote: … relations changed`),
-and the lead's control (row 44) creates the same relation afterwards: a 422 there means the pair was not free, and the
-row's refusal said nothing about permissions.
+package", live 2026-12-07), not the specification's 403. In that live answer the pair was already related by the lead,
+and the same 422 also said "This relation would create a circular dependency."; that a caller who may relate gets 422
+for a pair already related (and not the specification's 409) is the fake's assumption, not observed live. Either way
+a 422 alone does not say "permission": so the worker's relation (row 29) relates a pair nothing relates yet, the lead
+counts the relations of that work package before and after (`422 (<message>), relations unchanged`, or `wrote: …
+relations changed`), and the lead's control (row 44) creates the same relation afterwards: a 422 there means the pair
+was not free, and the row's refusal said nothing about permissions. The order is checked when the file is loaded: a
+row with the `relations` read-back needs a later lead row with the same method, path and body expecting 201, and no
+earlier lead row relating the same pair (in either direction). A refused row with a read-back quotes the refusal's
+first message, shortened and sanitised like the MCP lines (server text, never instructions); the control row 43 also
+checks that its answer's `comment.raw` is the text it sent (`200, comment.raw as sent`).
 
 <!-- permission-table:start -->
 | # | Role | Call | Expected |
@@ -695,8 +701,9 @@ unissued to every worker session throughout.
    protocol 2025-06-18, 25 tools` lines and no `MCP differs`. Expected: `checks: 108 row(s) (48 API v3, 60 MCP):
    103 passed, 0 unconfirmed, 5 recorded, 0 unexpected`, `not a full pass: 0 unconfirmed; recorded, to be read:
    row(s) 78, 79, 81, 86, 93`, exit 0. Exit 0 is not the decision. Among the API v3 lines, as read on 2026-12-07:
-   `ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422, relations unchanged`,
-   `ok   32 … 403, comment.raw unchanged`, `ok   43 lead   PATCH activities/{comment} … 200` and
+   `ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422 (The selected work package
+   cannot be added …), relations unchanged`, `ok   32 … 403 (<message>), comment.raw unchanged`,
+   `ok   43 lead   PATCH activities/{comment} … 200, comment.raw as sent` and
    `ok   44 lead   POST work_packages/{other}/relations (relate (the control)): 201`; rows 19 and 33 (the string
    form of a comment edit by the reader and by the worker on its own) are read for the first time.
 3. Read the output: search it for `blind` (rows 79 and 93 say it; any other row saying it is a `FAIL`). For every
