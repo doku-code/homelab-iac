@@ -718,12 +718,43 @@ def test_text_check():
     # the verdict on canned HTML: plain Markdown passes; a work package link, a mention, a macro, a spelled tag, an
     # event handler or a link gfm() did not keep fails
     source = "see #12 and https://x.example/a [doc](docs/a.md)"
-    good = ('<p>see #12 and <a href="https://x.example/a" rel="noopener noreferrer" target="_top">https://x.example/a</a> '
-            '<a href="docs/a.md">doc</a></p><pre><code>x</code></pre><ul><li><em>a</em></li></ul><table><thead><tr>'
-            '<th>a</th></tr></thead></table><h2>t</h2><blockquote><p>q<br></p></blockquote>')
+    rel = 'rel="noopener noreferrer nofollow" target="_top" class="op-uc-link"'
+    good = (f'<p class="op-uc-p">see #12 and <a href="https://x.example/a" {rel}>https://x.example/a</a> '
+            f'<a href="docs/a.md" {rel}>doc</a></p><pre lang="sh" class="highlight highlight-sh op-uc-code-block">'
+            '<span class="nv">x</span><span class="s2">y</span></pre><pre class="op-uc-code-block">z</pre>'
+            '<ul class="op-uc-list_task-list op-uc-list"><li class="op-uc-list--item"><input type="checkbox" '
+            'class="op-uc-list--task-checkbox" disabled><em>a</em></li></ul><figure class="op-uc-figure"><div '
+            'class="op-uc-figure--content"><table class="op-uc-table"><thead class="op-uc-table--head"><tr '
+            'class="op-uc-table--row"><th class="op-uc-table--cell op-uc-table--cell_head">a</th></tr></thead><tbody><tr '
+            'class="op-uc-table--row"><td class="op-uc-table--cell"><code class="op-uc-code">b</code></td></tr></tbody>'
+            '</table></div></figure><h2 id="op-frag-t" class="op-uc-h2">t<a href="#op-frag-t" rel="noopener noreferrer '
+            'nofollow" class="op-uc-link_permalink icon-link op-uc-link" aria-hidden="true"></a></h2><blockquote '
+            'class="op-uc-blockquote"><p class="op-uc-p">q<br></p></blockquote>')
     assert tc.verdict(source, good) == [], tc.verdict(source, good)
+    permalink = '<a href="#op-frag-t" rel="noopener noreferrer nofollow" class="op-uc-link_permalink icon-link op-uc-link" aria-hidden="true"></a>'
     bad = {
         '<p>see <a class="issue work_package preview-trigger" href="/work_packages/12">#12</a></p>': "with class",
+        # the decoration, exactly: an unknown class by its name, wrappers and permalinks only as observed
+        '<p class="op-uc-p op-uc-mention">x</p>': "with class 'op-uc-mention'",
+        '<p class="op-uc-p-x">x</p>': "with class 'op-uc-p-x'",
+        f'<a href="https://x.example/a" {rel.replace("nofollow", "")}>a</a>': "<a> rel",
+        f'<a href="https://x.example/a" {rel.replace("_top", "_blank")}>a</a>': "<a> target",
+        f'<h2 id="op-frag-t">t{permalink.replace("#op-frag-t", "#op-frag-u")}</h2>': "outside its heading",
+        f'<p>{permalink}</p>': "outside its heading",
+        f'<h2 id="op-frag-t">{permalink.replace("icon-link ", "")}</h2>': "permalink <a> with class",
+        f'<h2 id="op-frag-t">{permalink.replace(" aria-hidden", " data-x=1 aria-hidden")}</h2>': "with data-x",
+        '<h2 id="user-content-t">t</h2>': "<h2> id 'user-content-t'",
+        '<figure class="op-uc-figure"><div class="op-uc-figure--content"><p>x</p></div></figure>': "<div> other than",
+        '<figure class="op-uc-figure op-uc-x"><div class="op-uc-figure--content"><table class="op-uc-table"></table></div></figure>':
+            "<figure> other than",
+        '<div class="op-uc-figure--content"><table class="op-uc-table"></table></div>': "<div> other than",
+        '<table class="op-uc-table"></table>': "outside the figure wrapper",
+        '<p><span class="nv">x</span></p>': "<span> other than a highlighter token",
+        '<pre><span class="nv mention">x</span></pre>': "<span> other than a highlighter token",
+        '<pre><span class="nv" data-id="4">x</span></pre>': "<span> other than a highlighter token",
+        '<pre><span class="mention">x</span></pre>': "<span> other than a highlighter token",
+        '<pre lang="sh" class="highlight highlight-py op-uc-code-block">x</pre>': "with class 'highlight-py'",
+        '<pre class="highlight op-uc-code-block">x</pre>': "with class 'highlight'",
         '<p><a href="/work_packages/12">#12</a></p>': "not a target gfm() kept",
         '<p><mention class="mention" data-id="4" data-type="user">@x</mention></p>': "element <mention>",
         '<p><macro class="toc"></macro></p>': "element <macro>",
@@ -737,6 +768,9 @@ def test_text_check():
     for rendered, why in bad.items():
         problems = tc.verdict(source, rendered)
         assert any(why in problem for problem in problems), (rendered, problems)
+    # Plane text (kind plane, sent through neutral()): no link at all
+    assert tc.verdict(source, f'<p class="op-uc-p"><a href="https://x.example/a" {rel}>x</a></p>', kind="plane")
+    assert tc.verdict(source, '<p class="op-uc-p">https://x.example/a</p>', kind="plane") == []
     # a failing render is reported by id, never with the body; the exit code is 2
     lines = []
 
@@ -774,6 +808,41 @@ def config_scratch():
     return oc.with_prefix(config(), "scratch-")
 
 
+RENDERED = Path(__file__).resolve().parent / "fixtures" / "openproject" / "rendered-18.0.1.json"
+# What OpenProject 18.0.1 rendered on 2026-12-07 of the gfm() of that day, which the check must keep failing: the
+# entry, and what each failure must name.
+RENDERED_DISAGREEMENTS = {
+    "r5-11": ("class 'issue work_package'", "aria-label", "link to '/work_packages/12'"),  # #12 linked inside an autolink
+    "r4-2": ("link to '%3Cx'",),                       # a destination gfm() meant as text
+    "r5-1": ("link to '/u%60'",),                      # a link with a backtick in its destination
+    "r5-2": ("link to '/u'",),                         # a link with a backtick in its title
+    "a-3": ("link to 'https://x.example/&!#35;12'",),  # OpenProject's own autolink of a bare URL left as text
+    "a-1": ("link to 'https://img.example/p.png'",),   # the same, inside an image gfm() left as text
+}
+
+
+def test_rendered_fixture():
+    """TASK-095: the check over what OpenProject 18.0.1 rendered on 2026-12-07 (the lead's dump of the scratch run,
+    one aria-label replaced): the decoration on every entry passes, and exactly the disagreements fail, each for its
+    reason. A regression test of the check: this HTML must keep failing whatever gfm() becomes."""
+    import openproject_text_check as tc
+    data = json.loads(RENDERED.read_text(encoding="utf-8"))
+    assert data["openproject"] == "18.0.1" and len(data["entries"]) == 48
+    corpus = {entry["id"]: entry for entry in tc.load()}
+    failing = {}
+    for entry in data["entries"]:
+        assert corpus[entry["id"]]["source"] == entry["source"], f"{entry['id']}: the corpus entry is the one rendered"
+        problems = tc.verdict(entry["source"], entry["html"])
+        if problems:
+            failing[entry["id"]] = problems
+    assert set(failing) == set(RENDERED_DISAGREEMENTS), sorted(failing)
+    for entry_id, needles in RENDERED_DISAGREEMENTS.items():
+        for needle in needles:
+            assert any(needle in problem for problem in failing[entry_id]), (entry_id, needle, failing[entry_id])
+    assert "(subject of work package 12 on the instance, removed by the lead)" in RENDERED.read_text(), \
+        "no text of the instance in the fixture"
+
+
 def test_wiring():
     makefile = (ROOT / "Makefile").read_text()
     for target in ("openproject-structure-check", "openproject-structure-plan", "openproject-structure-apply",
@@ -802,7 +871,7 @@ def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
-             test_checklist, test_permission_table, test_text_check, test_wiring)
+             test_checklist, test_permission_table, test_text_check, test_rendered_fixture, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()

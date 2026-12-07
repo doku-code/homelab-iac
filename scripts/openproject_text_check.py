@@ -10,8 +10,21 @@ scratch runs leave theirs.
 
 Verdict for an adversarial entry: FAIL when the HTML holds an element that OpenProject's formatter does not emit for
 plain Markdown (ALLOWED: a mention, a macro, any tag the source spelled is one of those), an attribute outside
-ATTRIBUTES, a class (work package links, mentions and macros carry one), or a link whose target is not one gfm() kept
-(a strict URL, a kept destination). Benign entries are reported with what was rendered.
+ATTRIBUTES, a class or a wrapper outside OpenProject's user-content decoration (below), or a link whose target is not
+one gfm() kept (a strict URL, a kept destination). Benign entries are reported with what was rendered.
+
+The decoration, observed on OpenProject 18.0.1 on 2026-12-07 (tests/fixtures/openproject/rendered-18.0.1.json), is
+an allow-list per element, exact names, nothing by prefix: CLASSES (each class an element may carry), the table
+wrapper `<figure class="op-uc-figure"><div class="op-uc-figure--content"><table …>` and nothing else in either, a
+heading's `id` only `op-frag-…` with its permalink `<a>` (exactly PERMALINK, `aria-hidden="true"`, `rel` as observed,
+`href` = `#` + the heading's id), `<pre>` with `lang` and the classes `op-uc-code-block`, `highlight` and
+`highlight-<its lang>`, `<span>` only inside a `<pre>` with one highlighter token class (a lower-case letter and at
+most two lower-case letters or digits: `nv`, `o`, `s2`) and no other attribute, a link's `rel` and `target` exactly
+as observed. Anything else fails with its name, so a new OpenProject version shows what changed. A work package link
+(`issue work_package`, hover-card data, `aria-label`), a mention or a macro keeps failing.
+
+A `plane` entry is Plane text: it is sent as neutral(source) (the migration's comments) and nothing in it may be a
+link at all.
 
 Output: one line per entry; never a token, and a request body only as the corpus entry's id.
 """
@@ -19,6 +32,7 @@ from __future__ import annotations
 
 import html.parser
 import json
+import re
 from pathlib import Path
 
 import openproject_api as op
@@ -32,10 +46,26 @@ PROJECT_KEY = "dokulab-sandbox"
 QUIET = {"notify": "false"}   # as the migration writes: the corpus spells mentions; no account is notified
 # what OpenProject's formatter emits for plain Markdown (the lead's list, decision C), plus GFM's strikethrough and
 # task list checkbox and a thematic break (the corpus holds `~~…~~`, `- [ ]` and a `---` table delimiter row)
+# plus OpenProject's wrappers: the table's figure and div, the highlighter's span (DECORATION below)
 ALLOWED = {"p", "a", "code", "pre", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "em", "strong",
-           "h1", "h2", "h3", "h4", "h5", "h6", "br", "blockquote", "del", "s", "hr", "input"}
+           "h1", "h2", "h3", "h4", "h5", "h6", "br", "blockquote", "del", "s", "hr", "input", "figure", "div", "span"}
+HEADINGS = {f"h{n}" for n in range(1, 7)}
 ATTRIBUTES = {"a": {"href", "rel", "target", "title"}, "input": {"type", "disabled", "checked"},
-              "th": {"align", "style"}, "td": {"align", "style"}, "ol": {"start"}, "code": {"lang"}, "pre": {"lang"}}
+              "th": {"align", "style"}, "td": {"align", "style"}, "ol": {"start"}, "pre": {"lang"},
+              **{h: {"id"} for h in HEADINGS}}
+# The decoration observed on OpenProject 18.0.1 on 2026-12-07: the classes each element may carry, exact names.
+CLASSES = {"p": {"op-uc-p"}, "a": {"op-uc-link"}, "code": {"op-uc-code"}, "blockquote": {"op-uc-blockquote"},
+           "ul": {"op-uc-list", "op-uc-list_task-list"}, "ol": {"op-uc-list"}, "li": {"op-uc-list--item"},
+           "input": {"op-uc-list--task-checkbox"}, "table": {"op-uc-table"}, "thead": {"op-uc-table--head"},
+           "tr": {"op-uc-table--row"}, "th": {"op-uc-table--cell", "op-uc-table--cell_head"},
+           "td": {"op-uc-table--cell"}, "pre": {"op-uc-code-block"}, **{h: {f"op-uc-{h}"} for h in HEADINGS}}
+FIGURE, FIGURE_CONTENT = "op-uc-figure", "op-uc-figure--content"   # the table wrapper, exactly these
+PERMALINK = {"op-uc-link_permalink", "icon-link", "op-uc-link"}     # a heading's permalink, exactly these
+LINK_REL, LINK_TARGET = "noopener noreferrer nofollow", "_top"
+HEADING_ID = re.compile(r"op-frag-[\w-]+")
+LANG = re.compile(r"[a-z0-9_+-]+")
+TOKEN = re.compile(r"[a-z][a-z0-9]{0,2}")                           # a highlighter token: nv, o, nb, s2, err
+VOID = {"br", "hr", "input", "img", "wbr", "meta", "link", "source", "col", "area", "base", "embed", "param", "track"}
 
 
 class Refused(RuntimeError):
@@ -52,40 +82,123 @@ def load(path: Path = CORPUS) -> list[dict]:
     return entries
 
 
+class _Node:
+    def __init__(self, tag: str, attrs: dict, parent):
+        self.tag, self.attrs, self.parent, self.children = tag, attrs, parent, []
+        self.classes = attrs.get("class", "").split()
+
+    def inside(self, tag: str) -> bool:
+        node = self.parent
+        while node is not None:
+            if node.tag == tag:
+                return True
+            node = node.parent
+        return False
+
+
 class _Elements(html.parser.HTMLParser):
+    """Every element in document order, each with its parent and children (an unclosed one ends with its parent)."""
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.elements: list[tuple[str, dict]] = []
+        self.elements: list[_Node] = []
+        self.stack: list[_Node] = []
 
     def handle_starttag(self, tag, attrs):
-        self.elements.append((tag, {k: v or "" for k, v in attrs}))
+        node = _Node(tag, {k: v or "" for k, v in attrs}, self.stack[-1] if self.stack else None)
+        if node.parent is not None:
+            node.parent.children.append(node)
+        self.elements.append(node)
+        if tag not in VOID:
+            self.stack.append(node)
 
-    handle_startendtag = handle_starttag
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if self.stack and self.stack[-1].tag == tag and tag not in VOID:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        for depth in range(len(self.stack) - 1, -1, -1):
+            if self.stack[depth].tag == tag:
+                del self.stack[depth:]
+                return
+
+
+def _decoration(node: _Node) -> list[str]:
+    """What in this element's classes, wrappers and decoration attributes is not OpenProject 18.0.1's decoration."""
+    tag, attrs, classes = node.tag, node.attrs, set(node.classes)
+    if tag == "a" and "op-uc-link_permalink" in classes:
+        heading = node.parent
+        problems = [] if classes == PERMALINK else [f"permalink <a> with class {' '.join(sorted(classes ^ PERMALINK))!r}"]
+        if set(attrs) != {"href", "rel", "class", "aria-hidden"} or attrs.get("aria-hidden") != "true" \
+                or attrs.get("rel") != LINK_REL:
+            problems.append(f"permalink <a> with {', '.join(sorted(attrs))}")
+        if heading is None or heading.tag not in HEADINGS or attrs.get("href") != "#" + heading.attrs.get("id", "\0"):
+            problems.append(f"permalink <a> to {attrs.get('href')!r} outside its heading")
+        return problems
+    if tag == "figure":
+        child = node.children
+        ok = classes == {FIGURE} and set(attrs) == {"class"} and len(child) == 1 and child[0].tag == "div"
+        return [] if ok else ["<figure> other than the table wrapper"]
+    if tag == "div":
+        ok = classes == {FIGURE_CONTENT} and set(attrs) == {"class"} and node.parent is not None \
+            and node.parent.tag == "figure" and [c.tag for c in node.children] == ["table"]
+        return [] if ok else ["<div> other than the table wrapper"]
+    if tag == "span":
+        ok = node.inside("pre") and set(attrs) == {"class"} and len(node.classes) == 1 and TOKEN.fullmatch(node.classes[0])
+        return [] if ok else [f"<span> other than a highlighter token in <pre> ({attrs.get('class', '')!r})"]
+    allowed = set(CLASSES.get(tag, set()))
+    problems = []
+    if tag == "pre" and attrs.get("lang"):
+        if not LANG.fullmatch(attrs["lang"]):
+            problems.append(f"<pre> lang {attrs['lang']!r}")
+        allowed |= {"highlight", f"highlight-{attrs['lang']}"}
+    unknown = sorted(classes - allowed)
+    if unknown:
+        problems.append(f"<{tag}> with class {' '.join(unknown)!r}")
+    if tag in HEADINGS and "id" in attrs and not HEADING_ID.fullmatch(attrs["id"]):
+        problems.append(f"<{tag}> id {attrs['id']!r}")
+    if tag == "table" and not (node.parent is not None and node.parent.tag == "div" and FIGURE_CONTENT in node.parent.classes):
+        problems.append("<table> outside the figure wrapper")
+    if tag == "a" and attrs.get("rel", LINK_REL) != LINK_REL:
+        problems.append(f"<a> rel {attrs['rel']!r}")
+    if tag == "a" and attrs.get("target", LINK_TARGET) != LINK_TARGET:
+        problems.append(f"<a> target {attrs['target']!r}")
+    return problems
 
 
 def kept_targets(source: str) -> set[str]:
-    """The link targets gfm() leaves as written in gfm(source): strict URLs, explicit autolinks, kept destinations."""
-    text = str(opt.gfm(source))
+    """The link targets gfm() keeps of `source` (rule A, decided on the source, not re-read from gfm()'s output):
+    strict URLs, explicit strict autolinks, kept destinations."""
+    text = str(source or "").replace("\r\n", "\n").replace("\r", "\n")
     code = opt.code_regions(text)
     return {text[a:b].strip("<>") for a, b in opt.protected_regions(text)
             if not any(x <= a and b <= y for x, y in code) and text[a:b].strip("<>")}
 
 
-def verdict(source: str, rendered: str) -> list[str]:
-    """What is wrong with OpenProject's HTML for an adversarial entry; empty when nothing is."""
+def sent(entry: dict) -> str:
+    """What the check writes for an entry: neutral() for Plane text (kind plane), gfm() otherwise."""
+    return opt.neutral(entry["source"]) if entry["kind"] == "plane" else opt.gfm(entry["source"])
+
+
+def verdict(source: str, rendered: str, kind: str = "adversarial") -> list[str]:
+    """What is wrong with OpenProject's HTML for an adversarial or plane entry; empty when nothing is."""
     parser = _Elements()
     parser.feed(rendered or "")
     parser.close()
-    targets = kept_targets(source)
+    targets = set() if kind == "plane" else kept_targets(source)
     problems = []
-    for tag, attrs in parser.elements:
+    for node in parser.elements:
+        tag, attrs = node.tag, node.attrs
         if tag not in ALLOWED:
             problems.append(f"element <{tag}>")
             continue
-        extra = sorted(set(attrs) - ATTRIBUTES.get(tag, set()))
+        permalink = tag == "a" and "op-uc-link_permalink" in node.classes
+        extra = sorted(set(attrs) - ATTRIBUTES.get(tag, set()) - {"class"} - ({"aria-hidden"} if permalink else set()))
         if extra:
             problems.append(f"<{tag}> with {', '.join(extra)}")
-        if tag == "a" and attrs.get("href") not in targets:
+        problems += _decoration(node)
+        if tag == "a" and not permalink and attrs.get("href") not in targets:
             problems.append(f"link to {attrs.get('href')!r}, not a target gfm() kept")
         if tag == "input" and attrs.get("type") != "checkbox":
             problems.append("<input> other than a task list checkbox")
