@@ -392,6 +392,14 @@ check(code == 1 and "PROBLEM memberships #" in out and "nothing deleted" in out 
       f"a membership that is not the administrator's in this project is a PROBLEM, nothing is deleted ({code}; {lines(out, 'member ')[:2]})")
 check(not [w for w in r.fake.writes if w[0] == "DELETE" and "/memberships/" in w[1]], "no membership DELETE was sent")
 
+# an invited account the first password does not activate: no second password (it would be mailed too)
+r = Run()
+r.fake.structure_apply()
+r.fake.password_keeps_invited = True
+code, out, err = r("apply")
+check(code == 1 and "still invited after its first password" in err and len(r.fake.outbox) == 1 and not r.fake.signed_in[1:],
+      f"a first password that does not activate the account stops before the second ({code}; {err.strip()}; {len(r.fake.outbox)})")
+
 # the form editor's item id goes into a path: digits only
 r = Run()
 r.fake.fail("PUT", r"^/forms/\d+/attributes/\d+/move$")

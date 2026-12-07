@@ -926,7 +926,13 @@ class Admin:
         # never sent) sets a fresh password, the only one that ever signs in.
         rounds = 2 if user.get("status") == "invited" else 1
         password = ""
-        for _ in range(rounds):
+        for attempt in range(rounds):
+            if attempt:   # the second password is mailed too unless the first one activated the account
+                again = [u for u in collection(self.s, f"user {login}", "users",
+                                               [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
+                if not again or again[0].get("status") != "active":
+                    raise Stop(f"account {login}: still {again[0].get('status') if again else 'not found'} after its "
+                               "first password; a second one would be mailed too: activate it by hand, then run again")
             password = random_password()
             edit = self.s.get(f"account {login}: edit page", f"/users/{uid}/edit")
             form = edit.form(f"account {login}: edit page", f"/users/{uid}")

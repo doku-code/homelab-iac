@@ -50,6 +50,7 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.password_keeps_invited = False          # a fault: a first password does not activate an invited user
         self.expire_after_generate = False           # a fault: the session ends right after a token is generated
         self.expire_on_revoke = False                # a fault: a revocation lands on the login page, nothing revoked
         self.echo_passwords = False                  # a fault: validation messages quote the submitted password
@@ -526,7 +527,7 @@ class Fake:
                                          'common</div>', session)
                     user["password"] = password
                     if user["status"] == "invited":   # users_controller#update: activates, forces a change, mails it
-                        user["status"] = "active"
+                        user["status"] = "invited" if self.password_keeps_invited else "active"
                         user["force"] = True
                         self.outbox.append(password)
                     elif form.get("send_information", ["0"])[-1] == "1":
