@@ -703,12 +703,15 @@ DEPLOY_RUNNER_DIR := terraform/stacks/deploy-runner
 DEPLOY_RUNNER_PLAN := deploy-runner.tfplan
 DEPLOY_RUNNER_ROOTS := $(DEPLOY_RUNNER_DIR) terraform/stacks/ci-disposable
 DEPLOY_RUNNER_CHECK_DATA := $(CURDIR)/.local/tofu-check
+# A check target that initialises several roots downloads each provider once: a plugin cache of its own (one per
+# target, so two targets the merge gate runs at the same time never share one; TASK-112).
+TOFU_CHECK_CACHE = export TF_PLUGIN_CACHE_DIR="$(DEPLOY_RUNNER_CHECK_DATA)/plugin-cache/$(1)"; mkdir -p "$$TF_PLUGIN_CACHE_DIR"
 
 .PHONY: deploy-runner-check deploy-runner-plan deploy-runner-apply deploy-runner-configure
 
 # Offline only: no credentials, no backend, mocked provider.
 deploy-runner-check:
-	@set -euo pipefail; for r in $(DEPLOY_RUNNER_ROOTS); do \
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,deploy-runner); for r in $(DEPLOY_RUNNER_ROOTS); do \
 		d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
 		$(TOFU) -chdir=$$r fmt -check -recursive; \
 		TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
@@ -768,7 +771,7 @@ CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB
 # Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
 # pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
 ci-runner-check:
-	@set -euo pipefail; for r in $(CI_RUNNER_DIR) $(CI_RUNNER_POOL_DIR); do d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,ci-runner); for r in $(CI_RUNNER_DIR) $(CI_RUNNER_POOL_DIR); do d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
 	$(TOFU) -chdir=$$r fmt -check -recursive; \
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$r validate -no-color >/dev/null; \
@@ -2053,7 +2056,7 @@ endef
 
 # Offline only: no credentials, no backend, mocked provider.
 pve-media-check:
-	@set -euo pipefail; for dir in $(PVE_MEDIA_STORAGE_DIR) $(PVE_MEDIA_DIR) $(MEDIA_DATASTORE_MODULE_DIR); do \
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,pve-media); for dir in $(PVE_MEDIA_STORAGE_DIR) $(PVE_MEDIA_DIR) $(MEDIA_DATASTORE_MODULE_DIR); do \
 	d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$dir")"; mkdir -p "$$d"; \
 	$(TOFU) -chdir=$$dir fmt -check -recursive; \
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$$dir init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \

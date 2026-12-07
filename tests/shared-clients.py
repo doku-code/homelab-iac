@@ -11,12 +11,15 @@ defaults and TLS, the callers' construction, the metrics address and its switch)
 runs them).
 """
 import ast
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
 import ssl
 import sys
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -167,6 +170,25 @@ def metrics_offline():
     with mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}), mock.patch.object(job_metrics, "push") as push:
         pusher.main(["a", "b"])
         push.assert_not_called()
+    # The merge gate's run report (TASK-112) pushes through job_metrics too: its own loader takes scripts/job_metrics.py,
+    # off means no push, a malformed URL is the push's failure (exit 1), never the report's.
+    report = load("merge_gate_report_shared", "scripts/merge-gate-report.py")
+    assert report.load_pusher().__file__ == str(ROOT / "scripts/job_metrics.py")
+    with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"JOB_METRICS_URL": "off"}), \
+            contextlib.redirect_stdout(io.StringIO()):
+        assert report.write(gate_report(report), Path(directory), True) == 0
+    with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"JOB_METRICS_URL": "not a url"}), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as stderr:
+        assert report.write(gate_report(report), Path(directory), True) == 1
+        assert (Path(directory) / f"{'a' * 40}.report.json").exists() and "metric push failed (ValueError" in stderr.getvalue()
+    # One push: the workstation helper keeps no push or URL function of its own.
+    helper = (ROOT / "scripts/job-success-metric.py").read_text()
+    assert "def push" not in helper and "def metrics_url" not in helper and "urlopen" not in helper
+
+
+def gate_report(report):
+    """A minimal run report as merge-gate-report.py builds it (no unit)."""
+    return report.build([], "a" * 40, "b" * 40, "none", "pass", 0, 1.0, 2.0, "")
 
 
 def metrics():
@@ -189,6 +211,14 @@ def metrics():
         with mock.patch.dict(os.environ, {"JOB_METRICS_URL": server.url + "/p"}):
             pusher.main(["netbox-autosync", "mgmt-control-01"])
         assert server.seen[0][1] == "/p" and server.seen[0][3].startswith(b'homelab_job_last_success_timestamp_seconds{job="netbox-autosync"')
+
+    # The merge gate's run report: one push of its three samples, through job_metrics.push.
+    with Server() as server, tempfile.TemporaryDirectory() as directory:
+        report = load("merge_gate_report_shared", "scripts/merge-gate-report.py")
+        with mock.patch.dict(os.environ, {"JOB_METRICS_URL": server.url + "/r"}), contextlib.redirect_stdout(io.StringIO()):
+            assert report.write(gate_report(report), Path(directory), True) == 0
+        ((method, path, _, body),) = server.seen
+        assert (method, path) == ("POST", "/r") and body.count(b"homelab_merge_gate_") == 3, body
 
 
 def one_address():

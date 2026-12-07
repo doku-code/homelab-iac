@@ -4969,6 +4969,7 @@
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
+        "scripts/merge-gate-report.py",
         "scripts/install-hooks.sh",
         ".githooks/pre-push"
       ],
@@ -5029,6 +5030,7 @@
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
+          "scripts/merge-gate-report.py",
           "scripts/install-hooks.sh",
           ".githooks/pre-push"
         ]

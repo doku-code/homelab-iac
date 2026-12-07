@@ -20,6 +20,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -283,7 +284,8 @@ def toy_env(tmp: Path) -> dict:
         """))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MERGE_GATE", "LEAD_INTEGRATE"))}
     env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1", MERGE_GATE_PYTHON=sys.executable,
-               MERGE_GATE_TMPDIR=str(tmp), MERGE_GATE_TMPDIR_MAX="4096", LC_ALL="C")  # the toy gate opens no socket
+               MERGE_GATE_TMPDIR=str(tmp), MERGE_GATE_TMPDIR_MAX="4096", LC_ALL="C",  # the toy gate opens no socket
+               JOB_METRICS_URL="off")  # the run report's metric push: never from a test
     return env
 
 
@@ -380,8 +382,66 @@ def check_real_workflows():
         for row, entry in zip(run_rows, [e for e in steps if e["action"] == "run"]):
             rendered = Path(row[3]).read_text()
             assert entry["script"] in rendered and all(f"export {k}=" in rendered for k in entry["env"]), row
+        # concurrent.tsv names run rows only, each with its reason; every other step is a barrier.
+        marked = dict(line.split("\t", 1) for line in (Path(out) / "concurrent.tsv").read_text().splitlines())
+        assert set(marked) <= {r[0] for r in run_rows} and all(marked.values()), marked
+        assert {r[0] for r in run_rows if M.concurrency(steps[int(r[0]) - 1])} == set(marked)
     listing = run([sys.executable, str(STEPS), "--root", str(ROOT), "--list"], ROOT, os.environ).stdout
     assert listing.count(" run  ") == len(run_rows) and listing.count(" skip ") == len(M.SKIPS)
+    assert listing.count("[concurrent]") == len(marked)
+
+    # Concurrency (TASK-112): what builds state for later steps stays a barrier, in order; the reviewed table holds no
+    # stale entry; the offline checks overlap.
+    by_name = {(e["workflow"], e["name"]): e for e in steps}
+    for barrier in (("validate.yml", "Scan checked-out history without publishing findings"),
+                    ("validate.yml", "Rebuild controller environment"),
+                    ("validate.yml", "Install the pinned doku.infra collection with its checksum verified"),
+                    ("validate.yml", "Check workspace whitespace"),
+                    ("harness-docs-validate.yml", "Install the vendored harness")):
+        assert M.concurrency(by_name[barrier]) is None, barrier
+    assert not any(M.concurrency(e) for e in steps if e["action"] != "run")
+    for key, reason in M.CONCURRENT_REVIEWED.items():
+        entry = by_name.get(key[:2])
+        assert entry and M.concurrency_digest(entry) == key[2], f"stale CONCURRENT_REVIEWED entry {key[:2]}"
+        assert len(reason) > 20 and M.concurrency(entry).startswith("reviewed: "), key
+    for name in ("Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline",
+                 "Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
+                 "Test the guests' internal-name routing and the resolver probe offline"):
+        assert M.concurrency(by_name[("validate.yml", name)]) == "offline checks only", name
+    # The rule itself: only check lines; anything else, a working directory or an edited reviewed step is a barrier.
+    probe = {"workflow": "validate.yml", "job": "validate", "name": "probe", "action": "run", "digest": "0" * 64,
+             "workdir": None, "env": {}}
+    for script, ok in (("make x-check", True), ("set -euo pipefail\n.venv/bin/python tests/a.py\nmake b-check\n", True),
+                       ("DB_PASSWORD=synthetic-ci-only docker-compose -f services/w/compose.yml config --quiet", True),
+                       ("make setup-controller", False), ("make x-check; rm -rf /tmp/x", False),
+                       (".venv/bin/python tests/a.py && make install", False), ("make x-check > out.txt", False),
+                       ("make x-check $(evil)", False), ("", False), ("# only a comment", False)):
+        assert bool(M.concurrency(dict(probe, script=script))) == ok, script
+    assert M.concurrency(dict(probe, script="make x-check", workdir="sub")) is None
+    terraform = by_name[("validate.yml", "Validate Terraform formatting and configuration")]
+    assert M.concurrency(dict(terraform, script=terraform["script"] + "\ntrue")) is None, "an edited reviewed step is a barrier again"
+    # The key covers what the step runs with: an environment variable gained at the workflow, job or step level (all
+    # merged into the entry's env) or a working directory makes the reviewed step a barrier; the directory is checked
+    # first.
+    assert M.concurrency(dict(terraform, env={**terraform["env"], "TF_CLI_ARGS": "-x"})) is None, "env gained"
+    assert M.concurrency(dict(terraform, workdir="terraform")) is None, "working directory gained"
+    reviewed_key = ("validate.yml", terraform["name"], M.concurrency_digest(dict(terraform, workdir="terraform")))
+    M.CONCURRENT_REVIEWED[reviewed_key] = "reviewed with its working directory"
+    try:
+        assert M.concurrency(dict(terraform, workdir="terraform")) is None, "a working directory is a barrier, reviewed or not"
+    finally:
+        del M.CONCURRENT_REVIEWED[reviewed_key]
+    # From the workflow file: a job-level env added to validate.yml makes every reviewed step of that job a barrier.
+    text = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert text.count("\n    runs-on: homelab-iac\n") == 1, "one job in validate.yml"
+    text = text.replace("\n    runs-on: homelab-iac\n", "\n    runs-on: homelab-iac\n    env:\n      GATE_REVIEW_PROBE: '1'\n")
+    with tempfile.TemporaryDirectory() as probe_root:
+        shutil.copytree(ROOT / ".forgejo", Path(probe_root) / ".forgejo")
+        (Path(probe_root) / ".forgejo/workflows/validate.yml").write_text(text)
+        probed = {(e["workflow"], e["name"]): e for e in M.plan(Path(probe_root))}
+        for key in M.CONCURRENT_REVIEWED:
+            assert M.concurrency(probed[key[:2]]) is None, f"{key[1]}: a job-level env gained keeps it concurrent"
+    assert "TF_PLUGIN_CACHE_DIR=\"$terraform_data_root/plugin-cache\"" in terraform["script"]
 
     # Tool pins: the trusted table, the CI workflow and the role install the same files.
     role = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["agent_gate_tools"]
@@ -939,6 +999,653 @@ def toy_gate_files(marks: Path, breaks="third", body='echo third >> "$MARKS/orde
     }
 
 
+CONCURRENT_VALIDATE = """\
+name: Validate
+on:
+  push:
+    branches: [main]
+jobs:
+  validate:
+    runs-on: homelab-iac
+    env:
+      MARKS: {marks}
+    steps:
+      - name: Check out repository
+        uses: https://code.forgejo.org/actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Rebuild controller environment
+        run: echo rebuild >> "$MARKS/order"
+{middle}
+      - name: after
+        run: echo "after $(date +%s.%N)" >> "$MARKS/times"
+"""
+# Each check target records when it starts and ends (and its shell's pid): `make NAME-check`, a concurrent line.
+CONCURRENT_MAKEFILE = TOY_MAKEFILE + """\
+%-check:
+\t@echo "start $* $$(date +%s.%N) $$$$" >> "$(MARKS)/times"; sleep $(or $(SLEEP_$*),1); \\
+\t  case "$*" in fail*) echo "exit $*" >> "$(MARKS)/times"; exit 3 ;; esac; echo "end $* $$(date +%s.%N)" >> "$(MARKS)/times"
+# A check whose child ignores TERM (and records its pid): only KILL to its process group ends it.
+stubborn-check:
+\t@sh -c 'trap "" TERM; sleep 120 & echo $$! > "$(MARKS)/stubborn.pid"; wait'
+"""
+
+
+def concurrent_steps(*names):
+    return "\n".join(f"      - name: {n}\n        env:\n          SLEEP_{n}: '{s}'\n        run: make {n}-check"
+                     for n, s in names)
+
+
+def intervals(marks):
+    starts, ends, pids = {}, {}, {}
+    for line in (marks / "times").read_text().splitlines():
+        kind, *rest = line.split()
+        if kind == "start":
+            starts[rest[0]], pids[rest[0]] = float(rest[1]), int(rest[2])
+        elif kind == "end":
+            ends[rest[0]] = float(rest[1])
+        elif kind == "exit":
+            continue
+        else:
+            ends["after"] = starts["after"] = float(rest[0])
+    return starts, ends, pids
+
+
+def check_gate_concurrency(tmp: Path):
+    """TASK-112: concurrent steps overlap, at most MERGE_GATE_JOBS at a time; barriers wait for everything before them;
+    results print in the plan's order; a failure stops the steps still running and names every step that did not finish."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-concurrent"
+    files = toy_gate_files(marks) | {"Makefile": CONCURRENT_MAKEFILE, ".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("a", "1.5"), ("b", "0.2"), ("c", "1.5"), ("d", "0.2")))}
+    write_files(repo, files)
+    git(repo, env, "init", "-q")
+    sha = commit_all(repo, env, "toy: four concurrent checks")
+    gate = repo / "scripts/merge-gate.sh"
+    plan = run([sys.executable, str(repo / "scripts/merge-gate-steps.py"), "--root", str(repo), "--list"], repo, env).stdout
+    assert plan.count("[concurrent]") == 4 and "Rebuild controller environment  [" not in plan, plan
+
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2"), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0 and f"merge-gate: PASS sha={sha} " in out and " ran=7 skipped=2 " in out, out
+    assert "merge-gate: jobs 2 (concurrent steps: 4;" in out, out
+    # Printed in the plan's order whatever the order they ended in (b and d end before a and c).
+    order = [int(m) for m in re.findall(r"^merge-gate: (?:ok  |skip) +(\d+)/", out, re.M)]
+    assert order == sorted(order) and len(order) == 10, out
+    starts, ends, _ = intervals(marks)
+    assert set(starts) == {"a", "b", "c", "d", "after"} and set(ends) >= {"a", "b", "c", "d"}, starts
+    assert starts["b"] < ends["a"] and starts["a"] < ends["b"], "a and b overlap"
+    running = max(sum(starts[n] <= t < ends[n] for n in "abcd") for t in (starts[n] for n in "abcd"))
+    assert running == 2, f"at most MERGE_GATE_JOBS at once, and that many: {running}"
+    assert starts["after"] >= max(ends[n] for n in "abcd"), "a barrier starts after every step before it"
+    timing = re.search(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=2 concurrent=4 "
+                       r"(memory_high=\d+ memory_max=\d+|memory_events=unavailable)$", out, re.M)
+    assert timing, out  # its seconds are not compared: this test itself runs inside a loaded gate
+    assert out.index("merge-gate: timing ") < out.index("merge-gate: PASS "), "nothing of the gate's after the result"
+
+    # A barrier between concurrent steps: it starts after the concurrent step before it has ended, and the concurrent
+    # steps after it start when it has ended (and overlap with each other again). Order and overlap, never seconds.
+    (marks / "times").unlink()
+    barrier_step = ('      - name: mid\n        run: |\n'
+                    '          echo "start mid $(date +%s.%N) $$" >> "$MARKS/times"\n          sleep 0.5\n'
+                    '          echo "end mid $(date +%s.%N)" >> "$MARKS/times"')
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle="\n".join((concurrent_steps(("a", "1"), ("b", "0.2")), barrier_step,
+                                       concurrent_steps(("c", "1"), ("d", "1")))))})
+    commit_all(repo, env, "toy: a barrier between concurrent checks")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4"), check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    starts, ends, _ = intervals(marks)
+    assert starts["mid"] >= max(ends["a"], ends["b"]), "a barrier waits for every concurrent step before it"
+    assert min(starts["c"], starts["d"]) >= ends["mid"], "concurrent steps after a barrier wait for it"
+    assert starts["c"] < ends["d"] and starts["d"] < ends["c"], "and overlap with each other again"
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("a", "1.5"), ("b", "0.2"), ("c", "1.5"), ("d", "0.2")))})
+    commit_all(repo, env, "toy: four concurrent checks again")
+
+    # memory.events of the gate's own cgroup (path from /proc/self/cgroup): its high and max counters, or unavailable.
+    cgroup = Path((Path("/proc/self/cgroup").read_text().split("0::", 1) + [""])[1].strip().lstrip("/"))
+    fake_root = tmp / "cgroup-root"
+    (fake_root / cgroup).mkdir(parents=True)
+    (fake_root / cgroup / "memory.events").write_text("low 0\nhigh 7\nmax 2\noom 0\noom_kill 0\n")
+    for root, expected in ((fake_root, "memory_high=7 memory_max=2"), (tmp / "no-cgroup", "memory_events=unavailable")):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_CGROUP_ROOT=str(root)),
+                     check=False)
+        assert result.returncode == 0 and re.search(rf"^merge-gate: timing .* concurrent=4 {expected}$", result.stdout, re.M), \
+            result.stdout
+
+    # MERGE_GATE_JOBS=1: every step alone, in order, as before.
+    (marks / "times").unlink()
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="1"), check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    starts, ends, _ = intervals(marks)
+    assert ends["a"] <= starts["b"] and ends["b"] <= starts["c"] and ends["c"] <= starts["d"], (starts, ends)
+    for bad in ("0", "x", "100", "-1"):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS=bad), check=False)
+        assert result.returncode == 2 and "MERGE_GATE_JOBS must be a number from 1 to 99" in result.stderr, bad
+    for bad in ("x", "-1", "1.5", "1000"):
+        result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_STOP_GRACE=bad), check=False)
+        assert result.returncode == 2 and "MERGE_GATE_STOP_GRACE must be a number of seconds" in result.stderr, bad
+
+    # A failure in a concurrent group: reported with its step's name; the slow neighbour is stopped (its whole process
+    # group: its shell never reaches its end), the rest are named as not started; exit 1, the work directory kept.
+    (marks / "times").unlink()
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("slow", "30"), ("fail", "0.3"), ("later", "0.1")))})
+    commit_all(repo, env, "toy: a failure beside a slow check")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="3", MERGE_GATE_STOP_GRACE="2"),
+                 check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out  # stopped, not waited for: "slow" never reaches its end (below)
+    assert re.search(r"^merge-gate: FAIL step 5/\d+ validate\.yml: fail \(exit 2, [0-9.]+s\)$", out, re.M), out
+    assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: slow \(stopped after [0-9.]+s: step 5 failed\)$", out, re.M), out
+    assert re.search(r"^merge-gate: cancel  7/\d+ validate\.yml: after \(not started: step 5 failed\)$", out, re.M), out
+    assert re.search(r"^merge-gate: cancel  9/\d+ harness-docs-validate\.yml: docs \(not started: step 5 failed\)$", out, re.M), out
+    assert "PASS" not in out and "NOT validated; work directory kept" in out, out
+    later = re.search(r"^merge-gate: (ok  |cancel)  6/\d+ validate\.yml: later ", out, re.M)
+    assert later, "the third concurrent step either finished or is named"
+    starts, ends, pids = intervals(marks)
+    assert "slow" not in ends and "after" not in starts, (starts, ends)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pids["slow"], 0)
+        raise AssertionError("the stopped step's shell still runs")
+    assert out.index("merge-gate: FAIL step 5/") < out.index("merge-gate: cancel  7/"), "the plan's order"
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+
+def gone(pid):
+    """True when no process has this pid (a zombie of ours counts as gone)."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return state == "Z"
+
+
+def gone_soon(pid, seconds=5):
+    """gone(), allowing for the moment between KILL and the process's end (the gate exits right after sending it)."""
+    deadline = time.monotonic() + seconds
+    while not gone(pid):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def wait_for(path, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not (path.exists() and path.read_text().strip()):
+        assert time.monotonic() < deadline, f"{path} never appeared"
+        time.sleep(0.05)
+    return int(path.read_text())
+
+
+def check_gate_stop(tmp: Path):
+    """TASK-112 review: after a failure a stopped step's process group gets KILL when the grace period ends, even when
+    its leader is already gone (a child that ignores TERM); INT or TERM to the gate stops every running step."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-stop"
+    write_files(repo, toy_gate_files(marks) | {"Makefile": CONCURRENT_MAKEFILE, ".forgejo/workflows/validate.yml":
+                CONCURRENT_VALIDATE.format(marks=marks, middle=concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a stubborn check beside a failing one")
+    gate = repo / "scripts/merge-gate.sh"
+    start = time.monotonic()
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="2"), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1 and time.monotonic() - start < 30, out
+    assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: stubborn \(stopped after ", out, re.M), out
+    assert gone_soon(int((marks / "stubborn.pid").read_text())), "the child that ignores TERM is killed when the gate returns"
+
+    # KILL goes only to stopped groups still alive (a gone group's id may be reused): kill_stopped as the gate defines
+    # it, with every kill logged, on one live group and one that has ended.
+    text = gate.read_text()
+    functions = text[text.index("groups_alive() {"):text.index("\non_signal() {")]
+    live = subprocess.Popen(["setsid", "sleep", "60"])
+    ended = subprocess.Popen(["setsid", "true"])
+    ended.wait()
+    try:
+        probe = run(["bash", "-c", 'set -euo pipefail\nkill() { echo "kill $*" >> "$LOG"; builtin kill "$@"; }\n'
+                     'us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }\n' + functions +
+                     f'\nstop_grace=0 stop_at=0 stop_groups=({ended.pid} {live.pid})\nkill_stopped\n'],
+                    tmp, dict(env, LOG=str(tmp / "kills.log")))
+        assert probe.returncode == 0, probe.stderr
+        kills = (tmp / "kills.log").read_text().splitlines()
+        assert f"kill -KILL -- -{live.pid}" in kills and f"kill -KILL -- -{ended.pid}" not in kills, kills
+        assert live.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            live.kill()
+
+    # Two steps that fail on their own while the gate cannot reap (stopped): both are reported as FAIL with their output,
+    # in the plan's order; neither is called cancelled (it was sent TERM after it had already exited with 2).
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("failone", "1"), ("failtwo", "1")))})
+    commit_all(repo, env, "toy: two failing checks")
+    with contextlib.suppress(FileNotFoundError):
+        (marks / "times").unlink()
+    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2"))
+
+    def marked(*words, seconds=30):
+        deadline = time.monotonic() + seconds
+        while not all(w in ((marks / "times").read_text() if (marks / "times").exists() else "") for w in words):
+            assert time.monotonic() < deadline, f"never marked: {words}"
+            time.sleep(0.05)
+
+    marked("start failone", "start failtwo")
+    gate_process.send_signal(signal.SIGSTOP)
+    try:
+        marked("exit failone", "exit failtwo")
+        time.sleep(0.5)
+    finally:
+        gate_process.send_signal(signal.SIGCONT)
+    out, _ = gate_process.communicate(timeout=60)
+    assert gate_process.returncode == 1, out
+    fails = re.findall(r"^merge-gate: FAIL step (\d+)/\d+ validate\.yml: (\w+) \(exit 2, ", out, re.M)
+    assert fails == [("4", "failone"), ("5", "failtwo")], out
+    assert out.count("Error 3") == 2 and not re.search(r"^merge-gate: cancel +[45]/", out, re.M), out
+
+    # TERM to the gate while it waits out the grace period after a failure (every leader reaped, a child that ignores
+    # TERM still alive): the child still gets KILL before the gate exits.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    commit_all(repo, env, "toy: a stubborn check beside a failing one, again")
+    for name in ("stubborn.pid", "times"):
+        with contextlib.suppress(FileNotFoundError):
+            (marks / name).unlink()
+    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
+    stubborn = wait_for(marks / "stubborn.pid")
+    marked("exit fail")
+    time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
+    assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
+    gate_process.send_signal(signal.SIGTERM)
+    out, _ = gate_process.communicate(timeout=30)
+    assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
+    assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+    # This test's own sleeps only (the machine is shared: another account's processes are neither ours nor readable).
+    naps = run(["pgrep", "-u", str(os.getuid()), "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
+    ours = []
+    for nap in naps:
+        with contextlib.suppress(OSError):  # gone since pgrep, or not readable
+            if f"MERGE_GATE_TMPDIR={tmp}\0".encode() in Path(f"/proc/{nap}/environ").read_bytes():
+                ours.append(nap)
+    assert not ours, "the watchdog's sleep ends with the watchdog"
+
+    # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("stubborn", "0"), ("long", "120")))})
+    commit_all(repo, env, "toy: a stubborn check beside a long one")
+    for signal_number, code, word in ((signal.SIGINT, 130, "INT"), (signal.SIGTERM, 143, "TERM")):
+        (marks / "stubborn.pid").unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (marks / "times").unlink()
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="2"))
+        stubborn = wait_for(marks / "stubborn.pid")
+        deadline = time.monotonic() + 30
+        while "start long" not in ((marks / "times").read_text() if (marks / "times").exists() else ""):
+            assert time.monotonic() < deadline, "the long check never started"
+            time.sleep(0.05)
+        _, _, pids = intervals(marks)
+        gate_process.send_signal(signal_number)
+        out, _ = gate_process.communicate(timeout=30)
+        assert gate_process.returncode == code and f"merge-gate: interrupted ({word}): the running steps were stopped" in out, out
+        assert gone_soon(stubborn) and gone_soon(pids["long"]), f"{word}: every running step is stopped"
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+
+def check_gate_signals(tmp: Path):
+    """TASK-112 review: what a step runs starts with the signal dispositions CI gives it (SIGINT, SIGQUIT, SIGPIPE not
+    ignored; read by a program of the step: bash ignores SIGQUIT in itself, never in what it starts),
+    alone or beside others (bash starts background commands with SIGINT and SIGQUIT ignored, and that survives exec)."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-signals"
+    write_files(repo, toy_gate_files(marks, body='grep "^SigIgn:" /proc/self/status >> "$MARKS/sigign"'))
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a step that reports its ignored signals")
+    for jobs in ("1", "2"):
+        with contextlib.suppress(FileNotFoundError):
+            (marks / "sigign").unlink()
+        result = run(["bash", str(repo / "scripts/merge-gate.sh"), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS=jobs),
+                     check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
+        mask = int((marks / "sigign").read_text().split()[1], 16)
+        for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE):
+            assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
+
+
+REPORT = ROOT / "scripts/merge-gate-report.py"
+SHA_A, SHA_B, TREE = "a" * 40, "b" * 40, "c" * 40
+
+
+def gate_output(sha, seconds, fail=False):
+    """Steps-unit output as merge-gate.sh prints it (labels with parentheses, a skip reason with parentheses)."""
+    lines = [f"merge-gate: candidate {sha} tree {TREE}",
+             "merge-gate-steps: tools verified: gitleaks 8.30.1, terraform 1.16.1, tofu 1.13.9",
+             "merge-gate: jobs 6 (concurrent steps: 2; MERGE_GATE_JOBS sets it, 1 runs every step alone)",
+             "merge-gate: skip  1/5 validate.yml: Check out repository (the gate checks out (exactly) the commit)",
+             f"merge-gate: ok    2/5 validate.yml: Rebuild controller environment ({seconds[0]}s)",
+             "merge-gate: skipped-case 2 | SKIPPED case_x: no loopback"]
+    if fail:
+        lines += ["merge-gate: FAIL step 3/5 validate.yml: Test the gate (offline) (exit 1, 4.5s)",
+                  "merge-gate: --- last 40 lines of its output ---", "  | merge-gate: ok    9/9 forged (1s)",
+                  "merge-gate: --- end of output; full log: /w/logs/003.log ---",
+                  "merge-gate: cancel  4/5 validate.yml: Slow check (stopped after 2.0s: step 3 failed)",
+                  "merge-gate: cancel  5/5 harness-docs-validate.yml: docs (not started: step 3 failed)",
+                  "merge-gate: timing steps=7.0s summed=8.5s jobs=6 concurrent=2"]
+    else:
+        lines += [f"merge-gate: ok    3/5 validate.yml: Test the gate (offline) ({seconds[1]}s)",
+                  f"merge-gate: ok    4/5 validate.yml: Slow check ({seconds[2]}s)",
+                  "merge-gate: ok    5/5 harness-docs-validate.yml: docs (0.4s)",
+                  "merge-gate: timing steps=99.0s summed=120.0s jobs=6 concurrent=2 memory_high=0 memory_max=0",
+                  f"merge-gate: PASS sha={sha} tree={TREE} ran=4 skipped=1 cases_skipped=1 total=5 tools=verified base=none plan=lead"]
+    return "\n".join(lines) + "\n"
+
+
+def check_report(tmp: Path):
+    """TASK-112: the run report on success, failure and skips, the comparison with the previous passing run, the metric
+    text (bounded labels), and a failed push that changes nothing but its own exit status."""
+    spec = importlib.util.spec_from_file_location("merge_gate_report", REPORT)
+    R = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(R)
+    parsed = R.parse_output(gate_output(SHA_A, (100.0, 50.0, 10.0)).splitlines())
+    assert [(s["index"], s["result"]) for s in parsed["steps"]] == [(1, "skipped"), (2, "ok"), (3, "ok"), (4, "ok"), (5, "ok")]
+    assert parsed["steps"][0]["reason"] == "the gate checks out (exactly) the commit" and parsed["steps"][0]["name"] == "Check out repository"
+    assert parsed["steps"][2] == {"index": 3, "workflow": "validate.yml", "name": "Test the gate (offline)", "result": "ok", "seconds": 50.0}
+    assert parsed["steps"][1]["cases_skipped"] == 1 and parsed["result_line"] == "PASS" and parsed["sha"] == SHA_A
+    # Beyond the 50 named cases of a step the gate prints one skipped-more line with the rest's count: counted too.
+    overflow = R.parse_output(["merge-gate: ok    2/5 validate.yml: x (1.0s)",
+                               *["merge-gate: skipped-case 2 | SKIPPED case"] * 50, "merge-gate: skipped-more 2 7"])
+    assert overflow["steps"][0]["cases_skipped"] == 57, overflow["steps"]
+    assert parsed["tools"] == {"gitleaks": "8.30.1", "terraform": "1.16.1", "tofu": "1.13.9"} and parsed["tools_verified"]
+    assert parsed["timing"] == {"wall_seconds": 99.0, "summed_seconds": 120.0, "jobs": 6, "concurrent": 2,
+                                "memory_high_events": 0, "memory_max_events": 0}
+    throttled = R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2 memory_high=12 memory_max=0"])
+    assert throttled["timing"]["memory_high_events"] == 12 and throttled["timing"]["memory_max_events"] == 0
+    assert R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2 memory_events=unavailable"]
+                          )["timing"]["memory_high_events"] is None
+    assert R.parse_output(["merge-gate: timing steps=1.0s summed=1.0s jobs=4 concurrent=2"])["timing"]["jobs"] == 4, \
+        "the format before the memory counters still reads"
+    report = {"units": [{"label": "main", "mode": "steps", "timing": throttled["timing"]}]}
+    assert R.memory_line(report) == "high 12, max 0 (**throttled above MemoryHigh: lower the jobs**)"
+    assert R.memory_line({"units": []}) == "not reported"
+    failed = R.parse_output(gate_output(SHA_B, (3.0,), fail=True).splitlines())
+    assert [(s["index"], s["result"]) for s in failed["steps"]] == [(1, "skipped"), (2, "ok"), (3, "failed"), (4, "cancelled"), (5, "cancelled")]
+    assert failed["steps"][2]["exit"] == 1 and failed["steps"][3]["seconds"] == 2.0, failed["steps"]
+    assert all(s["index"] != 9 for s in failed["steps"]), "an indented output line is no gate line"
+    # A step that prints gate-shaped lines: an index seen twice is conflicting, and FAIL or cancel wins over ok.
+    forged = R.parse_output(["merge-gate: ok    3/5 validate.yml: x (1.0s)",
+                             "merge-gate: FAIL step 3/5 validate.yml: x (exit 1, 2.0s)",
+                             "merge-gate: ok    3/5 validate.yml: x (1.0s)",
+                             "merge-gate: ok    4/5 validate.yml: y (1.0s)",
+                             "merge-gate: cancel  4/5 validate.yml: y (not started: step 3 failed)",
+                             "merge-gate: ok    5/5 validate.yml: z (1.0s)"])["steps"]
+    assert [(s["index"], s["result"], s.get("conflicting", False)) for s in forged] == \
+        [(3, "failed", True), (4, "cancelled", True), (5, "ok", False)], forged
+    assert R.totals([{"seconds": 1, "steps": forged}])["steps_conflicting"] == 2
+    # The old format (whole seconds) still reads.
+    assert R.parse_output(["merge-gate: ok    2/5 validate.yml: x (12s)"])["steps"][0]["seconds"] == 12.0
+
+    stamps = tmp / "stamps"
+    stamps.mkdir()
+
+    def integration(sha, out_text, result, exit_status, unit_seconds, checks_rc=0):
+        (tmp / f"{sha}.checks.out").write_text(f"merge-gate: candidate {sha} tree {TREE} (trusted checks)\n"
+                                               f"merge-gate: CHECKS-PASS sha={sha} tree={TREE} secret-scan=clean\n")
+        (tmp / f"{sha}.steps.out").write_text(out_text)
+        units = tmp / f"{sha}.units.tsv"
+        units.write_text(f"trusted\tchecks\t1\t{checks_rc}\t1000000000\t1005000000\t{tmp / f'{sha}.checks.out'}\n"
+                         f"main\tsteps\t1\t{exit_status}\t1005000000\t{1005000000 + unit_seconds * 1000000}\t{tmp / f'{sha}.steps.out'}\n")
+        env = dict(os.environ, JOB_METRICS_URL="off")
+        return run([sys.executable, "-I", "-B", str(REPORT), "--units", str(units), "--stamps", str(stamps), "--sha", sha,
+                    "--tree", TREE, "--base", "d" * 40, "--result", result, "--exit", str(exit_status),
+                    "--started", "999000000", "--finished", str(1006000000 + unit_seconds * 1000000)], tmp, env, check=False)
+
+    # A passing run: JSON and Markdown beside the stamps, no comparison yet.
+    result = integration(SHA_A, gate_output(SHA_A, (100.0, 50.0, 10.0)), "pass", 0, 160)
+    assert result.returncode == 0 and "pass, gate 165s" in result.stdout, result.stdout + result.stderr
+    first = json.loads((stamps / f"{SHA_A}.report.json").read_text())
+    assert first["result"] == "pass" and first["sha"] == SHA_A and first["tree"] == TREE and first["gate_seconds"] == 165.0
+    assert [(u["label"], u["mode"], u["result"]) for u in first["units"]] == [("trusted", "checks", "pass"), ("main", "steps", "pass")]
+    assert first["totals"]["steps_ok"] == 4 and first["totals"]["steps_skipped"] == 1 and first["comparison"] is None
+    assert first["tools"]["gitleaks"] == "8.30.1" and first["jobs"] == [6]
+    md = (stamps / f"{SHA_A}.report.md").read_text()
+    assert md.startswith(f"# Merge gate PASS {SHA_A[:12]}") and "## Slowest ten steps" in md and "No earlier passing report" in md
+    slowest = md.split("## Slowest ten steps", 1)[1].split("##", 1)[0]
+    assert slowest.index("| 100.0 | ok | main | validate.yml: Rebuild controller environment |") \
+        < slowest.index("| 50.0 | ok | main | validate.yml: Test the gate (offline) |"), slowest
+    assert "Check out repository" not in slowest, "skipped steps are not among the slowest"
+    # A failing run: written too, failed and cancelled steps named; the comparison is against the passing run.
+    result = integration(SHA_B, gate_output(SHA_B, (3.0,), fail=True), "fail", 1, 7)
+    assert result.returncode == 0, result.stderr
+    second = json.loads((stamps / f"{SHA_B}.report.json").read_text())
+    assert second["result"] == "fail" and second["units"][1]["result"] == "fail" and second["totals"]["steps_failed"] == 1
+    assert second["totals"]["steps_cancelled"] == 2 and second["comparison"]["previous_sha"] == SHA_A
+    assert "## Failed and cancelled" in (stamps / f"{SHA_B}.report.md").read_text()
+    # A slower passing run: warned above 20 % and 30 s, for the gate and per step; a small change is not.
+    sha_c = "e" * 40
+    result = integration(sha_c, gate_output(sha_c, (100.0, 90.0, 12.0)), "pass", 0, 200)
+    third = json.loads((stamps / f"{sha_c}.report.json").read_text())
+    comparison = third["comparison"]
+    assert comparison["previous_sha"] == SHA_A, "the previous passing run, not the failed one"
+    assert comparison["total"] == {"before": 165.0, "after": 205.0, "delta": 40.0, "percent": 24.2}, comparison["total"]
+    warnings = comparison["warnings"]
+    assert len(warnings) == 2 and warnings[0].startswith("the gate took 205s, 40s (24 %) more than aaaaaaaaaaaa"), warnings
+    assert "step 'validate.yml: Test the gate (offline)' took 90s, 40s (80 %) more" in warnings[1], warnings
+    assert "merge-gate-report: WARNING the gate took 205s" in result.stdout, result.stdout
+    assert "**WARNING** the gate took 205s" in (stamps / f"{sha_c}.report.md").read_text()
+    assert comparison["cases_skipped"] == {"before": 1, "after": 1, "grew": []}, "as many self-skipped cases: no warning"
+    step = next(r for r in comparison["steps"] if r["name"] == "Slow check")
+    assert step == {"workflow": "validate.yml", "name": "Slow check", "before": 10.0, "after": 12.0, "delta": 2.0, "percent": 20.0}
+    assert R.slower(100, 131) and not R.slower(100, 119) and not R.slower(10, 39) and not R.slower(0, 100)
+    assert [R.peak_bytes(v) for v in ("512B", "16.0K", "1.5G", "2T", "", "1.5X", "x")] == \
+        [512, 16384, 3 * 2 ** 29, 2 * 2 ** 40, None, None, None]
+    # More self-skipped cases than the previous passing run: a warning naming the step that grew.
+    sha_d = "f" * 40
+    more = gate_output(sha_d, (100.0, 50.0, 10.0)).replace(
+        "merge-gate: ok    3/5 validate.yml: Test the gate (offline) (50.0s)\n",
+        "merge-gate: ok    3/5 validate.yml: Test the gate (offline) (50.0s)\n"
+        "merge-gate: skipped-case 3 | SKIPPED case_y: download timed out\nmerge-gate: skipped-case 3 | SKIPPED case_z: same\n")
+    assert more.count("skipped-case 3 ") == 2
+    result = integration(sha_d, more, "pass", 0, 160)
+    cases = json.loads((stamps / f"{sha_d}.report.json").read_text())["comparison"]["cases_skipped"]
+    assert cases == {"before": 1, "after": 3, "grew": [{"workflow": "validate.yml", "name": "Test the gate (offline)",
+                                                        "before": 0, "after": 2}]}, cases
+    assert ("merge-gate-report: WARNING 3 test case(s) skipped themselves, 2 more than eeeeeeeeeeee: step "
+            "'validate.yml: Test the gate (offline)' 0 to 2") in result.stdout, result.stdout
+    # The metric text: one sample per measure, labels job, instance and result only (no commit, run or branch).
+    text = R.metrics(third, "mgmt-control-01")
+    assert text.count("\n") == 3 and SHA_A not in text and sha_c not in text, text
+    for line in text.splitlines():
+        labels = re.fullmatch(r"homelab_merge_gate_[a-z_]+\{(.*)\} [0-9.]+", line).group(1)
+        assert sorted(k for k, _ in re.findall(r'(\w+)="([^"]*)"', labels)) == ["instance", "job", "result"], line
+    assert 'homelab_merge_gate_duration_seconds{job="merge-gate",instance="mgmt-control-01",result="pass"} 205.0' in text
+    # A push that fails: the report stands, the script says so and exits 1 (lead-integrate.sh ignores that).
+    for path in stamps.iterdir():
+        path.unlink()
+    env = dict(os.environ, JOB_METRICS_URL="not a url")
+    (tmp / "units.tsv").write_text(f"main\tsteps\t1\t0\t1\t2000001\t{tmp / f'{SHA_A}.steps.out'}\n")
+    result = run([sys.executable, "-I", "-B", str(REPORT), "--units", str(tmp / "units.tsv"), "--stamps", str(stamps),
+                  "--sha", SHA_A, "--result", "pass", "--started", "0", "--finished", "3000000"], tmp, env, check=False)
+    assert result.returncode == 1 and "metric push failed" in result.stderr and (stamps / f"{SHA_A}.report.json").exists(), result.stderr
+    # A push that raises anything else (a bug in the helper, an unexpected reply): the same.
+    class Broken:
+        @staticmethod
+        def url_from(variable):
+            return "http://192.0.2.1:9/import"
+
+        @staticmethod
+        def push(text, url):
+            raise RuntimeError("unexpected")
+
+    # The pusher is scripts/job_metrics.py (TASK-109: the one address and the one push): url_from("JOB_METRICS_URL"),
+    # None meaning off, then one push(text, url).
+    assert R.load_pusher().__file__ == str(ROOT / "scripts/job_metrics.py")
+    calls = []
+
+    class Recording:
+        url = "http://192.0.2.1:9/import"
+
+        @classmethod
+        def url_from(cls, variable):
+            calls.append(("url_from", variable))
+            return cls.url
+
+        @staticmethod
+        def push(text, url):
+            calls.append(("push", url, text.count("\n")))
+
+    original = R.load_pusher
+    try:
+        written = json.loads((stamps / f"{SHA_A}.report.json").read_text())
+        R.load_pusher = lambda: Recording
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert R.write(dict(written), stamps, True) == 0
+            Recording.url = None
+            assert R.write(dict(written), stamps, True) == 0
+        assert calls == [("url_from", "JOB_METRICS_URL"), ("push", "http://192.0.2.1:9/import", 3),
+                         ("url_from", "JOB_METRICS_URL")], calls
+        R.load_pusher = lambda: Broken
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            assert R.write(dict(written), stamps, True) == 1
+        assert "metric push failed (RuntimeError: unexpected)" in stderr.getvalue(), stderr.getvalue()
+    finally:
+        R.load_pusher = original
+    # A hand run's output.
+    (tmp / "hand.out").write_text(gate_output(SHA_A, (1.0, 2.0, 3.0)))
+    result = run([sys.executable, "-I", "-B", str(REPORT), "--gate-output", str(tmp / "hand.out"), "--out", str(tmp / "hand"),
+                  "--no-push"], tmp, os.environ, check=False)
+    hand = json.loads((tmp / f"hand/{SHA_A}.report.json").read_text())
+    assert result.returncode == 0 and hand["result"] == "pass" and hand["units"][0]["label"] == "local", result.stderr
+
+
+def check_integration_report(tmp: Path):
+    """TASK-112: lead-integrate.sh writes the report with main's copy of merge-gate-report.py when the integration ends,
+    passing or failing, and nothing the report does changes the result."""
+    report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
+    stamps = lead / ".local/merge-gate"
+    mode = tmp / "fake-gate.mode"
+    worker_branch(lead, env, "task/report", {"feature-1.txt": "one\n"})
+    mode.write_text("pass")
+    rc, out = integrate(lead, env, "task/report")
+    assert rc == 0, out
+    sha = git(lead, env, "rev-parse", "main")
+    report = json.loads((stamps / f"{sha}.report.json").read_text())
+    assert report["result"] == "pass" and report["exit_status"] == 0 and report["sha"] == sha, report
+    assert [(u["label"], u["mode"], u["attempt"], u["result"]) for u in report["units"]] == \
+        [("trusted", "checks", 1, "pass"), ("main", "steps", 1, "pass")], report["units"]
+    assert all(u["seconds"] >= 0 for u in report["units"]) and report["log"] == str(stamps / f"integrate.{report['log'].split('integrate.')[1]}")
+    assert f"lead-integrate: merge-gate-report: {stamps / sha}.report.json and .md: pass" in out, out
+    assert (stamps / f"{sha}.report.md").read_text().startswith(f"# Merge gate PASS {sha[:12]}")
+    # The memory peak is systemd-run's, read from its own stderr after the unit ended (the stub prints 1.5G), never
+    # from the unit's output: the unit's stderr is its stdout (a forged line there is only unit output).
+    assert [u["memory_peak"] for u in report["units"]] == ["1.5G", "1.5G"], report["units"]
+    assert report["memory_peak_bytes"] == int(1.5 * 2 ** 30), report["memory_peak_bytes"]
+    assert "lead-integrate: systemd-run | Memory peak: 1.5G (swap: 0B)" in out, out
+    assert "- memory peak of the steps unit: 1.50 GiB (systemd)" in (stamps / f"{sha}.report.md").read_text()
+    # A failing gate: the same refusal and exit status, and a report of the failure beside the passing one.
+    worker_branch(lead, env, "task/report-fail", {"feature-2.txt": "two\n"})
+    mode.write_text("fail")
+    rc, out = integrate(lead, env, "task/report-fail")
+    assert rc == 1 and "the main merge gate failed" in out and git(lead, env, "rev-parse", "main") == sha, out
+    failed = [json.loads(p.read_text()) for p in stamps.glob("*.report.json") if p.name != f"{sha}.report.json"]
+    assert len(failed) == 1 and failed[0]["result"] == "fail" and failed[0]["exit_status"] == 1, failed
+    assert failed[0]["units"][-1]["result"] == "fail" and failed[0]["comparison"]["previous_sha"] == sha
+    assert failed[0]["units"][-1]["steps"] == [{"index": 3, "workflow": "validate.yml", "name": "toy", "result": "failed",
+                                                "exit": 1, "seconds": 0.0}], failed[0]["units"]
+    drop_worktrees(lead, env)
+    # A systemd-run that prints no peak (older than 256), and a unit that prints a forged one: none is recorded.
+    worker_branch(lead, env, "task/no-peak", {"feature-4.txt": "four\n"})
+    mode.write_text("forgepeak")
+    rc, out = integrate(lead, dict(env, STUB_MEMORY_PEAK=""), "task/no-peak")
+    assert rc == 0 and "systemd-run reported no memory peak for merge-gate-" in out, out
+    peakless = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert peakless["memory_peak_bytes"] is None and {u["memory_peak"] for u in peakless["units"]} == {None}, peakless
+    assert "not reported (systemd-run prints it from systemd 256 on)" in \
+        (stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
+    # MERGE_GATE_JOBS reaches the steps unit as one more Environment= (and is an override the stamp names); a
+    # malformed value stops the run before anything.
+    worker_branch(lead, env, "task/jobs", {"feature-3.txt": "three\n"})
+    mode.write_text("pass")
+    rc, out = integrate(lead, dict(env, MERGE_GATE_JOBS="x"), "task/jobs")
+    assert rc == 1 and "MERGE_GATE_JOBS must be a number from 1 to 99" in out, out
+    # A malformed report timeout stops the run as early, before any temporary directory or trap exists.
+    for bad in ("0", "x", "10000"):
+        rc, out = integrate(lead, dict(env, LEAD_INTEGRATE_REPORT_TIMEOUT=bad), "task/jobs")
+        assert rc == 1 and "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds" in out, out
+        assert "lead-integrate: running" not in out and "merge-gate-report" not in out, out
+    rc, out = integrate(lead, dict(env, MERGE_GATE_JOBS="3"), "task/jobs")
+    assert rc == 0, out
+    argv = (tmp / "systemd-run.argv").read_text()
+    assert "Environment=MERGE_GATE_JOBS=3" in argv, argv
+    assert "env_override=MERGE_GATE_JOBS" in (stamps / f"{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
+    # The report and the push helper run as the lead: a candidate changing either touches the gate.
+    for path in ("scripts/merge-gate-report.py", "scripts/job_metrics.py"):
+        name = "task/touch-" + Path(path).stem
+        worker_branch(lead, env, name, {path: report_files[path] + "# changed\n"})
+        rc, out = integrate(lead, env, name)
+        assert rc == 1 and "refused: the candidate touches the gate" in out and path in out, out
+        drop_worktrees(lead, env)
+
+    # The push of main is refused: the run fails with git's status, and the report says fail (not pass).
+    hook = origin / "hooks/pre-receive"
+    hook.write_text("#!/bin/sh\necho refused by the test >&2\nexit 1\n")
+    hook.chmod(0o755)
+    worker_branch(lead, env, "task/push-refused", {"feature-5.txt": "five\n"})
+    mode.write_text("pass")
+    rc, out = integrate(lead, env, "task/push-refused")
+    pushed = git(lead, env, "rev-parse", "main")
+    assert rc != 0 and "refused by the test" in out, out
+    refused = json.loads((stamps / f"{pushed}.report.json").read_text())
+    assert refused["result"] == "fail" and refused["exit_status"] == rc, refused
+    hook.unlink()
+    drop_worktrees(lead, env)
+
+    # main's push hangs: the report is stopped after LEAD_INTEGRATE_REPORT_TIMEOUT, the result and the exit stand.
+    hang = tmp / "hang"
+    hang.mkdir()
+    signature = "def push(text: str, url: str = IMPORT_URL, timeout: float = 10.0) -> None:"
+    assert report_files["scripts/job_metrics.py"].count(signature) == 1, "job_metrics.push changed: adjust the hanging push"
+    hanging = report_files | {"scripts/job_metrics.py": report_files["scripts/job_metrics.py"].replace(
+        signature, signature + "\n    import time\n    time.sleep(600)\n\n\ndef _unused(text, url=IMPORT_URL, timeout=10.0):")}
+    env, origin, lead = setup_integration(hang, fake_gate_files("main") | hanging)
+    worker_branch(lead, env, "task/hanging-push", {"feature-1.txt": "one\n"})
+    (hang / "fake-gate.mode").write_text("pass")
+    start = time.monotonic()
+    rc, out = integrate(lead, dict(env, JOB_METRICS_URL="http://192.0.2.1:9/never", LEAD_INTEGRATE_REPORT_TIMEOUT="3"),
+                        "task/hanging-push")
+    assert rc == 0 and "main fast-forwarded" in out and time.monotonic() - start < 60, out
+    assert "the run report did not finish within 3s and was stopped (the result stands)" in out, out
+
+    # main's report script crashes: the integration's result does not change.
+    other = tmp / "broken"
+    other.mkdir()
+    env, origin, lead = setup_integration(other, fake_gate_files("main") | {"scripts/merge-gate-report.py": "import sys\nsys.exit(9)\n"})
+    worker_branch(lead, env, "task/broken-report", {"feature-1.txt": "one\n"})
+    (other / "fake-gate.mode").write_text("pass")
+    rc, out = integrate(lead, env, "task/broken-report")
+    assert rc == 0 and "main fast-forwarded" in out, out
+    assert not list((lead / ".local/merge-gate").glob("*.report.json"))
+    (other / "fake-gate.mode").write_text("fail")
+    worker_branch(lead, env, "task/broken-report-2", {"feature-2.txt": "two\n"})
+    rc, out = integrate(lead, env, "task/broken-report-2")
+    assert rc == 1 and "the main merge gate failed" in out, out
+
+
 def check_gate(tmp: Path):
     env = toy_env(tmp)
     marks = tmp / "marks"
@@ -1084,6 +1791,27 @@ def check_gate(tmp: Path):
     (plan_dir / "plan.tsv").chmod(0o644)
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, steps_env, check=False)
     assert result.returncode == 1 and "writable by the gate" in result.stdout, result.stdout
+    # concurrent.tsv (TASK-112) is bound like the plan: read-only, well-formed, naming run steps of the plan only.
+    plan_rows = [line.split("\t") for line in (plan_dir / "plan.tsv").read_text().splitlines()]
+    skip_index = next(r[0] for r in plan_rows if r[1] == "skip")
+    maps_index = next(r[0] for r in plan_rows if r[1] == "maps")
+    (plan_dir / "plan.tsv").chmod(0o444)
+    for content, writable, message in (("", True, "the plan's concurrent.tsv in"),
+                                       ("x\tforged\n", False, "the plan's concurrent.tsv has a malformed line"),
+                                       ("0\tforged\n", False, "the plan's concurrent.tsv has a malformed line"),
+                                       (f"{skip_index}\tforged\n", False, f"names step {skip_index}, which is not a run step"),
+                                       (f"{maps_index}\tforged\n", False, f"names step {maps_index}, which is not a run step"),
+                                       ("99\tforged\n", False, "names step 99, which is not a run step")):
+        plan_dir.chmod(0o755)
+        (plan_dir / "concurrent.tsv").chmod(0o644)
+        (plan_dir / "concurrent.tsv").write_text(content)
+        (plan_dir / "concurrent.tsv").chmod(0o644 if writable else 0o444)
+        plan_dir.chmod(0o555)
+        (marks / "order").unlink(missing_ok=True)
+        result = run(["bash", str(gate), str(repo), lead_planned], tmp, steps_env, check=False)
+        assert result.returncode == 1 and message in result.stdout, (content, result.stdout)
+        assert not (marks / "order").exists(), "refused before any step"
+    plan_dir.chmod(0o755)
     for leftover in tmp.glob("merge-gate.*"):
         shutil.rmtree(leftover)
     (marks / "expected").write_text("")
@@ -1266,6 +1994,7 @@ case $mode in
           printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
   twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
+  forgepeak) echo "Memory peak: 1B (swap: 0B)" >&2; pass "$sha" "$tree" ;;
   passfail) [ -e "$T/passfail.first" ] && {{ echo "merge-gate: FAIL step 3/9 validate.yml: second gate (exit 1, 0s)"; exit 1; }}
             : > "$T/passfail.first"; pass "$sha" "$tree" ;;
   afterpass) pass "$sha" "$tree"; echo "merge-gate: skipped-case 3 | SKIPPED forged after the result" ;;
@@ -1336,7 +2065,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 # The test's run directories are below a long temporary path; no step here opens a socket in TMPDIR.
-cd "$wd" && exec env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"
+cd "$wd" || exit 1
+quiet=0
+grep -qx -- --quiet "$SYSTEMD_RUN_ARGV" && quiet=1
+[ $quiet = 1 ] || echo "Running as unit: stub.service" >&2
+env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"; rc=$?
+# The manager's summary after the unit ended, as systemd-run 256 and later prints it without --quiet.
+if [ $quiet = 0 ]; then
+  echo "Finished with result: $([ $rc = 0 ] && echo success || echo exit-code)" >&2
+  [ -z "${STUB_MEMORY_PEAK-1.5G}" ] || echo "Memory peak: ${STUB_MEMORY_PEAK-1.5G} (swap: 0B)" >&2
+fi
+exit $rc
 """
 GITLEAKS_STUB = """\
 #!/usr/bin/env bash
@@ -1512,7 +2251,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
     home of the password database the run's home is mounted over (where `echo ~user` points), or None: no mount."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
     home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if home else []
-    return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
+    return ["--wait", "--pipe", "--collect", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
@@ -1528,7 +2267,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}", *home_bind,
-            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
+            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G",
+            # The steps unit is throttled before its cap: the machine is shared (TASK-112 review round 1).
+            *(["-p", "MemoryHigh=6G"] if mode == "steps" else []), "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
             "-p", "Environment=LANG=C.UTF-8",
@@ -1539,7 +2280,10 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
             "-p", f"Environment=MERGE_GATE_HARNESS={code_dir}/agent-harness", "-p", f"Environment=MERGE_GATE_PLAN={code_dir}/plan",
             "-p", f"Environment=MERGE_GATE_GITLEAKSIGNORE={code_dir}/gitleaksignore",
             "-p", f"Environment=MERGE_GATE_BASE={base}", "-p", "Environment=MERGE_GATE_TAIL=200",
-            "/bin/bash", "--noprofile", "--norc", f"{code_dir}/merge-gate.sh",
+            # The unit's stderr into its stdout before the gate runs: systemd-run's own stderr (its summary of the
+            # unit, with the memory peak) stays the manager's.
+            "/bin/bash", "--noprofile", "--norc", "-c", 'exec 2>&1; exec /bin/bash --noprofile --norc "$@"', "merge-gate",
+            f"{code_dir}/merge-gate.sh",
             str(Path(env["MERGE_GATE_ROOT"]) / "candidates.git"), sha]
 
 
@@ -1554,8 +2298,8 @@ def check_unit_argv(tmp, env, base, home="default", no_pid_namespace=False):
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
         assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
         expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home, no_pid_namespace)
-        assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
-        assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
+        assert argv[4].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[4], argv[4]
+        assert argv[:4] + argv[5:] == expected[:4] + expected[5:], \
             "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
         run_dirs.append(run_dir)
     sudo = (tmp / "sudo.log").read_text().splitlines()
@@ -2870,17 +3614,56 @@ def drop_root():
                       GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*", PYTHONDONTWRITEBYTECODE="1")
 
 
+def run_isolated(check) -> tuple[str, float, str]:
+    """One check in its own temporary directory: (name, seconds, traceback or "")."""
+    import traceback
+    start = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+            check(Path(tmp))
+        return check.__name__, time.monotonic() - start, ""
+    except BaseException:  # noqa: BLE001 (reported by name in the parent, which fails)
+        return check.__name__, time.monotonic() - start, traceback.format_exc()
+
+
+# Independent checks: each builds its own toy repositories, stubs and environment in its own temporary directory and
+# reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
+# check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
+# this process, as before.
+CHECKS = ("check_integration", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+          "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
+          "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
+          "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
+          "check_integration_bootstrap", "check_integration_worktree_config", "check_integration_self_rewrite",
+          "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools",
+          "check_clean_nested_c1", "check_gate_concurrency", "check_report", "check_integration_report")
+
+
 def main():
     drop_root()
     check_real_workflows()
     check_role()
-    for check in (check_parser, check_tools, check_gate, check_integration, check_integration_bootstrap, check_integration_self_rewrite, check_integration_gate_account, check_integration_drivers, check_integration_attribute_reads, check_gate_attribute_reads, check_integration_binary_tripwires, check_integration_tripwires_diff_config, check_integration_git_env, check_integration_regular_reads, check_integration_public_ipv4_errors, check_integration_worktree_config, check_integration_env_overrides, check_clean_nested_c1, check_integration_unicode_fingerprint,
-                  check_weakened_gate, check_tool_verification, check_hook):
-        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
-            check(Path(tmp))
+    checks = [globals()[name] for name in CHECKS]
+    jobs = int(os.environ.get("MERGE_GATE_TEST_JOBS") or max(1, min(len(checks), (os.cpu_count() or 2) // 2)))
+    if jobs == 1:
+        results = [run_isolated(check) for check in checks]
+    else:
+        import concurrent.futures
+        import multiprocessing
+        # fork: the children start from this module as loaded (forkserver would open a socket in TMPDIR, whose path the
+        # merge gate keeps short).
+        with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
+            results = list(pool.map(run_isolated, checks))
+    failed = [(name, error) for name, _, error in results if error]
+    for name, seconds, error in results:
+        print(f"{'FAIL' if error else 'ok  '} {name} ({seconds:.1f}s)")
+    for name, error in failed:
+        print(f"--- {name} ---\n{error}", file=sys.stderr)
+    if failed:
+        sys.exit(f"merge gate: {len(failed)} check(s) failed: {', '.join(name for name, _ in failed)}")
     check_default_goal_and_docs()
     check_tmpdir_worst_case()
-    print("merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok")
+    print(f"merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok ({jobs} jobs)")
 
 
 if __name__ == "__main__":
