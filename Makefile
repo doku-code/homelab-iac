@@ -2884,7 +2884,7 @@ openproject-structure-checks:
 openproject-text-check:
 	@test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes || (echo "Writing the text corpus to the scratch project needs OPENPROJECT_TEXT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "The text check runs only in the scratch hierarchy: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)$(if $(OPENPROJECT_TEXT_DUMP), --dump $(OPENPROJECT_TEXT_DUMP))
 
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 

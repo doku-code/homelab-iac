@@ -2,6 +2,10 @@
 source: opf/openproject tag v18.0.1, docs/api/apiv3/openapi-spec.yml and paths/*.yml
 openapi_spec_sha256: 64cd610a2ccae9b474eee2ba7bd068fc85d4330d5db602862616fe7b0fdd95e9
 paths:
+  /api/v3:
+    get:
+      operationId: get_root
+      summary: View root
   /api/v3/users/{id}:
     delete:
       operationId: delete_user

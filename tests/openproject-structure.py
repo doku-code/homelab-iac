@@ -676,6 +676,10 @@ def test_permission_table():
     assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
+def created_id(fake):
+    return next(wp["id"] for wp in fake.work_packages.values() if wp["subject"] == "gfm() text check")
+
+
 def test_text_check():
     """Round 5 decision C: the live check of gfm() against OpenProject's renderer. Offline the fake renders nothing, so
     this tests its requests (one work package in the scratch sandbox, one description per corpus entry, read back,
@@ -687,10 +691,24 @@ def test_text_check():
     assert run(fake, "apply", "--prefix", "scratch-")[0] == 0
     fake.log.clear()
     out = io.StringIO()
-    code = ops.main(["text-check", "--prefix", "scratch-"], out=out, role_clients=role_clients(fake))
+    scratch = Path(tempfile.mkdtemp())
+    dump = scratch / "rendered.json"
+    code = ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=out, role_clients=role_clients(fake))
     text = out.getvalue()
     judged = sum(e["kind"] != "benign" for e in entries)
     assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial or plane, 0 rendered" in text, text
+    # the dump: one record per entry, what was sent (neutral() for Plane text), the HTML and the verdict
+    data = json.loads(dump.read_text(encoding="utf-8"))
+    assert data["openproject"] == "18.0.1" and data["work_package"] == created_id(fake)
+    assert set(data) == {"openproject", "work_package", "entries"} and [r["id"] for r in data["entries"]] == \
+        [e["id"] for e in entries]
+    assert all(set(r) == {"id", "kind", "source", "gfm", "html", "problems"} for r in data["entries"])
+    assert all(r["gfm"] == tc.sent(e) for r, e in zip(data["entries"], entries))
+    assert any(e["kind"] == "plane" and tc.sent(e) == opt.neutral(e["source"]) for e in entries)
+    assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(dump)], out=io.StringIO(),
+                    role_clients=role_clients(fake)) == 1, "a dump is never overwritten"
+    assert 'aria-label="(removed by text-check --dump)"' in tc._ARIA_LABEL.sub(
+        'aria-label="(removed by text-check --dump)"', '<a aria-label="#12: a subject">#12</a>')
     created = [wp for wp in fake.work_packages.values() if wp["subject"] == tc.SUBJECT]
     assert len(created) == 1, "one work package per run"
     project = next(p for p in fake.projects.values() if op.href_id(created[0]["_links"]["project"]) == str(p["id"]))
@@ -698,7 +716,7 @@ def test_text_check():
     assert created[0]["description"]["raw"] == tc.sent(entries[-1]), "the last entry's text stays"
     methods = [m for m, url, _ in fake.log if "/api/v3/" in url]
     assert "DELETE" not in methods and methods.count("POST") == 1 and methods.count("PATCH") == len(entries), methods
-    assert all(re.search(r"/api/v3/(users/me|projects/scratch-|types|projects/\d+/work_packages|work_packages/\d+)", url)
+    assert all(re.search(r"/api/v3(/users/me|/projects/scratch-|/types|/projects/\d+/work_packages|/work_packages/\d+|$)", url)
                for _, url, _ in fake.log), "only the scratch project and the work package it created"
     assert_documented(fake)
     assert all("notify=false" in url for m, url, _ in fake.log if m in ("POST", "PATCH")), "written with notify=false"

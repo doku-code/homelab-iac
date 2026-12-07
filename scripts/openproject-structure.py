@@ -6,7 +6,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py apply            # only through `make openproject-structure-apply` (approval variable)
     openproject-structure.py checklist        # the administration steps (no connection)
     openproject-structure.py checks           # the permission table, as the lead, worker and reader (non-administrators)
-    openproject-structure.py text-check --prefix scratch-   # gfm() against the renderer, as the lead, scratch only
+    openproject-structure.py text-check --prefix scratch- [--dump FILE]   # gfm() against the renderer, as the lead
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -522,6 +522,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan only)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
     parser.add_argument("--prefix", help="a scratch hierarchy: identifiers and names prefixed (guide \"Scratch run\")")
+    parser.add_argument("--dump", type=Path, help="text-check only: also write each entry's source, text sent, HTML and "
+                                                  "verdict to this new file (the evidence; a new version's fixture)")
     args = parser.parse_args(argv)
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
@@ -541,7 +543,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     if args.command == "text-check":
         try:
             lead = (role_clients or {}).get("lead") or op.from_environment(openproject_text_check.TOKEN_ENV)
-            return openproject_text_check.run(lead, config, args.prefix, out)
+            return openproject_text_check.run(lead, config, args.prefix, out, dump=args.dump)
         except (op.OpenProjectError, op.NoToken, openproject_text_check.Refused) as error:
             print(f"error: {error}", file=out)
             return 1

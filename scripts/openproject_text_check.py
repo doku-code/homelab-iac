@@ -51,6 +51,8 @@ ALLOWED = {"p", "a", "code", "pre", "ul", "ol", "li", "table", "thead", "tbody",
            "h1", "h2", "h3", "h4", "h5", "h6", "br", "blockquote", "del", "s", "hr", "input", "figure", "div", "span"}
 HEADINGS = {f"h{n}" for n in range(1, 7)}
 KINDS = ("adversarial", "plane", "benign")
+# the dump keeps no text of the instance: a work package link's aria-label holds the subject of a real work package
+_ARIA_LABEL = re.compile(r'aria-label="[^"]*"')
 ATTRIBUTES = {"a": {"href", "rel", "target", "title"}, "input": {"type", "disabled", "checked"},
               "th": {"align", "style"}, "td": {"align", "style"}, "ol": {"start"}, "pre": {"lang"},
               **{h: {"id"} for h in HEADINGS}}
@@ -214,9 +216,30 @@ def scratch_project(config: dict, prefix: str | None) -> str:
     return identifier
 
 
-def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[dict] | None = None) -> int:
-    """0 when no adversarial or plane entry renders anything but plain Markdown, 2 when one does, 1 on an error."""
+def _dump_path(dump: Path | None) -> Path | None:
+    if dump is None:
+        return None
+    dump = Path(dump)
+    if dump.exists() or not dump.parent.is_dir():
+        raise Refused(f"--dump {dump}: the file exists or its directory does not (a dump is never overwritten)")
+    return dump
+
+
+def _version(client: op.Client) -> str:
+    try:
+        return str((client.get(op.API) or {}).get("coreVersion") or "unknown")
+    except op.OpenProjectError:
+        return "unknown"
+
+
+def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[dict] | None = None,
+        dump: Path | None = None) -> int:
+    """0 when no adversarial or plane entry renders anything but plain Markdown, 2 when one does, 1 on an error.
+    With `dump`, also writes {openproject, work_package, entries: [{id, kind, source, gfm, html, problems}]} to that
+    new file (`gfm` holds what was sent, neutral() for a plane entry; every aria-label replaced): the evidence of the
+    run, and the fixture for a new OpenProject version (tests/fixtures/openproject/rendered-<version>.json)."""
     identifier = scratch_project(config, prefix)
+    dump = _dump_path(dump)
     op.identity(client, admin=False)
     entries = entries if entries is not None else load()
     project = client.get(f"projects/{identifier}") or {}
@@ -228,12 +251,15 @@ def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[
                           params=QUIET)
     wp = created["id"]
     print(f"work package #{wp} in {identifier} (left there; nothing is deleted)", file=out)
-    failures = 0
+    failures, records = 0, []
     for entry in entries:
         text = sent(entry)
         client.update(f"work_packages/{wp}", {"description": {"format": "markdown", "raw": text}}, params=QUIET)
         rendered = ((client.get(f"work_packages/{wp}") or {}).get("description") or {}).get("html") or ""
         problems = [] if entry["kind"] == "benign" else verdict(entry["source"], rendered, entry["kind"])
+        records.append({"id": entry["id"], "kind": entry["kind"], "source": entry["source"], "gfm": str(text),
+                        "html": _ARIA_LABEL.sub('aria-label="(removed by text-check --dump)"', rendered),
+                        "problems": problems})
         if entry["kind"] == "benign":
             print(f"info {entry['id']}: {json.dumps(rendered, ensure_ascii=False)}", file=out)
             continue
@@ -242,4 +268,10 @@ def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[
     judged = sum(entry["kind"] != "benign" for entry in entries)
     print(f"text-check: {len(entries)} entr(ies), {judged} adversarial or plane, {failures} rendered more than plain "
           "Markdown", file=out)
+    if dump is not None:
+        with dump.open("x", encoding="utf-8") as handle:
+            json.dump({"openproject": _version(client), "work_package": wp, "entries": records}, handle,
+                      ensure_ascii=False, indent=1)
+            handle.write("\n")
+        print(f"dump: {dump}", file=out)
     return 2 if failures else 0
