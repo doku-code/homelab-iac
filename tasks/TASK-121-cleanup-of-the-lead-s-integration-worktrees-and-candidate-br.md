@@ -30,7 +30,8 @@ verification_commands:
 - .venv/bin/python tests/lead-cleanup.py
 - bash -n scripts/lead-cleanup.sh
 - make lead-cleanup
-evidence: []
+evidence:
+- '2026-12-07 22:50Z-23:04Z: independent security review of the first delivery (ship after two majors: the gate check did not fail closed; the job-directory liveness rested on an unverified mapping) with the lead''s facts read on the workstation (jobs/<8 hex> is the first 8 characters of state.json''s sessionId; one ext4 filesystem); all ten findings fixed in eleven commits ending 245e6377, each with a test that fails without it; the lead read the lock handling and the Make quoting. NOT run live yet: the dry run of both parts (the script refuses while a gate holds the lock).'
 program:
   repo: homelab-iac
   stage: planned
