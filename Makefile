@@ -1476,6 +1476,14 @@ storage-csi-deploy:
 	kubectl --context doku-lab apply -f services/argocd/apps/storage.yaml
 	$(call ARGOCD_WAIT,storage)
 
+# The cluster's priority classes (TASK-115), installed and kept in sync by Argo CD (services/argocd/apps/scheduling.yaml).
+# Before any application that names them: docs/guides/k3s-memory-and-eviction.md "Deployment checklist".
+.PHONY: scheduling-deploy
+scheduling-deploy:
+	@test "$(SCHEDULING_DEPLOY_APPROVED)" = yes || (echo "Approve the priority classes with SCHEDULING_DEPLOY_APPROVED=yes" >&2; exit 1)
+	kubectl --context doku-lab apply -f services/argocd/apps/scheduling.yaml
+	$(call ARGOCD_WAIT,scheduling)
+
 # ─────────────────────────────────────────────
 # Shared PostgreSQL platform (M007, ADR-015): pg-01..03, one per Proxmox host, outside k3s. PostgreSQL 18
 # under Patroni with etcd and a virtual IP (192.168.0.60). Same gates as the other workstation roots.
@@ -2571,6 +2579,9 @@ argocd-deploy:
 	@set -euo pipefail; k="kubectl --context doku-lab -n argocd"; \
 	$$k create secret generic argocd-sso --dry-run=client -o yaml --from-env-file=<(printf 'clientSecret=%s\n' "$$SSO_ARGOCD_CLIENT_SECRET") \
 	  | kubectl label --local -f - app.kubernetes.io/part-of=argocd -o yaml | $$k apply -f - >/dev/null; echo "secret/argocd-sso applied"
+	@# Argo CD runs in doku-high, a class Argo CD's application `scheduling` keeps: on a rebuilt cluster it does not exist
+	@# yet, and no pod naming it could start. Created once here, never updated (Argo CD alone changes it afterwards).
+	@kubectl --context doku-lab get priorityclass doku-high >/dev/null 2>&1 || kubectl --context doku-lab create -f services/scheduling/priority-classes.yaml
 	helm upgrade --install $(ARGOCD_HELM_ARGS) --kube-context doku-lab --wait --timeout 10m
 	kubectl --context doku-lab apply -f services/argocd/access.yaml
 

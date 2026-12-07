@@ -1,0 +1,26 @@
+# The priority classes of the cluster (TASK-115): services/scheduling/priority-classes.yaml, cluster-wide objects,
+# hence the infrastructure project. Synced before the applications that name them (docs/guides/k3s-memory-and-eviction.md
+# "Deployment checklist"); on a rebuilt cluster `make argocd-deploy` creates them once if they are missing, because
+# Argo CD itself runs in doku-high. No secret input.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: scheduling
+  namespace: argocd
+spec:
+  project: infrastructure
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  sources:
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      path: services/scheduling
+      directory:
+        include: priority-classes.yaml
+  syncPolicy:
+    # A change merged on main is applied; a change made by hand in the cluster is reverted. Nothing is
+    # deleted automatically: removing an object from Git leaves it in the cluster until a person prunes it.
+    automated:
+      prune: false
+      selfHeal: true
