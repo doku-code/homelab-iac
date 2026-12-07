@@ -1,7 +1,7 @@
 ---
 id: GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa
 title: "CI runners: the pool, the publication process, rebuild and capacity expansion"
-summary: Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.
+summary: Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.
 type: guide
 status: current
 importance: 4
@@ -9,7 +9,7 @@ created: 2026-12-05
 updated: 2026-12-07
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr]
-source_paths: [ansible/playbooks/configure-ci-runner.yml, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, tests/ci-runner.py]
+source_paths: [ansible/playbooks/configure-ci-runner.yml, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py]
 ---
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
@@ -25,6 +25,7 @@ The fork pull-request gate: [Forgejo 17 reference](../reference/external/forgejo
 |---|---|---|---|---|
 | ci-runner-01, VM 303, .33, pve-compute — **trusted** | `terraform/stacks/ci-runner` | `forgejo-runner` (main) | `cem`, `forgejo-theme`, `oss-archive`, `validation` (private repositories only) | `/forgejo-runner/connections`: `CEM_…`, `CUSTOM_THEME_…`, `OSS_ARCHIVE_CONNECTION_UUID/_TOKEN` |
 | | | `forgejo-runner-publish`, **off by default** | `homelab-publish` (the Podman socket may be mounted) | `/forgejo-runner/publish`: `PUBLISH_HOMELAB_IAC_CONNECTION_UUID/_TOKEN` |
+| | | `forgejo-runner-release`, **off by default** (TASK-113) | `doku-release` (no volume, no cache; holds the package upload credential) | `/forgejo-runner/release`: `RELEASE_DOKU_{SECRETS,NETBOX,PLANE}_SDK_CONNECTION_UUID/_TOKEN`, `RELEASE_PACKAGE_PUBLISH_USER/_TOKEN` |
 | ci-runner-02, VM 304, .34 — **pool** | `terraform/stacks/ci-runner-pool` | `forgejo-runner` (main) | `validation`, `homelab-iac`, `doku-ci`, `doku-platform-ci` (public repositories, fork pull requests) | `/forgejo-runner/ci-runner-02`: `CI_RUNNER_02_<ENV>_CONNECTION_UUID/_TOKEN` |
 | deploy-runner-01, VM 302 | `terraform/stacks/deploy-runner` | host mode | `homelab-deploy` | `/deploy-runner` (ADR-014) |
 
@@ -35,8 +36,78 @@ publication registration. Every job container runs in `ci-jobs.slice` (all jobs 
 less 1.5 GiB) with 2 GiB, 2 CPUs and 4096 processes each; validation jobs stop after 1 h, publication after 2 h.
 
 Workflows: `runs-on: validation` for anything that only needs `ci-base`. Never mount the socket outside
-`homelab-publish`; never use `homelab-publish` from a `pull_request` or `pull_request_target` workflow; an image a
-`homelab-publish` job runs or builds from is fully qualified and pinned by digest (`tests/ci-runner.py`).
+`homelab-publish`; never use `homelab-publish` or `doku-release` from a `pull_request` or `pull_request_target`
+workflow; an image a `homelab-publish` job runs or builds from is fully qualified and pinned by digest
+(`tests/ci-runner.py`). Every label names its image by digest (`ci_runner_ci_base_image`; the configure refuses a tag
+reference not listed in `ci_runner_tag_images_accepted`, today cem-ci only), and a trusted label is never a validation
+label.
+
+## Trust model (Forgejo 17.0.1, forgejo-runner 13.0.0)
+
+What a job can reach depends on its event, and every statement here has a source: **docs** = forgejo.org v17.0
+([pull requests](https://forgejo.org/docs/v17.0/user/actions/security-pull-request/),
+[reference](https://forgejo.org/docs/v17.0/user/actions/reference/),
+[basic concepts](https://forgejo.org/docs/v17.0/user/actions/basic-concepts/),
+[admin security](https://forgejo.org/docs/v17.0/admin/actions/security/), read 2026-12-07); **source** = the
+Forgejo/Gitea code, not documented; **playbook** = `configure-ci-runner.yml`; **live** = for the lead to check.
+
+| | Fork pull request | Same-repository pull request | Tag push |
+|---|---|---|---|
+| Approval | needed when the author has read access only, again for every new commit; "Approve always" trusts the author for three months (docs) | none: the author has write access (docs) | none: only writers push tags; with a protected `v*` only the listed accounts (docs, protected tags) |
+| Workflow file that runs | the pull request's own once approved; the target branch's when an untrusted pull request is triggered by a trusted user; `pull_request_target`: the base branch's (docs) | the pull request head's (docs) | the tagged commit's: run `release.yml` of doku-netbox-sdk `v0.2.1` has `head_sha` = the tag's commit `9f332b1` (live, anonymous `actions/tasks`, 2026-12-07) |
+| Secrets | none; the job token reads only (docs) | all of the repository's and its owner's: the `secrets` context is empty only for a fork head (docs) | all of the repository's and its owner's |
+| `runs-on` | any label; the job goes to any runner registered for the instance, the owner or the repository that serves it (docs, admin security). Nothing binds a label to an event or a ref, so an approved fork pull request or any writer's branch can ask for a trusted label | same | same |
+
+- **Secrets travel with every job, not with the step that names them**: Forgejo hands a runner, with each task of a
+  non-fork run, every secret of the repository and of its owner (source: `GetSecretsOfTask`, inherited from Gitea;
+  live: read `models/secret/secret.go` at v17.0.1). An organization secret reaches every repository of the
+  organization (docs). Secrets cannot be limited to a branch, an event or an environment (docs say nothing of it;
+  live: the settings page offers nothing). So a `PACKAGE_PUBLISH_*` secret reached ci-runner-02 with every CI job of
+  the SDK repositories, beside approved fork pull requests: the release design below keeps the credential out of
+  Forgejo.
+- **What persists on a runner VM between jobs**: one rootful Podman storage for all processes of the VM, so images
+  any job pulled (a job may pull whatever the registry login reads: docs, admin security) — trusted jobs name images by
+  digest; named volumes only as `valid_volumes` allows (none on the pool, `oss-archive-cache` on ci-runner-01, none
+  for `release`: playbook); the cache server per process home, off for `publish` and `release` (runner reference,
+  playbook); action clones under each process's home (live: `ls /var/lib/forgejo-runner/{,release/}.cache/act`);
+  act's per-job volumes, removed after the job (runner reference). Live, once: `sudo podman volume ls` on
+  ci-runner-02 lists no shared tool cache volume (`act-toolcache`); if it does, it is a volume every pool job writes.
+  Artifacts are kept by Forgejo per run (`retention-days: 1` in the release workflows).
+
+### SDK releases on a trusted label (TASK-113, audit A2-01)
+
+The upload credential is only ever present in a job that runs the tagged commit's workflow, on a process no
+pull-request job shares state with, after the files were built and checked without it, with twine pinned by hash:
+
+1. **Label `doku-release`**, served only by the `release` process on ci-runner-01: one *repository* registration per
+   SDK (no other repository of doku-automation, and none of their fork pull requests, can name it), capacity 1, no
+   volume, no cache server, its own home, image `ci-base` by digest. Off by default, like `publish`: the lead starts it
+   for one release after cancelling every other waiting `doku-release` job, then stops it, which removes its
+   configuration from the VM. Never a validation label (the configure refuses).
+2. **Two jobs in each SDK's `release.yml`** (identical in the three, only `env:` differs): `verify` on `validation`
+   (the pool) gates the tag (SemVer, the run's own commit, on `main`, equal to `__version__`), lints, tests, builds and
+   hands over the wheel, the sdist and their sha256; `publish` on `doku-release` runs no build tool: it checks the files
+   against those sha256 and byte for byte against the tagged checkout (`.forgejo/scripts/check_dist.py`, standard
+   library: package files, metadata name and version, no undeclared dependency, entry points inside the package,
+   RECORD), installs twine with `--require-hashes --only-binary :all:`, uploads.
+3. **The credential is the release process's own** (`runner.envs` → `TWINE_USERNAME`/`TWINE_PASSWORD`, from
+   `/forgejo-runner/release` in Phase, written only while the process is on), not a Forgejo secret: no workflow reads
+   `secrets.*` (`tests/test_workflows.py` in each SDK). It reaches every step of the publish job: two actions pinned by
+   commit, Debian's python3, the check script, pip installing hashed wheels, twine.
+4. **Relies on**: a protected tag pattern `v*` on each SDK repository with only the operator's account allowed (so
+   only reviewed code on `main` gets a release run; the gate refuses a tag off `main`), and no secret scope at all:
+   the `PACKAGE_PUBLISH_*` secrets (organization or repository) are deleted once the three branches are merged.
+
+Residual risk: the writers of the three repositories (and an account Renovate uses to push branches) can run any
+workflow; while the process is on, a branch workflow of theirs that names `doku-release` would get the credential —
+hence the lead's check of the waiting jobs and the short window. `verify`'s build tools are not hash-locked yet
+(A2-07): a compromised one could alter what the check does not cover (version constraints of declared dependencies,
+descriptions). The token writes every package of doku-automation (Forgejo's package permission is per owner).
+During the window, ci-runner-01's private-repository jobs share the kernel (ADR-025, "Same kernel").
+
+**doku-ansible-collection differs**: its `release` job holds no long-lived secret but a job token with
+`contents: write`, on `doku-ci` (the pool), and it uses no source check. Aligning it is optional (a fourth release
+registration and `runs-on: doku-release` for that job, so no write token exists on the pool); the lead decides.
 
 ## First deployment (TASK-078), in order
 
@@ -275,7 +346,7 @@ minutes.
     # 2. start the process (idle ci-runner-01 only, see below)
     scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- \
       make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
-    # 3. dispatch publish-ci-base.yml on main once, wait for it to finish
+    # 3. dispatch publish-ci-base.yml on main once with a new version (input `version`), wait for it to finish
     # 4. stop it again and remove its registration from the VM
     scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
     ssh debian@192.168.0.33 'systemctl is-active forgejo-runner-publish; test ! -e /etc/forgejo-runner/publish.yml && echo removed'
@@ -289,8 +360,103 @@ minutes.
     changed then: after a failed configure, run the next one with ci-runner-01 idle. "Idle" still holds for the first
     toggle after this change is deployed and whenever the binary or the registry login changed, which restart main
     too. Step 2 prints `forgejo-runner-publish` started; the record `ci-runner-01/publish` goes idle in Forgejo. The run's
-    log shows the job image by digest, `podman build --pull=always --no-cache`, and a push of `ci-base:1.0.0`. Step 4
-    prints `inactive` and `removed`; the record goes offline.
+    log shows the job image by digest, `<version> is not published yet`, `podman build --pull=always --no-cache`, the
+    push, `ci_runner_ci_base_image: …:<version>@sha256:…` and the same line read back anonymously; a version the
+    registry holds already is refused before anything is built. Step 4 prints `inactive` and `removed`; the record
+    goes offline. Then "A new ci-base version" below.
+
+## A new ci-base version (TASK-113, audit A2-03)
+
+The image is built only by `publish-ci-base.yml` (step 11), from `node:22-bookworm` by digest, gitleaks checked
+against the sha256 `validate.yml` pins, Debian's python3 and python3-venv, no Infisical CLI (no workflow of
+homelab-iac, the SDKs, the collection or doku-tofu-modules calls it; the Makefile's `infisical` calls run on the
+workstation). Before the first new version the lead greps the private repositories, which this clone cannot read:
+
+```sh
+for repo in Homelab/cem Homelab/forgejo-custom-theme Homelab/oss-archive doku-platform/renovate-config; do
+  git clone -q --depth 1 "https://git.doku-lab.net/$repo.git" ".local/probe/$repo" &&
+  grep -rn infisical ".local/probe/$repo/.forgejo" ".local/probe/$repo/.gitea" ".local/probe/$repo/.github" 2>/dev/null; done
+```
+
+Prints nothing when nothing uses it; a hit keeps the CLI out of the image until that workflow installs it itself.
+After the publication:
+
+1. `make ci-base-digest CI_BASE_VERSION=<version>` (anonymous) prints `git.doku-lab.net/doku-code/ci-base:<version>@sha256:<digest>`,
+   equal to the run's last line. Put it into `ci_runner_ci_base_image` (`configure-ci-runner.yml`), one line, through
+   the merge gate.
+2. Configure ci-runner-02, then ci-runner-01, each while idle (as above). On each, `sudo grep -c '@sha256:' /etc/forgejo-runner/config.yml`
+   counts every label, and the first job's log pulls the image by digest.
+3. cem's image: `ssh debian@192.168.0.33 "sudo podman image inspect git.doku-lab.net/cem/cem-ci:1.0.3 --format '{{.Digest}}'"`
+   gives the digest ci-runner-01 runs; write the label as `…cem-ci:1.0.3@sha256:<digest>` and empty
+   `ci_runner_tag_images_accepted`.
+
+Rollback: put the previous line (today `…ci-base:1.0.0@sha256:955bc9c5…`) back and configure again; no tag is ever
+pushed twice, so the previous image stays in the registry as it was.
+
+## SDK releases: first setup (TASK-113)
+
+The lead's, in this order; steps 1 and 3 need the operator's word (a new trusted registration set and a credential on
+ci-runner-01, ADR-025's open decision on a trusted label for public repositories).
+
+1. **Decision**: the operator accepts the arrangement in "Trust model" (release process, credential on ci-runner-01
+   while on, no Forgejo secret). Record it in TASK-113.
+2. **Check the facts marked live** in "Trust model": `GetSecretsOfTask` at v17.0.1 hands every repository and owner
+   secret to each non-fork task; no `act-toolcache` volume on ci-runner-02.
+3. **Tag protection** on each of doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk (Settings → Branches → Protected
+   tags): pattern `v*`, allowed users: the operator's account only. Check:
+
+   ```sh
+   for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk; do
+     curl -sf -H "Authorization: token $FORGEJO_TOKEN" "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tag_protections" |
+       jq -c --arg r "$r" '[$r, (.[] | {name_pattern, whitelist_usernames, whitelist_teams})]'; done
+   ```
+
+   Pass: each prints `"v*"` with exactly the operator's account and no team.
+4. **Credential**: a token with `write:package` only, of the account that publishes today (or a new one), stored as
+   `RELEASE_PACKAGE_PUBLISH_USER` / `RELEASE_PACKAGE_PUBLISH_TOKEN` under `/forgejo-runner/release`, never printed.
+5. **Registrations**: for each SDK `POST /repos/doku-automation/<repo>/actions/runners` (as in step 3 of the first
+   deployment), record name `ci-runner-01/release-<repo>`, stored as `RELEASE_DOKU_<SECRETS|NETBOX|PLANE>_SDK_CONNECTION_UUID/_TOKEN`
+   under `/forgejo-runner/release`.
+6. **Deploy** this change (merge gate), then configure ci-runner-01 while idle, releases off:
+   `ssh debian@192.168.0.33 'systemctl is-enabled forgejo-runner-release; ls /etc/forgejo-runner'` prints `disabled`
+   (or `not-found`) and no `release.yml`.
+7. **Merge the three SDK branches** `fix/trusted-publish` through pull requests in their repositories: `ci` passes,
+   including `readme-install` (the README's block against the registry). From then on no workflow reads
+   `PACKAGE_PUBLISH_*`: delete them in the organization's and the repositories' Actions secrets. Check, with a token
+   that can read them: `curl -sf -H "Authorization: token $FORGEJO_TOKEN" https://git.doku-lab.net/api/v1/orgs/doku-automation/actions/secrets | jq -r '.[].name'`
+   lists neither name.
+
+## An SDK release
+
+1. The operator merges the version bump and pushes the tag `vX.Y.Z` on that commit. In the run, `verify` runs on the
+   pool and `publish` waits for `doku-release`.
+2. The lead lists what waits for the label in all three repositories (the process serves all three):
+
+   ```sh
+   for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk; do
+     curl -sf -H "Authorization: token $FORGEJO_TOKEN" \
+       "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/actions/runners/jobs?labels=doku-release" |
+       jq -r --arg r "$r" '.[] | "\($r) \(.run_id) \(.id) \(.name) \(.status)"' || echo "STOP: no valid answer for $r"; done
+   ```
+
+   Expected: one line, `<repo> <run_id> <id> publish waiting`, whose run page
+   (`https://git.doku-lab.net/doku-automation/<repo>/actions/runs/<run_id>`) shows the tag and `verify` succeeded.
+   Cancel every other waiting run (`POST …/actions/runs/<run_id>/cancel`, 204) and list again; a `running` line means
+   the process is on: stop and find out why.
+3. Start the process (ci-runner-01 idle, as in step 11):
+   `scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/release /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_RELEASE=enabled`.
+   It writes `/etc/forgejo-runner/release.yml` (three registrations and the credential, mode 0600) and starts
+   `forgejo-runner-release`; the records `ci-runner-01/release-*` go idle and the publish job starts.
+4. The job log shows `…: the verify job's files, equal to the tagged source`, `twine check` PASSED and the upload.
+   The registry's simple page (`https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/<package>/`) lists
+   both files with the sha256 `verify` printed.
+5. Stop it: `scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes`,
+   then `ssh debian@192.168.0.33 'systemctl is-active forgejo-runner-release; test ! -e /etc/forgejo-runner/release.yml && echo removed'`
+   prints `inactive` and `removed`; the records go offline.
+6. Update homelab-iac's `requirements-doku.txt` and the SDK's README block to the new version and both sha256.
+
+Rollback: step 5 at any point. An uploaded version cannot be replaced: a bad one is fixed by the next patch version;
+deleting it from the registry is the operator's decision.
 
 ## Rebuild a runner
 

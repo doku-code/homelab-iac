@@ -11,7 +11,7 @@ source: https://forgejo.org/docs/latest/user/actions/security-pull-request/
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [reference, external, ci, forgejo, security]
 related: [ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa]
 related_tasks: [TASK-078]
@@ -45,7 +45,7 @@ to it). No API call is used by this project. [verified: source]
 | Expiry | trust given with Approve always is revoked automatically when that author has submitted no pull request for more than three months [verified: source] |
 | Blocking a user | revokes their trust on every repository of the blocker and cancels their runs there [verified: source] |
 | Which workflow files run | for a trusted author, the pull request's own, except for `pull_request_target`, which always runs the base branch's; for an untrusted pull request a trusted user triggers, the target branch's [verified: source] |
-| Secrets | the page does not say what a fork pull request's run receives [unverified] |
+| Secrets | this page does not say; the Actions reference (v17.0) does: the `secrets` context "is empty if the event that triggered the workflow is `pull_request` and the head is from a fork"; `pull_request_target` gets the base repository's secrets; organization secrets reach every repository of the organization (basic concepts). Every non-fork job is handed all of them, named or not (Gitea/Forgejo source `GetSecretsOfTask`) [verified: docs 2026-12-07; source: not yet read at v17.0.1] |
 
 ### Jobs waiting for a runner (used before starting the publication process)
 

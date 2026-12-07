@@ -3097,7 +3097,8 @@
           "TASK-077",
           "TASK-078",
           "TASK-079",
-          "TASK-081"
+          "TASK-081",
+          "TASK-113"
         ],
         "related_milestones": [
           "M024"
@@ -4539,7 +4540,7 @@
     {
       "id": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "title": "CI runners: the pool, the publication process, rebuild and capacity expansion",
-      "summary": "Which runner serves whom, how to deploy, rebuild or add a runner, how to run a publication, and how to verify parallel jobs, the volume boundary and the fork pull-request gate.",
+      "summary": "Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -4550,6 +4551,9 @@
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
         "scripts/ci-runner-pool-preflight.py",
+        "scripts/ci-base-digest.sh",
+        "services/ci-images/base/Dockerfile",
+        ".forgejo/workflows/publish-ci-base.yml",
         "tests/ci-runner.py"
       ],
       "last_verified": null,
@@ -4572,7 +4576,12 @@
       "headings": [
         "CI runners: the pool, the publication process, rebuild and capacity expansion",
         "What runs where",
+        "Trust model (Forgejo 17.0.1, forgejo-runner 13.0.0)",
+        "SDK releases on a trusted label (TASK-113, audit A2-01)",
         "First deployment (TASK-078), in order",
+        "A new ci-base version (TASK-113, audit A2-03)",
+        "SDK releases: first setup (TASK-113)",
+        "An SDK release",
         "Rebuild a runner",
         "Add capacity",
         "Clean-up and limits"
@@ -4591,6 +4600,9 @@
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
           "scripts/ci-runner-pool-preflight.py",
+          "scripts/ci-base-digest.sh",
+          "services/ci-images/base/Dockerfile",
+          ".forgejo/workflows/publish-ci-base.yml",
           "tests/ci-runner.py"
         ]
       },
@@ -19224,6 +19236,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-025",
+          "field": "related_tasks"
+        },
         {
           "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
           "field": "related_tasks"
