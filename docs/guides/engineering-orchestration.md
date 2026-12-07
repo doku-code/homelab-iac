@@ -437,7 +437,9 @@ the wiki publication's exact `on:` by sha256: to change that list, a first chang
 `schedule`, `workflow_run`, `create`, `release`, `issue_comment`, `pull_request_target` or any other trigger is
 refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its name and the
 sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the trusted table is
-reviewed. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
+reviewed. A reviewed new text of a skipped step (a pinned action, say) follows the two-step rule of the trigger
+pins: `SKIPS_NEXT` maps its new digest to the `SKIPS` key it stands for one change before the workflows change, and a later
+change moves the digest into `SKIPS`. `python3` is the distribution's, as in CI; the controller step gets the pinned 3.14 by name. A failing step
 ends the gate:
 
 ```text
