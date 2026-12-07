@@ -85,7 +85,7 @@ services:
       - "9093:9093"
 
   graphite-exporter:
-    image: prom/graphite-exporter@sha256:c1a266f63a84fd11048ab6ad1552a4c497b14522d02823925247698e41eeac2b
+    image: prom/graphite-exporter:v0.17.0@sha256:c1a266f63a84fd11048ab6ad1552a4c497b14522d02823925247698e41eeac2b
     container_name: graphite-exporter
     restart: unless-stopped
 
