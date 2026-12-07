@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M026
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - logging
 - loki
@@ -28,6 +28,7 @@ evidence:
 - '2026-12-05 credential triage of everything Loki holds (retention 168 h; jobs pods and journal; scripts that print counts, key names, lengths and hash comparisons only): no usable credential. Plane web and admin log request headers but every Cookie value is the proxy''s REDACTED marker (985 of 1538 lines), no Authorization or API key header; Plane''s worker logs one line per public API call with headers, body and response body: the API key header is a constant marker and token_identifier a digest equal to no stored key; Ansible module invocations in the journals hold only no_log markers; Vaultwarden logs the first 17 characters of a token, the constant JWT header; Grafana stars its secrets. Found and not usable: single-use OAuth authorization codes and the outpost''s signed state in the old Authentik pods'' request lines (until 12-02) and in argocd-server''s Callback line at each sign-in (continues), an expired download signature in the Argo CD repo-server. One item for the operator: the
   token of a Plane workspace invitation of 2026-12-04 19:24Z in the worker''s task arguments (usable only while that invitation is pending; out of Loki on 12-11). No session invalidation or rotation needed on this evidence.'
 - '2026-12-05 not in Loki and not examined: Authentik on its guest and the other Compose guests (Docker local driver), the edge pair''s access log (4xx and 5xx request lines with query strings, journal on the edge containers), k3s Traefik (no access log). Order set for the worker: the redaction stages for the streams Loki already receives are delivered, reviewed and deployed first, before any new source is shipped; Loki''s unauthenticated query port stays a separate change for the operator''s decision.'
+- '2026-12-07 live (lead): the redaction of the first delivery is on every collector (main 1b54bd23). k3s collector reloaded at 06:16:20Z without an evaluation error, pod lines carry the fingerprint r-fd22aed561a4 only from the next minute. Agents: storage-01 as the canary, then infra-observability-01 (its configuration passes alloy fmt again: the stray brace of f24ed13f2 is gone), the 11 guests, pve-lab, then the five Proxmox hosts (last restart 06:22:38Z); every unit active, no error line. Fleet check of the guide: a marker with a callback query string written on all 16 agent hosts and from one pod arrives masked from all 16 and from the pod, and no line holds the unmasked marker. At 06:38:43Z the alert RedactionOutdated was deployed (vmalert and Loki restarted): loaded, inactive. The observability role was applied from its first task (start-at-task), without the role internal_resolvers that the same playbook lists before it: TASK-091''s checklist has its own order and has not been run. No disposable VM existed. Not delivered yet: the access logs of Traefik and the edge pair, Authentik''s logs, the dashboard (the worker''s later deliveries).'
 program:
   repo: homelab-iac
   stage: implementation
