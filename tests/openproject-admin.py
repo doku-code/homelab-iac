@@ -320,6 +320,38 @@ code, out, err = r("plan")
 hit = [x for x in lines(out, "form       ") if "PROBLEM" in x]
 check(code == 1 and hit and "status[excluded_from_totals] is rendered disabled" in hit[0],
       f"plan: an unexpected disabled control is a form PROBLEM ({code}; {hit})")
+
+# every other state reader: a control rendered disabled where 18.0.1 renders none is a form PROBLEM in the plan, before
+# any write (a disabled control would otherwise read as unchecked)
+def disabled_reader(label, spoil, field):
+    r = Run()
+    r.finish()
+    spoil(r.fake)
+    before = len(r.fake.writes)
+    code, out, err = r("plan")
+    hit = [x for x in lines(out, "form       ") if "PROBLEM" in x]
+    check(code == 1 and hit and field in hit[0] and set(r.fake.writes[before:]) <= {("POST", "/login")},
+          f"disabled {label}: plan names it as a form PROBLEM and writes nothing ({code}; {hit})")
+    before = len(r.fake.writes)
+    code, out, err = r("apply")
+    check(code == 1 and "form check: 1 form(s) differ" in err and set(r.fake.writes[before:]) <= {("POST", "/login")},
+          f"disabled {label}: apply stops before any write ({err.strip()})")
+
+
+def by_id(f, kind, name):
+    return {"role": lambda: f"/admin/roles/{f.role_named(name)[0]}/edit",
+            "field": lambda: f"/admin/settings/work_package_custom_fields/"
+                             f"{next(i for i, x in f.fields.items() if x['name'] == name)}/edit",
+            "user": lambda: f"/users/{next(u['id'] for u in f.users.values() if u['login'] == name)}/edit"}[kind]()
+
+
+disabled_reader("role permission", lambda f: f.disable_field(by_id(f, "role", "DokuLab Worker"), "role[permissions][]"),
+                "role[permissions][]")
+disabled_reader("custom field check box", lambda f: f.disable_field(by_id(f, "field", "Task identifier"),
+                                                                    "custom_field[searchable]"), "custom_field[searchable]")
+disabled_reader("account admin flag", lambda f: f.disable_field(by_id(f, "user", "dokulab-reader"), "user[admin]"),
+                "user[admin]")
+disabled_reader("workflow matrix", lambda f: setattr(f, "matrix_readonly", True), "read-only matrix")
 page = web.Page(200, "/x", f.form_html("/x", "/x", [("text", "a[b]", "1", "disabled")]).encode(), [])
 try:
     web.Session.submit(None, "x", page.forms[0], [("a[b]", "2")])

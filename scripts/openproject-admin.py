@@ -222,11 +222,16 @@ def collection(s: web.Session, step: str, path: str, filters: list | None = None
         offset += 1
 
 
-def checked_matrix(page: web.Page) -> set[tuple[str, str]]:
-    """The checked `status[old][new]` boxes of a workflow matrix (18.0.1 matrix_table_component.html.erb)."""
+def checked_matrix(page: web.Page, step: str = "workflow: matrix", path: str = "") -> set[tuple[str, str]]:
+    """The checked `status[old][new]` boxes of a workflow matrix (18.0.1 matrix_table_component.html.erb). Its boxes
+    are disabled only when the whole matrix is read-only (line 176, matrix_context.rb:73: a variant's tab or the
+    wizard), never on the standalone /workflows/:id/matrix the tool reads; a disabled box is a form PROBLEM."""
     found = set()
     for attrs in page.with_attr("name", r"^status\[\d+\]\[\d+\]$"):
-        if "checked" in attrs and "disabled" not in attrs:
+        if "disabled" in attrs:
+            raise web.FormMismatch(step, "GET", path, None,
+                                   detail="the matrix boxes are rendered disabled (a read-only matrix)")
+        if "checked" in attrs:
             old, new = attrs["name"][7:-1].split("][")
             found.add((old, new))
     return found
@@ -473,7 +478,9 @@ class Admin:
         form.require("role: edit form", f"/admin/roles/{rid}", ["role[name]", "role[permissions][]"],
                      ["role[assignable]", "role[move_to]"])
         # public permissions are never compared, even if a page showed their boxes (every role holds them)
-        return form, {v for v in form.checked("role[permissions][]") if v} - oc.public_permissions()
+        # 18.0.1 app/views/roles/_permissions.html.erb:66 renders no box disabled; one that is is a form PROBLEM
+        boxes = form.shown_all("role: edit form", f"/admin/roles/{rid}/edit", "role[permissions][]")
+        return form, {v for v in boxes if v} - oc.public_permissions()
 
     def roles(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "roles", "roles")}
@@ -546,11 +553,14 @@ class Admin:
         form = page.form("custom field: edit page", f"{self.CF_BASE}/{fid}")
         form.require("custom field: edit form", path, [f for f in self.CF_FIELDS if f != "custom_field[field_format]"],
                      self.CF_KNOWN + ["custom_field[field_format]"])
-        return form, {"format": form.value("custom_field[field_format]"),
-                      "max_length": form.value("custom_field[max_length]") or "",
-                      "regexp": form.value("custom_field[regexp]") or "",
-                      "searchable": form.value("custom_field[searchable]") == "1",
-                      "required": form.value("custom_field[is_required]") == "1"}
+        # 18.0.1 app/forms/custom_fields/details_form.rb renders none of these disabled (only the Enterprise radios
+        # of project_specific_value_restriction, 217 and 225, which the tool neither reads nor sends)
+        shown = lambda name: form.shown("custom field: edit form", path, name)  # noqa: E731
+        return form, {"format": shown("custom_field[field_format]"),
+                      "max_length": shown("custom_field[max_length]") or "",
+                      "regexp": shown("custom_field[regexp]") or "",
+                      "searchable": shown("custom_field[searchable]") == "1",
+                      "required": shown("custom_field[is_required]") == "1"}
 
     def field_differences(self, state, spec) -> list[str]:
         wrong = []
@@ -692,7 +702,7 @@ class Admin:
         query = [("tab", tab), ("role_ids[]", rid)] + [("status_ids[]", sid) for sid in self.all_status_ids]
         page = self.s.get("workflow: matrix", f"/workflows/{wid}/matrix?{urllib.parse.urlencode(query)}",
                           headers={"Turbo-Frame": "workflow-table"})
-        return checked_matrix(page)
+        return checked_matrix(page, "workflow: matrix", f"/workflows/{wid}/matrix")
 
     def workflows(self):
         self.all_status_ids = [str(e["id"]) for e in collection(self.s, "statuses", "statuses")]
@@ -992,7 +1002,9 @@ class Admin:
                          ["user[password]", "user[password_confirmation]", "user[force_password_change]"],
                          ["user[login]", "user[firstname]", "user[lastname]", "user[mail]", "user[admin]",
                           "user[ldap_auth_source_id]", "user[language]", "assign_random_password", "send_information"])
-            if form.value("user[admin]") == "1":
+            # attributes_form.rb:73 disables the box only on the administrator's own account: read as shown, and a
+            # disabled one is a form PROBLEM (a DokuLab account is never the signed-in administrator)
+            if form.shown(f"account {login}: edit form", f"/users/{user['id']}/edit", "user[admin]") == "1":
                 raise Refused(f"account {login}: its form has 'Administrator' checked")
             state = self.store.probe(path, var, login)
             if state == "valid":
@@ -1035,7 +1047,8 @@ class Admin:
         form = edit.form(f"account {login}: edit page", f"/users/{uid}")
         current = [u for u in collection(self.s, f"user {login}", "users",
                                          [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
-        if form.value("user[force_password_change]") == "1" or not current or current[0].get("status") != "active":
+        forced = form.shown(f"account {login}: edit form", f"/users/{uid}/edit", "user[force_password_change]")
+        if forced == "1" or not current or current[0].get("status") != "active":
             raise Stop(f"account {login}: read back not active, or a password change is still forced")
         if current[0].get("admin"):
             raise Refused(f"account {login} is an administrator")

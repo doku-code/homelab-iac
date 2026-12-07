@@ -144,7 +144,7 @@ class Form:
         if not same:
             return None
         if not allow_disabled and any(f.disabled for f in same):
-            raise FormMismatch(step, self.method, path, None,
+            raise FormMismatch(step, "GET", path, None,
                                detail=f"{name} is rendered disabled, which the tool does not expect there")
         if any(f.kind in ("checkbox", "radio") for f in same):
             checked = [f.value for f in same if f.kind in ("checkbox", "radio") and f.checked]
@@ -156,6 +156,21 @@ class Form:
             chosen = [v for v, _, sel in f.options if sel]
             return chosen[0] if chosen else (f.options[0][0] if f.options else "")
         return f.value
+
+    def shown_all(self, step: str, path: str, name: str) -> list[str]:
+        """Every value the page shows chosen for `name` (a list of boxes, a multiple select). A disabled one is a
+        FormMismatch: the tool would read a state it cannot change."""
+        same = [f for f in self.fields if f.name == name and f.kind != "hidden"]
+        if any(f.disabled for f in same):
+            raise FormMismatch(step, "GET", path, None,
+                               detail=f"{name} is rendered disabled, which the tool does not expect there")
+        out = []
+        for f in same:
+            if f.kind in ("checkbox", "radio") and f.checked:
+                out.append(f.value)
+            elif f.kind == "select":
+                out += [v for v, _, sel in f.options if sel]
+        return out
 
     def defaults(self, skip: set[str] = frozenset()) -> list[tuple[str, str]]:
         """What a browser would submit untouched: hidden fields, the text of inputs and text areas, checked boxes and

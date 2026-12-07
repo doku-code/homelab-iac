@@ -49,6 +49,7 @@ class Fake:
         self.ignored: list[tuple[str, re.Pattern]] = []
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
+        self.matrix_readonly = False                 # a variant: every matrix box disabled (a read-only matrix)
         self.disabled: dict[str, set[str]] = {}       # a variant: controls a page renders disabled (path → names)
         self.consent_required = False
         self.readonly_enterprise = False             # Status.can_readonly?: the Enterprise feature readonly_work_packages
@@ -523,7 +524,9 @@ class Fake:
                 rid, tab = int(query["role_ids[]"][0]), query.get("tab", ["always"])[0]
                 shown = [int(s) for s in query.get("status_ids[]", [])] or list(self.statuses)
                 have = self.workflows[wid].get((rid, tab), set())
-                boxes = "".join(f'<input type="checkbox" name="status[{a}][{b}]" value="1"{" checked" if (a, b) in have else ""}>'
+                off = " disabled" if self.matrix_readonly else ""   # matrix_table_component.html.erb:176
+                boxes = "".join(f'<input type="checkbox"{off} name="status[{a}][{b}]" value="1"'
+                                f'{" checked" if (a, b) in have else ""}>'
                                 for a in shown for b in shown if a != b)
                 return ok(f'<turbo-frame id="workflow-table">{boxes}</turbo-frame>', full=False)
             if verb == "PATCH":
