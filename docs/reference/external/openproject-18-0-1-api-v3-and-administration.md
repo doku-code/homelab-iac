@@ -206,7 +206,7 @@ calls, each as the lead, the worker and the reader service account (TASK-096; no
 | Effective identity | `current_user` returns the token's own account (`dokulab-lead`, `dokulab-worker`, `dokulab-reader`): a tool acts as the account whose token is sent |
 | Tools (25) | read-only by their own annotation: `current_user`, `search_projects`, `search_programs`, `search_portfolios`, `search_work_packages`, `get_work_package_form`, `list_work_package_comments`, `list_work_package_relations`, `list_statuses`, `list_types`, `search_versions`, `search_users`, `search_labels`, `search_custom_fields`, `search_custom_field_items`, `search_time_entries`; writing: `create_work_package`, `update_work_package`, `create_work_package_comment` (with an `internal` argument), `create_work_package_relation`, `update_work_package_relation`, `delete_work_package_relation`, `create_time_entry`, `update_time_entry`, `delete_time_entry` |
 | Resources | `current_user`, `status_list`, `type_list`; templates `work_package`, `project`, `version`, `status`, `type`, `user`, `label`, `custom_field`; no prompt |
-| What each role reads | all three: 18 projects, 126 work packages, 56 versions, 26 statuses (the real and the scratch hierarchy). `search_users`: 4 users for each; the lead's items carry `login` and `email`, the worker's and the reader's only `id`, `name` and `avatar` |
+| What each role reads | all three: 18 projects, 126 work packages, 56 versions, 26 statuses (the real and the scratch hierarchy). `search_users`: 4 users for each; only the first item's keys were logged: the lead's first item carries `login` and `email`, the worker's and the reader's first item only `id`, `name` and `avatar`; the other items' keys were not read |
 | A difference with API v3 | `GET /api/v3/users` answers `403` for the lead, while `search_users` lists users for every role: the MCP tool has its own visibility rule |
 
 Not verified: any writing tool (which role may create, update, comment, relate; whether a refusal is an MCP error or a
@@ -234,5 +234,7 @@ Read in the tag's source (`lib/api/mcp.rb`, `app/services/mcp_tools/*.rb`, `modu
 | Users | `search_users` lists `User.visible`: in the specs an account with no global permission to see users and no shared project finds only itself (live, each role listed four users: they share projects); each item is API v3's user representer, whose `login` and `email` depend on the caller's permissions |
 | Response format | The administration setting "full" (default) answers both structured content and text; "structured only" and "content only" drop one |
 
-So a client must classify four refusal forms, not three: HTTP status, JSON-RPC error, `isError`, and a result
-`{"error": …}` (scripts/openproject_mcp.py, TASK-096).
+So a refusal by the service behind a tool is an ordinary result `{"error": "<message>"}`; `isError` means arguments
+outside the tool's schema and a JSON-RPC error a protocol or server failure, neither a permission decision. The
+permission checks count only the first, and a JSON-RPC code once one is read live as a refusal; everything else
+fails the row (scripts/openproject_mcp.py, services/openproject/mcp-18.0.1.yaml, TASK-096 review round 1).
