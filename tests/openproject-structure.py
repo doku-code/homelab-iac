@@ -71,8 +71,16 @@ def run(fake, *argv):
     return code, out.getvalue()
 
 
+# Read live on 18.0.1 outside the reduced specification: the lead's preferences, where the specification's
+# /my_preferences redirects (GET 301, PATCH 308; 2026-12-07). The full specification is not in the repository, so whether
+# it also documents this path was not checked when this was added.
+READ_LIVE = {("get", "/api/v3/users/me/preferences"), ("patch", "/api/v3/users/me/preferences")}
+
+
 def documented(method: str, path: str) -> bool:
     path = path.split("?", 1)[0]
+    if (method.lower(), path) in READ_LIVE:
+        return True
     for template, methods in REDUCED["paths"].items():
         pattern = "^" + re.sub(r"\\\{[a-z_]+\\\}", r"[^/]+", re.escape(template)) + "$"
         if re.match(pattern, path) and method.lower() in methods:
@@ -972,6 +980,24 @@ def test_permission_table():
     fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
     assert fails == ["FAIL 43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200, comment.raw is "
                      "not the text sent (expected 200)"], fails
+    # an answer that is not an object (a list, or no body) cannot hold the text: the echo fails, never skipped
+    for other in (b"[]", b""):
+        fake = seeded_fake()
+        assert run(fake, "apply")[0] == 0
+        route = fake.route
+
+        def not_an_object(method, path, query, payload, raw, headers, route=route, other=other):
+            status, answer_headers, answer = route(method, path, query, payload, raw, headers)
+            if method == "PATCH" and path.strip("/").startswith("activities/") and status == 200:
+                answer = other
+            return status, answer_headers, answer
+
+        fake.route = not_an_object
+        out = io.StringIO()
+        assert checks(fake, out) == 2
+        fails = [x for x in out.getvalue().splitlines() if x.startswith("FAIL")]
+        assert fails == ["FAIL 43 lead   PATCH activities/{comment} (edit its own comment (the control)): 200, the answer "
+                         "is not an object (comment.raw not compared) (expected 200)"], (other, fails)
     # the refusal's message is untrusted text: shortened and sanitised as the MCP lines are; a read-back the lead can
     # make before the call but not after says so (blind after the call), never "changed"
     fake = seeded_fake()
@@ -1903,7 +1929,9 @@ def assign(fake, clients, wid, session, *argv):
 
 def test_lead_notifications():
     """TASK-096: the lead's own notification settings as code: planned, applied with the lead's token through
-    my_preferences, read back, idempotent; no other account's settings touched; an administrator refused."""
+    users/me/preferences, read back, idempotent; no other account's settings touched; an administrator refused. The
+    specification's my_preferences is a redirect on 18.0.1 (GET 301, PATCH 308): a write there is refused by the client
+    and changes nothing."""
     fake, add, blocks = ready_world()
     clients = role_clients(fake)
     code, text = cycle_cmd(fake, clients, "notifications")
@@ -1911,7 +1939,7 @@ def test_lead_notifications():
     assert {m for m, _, _ in fake.log} == {"GET"}
     code, text = cycle_cmd(fake, clients, "notifications", "--apply")
     assert code == 0 and "notifications: 4 changed, read back" in text, text
-    assert writes(fake) == [("PATCH", "/api/v3/my_preferences")]
+    assert writes(fake) == [("PATCH", "/api/v3/users/me/preferences")]
     lead, worker = (next(u["id"] for u in fake.users.values() if u["login"] == x) for x in ("dokulab-lead", "dokulab-worker"))
     assert fake.settings(lead)["workPackageProcessed"] and not fake.settings(lead)["workPackageScheduled"]
     assert worker not in fake.preferences, "only the lead's own settings"
@@ -1920,6 +1948,20 @@ def test_lead_notifications():
     code, text = cycle_cmd(fake, clients, "notifications", "--apply")
     assert code == 1 and "OPENPROJECT_LEAD_TOKEN" in text and [u.split(URL, 1)[1] for _, u, _ in fake.log] == ["/api/v3/users/me"]
     assert_documented(fake)
+    # the old path, as 18.0.1 answers it: the read follows the 301, the write's 308 is refused, nothing is written
+    import openproject_cycle as cy
+    fake, add, blocks = ready_world()
+    clients = role_clients(fake)
+    path, cy.PREFERENCES = cy.PREFERENCES, "my_preferences"
+    try:
+        code, text = cycle_cmd(fake, clients, "notifications", "--apply")
+    finally:
+        cy.PREFERENCES = path
+    lead = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead")
+    assert code == 1 and "PATCH /api/v3/my_preferences: 308 (redirect to " in text and "refused)" in text, text
+    assert not fake.settings(lead)["workPackageProcessed"], "nothing written"
+    assert [(m, u.split(URL, 1)[1]) for m, u, _ in fake.log if "preferences" in u] == [
+        ("GET", "/api/v3/my_preferences"), ("GET", "/api/v3/users/me/preferences"), ("PATCH", "/api/v3/my_preferences")]
 
 
 def test_cycle_inbox():
@@ -2360,6 +2402,54 @@ def test_cycle_aggregation():
     assert "shown once): 0" in text, text
 
 
+def test_cycle_journal_netting():
+    """TASK-096, as 18.0.1 behaved on the lead's scratch run (2026-12-07): inside the aggregation window a change is
+    merged into the same account's previous journal, one with a comment too, and the changes net out; comments are each
+    their own activity. The details are lossy; the dokulab-cycle lines are the record and the cycle reads only them."""
+    import openproject_cycle as cy
+    fake, add, clients, uid, wp = cycle_world()
+    fake.aggregation = 300
+    first, lead, worker = wp["first"], uid["dokulab-lead"], uid["dokulab-worker"]
+
+    def acts():
+        return sorted((a for a in fake.activities.values() if a["_wp"] == first), key=lambda a: a["id"])
+
+    def raws(act):
+        return [d["raw"] for d in act["details"]]
+
+    assert assign(fake, clients, first, "s-live-a")[0] == 0
+    line_a = acts()[-1]   # the line and the PATCH: one journal
+    assert line_a["comment"]["raw"].startswith("dokulab-cycle: assign session=s-live-a") and \
+        raws(line_a) == ["Status changed from Ready to Implementation", "Assignee set to " + fake.users[worker]["name"]], raws(line_a)
+    clients["worker"].post(f"work_packages/{first}/activities", {"comment": {"raw": opt.gfm("tests pass")}})
+    clients["worker"].update(f"work_packages/{first}", {"_links": {"status": status_href(fake, "Review")}})
+    note = acts()[-1]
+    assert note["comment"]["raw"] == "tests pass" and raws(note) == ["Status changed from Implementation to Review"]
+    clients["worker"].post(f"work_packages/{first}/activities", {"comment": {"raw": opt.gfm("dokulab-cycle: release session=s-live-a")}})
+    as_user(fake, lead, lambda: fake.record(fake.work_packages[first],
+                                            comment="> dokulab-cycle: release session=s-live-a\n\nquoted, not a release"))
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert "session s-live-a" in text and f"since activity #{line_a['id']}" in text, "a quoted line is a message"
+    assert release(fake, clients, first, "s-live-a", "Ready") == 0
+    quote, release_line = acts()[-2:]
+    assert raws(quote) == ["Status changed from Review to Ready", "Assignee deleted"], "merged into the lead's quote"
+    assert raws(release_line) == [] and release_line["comment"]["raw"] == "dokulab-cycle: release session=s-live-a"
+    assert assign(fake, clients, first, "s-live-b")[0] == 0
+    assert release(fake, clients, first, "s-live-b", "Backlog") == 0
+    line_b, release_b = acts()[-2:]
+    assert line_b["comment"]["raw"].startswith("dokulab-cycle: assign session=s-live-b")
+    assert raws(line_b) == ["Status changed from Ready to Backlog"], "Implementation never appears, the assignee nets out"
+    assert raws(release_b) == [] and release_b["comment"]["raw"] == "dokulab-cycle: release session=s-live-b"
+    assert all(a["comment"]["raw"] for a in acts()[-6:]), "every comment its own activity"
+    cy.now = lambda: fake.clock + datetime.timedelta(hours=1)
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert "cycle: 0 active" in text and "0 missed" in text and code == 0, text
+
+
+def release(fake, clients, wid, session, status):
+    return cycle_cmd(fake, clients, "release", "--wp", str(wid), "--session", session, "--status", status)[0]
+
+
 def test_cycle_unreachable_and_refused():
     """TASK-096: OpenProject not answering is exit 3 and one line, for the cycle, ack, assign and ready; an
     administrator, or an account that is not the lead's, is refused before anything else is read; a notification on a
@@ -2748,7 +2838,7 @@ def main():
              test_checklist, test_permission_table, test_mcp_checks, test_text_check, test_rendered_fixture, test_ready,
              test_ready_query_checked, test_ready_refusals, test_ready_scale, test_lead_notifications, test_cycle_inbox,
              test_cycle_ack, test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
-             test_cycle_aggregation,
+             test_cycle_aggregation, test_cycle_journal_netting,
              test_cycle_unreachable_and_refused, test_operator_account, test_users_and_memberships_fail_closed,
              test_cycle_operator,
              test_wiring)

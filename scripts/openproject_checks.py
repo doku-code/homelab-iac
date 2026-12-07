@@ -392,8 +392,10 @@ def run_api_row(n: int, row: dict, ctx: Context, clients: dict, out) -> tuple[st
         if ctx.status_name(answer) != row["status"]:
             good = False
             status = f"{status}, status {ctx.status_name(answer)}"
-    if good and row.get("echo") and isinstance(answer, dict):   # the answer holds the text sent (never printed)
-        if read_path(answer, row["echo"]) != sent_value(body, row["echo"]):
+    if good and row.get("echo"):   # the answer holds the text sent (never printed)
+        if not isinstance(answer, dict):
+            good, status = False, f"{status}, the answer is not an object ({row['echo']} not compared)"
+        elif read_path(answer, row["echo"]) != sent_value(body, row["echo"]):
             good, status = False, f"{status}, {row['echo']} is not the text sent"
         else:
             status = f"{status}, {row['echo']} as sent"
