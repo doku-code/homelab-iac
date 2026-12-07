@@ -1,0 +1,163 @@
+---
+title: OpenProject 18.0.1 API v3 and administration for the structure and the migration
+description: OpenProject 18.0.1 API v3 (endpoints, filters, pagination, errors, labels, queries), the 18.0 models of statuses, types, workflows, roles and fields, and the Rails console.
+published: true
+tags:
+- api-reference
+- current
+- reference
+- external
+- openproject
+- api
+editor: markdown
+date: '2026-12-06T00:00:00.000Z'
+dateCreated: '2026-12-05T00:00:00.000Z'
+---
+
+# OpenProject 18.0.1 API v3 and administration for the structure and the migration
+
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [a04590e594d0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a04590e594d01ef4a795fbc47a4aa82b2e319c92/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+>
+> **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
+
+## Purpose
+
+The program moves its project management from Plane to self-hosted OpenProject Community Edition 18.0.1 (operator's
+decision, 2026-12-05). The structure (projects, users, memberships, versions, labels, saved queries) is created
+through API v3 by `scripts/openproject-structure.py`. Statuses, types, roles, workflows and custom fields have no
+write API: a person enters them in the administration interface from a generated checklist, and the plan verifies
+what the API can read (the operator's rule: supported, upgrade-safe mechanisms only; no seed through the
+application's internals). The migration of the task records (TASK-095) reuses
+the same client. Guide: [structure as code](/docs/guides/openproject-structure).
+
+Read on 2026-12-05 from the tag's sources: `OP:` = `https://github.com/opf/openproject/blob/v18.0.1/`. The tests
+use a reduced copy of the specification's paths, `tests/fixtures/openproject/api-v3-reduced.yml`, which records the
+SHA-256 of `openapi-spec.yml`. Nothing here was run against a live instance.
+
+## Endpoint or function
+
+Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` [verified: source]:
+
+| Use | Method and path |
+|---|---|
+| current user | `GET /api/v3/users/{id}` with `me` ("Use `me` to reference current user") |
+| users | `GET`, `POST /api/v3/users` (`login`, `email`, `firstName`, `lastName`, `admin`, `language` required; `status` writable on create only); `GET /api/v3/users/{id}`: `admin` has the condition "admin" (shown to an administrator caller; `components/schemas/user_model.yml`) |
+| statuses, types, roles, priorities | `GET` collections only: no create endpoint |
+| custom fields | no list endpoint (`/custom_fields/{id}` and its items only): read them from `GET /api/v3/work_packages/schemas/{project}-{type}`, where each field is a `customField<N>` property with its `name` |
+| projects | `GET`, `POST /api/v3/projects` (parent in `_links.parent`); `GET /projects/{id}/types`, `/projects/{id}/versions` |
+| memberships | `GET`, `POST /api/v3/memberships` (`_links.project`, `_links.principal`, `_links.roles[]`; `_meta.sendNotification`). Filters include `project` (its id) and `principal`; a membership's `_links.principal` links to `/api/v3/users/{id}` or a group (`membership_read_model.yml`: `_embedded.principal` is a user or group model; the collection example `membership-simple-collection-response.yml` embeds no principal, so the plan reads `users/{id}`) |
+| labels (new in 18.0) | `GET`, `POST /api/v3/labels`: "Creates a label with the given name, or returns the existing label whose name matches case-insensitively" (200 existing, 201 created). Labels are global and carry no author in the API |
+| versions | `POST /api/v3/versions`, `PATCH /versions/{id}`; `sharing`: none, descendants, hierarchy, tree, system |
+| queries | `GET`, `POST /api/v3/queries`, `POST /queries/form`, `GET /queries/filters/{id}`; the `project` filter with `!*` returns global queries; `public` needs `manage_public_queries` |
+| grids (boards) | `GET /api/v3/grids`; the documentation names `/my/page` only. Boards are grids in the code, but the documentation does not cover creating them |
+| work packages | `GET`, `POST /api/v3/work_packages`, `/projects/{id}/work_packages`, `PATCH /work_packages/{id}` with `lockVersion`, `/work_packages/{id}/relations`, `/activities`, `/attachments` |
+
+## Parameters
+
+- **Collections**: `pageSize` and `offset`. `offset` is the **page number**, starting at 1 ("Page number inside
+  the requested collection"). The answer has `total`, `count`, `pageSize`, `offset` and `_embedded.elements`. The
+  maximum page size defaults to 1000 (`OPENPROJECT_APIV3__MAX__PAGE__SIZE`).
+- **Filters**: JSON `[{"<name>": {"operator": "<op>", "values": [...]}}]`. Names come from the model's key through
+  `API::Utilities::PropertyNameConverter`: `_id` is dropped and the rest camel-cased (`label_id` becomes `label`,
+  `status_id` becomes `status`, `cf_12` becomes `customField12`) [verified: source,
+  `OP:lib/api/utilities/property_name_converter.rb`]. Filters combine with AND only.
+- **Saved query body**: `name`, `public`, `filters[]` as filter instances (`_links.filter`, `_links.operator` as
+  `/api/v3/queries/operators/<op>`, `_links.values` for object values or `values` for literals), and `_links`
+  `project` (null for global), `columns`, `sortBy` (`/api/v3/queries/sort_bys/<attr>-<asc|desc>`) and `groupBy`.
+  The create schema says "There are additional properties not mentioned here" [verified: source,
+  `components/schemas/query_create_form.yml`]. The tool posts to `/queries/form` first [inferred] and creates
+  nothing if the form reports validation errors.
+
+## Request
+
+```http
+POST /api/v3/labels
+Authorization: Basic base64("apikey:<token>")
+Content-Type: application/json
+
+{"name": "Workstream: Infrastructure"}
+```
+
+## Response
+
+```json
+{"_type": "Error", "errorIdentifier": "urn:openproject-org:api:v3:errors:UpdateConflict", "message": "..."}
+```
+
+Errors carry `errorIdentifier`; a stale `lockVersion` gives 409 `UpdateConflict`. The tools print only method, path,
+status and this identifier.
+
+## Usage example
+
+`OPENPROJECT_URL=https://openproject.example scripts/openproject-structure.py plan`, with
+`OPENPROJECT_ADMIN_TOKEN` from the secret store (`make openproject-structure-plan`); the migration uses
+`OPENPROJECT_MIGRATION_TOKEN` of the non-administrator account `dokulab-migration` (`make openproject-migrate-plan`).
+
+## Known limitations
+
+- **Checked after the review of 2026-12-05** [verified: source or specification as named; not yet a live call]:
+  - Status: API v3 reads `category`, `isDefault`, `excludedFromTotals`, `isClosed`, `isReadonly`, `color`,
+    `position` (`components/schemas/status_model.yml`): the plan compares the first three with `structure.yaml`.
+  - Schema properties of a text custom field carry `minLength`/`maxLength`; no property exposes a regular expression
+    (`schema_property_model.yml`, `example_schema_model.yml`): the expression is compared by hand.
+  - Project permissions and their labels: `config/initializers/permissions.rb`, the boards module's
+    `engine.rb` (`show_board_views` "View boards", `manage_board_views` "Manage boards") and the `permission_<name>`
+    labels of the English locales: `services/openproject/permissions-18.0.1.yaml`. Seeded project roles:
+    Non member and Anonymous (built in), Member, Reader, Project admin; work-package roles Work package
+    editor/commenter/viewer; project-query roles (`app/seeders/common.yml`). Seeded default status: New.
+  - `createdAt` on create: "writable by admins with the `apiv3_write_readonly_attributes` setting enabled"
+    (`work_package_model.yml`); the locale says the same ("allow administrators to write static read-only
+    attributes during creation, such as createdAt and author"). A non-administrator cannot set it.
+  - `notify` (boolean, default true) is documented on `POST /work_packages`, `POST /projects/{id}/work_packages`,
+    `PATCH /work_packages/{id}` and `POST /work_packages/{id}/activities`; not on relations, versions or attachments.
+  - Relations of a work package are read with `GET /api/v3/relations?filters=[{"involved":…}]` (filters `from`,
+    `to`, `involved`, `type`); `/work_packages/{id}/relations` documents only POST. Whether a posted `blocked` is
+    read back as `blocked` or as `blocks` with the ends swapped is not documented (`reverseType` exists): the tools
+    accept both, the fake returns the swapped form.
+  - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
+    open-only default also applies when other filters are given without a status filter is not documented: the
+    tools always send `status *`.
+  - Rich-text link forms (`docs/user-guide/wysiwyg/README.md`): `#12`, `##12`, `###12`, `version#3`,
+    `version:"…"`, `project#12`, `project:"…"`, `meeting#…`, `document#…`, `user#4`, `user:"login"`,
+    `message#…`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros, `@` and `#`
+    mentions; "preceding them with a bang `!` … will prevent linking". The format is GitHub-flavoured CommonMark
+    "with additional HTML for e.g. mentions".
+- **No write API** for statuses, types, roles, workflows or custom fields [verified: source, the GET-only paths].
+- **The Rails console is documented as an administration interface.** `OP:docs/installation-and-operations/operation/control/README.md`
+  ("Process control") says: "Launch an interactive console to directly interact with the underlying Ruby on Rails
+  application". For Kubernetes it gives `kubectl exec -it {POD_ID} -- bash -c "RAILS_ENV=production bundle exec rails console"`.
+  Other pages use it for administration too: the FAQ resets the admin account "through the Rails console", the
+  incoming-mail page changes a setting with `bundle exec rails runner "Setting.mail_suffix_separators = ''"`, and
+  restoring a deleted project runs code in `openproject run console`. The models behind it are internal and change
+  between versions, so DokuLab does not write its structure through it (review of 2026-12-05).
+- **18.0 models** [verified: source]:
+  - `Status.category` is an enum: `to_do`, `in_progress` or `closed`. API v3 shows `category` and derives
+    `isClosed` from it.
+  - A `Type` has variants. Its default variant holds a named `Workflow` and a `FormConfiguration`.
+  - Transitions are `Workflows::StatusTransition` records (workflow, role, old status, new status, author,
+    assignee). The `author` and `assignee` flags allow a transition only on one's own or one's assigned work.
+  - A work-package custom field reaches a type through the form configuration's memberships
+    (`FormConfiguration#custom_field_ids=`).
+  - `ProjectRole#permissions=` sets a role's permissions. `OpenProject::AccessControl.project_permissions` lists
+    every project permission.
+- **Permissions** (`OP:config/initializers/permissions.rb`):
+  - `change_work_package_status`: "WP status can be changed with :edit_work_packages, this permission allows it
+    without Edit WP as well".
+  - `add_work_package_comments` replaced the older notes permission (migration `20250422072119_rename_comment_permissions`).
+  - Community Edition has no permission per attribute. Without `edit_work_packages` a user cannot change priority
+    on an existing work package. With `add_work_packages` a user can still set any writable attribute on create,
+    priority included. Read-only work packages (`readonly_work_packages`) are an Enterprise feature.
+- **The `blocked` filter** takes the ids of the blocking work packages (`Queries::WorkPackages::Filter::BlockedFilter`),
+  not their status. A query cannot say "not blocked by an open work package".
+- **Seeded standard data** (`OP:app/seeders/standard.yml`):
+  - types: Task, Milestone, Summary task, Feature, Epic, User story, Bug;
+  - priorities: Low, Normal (default), High, Immediate;
+  - statuses: New (default), In specification, …, Closed, On hold, Rejected;
+  - demo labels: Website, Marketing, Speakers, Security, UX.
+- **No API creates API tokens.** A token is created in the user's own account page.
+
+## Verification
+
+| Date | Method | Result |
+|------|--------|--------|
+| 2026-12-05 | read the v18.0.1 sources (specification, paths, models, seeders, permissions, docs) | as above; not yet verified against a live call |

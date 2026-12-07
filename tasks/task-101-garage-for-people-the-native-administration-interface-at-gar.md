@@ -4,7 +4,7 @@ description: Garage 2.6.0's own web interface routed LAN-only behind Authentik, 
 published: true
 tags:
 - task
-- planned
+- in-progress
 - garage
 - s3
 - authentik
@@ -17,7 +17,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-101 — Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik
 
-> **ID:** TASK-101 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [45a7a0c1d024](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/45a7a0c1d02460af0cb65c81199b2f2569269568/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · `tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md)
+> **ID:** TASK-101 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [2f929fe6d19b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f929fe6d19bf0c8d5a181578d5e8cc933a4f3d3/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · `tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md)
 >
 > **Related:** [M026 — Platform accessibility and authentication: every service reachable, signed in and verified as a person uses it](/milestones/m026-platform-accessibility-and-authentication-every-service-reac) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [TASK-099 — Platform service inventory and remediation matrix: every deployed service against Homepage, DNS, routes, Authentik, NetBox and monitoring](/tasks/task-099-platform-service-inventory-and-remediation-matrix-every-depl)
 

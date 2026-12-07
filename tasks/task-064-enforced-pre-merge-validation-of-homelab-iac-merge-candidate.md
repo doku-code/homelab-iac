@@ -12,7 +12,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates
 
-> **ID:** TASK-064 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [fffa0a2cec4f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fffa0a2cec4f8390ae0d83a5ab69771c30adb32f/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · `tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)
+> **ID:** TASK-064 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [2f929fe6d19b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f929fe6d19bf0c8d5a181578d5e8cc933a4f3d3/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · `tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)
 >
 > **Related:** [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 

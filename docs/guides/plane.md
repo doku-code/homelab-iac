@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Plane Community Edition on k3s
 
-> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [c4edd510f28d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c4edd510f28dcf708dd7ba9acb0befec056e1a41/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
+> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [27996dfd7009](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/27996dfd70097f1b955893500bc7e795ec7dc13e/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
 >
 > **Related:** [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](/tasks/task-055-plane-community-edition-on-k3s-deployment-data-services-auth) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](/tasks/task-056-plane-as-the-program-s-task-interface-api-integration-for-ta) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](/tasks/task-071-object-storage-consolidation-plane-s-bundled-minio-and-other) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Garage](/docs/guides/garage) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -71,6 +71,17 @@ web, space, admin and live on 3000, api on 8000 and MinIO on 9000. Valkey, Rabbi
 nothing from outside the namespace. Outgoing traffic is not restricted.
 
 `plane.doku-lab.net` answers with the cluster's ingress (`ansible/vars/dns.yml`).
+
+### The web container's request limit
+
+Plane's web container is Caddy serving the built front end, and its image limits each client address to 300 requests
+a minute (`/etc/caddy/Caddyfile`, zone `static`). The key is the real client: Caddy trusts private proxies and Traefik
+sends `X-Forwarded-For` (read in the container's access log on 2026-12-05: `client_ip` was the browser's address,
+`remote_ip` the Traefik pod). One cold page load asks for about 350 files, so a first visit or a forced reload got
+HTTP 429 with `Retry-After: 59` on the page and its scripts for a minute, while the API and the card's status stayed
+fine. `patches/web-caddyfile.yaml` mounts the same file with one number changed (`web/Caddyfile`: `events 1500`);
+`tests/plane.py` fails when anything else differs from the image's file, so a new Plane version means reading its
+Caddyfile again. To see refusals: `{namespace="plane", container="plane-web"} |= "429"` in Grafana's Explore.
 
 ## Sign-in: local accounts only (exception to ADR-017)
 

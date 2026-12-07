@@ -4,7 +4,7 @@ description: Idempotent, resumable, dry-run-first migration of the 64 program ta
 published: true
 tags:
 - task
-- planned
+- in-progress
 - openproject
 - plane
 - migration
@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-095 — Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping
 
-> **ID:** TASK-095 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [0bbdc360050e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0bbdc360050ef81df4498c23e4542957fb19ebe7/tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md) · `tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md)
+> **ID:** TASK-095 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [c061ccd753c4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c061ccd753c4d3fef7ca4d66ee5dae4e80f210af/tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md) · `tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md)
 >
 > **Related:** [M025 — OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](/milestones/m025-openproject-replaces-plane-native-mcp-project-hierarchy-and) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [TASK-092 — OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations](/tasks/task-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag) · [TASK-093 — Migration source inventory, manifest and a verified pre-migration backup of Plane](/tasks/task-093-migration-source-inventory-manifest-and-a-verified-pre-migra) · [TASK-094 — OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards](/tasks/task-094-openproject-engineering-structure-as-code-project-hierarchy)
 

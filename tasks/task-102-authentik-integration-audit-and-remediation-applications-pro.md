@@ -4,7 +4,7 @@ description: Authentik's inventory reconciled with reality, Forgejo's authentica
 published: true
 tags:
 - task
-- planned
+- in-progress
 - authentik
 - sso
 - forgejo
@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # TASK-102 — Authentik integration audit and remediation: applications, providers, outposts and flows against deployed services, Forgejo sign-in, documented exceptions
 
-> **ID:** TASK-102 · **Type:** task · **Status:** planned · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [45a7a0c1d024](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/45a7a0c1d02460af0cb65c81199b2f2569269568/tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md) · `tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md)
+> **ID:** TASK-102 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [2f929fe6d19b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2f929fe6d19bf0c8d5a181578d5e8cc933a4f3d3/tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md) · `tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-102-authentik-integration-audit-and-remediation-applications-pro.md)
 >
 > **Related:** [M026 — Platform accessibility and authentication: every service reachable, signed in and verified as a person uses it](/milestones/m026-platform-accessibility-and-authentication-every-service-reac) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [TASK-099 — Platform service inventory and remediation matrix: every deployed service against Homepage, DNS, routes, Authentik, NetBox and monitoring](/tasks/task-099-platform-service-inventory-and-remediation-matrix-every-depl)
 

@@ -16,7 +16,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Network and names
 
-> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [71b3a8910a5f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/71b3a8910a5ff1c267cb43b2b20322bb1524183b/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
+> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [d0a0ae5c53ef](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d0a0ae5c53efe4dc98c64022aa0d8fcd6933f918/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -60,6 +60,7 @@ is the file that names the host for Traefik.
 | `media.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/media/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/media/access.yaml) |
 | `metrics.doku-lab.net` | 192.168.0.21 |  |  |
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/netbox/access.yaml) |
+| `openproject.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/openproject/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |
 | `phase.doku-lab.net` | 192.168.0.21 |  |  |
@@ -71,7 +72,7 @@ is the file that names the host for Traefik.
 | `pve-lab.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-management.doku-lab.net` | 192.168.0.21 |  |  |
 | `qbit.doku-lab.net` | 192.168.0.21 |  |  |
-| `s3.doku-lab.net` | 192.168.0.21 |  |  |
+| `s3.doku-lab.net` | 192.168.0.21 |  | [`services/openproject/values.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/values.yaml) |
 | `seerr.doku-lab.net` | 192.168.0.21 |  | [`services/media/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/media/access.yaml) |
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |
