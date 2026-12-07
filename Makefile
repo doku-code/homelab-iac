@@ -1476,6 +1476,14 @@ storage-csi-deploy:
 	kubectl --context doku-lab apply -f services/argocd/apps/storage.yaml
 	$(call ARGOCD_WAIT,storage)
 
+# The cluster's priority classes (TASK-115), installed and kept in sync by Argo CD (services/argocd/apps/scheduling.yaml).
+# Before any application that names them: docs/guides/k3s-memory-and-eviction.md "Deployment checklist".
+.PHONY: scheduling-deploy
+scheduling-deploy:
+	@test "$(SCHEDULING_DEPLOY_APPROVED)" = yes || (echo "Approve the priority classes with SCHEDULING_DEPLOY_APPROVED=yes" >&2; exit 1)
+	kubectl --context doku-lab apply -f services/argocd/apps/scheduling.yaml
+	$(call ARGOCD_WAIT,scheduling)
+
 # ─────────────────────────────────────────────
 # Shared PostgreSQL platform (M007, ADR-015): pg-01..03, one per Proxmox host, outside k3s. PostgreSQL 18
 # under Patroni with etcd and a virtual IP (192.168.0.60). Same gates as the other workstation roots.
@@ -1575,6 +1583,7 @@ postgresql-backup-check:
 	$(ANSIBLE) ansible/playbooks/configure-postgresql-backup.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restart-postgresql-pending.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restore-drill-postgresql.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(ANSIBLE) ansible/playbooks/postgresql-backup-members.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/postgresql-backup.py
 
 # The repository's encryption passphrase, made once (never replaced, never printed): store path /postgresql, a
@@ -1605,18 +1614,19 @@ postgresql-restart-pending:
 	POSTGRESQL_RESTART_APPROVED=yes POSTGRESQL_PRIMARY_IN_PLACE="$(POSTGRESQL_PRIMARY_IN_PLACE)" ANSIBLE_HOST_KEY_CHECKING=True \
 	$(ANSIBLE) -i "$$inventory" ansible/playbooks/restart-postgresql-pending.yml
 
-# One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on whichever member is the primary; waits for it
-# (behind another run of the member up to LOCK_WAIT_SECONDS, 30 minutes) and always shows the unit's last lines.
+# The four targets below run ansible/playbooks/postgresql-backup-members.yml: a member that cannot be reached is passed
+# over and named in one line at the end; they fail when no member answers or the work itself fails. The primary is
+# the one the members that answer name alike (never the first in the inventory).
+POSTGRESQL_BACKUP_MEMBERS = $(POSTGRESQL_INVENTORY); ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" \
+	ansible/playbooks/postgresql-backup-members.yml
+
+# One backup now (POSTGRESQL_BACKUP_TYPE=full|diff, default full), on the primary; waits for it (behind another run of
+# the member up to LOCK_WAIT_SECONDS, 30 minutes) and always shows the unit's last lines.
 POSTGRESQL_BACKUP_TYPE ?= full
 postgresql-backup-now:
 	@test "$(POSTGRESQL_BACKUP_NOW_APPROVED)" = yes || (echo "Approve a backup now (load on the primary, space in Garage) with POSTGRESQL_BACKUP_NOW_APPROVED=yes" >&2; exit 1)
 	@case "$(POSTGRESQL_BACKUP_TYPE)" in full|diff) ;; *) echo "POSTGRESQL_BACKUP_TYPE is full or diff" >&2; exit 1;; esac
-	@$(POSTGRESQL_INVENTORY); status=0; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.systemd_service \
-	  -a "name=pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service state=started" || status=$$?; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b -m ansible.builtin.command \
-	  -a "journalctl -u pgbackrest-backup@$(POSTGRESQL_BACKUP_TYPE).service -n 5 --no-pager -o cat" || true; \
-	exit "$$status"
+	@$(POSTGRESQL_BACKUP_MEMBERS) -e pg_action=now -e pg_backup_type=$(POSTGRESQL_BACKUP_TYPE)
 
 # Read only, for the bucket's sizing (the guide's formula): on each member, the databases' total size in bytes, the
 # WAL written since the statistics were reset, and the seconds since then.
@@ -1626,20 +1636,14 @@ POSTGRESQL_BACKUP_EXPIRE_KEEP ?=
 postgresql-backup-expire:
 	@test "$(POSTGRESQL_BACKUP_EXPIRE_APPROVED)" = yes || (echo "Expiring deletes backups from Garage; approve with POSTGRESQL_BACKUP_EXPIRE_APPROVED=yes" >&2; exit 1)
 	@case "$(POSTGRESQL_BACKUP_EXPIRE_KEEP)" in 1|2) ;; *) echo "POSTGRESQL_BACKUP_EXPIRE_KEEP is 1 or 2 (full backups kept)" >&2; exit 1;; esac
-	@$(POSTGRESQL_INVENTORY); \
-	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.shell \
-	  -a "set -a; . /etc/default/pgbackrest-run; exec /usr/bin/python3 /usr/local/sbin/pgbackrest-run expire $(POSTGRESQL_BACKUP_EXPIRE_KEEP)"
+	@$(POSTGRESQL_BACKUP_MEMBERS) -e pg_action=expire -e pg_expire_keep=$(POSTGRESQL_BACKUP_EXPIRE_KEEP)
 
 postgresql-backup-size:
-	@$(POSTGRESQL_INVENTORY); \
-	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.command \
-	  -a "psql -XAt -c \"SELECT (SELECT sum(pg_database_size(datname)) FROM pg_database) AS database_bytes, wal_bytes, extract(epoch FROM now() - stats_reset)::bigint AS seconds FROM pg_stat_wal\""
+	@$(POSTGRESQL_BACKUP_MEMBERS) -e pg_action=size
 
 # Read only: the repository as each member sees it (backups, WAL range, status).
 postgresql-backup-info:
-	@$(POSTGRESQL_INVENTORY); \
-	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/ansible postgresql -i "$$inventory" -b --become-user postgres -m ansible.builtin.command \
-	  -a "pgbackrest --stanza=doku-pg info"
+	@$(POSTGRESQL_BACKUP_MEMBERS) -e pg_action=info
 
 # The restore drill into one disposable VM (make disposable-vm-up first; make disposable-vm-down after). Reads the
 # newest backup and its marker on the primary, restores with the read-only key, checks, removes data and secrets.
@@ -1797,7 +1801,8 @@ resolver-configure:
 	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-resolver.yml --limit "$(RESOLVER_LIMIT)" --diff $(RESOLVER_ANSIBLE_ARGS)
 
-# Read-only: members, roles, replication lag, and which member holds the virtual IP.
+# Read-only: members, roles, replication lag, and which member holds the virtual IP; a member that cannot be reached
+# is named ("<member>: unreachable"); no member answering is said and fails.
 postgresql-status:
 	@set -euo pipefail; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory | \
@@ -1805,7 +1810,7 @@ postgresql-status:
 	{ listed=no; while read -r name target vip; do \
 	  if [ "$$listed" = no ] && ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$$target" 'sudo -u postgres patronictl -c /etc/patroni/config.yml list' 2>/dev/null; then listed=yes; fi; \
 	  ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$$target" "ip -4 -o addr show | grep -q ' $$vip/' && echo 'virtual IP $$vip: $$name' || true" 2>/dev/null || echo "$$name: unreachable"; \
-	done; }
+	done; [ "$$listed" = yes ] || { echo "no member answered patronictl list" >&2; exit 1; }; }
 
 # ─────────────────────────────────────────────
 # LAN DNS (TASK-022): dns-01 (pve-core) and its standby dns-02 (pve-lab) run AdGuard Home from the configuration in
@@ -2571,6 +2576,9 @@ argocd-deploy:
 	@set -euo pipefail; k="kubectl --context doku-lab -n argocd"; \
 	$$k create secret generic argocd-sso --dry-run=client -o yaml --from-env-file=<(printf 'clientSecret=%s\n' "$$SSO_ARGOCD_CLIENT_SECRET") \
 	  | kubectl label --local -f - app.kubernetes.io/part-of=argocd -o yaml | $$k apply -f - >/dev/null; echo "secret/argocd-sso applied"
+	@# Argo CD runs in doku-high, a class Argo CD's application `scheduling` keeps: on a rebuilt cluster it does not exist
+	@# yet, and no pod naming it could start. Created once here, never updated (Argo CD alone changes it afterwards).
+	@kubectl --context doku-lab get priorityclass doku-high >/dev/null 2>&1 || kubectl --context doku-lab create -f services/scheduling/priority-classes.yaml
 	helm upgrade --install $(ARGOCD_HELM_ARGS) --kube-context doku-lab --wait --timeout 10m
 	kubectl --context doku-lab apply -f services/argocd/access.yaml
 

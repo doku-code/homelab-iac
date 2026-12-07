@@ -525,6 +525,9 @@ EMPTY_IS_SILENT = {
     "PodNotReady": "a count of bad pods per pod: none is the healthy case",
     "KubernetesMemoryNotN1": "a demand: no request series is KubernetesMetricsSourceMissing (kube-state-metrics)",
     "CiliumPolicyDrops": "a rate of drops: none is the healthy case",
+    "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
+                                      "with no member reporting at all there is no expectation, which is "
+                                      "PostgreSQLBackupUnobserved's case",
 }
 
 
@@ -625,10 +628,10 @@ OUTAGE_RULES = {
     "MemoryAvailableCritical": ("critical", "5m", ["avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10"]),
     "MemoryStalling": ("warning", "5m", ["rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.10"]),
     "MemoryThrashing": ("critical", "5m", ["rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.30"]),
-    "HostOomKill": ("warning", "0m", ["increase(node_vmstat_oom_kill[10m]) > 0"]),
+    "HostOomKill": ("warning", "0m", ["increase_prometheus(node_vmstat_oom_kill[10m]) > 0"]),
     "KubernetesApiDown": ("critical", "2m", ['probe_success{job="integrations/blackbox/k3s-api-vip"} == 0']),
     "KubernetesApiServerNotAnswering": ("warning", "3m", ['probe_success{job=~"integrations/blackbox/k3s-api-server-0."} == 0']),
-    "K3sServiceRestarted": ("warning", "0m", ['increase(node_systemd_service_restart_total{name="k3s.service"}[15m]) > 0']),
+    "K3sServiceRestarted": ("warning", "0m", ['increase_prometheus(node_systemd_service_restart_total{name="k3s.service"}[15m]) > 0']),
     "K3sServiceNotActive": ("warning", "3m", ['node_systemd_unit_state{name="k3s.service", state="active"} == 0']),
     "KubernetesNodeNotReady": ("warning", "3m", ['kube_node_status_condition{condition="Ready", status!="true"} == 1']),
     "KubernetesControlPlaneDegraded": ("warning", "5m", ['(count(kube_node_status_condition{condition="Ready", status="true", node=~"k3s-server-.+"} == 1) or vector(0)) < 3']),
