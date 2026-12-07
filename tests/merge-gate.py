@@ -1193,6 +1193,8 @@ def check_report(tmp: Path):
     step = next(r for r in comparison["steps"] if r["name"] == "Slow check")
     assert step == {"workflow": "validate.yml", "name": "Slow check", "before": 10.0, "after": 12.0, "delta": 2.0, "percent": 20.0}
     assert R.slower(100, 131) and not R.slower(100, 119) and not R.slower(10, 39) and not R.slower(0, 100)
+    assert [R.peak_bytes(v) for v in ("512B", "16.0K", "1.5G", "2T", "", "1.5X", "x")] == \
+        [512, 16384, 3 * 2 ** 29, 2 * 2 ** 40, None, None, None]
     # The metric text: one sample per measure, labels job, instance and result only (no commit, run or branch).
     text = R.metrics(third, "mgmt-control-01")
     assert text.count("\n") == 3 and SHA_A not in text and sha_c not in text, text
@@ -1236,6 +1238,12 @@ def check_integration_report(tmp: Path):
     assert all(u["seconds"] >= 0 for u in report["units"]) and report["log"] == str(stamps / f"integrate.{report['log'].split('integrate.')[1]}")
     assert f"lead-integrate: merge-gate-report: {stamps / sha}.report.json and .md: pass" in out, out
     assert (stamps / f"{sha}.report.md").read_text().startswith(f"# Merge gate PASS {sha[:12]}")
+    # The memory peak is systemd-run's, read from its own stderr after the unit ended (the stub prints 1.5G), never
+    # from the unit's output: the unit's stderr is its stdout (a forged line there is only unit output).
+    assert [u["memory_peak"] for u in report["units"]] == ["1.5G", "1.5G"], report["units"]
+    assert report["memory_peak_bytes"] == int(1.5 * 2 ** 30), report["memory_peak_bytes"]
+    assert "lead-integrate: systemd-run | Memory peak: 1.5G (swap: 0B)" in out, out
+    assert "- memory peak of the steps unit: 1.50 GiB (systemd)" in (stamps / f"{sha}.report.md").read_text()
     # A failing gate: the same refusal and exit status, and a report of the failure beside the passing one.
     worker_branch(lead, env, "task/report-fail", {"feature-2.txt": "two\n"})
     mode.write_text("fail")
@@ -1247,6 +1255,15 @@ def check_integration_report(tmp: Path):
     assert failed[0]["units"][-1]["steps"] == [{"index": 3, "workflow": "validate.yml", "name": "toy", "result": "failed",
                                                 "exit": 1, "seconds": 0.0}], failed[0]["units"]
     drop_worktrees(lead, env)
+    # A systemd-run that prints no peak (older than 256), and a unit that prints a forged one: none is recorded.
+    worker_branch(lead, env, "task/no-peak", {"feature-4.txt": "four\n"})
+    mode.write_text("forgepeak")
+    rc, out = integrate(lead, dict(env, STUB_MEMORY_PEAK=""), "task/no-peak")
+    assert rc == 0 and "systemd-run reported no memory peak for merge-gate-" in out, out
+    peakless = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert peakless["memory_peak_bytes"] is None and {u["memory_peak"] for u in peakless["units"]} == {None}, peakless
+    assert "not reported (systemd-run prints it from systemd 256 on)" in \
+        (stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
     # MERGE_GATE_JOBS reaches the steps unit as one more Environment= (and is an override the stamp names); a
     # malformed value stops the run before anything.
     worker_branch(lead, env, "task/jobs", {"feature-3.txt": "three\n"})
@@ -1608,6 +1625,7 @@ case $mode in
           printf 'merge-gate: ok    1/1 a step\\033[8m\\n'
           pass "$sha" "$tree" ;;
   twopass) pass "$sha" "$tree"; pass "$sha" "$tree" ;;
+  forgepeak) echo "Memory peak: 1B (swap: 0B)" >&2; pass "$sha" "$tree" ;;
   passfail) [ -e "$T/passfail.first" ] && {{ echo "merge-gate: FAIL step 3/9 validate.yml: second gate (exit 1, 0s)"; exit 1; }}
             : > "$T/passfail.first"; pass "$sha" "$tree" ;;
   afterpass) pass "$sha" "$tree"; echo "merge-gate: skipped-case 3 | SKIPPED forged after the result" ;;
@@ -1678,7 +1696,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 # The test's run directories are below a long temporary path; no step here opens a socket in TMPDIR.
-cd "$wd" && exec env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"
+cd "$wd" || exit 1
+quiet=0
+grep -qx -- --quiet "$SYSTEMD_RUN_ARGV" && quiet=1
+[ $quiet = 1 ] || echo "Running as unit: stub.service" >&2
+env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"; rc=$?
+# The manager's summary after the unit ended, as systemd-run 256 and later prints it without --quiet.
+if [ $quiet = 0 ]; then
+  echo "Finished with result: $([ $rc = 0 ] && echo success || echo exit-code)" >&2
+  [ -z "${STUB_MEMORY_PEAK-1.5G}" ] || echo "Memory peak: ${STUB_MEMORY_PEAK-1.5G} (swap: 0B)" >&2
+fi
+exit $rc
 """
 GITLEAKS_STUB = """\
 #!/usr/bin/env bash
@@ -1854,7 +1882,7 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
     home of the password database the run's home is mounted over (where `echo ~user` points), or None: no mount."""
     user, group = env["MERGE_GATE_USER"], env["MERGE_GATE_GROUP"]
     home_bind = ["-p", f"BindPaths={run_dir}/home:{home}"] if home else []
-    return ["--wait", "--pipe", "--collect", "--quiet", "--expand-environment=no", None,  # --unit=<varies>
+    return ["--wait", "--pipe", "--collect", "--expand-environment=no", None,  # --unit=<varies>
             "-p", f"User={user}", "-p", f"Group={group}",
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
@@ -1870,7 +1898,9 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}", *home_bind,
-            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G", "-p", "TasksMax=4096",
+            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G",
+            # The steps unit is throttled before its cap: the machine is shared (TASK-112 review round 1).
+            *(["-p", "MemoryHigh=6G"] if mode == "steps" else []), "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
             "-p", "Environment=LANG=C.UTF-8",
@@ -1881,7 +1911,10 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
             "-p", f"Environment=MERGE_GATE_HARNESS={code_dir}/agent-harness", "-p", f"Environment=MERGE_GATE_PLAN={code_dir}/plan",
             "-p", f"Environment=MERGE_GATE_GITLEAKSIGNORE={code_dir}/gitleaksignore",
             "-p", f"Environment=MERGE_GATE_BASE={base}", "-p", "Environment=MERGE_GATE_TAIL=200",
-            "/bin/bash", "--noprofile", "--norc", f"{code_dir}/merge-gate.sh",
+            # The unit's stderr into its stdout before the gate runs: systemd-run's own stderr (its summary of the
+            # unit, with the memory peak) stays the manager's.
+            "/bin/bash", "--noprofile", "--norc", "-c", 'exec 2>&1; exec /bin/bash --noprofile --norc "$@"', "merge-gate",
+            f"{code_dir}/merge-gate.sh",
             str(Path(env["MERGE_GATE_ROOT"]) / "candidates.git"), sha]
 
 
@@ -1896,8 +1929,8 @@ def check_unit_argv(tmp, env, base, home="default", no_pid_namespace=False):
         assert Path(run_dir).parent == tmp / "merge-gate/runs" and Path(code_dir).parent == tmp / "merge-gate", argv
         assert re.fullmatch(rf"run\.[0-9a-f]{{12}}\.{mode[0]}[tmc]\.[0-9]{{6}}\.[0-9]+", Path(run_dir).name), run_dir
         expected = expected_unit_argv(env, run_dir, code_dir, base, argv[-1], mode, home, no_pid_namespace)
-        assert argv[5].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[5], argv[5]
-        assert argv[:5] + argv[6:] == expected[:5] + expected[6:], \
+        assert argv[4].startswith("--unit=merge-gate-") and f"-{mode}-" in argv[4], argv[4]
+        assert argv[:4] + argv[5:] == expected[:4] + expected[5:], \
             "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
         run_dirs.append(run_dir)
     sudo = (tmp / "sudo.log").read_text().splitlines()

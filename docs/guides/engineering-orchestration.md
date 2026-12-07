@@ -447,7 +447,7 @@ merge-gate: --- last 40 lines of its output ---
   | boom-on-stderr
 merge-gate: --- end of output; full log: <work>/logs/005.log ---
 merge-gate: cancel  6/8 validate.yml: after (not started: step 5 failed)
-merge-gate: timing steps=4.2s summed=4.3s jobs=6 concurrent=0
+merge-gate: timing steps=4.2s summed=4.3s jobs=4 concurrent=0
 merge-gate: candidate <sha> tree <tree> NOT validated; work directory kept: <work>
 ```
 
@@ -465,8 +465,10 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default half the cores: each step starts processes of its own;
-`1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer cores: the steps unit's `MemoryMax=8G`
+holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
+7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
+anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
 and the stamp names it as an override). Each step's output goes to its own log; the `ok`, `skip`, `FAIL` and `cancel`
 lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
 steps still running are stopped (their process group, `setsid`: TERM, then KILL after `MERGE_GATE_STOP_GRACE`, 10 s),
@@ -480,7 +482,9 @@ it cannot add, remove or reorder a step, and every barrier, the generated-docs s
 **The run report.** When an integration ends (pass, failure or interruption) `lead-integrate.sh` runs main's
 `scripts/merge-gate-report.py` as the lead and writes `.local/merge-gate/<sha>.report.json` and `<sha>.report.md` beside
 `<sha>.log`: per unit (trusted checks, main's gate, the candidate's gate, each attempt) its lead-measured seconds, exit
-code and result; per step its index, workflow, name, result (`ok`, `failed`, `skipped` with the reason, `cancelled`),
+code, result and memory peak (systemd-run prints the manager's `Memory peak:` on its own stderr after the unit ended,
+from systemd 256 on; the unit's stderr is redirected into its stdout before the gate runs, so nothing of the unit can
+write that line; without one the report says "not reported"); per step its index, workflow, name, result (`ok`, `failed`, `skipped` with the reason, `cancelled`),
 seconds and self-skipped cases; totals; the commit, tree and base; the verified tool versions; the jobs. The Markdown
 lists the slowest ten steps and compares the run with the previous passing report in that directory: the gate's total
 and every step, absolute and in percent, with a `WARNING` line (also printed by `lead-integrate.sh`) for each that grew by

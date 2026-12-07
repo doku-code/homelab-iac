@@ -34,7 +34,7 @@
 #                                default: the candidate's own copy (local use only)
 #   MERGE_GATE_TMPDIR            parent of the work directory; MERGE_GATE_TAIL lines of output on failure (40);
 #   MERGE_GATE_KEEP=1            keep the work directory after a pass (always kept after a failure)
-#   MERGE_GATE_JOBS              concurrent steps at most (default: half the cores; 1: every step alone, as before)
+#   MERGE_GATE_JOBS              concurrent steps at most (default 4, fewer on fewer cores; 1: every step alone, as before)
 #   MERGE_GATE_STOP_GRACE        seconds between TERM and KILL for steps stopped after a failure (10)
 #
 # Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
@@ -62,16 +62,16 @@ base_ref=${MERGE_GATE_BASE:-}
 steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
 [[ -f $steps_parser ]] || die "$steps_parser missing: the gate needs its own step parser beside it"
 harness_dir=${MERGE_GATE_HARNESS:-}
-# Concurrent steps at most (TASK-112): half the cores by default. Each step starts processes of its own (ansible's
-# workers, tofu's provider plugins, git), so half keeps them from queueing behind each other; the unit's MemoryMax and
-# TasksMax hold for all steps together.
+# Concurrent steps at most (TASK-112): 4 by default, not more than the cores. The unit's MemoryMax and TasksMax hold for
+# all steps together, and the gate shares its machine with the lead and the workers: with 6 steps at once the whole
+# machine reached 7.9 of 9 GB (review of TASK-112), so the default stays at 4 until the reports' memory peaks say more.
 if [[ -n ${MERGE_GATE_JOBS:-} ]]; then
   jobs=$MERGE_GATE_JOBS
   [[ $jobs =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
 else
-  cores=$(nproc 2>/dev/null || echo 2)
-  [[ $cores =~ ^[0-9]+$ ]] || cores=2
-  jobs=$(( cores / 2 < 1 ? 1 : (cores / 2 > 99 ? 99 : cores / 2) ))
+  cores=$(nproc 2>/dev/null || echo 1)
+  [[ $cores =~ ^[1-9][0-9]*$ ]] || cores=1
+  jobs=$(( cores < 4 ? cores : 4 ))
 fi
 # The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
 # (Only for the gate's own commands: the steps get the environment CI gives them.)

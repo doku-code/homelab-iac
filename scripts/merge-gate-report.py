@@ -9,8 +9,9 @@ integration ends, passing, failing or interrupted, with the units it ran:
   merge-gate-report.py --units UNITS.tsv --stamps DIR --sha SHA --tree TREE --base BASE --result pass|fail
                        --exit N --started US --finished US [--log PATH] [--no-push]
 
-UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end_us  output-file` (the output already
-stripped of control characters). Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
+UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end_us  output-file  [memory-peak]` (the
+output already stripped of control characters; the memory peak as systemd-run printed it after the unit ended, such as
+`1.2G`, empty when it printed none). Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
 prints the summary's warning lines, and pushes `homelab_merge_gate_*{job="merge-gate",instance,result}` (no commit,
 run or branch label) with job-success-metric.py's push (JOB_METRICS_URL=off: none).
 
@@ -51,6 +52,7 @@ CANDIDATE = re.compile(r"^merge-gate: candidate ([0-9a-f]{40,64}) tree ([0-9a-f]
 TOOLS = re.compile(r"^merge-gate-steps: tools verified: (.*)$")
 TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=(\d+) concurrent=(\d+)$")
 SKIPPED_CASE = re.compile(r"^merge-gate: skipped-case (\d+) \| ")
+PEAK = re.compile(r"([0-9]+(?:\.[0-9]+)?)([BKMGTPE]?)")
 RESULT = re.compile(r"^merge-gate: (PASS|CHECKS-PASS|CHECKS-FAIL|MAPS-STALE) ")
 
 
@@ -111,6 +113,14 @@ def parse_output(lines) -> dict:
             by_index[index]["cases_skipped"] = n
     out["steps"] = [by_index[i] for i in sorted(by_index)]
     return out
+
+
+def peak_bytes(value: str) -> int | None:
+    """systemd's format_bytes (1024-based: 512B, 16.0K, 1.2G) as bytes; None when absent or malformed."""
+    m = PEAK.fullmatch(value or "")
+    if not m:
+        return None
+    return int(float(m.group(1)) * 1024 ** "BKMGTPE".index(m.group(2) or "B"))
 
 
 def unit_result(mode: str, exit_code: int) -> str:
@@ -197,16 +207,20 @@ def markdown(report: dict) -> str:
              f"- tools: {', '.join(f'{k} {v}' for k, v in report['tools'].items()) or 'not verified'}",
              f"- steps: {report['totals']['steps_ok']} ok, {report['totals']['steps_failed']} failed, "
              f"{report['totals']['steps_skipped']} skipped, {report['totals']['steps_cancelled']} cancelled; "
-             f"{report['totals']['step_seconds_summed']:.0f}s summed", ""]
+             f"{report['totals']['step_seconds_summed']:.0f}s summed",
+             "- memory peak of the steps unit: " + (f"{report['memory_peak_bytes'] / 2 ** 30:.2f} GiB (systemd)"
+                                                    if report.get("memory_peak_bytes") is not None else
+                                                    "not reported (systemd-run prints it from systemd 256 on)"), ""]
     comparison = report.get("comparison")
     for warning in (comparison or {}).get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")
-    lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs |", "|---|---|---|---|---|---|---|"]
+    lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs | Memory peak |",
+              "|---|---|---|---|---|---|---|---|"]
     for unit in report["units"]:
         timing = unit.get("timing") or {}
         lines.append(f"| {cell(unit['label'])} | {unit['mode']} | {unit['attempt']} | {unit['result']} | "
                      f"{unit['seconds']:.0f} | {timing.get('wall_seconds', '-')} / {timing.get('summed_seconds', '-')} | "
-                     f"{timing.get('jobs', '-')} |")
+                     f"{timing.get('jobs', '-')} | {cell(unit.get('memory_peak') or '-')} |")
     steps = sorted(((s, u["label"]) for u in report["units"] for s in u["steps"] if s["result"] != "skipped"),
                    key=lambda pair: -pair[0]["seconds"])[:10]
     lines += ["", "## Slowest ten steps", "", "| Seconds | Result | Unit | Step |", "|---|---|---|---|"]
@@ -254,9 +268,10 @@ def read_units(path: Path) -> list[dict]:
     units = []
     for line in path.read_text().splitlines():
         fields = line.split("\t")
-        if len(fields) != 7:
+        if len(fields) not in (7, 8):
             continue
-        label, mode, attempt, exit_code, start, end, output = fields
+        label, mode, attempt, exit_code, start, end, output = fields[:7]
+        peak = fields[7] if len(fields) == 8 else ""
         try:
             lines = Path(output).read_text(errors="replace").splitlines()
         except OSError:
@@ -266,7 +281,8 @@ def read_units(path: Path) -> list[dict]:
                       "result": unit_result(mode, int(exit_code)), "seconds": round((int(end) - int(start)) / 1e6, 1),
                       "start": int(start) / 1e6, "end": int(end) / 1e6, "steps": parsed["steps"],
                       "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
-                      "result_line": parsed["result_line"]})
+                      "result_line": parsed["result_line"], "memory_peak": text(peak) or None,
+                      "memory_peak_bytes": peak_bytes(peak)})
     return units
 
 
@@ -282,6 +298,9 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log) -
             "gate_seconds": gate_seconds, "integration_seconds": round(finished - started, 1),
             "jobs": [u["timing"]["jobs"] for u in units if u.get("timing")], "tools": tools,
             "tools_verified": any(u["tools_verified"] for u in units), "log": log, "units": units,
+            # The steps units' highest peak as the service manager measured it (None: no unit reported one).
+            "memory_peak_bytes": max((u["memory_peak_bytes"] for u in units if u.get("mode") == "steps"
+                                      and u.get("memory_peak_bytes") is not None), default=None),
             "totals": totals(units),
             "trust": "steps, tools and timing lines come from the units' output (evidence); unit times and exit codes "
                      "are the lead's"}
@@ -338,7 +357,7 @@ def main(argv=None) -> int:
         unit = {"label": "local", "mode": "local", "attempt": 1, "exit": 0 if result == "pass" else 1,
                 "result": result, "seconds": wall, "start": now - wall, "end": now, "steps": parsed["steps"],
                 "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
-                "result_line": parsed["result_line"]}
+                "result_line": parsed["result_line"], "memory_peak": None, "memory_peak_bytes": None}
         report = build([unit], parsed["sha"] or "unknown", parsed["tree"] or "unknown", "none", result,
                        unit["exit"], now - wall, now, str(args.gate_output))
         return write(report, args.out, not args.no_push)

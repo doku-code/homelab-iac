@@ -109,13 +109,16 @@ gate_home=$(cut -d: -f6 <<<"$gate_entry")
 gate_tools=${MERGE_GATE_TOOLS:-/opt/merge-gate-tools}
 gate_path=${MERGE_GATE_PATH:-/usr/bin:/bin}
 gate_python=${MERGE_GATE_PYTHON:-/usr/bin/python3}
-# Concurrent steps in the steps unit (TASK-112): unset, the gate takes half the unit's cores.
+# Concurrent steps in the steps unit (TASK-112): unset, the gate's default (4, fewer on fewer cores).
 gate_jobs=${MERGE_GATE_JOBS:-}
 [[ -z $gate_jobs || $gate_jobs =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
 stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
+# The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
+# memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
+memory_high=6G
 output_max=$(( ${MERGE_GATE_OUTPUT_MAX_MIB:-64} * 1024 * 1024 ))  # unit output kept and shown; the rest is cut
 remote=${LEAD_INTEGRATE_REMOTE:-origin}
 lead_user=$(id -un)
@@ -730,12 +733,17 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     [[ -z $others ]] \
       || die "accounts with $gate_group as their primary group: $(clean <<<"$others"); refusing to run steps without RestrictSUIDSGID="
   fi
-  gate_argv=(systemd-run --wait --pipe --collect --quiet --expand-environment=no --unit="$unit"
+  local mem_props=()
+  [[ $mode == steps ]] && mem_props=(-p MemoryHigh="$memory_high")
+  # Without --quiet systemd-run prints, after the unit has ended, the manager's summary of it on its own stderr, with
+  # "Memory peak:" (systemd 256 and later). The unit's stderr is redirected into its stdout first (the bash -c below,
+  # before the gate's script runs), so no process of the unit holds that stderr: the summary is the manager's alone.
+  gate_argv=(systemd-run --wait --pipe --collect --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
-    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" -p TasksMax="$tasks_max"
+    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
     -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run" -p Environment=MERGE_GATE_MODE="$mode"
@@ -744,7 +752,8 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p Environment=MERGE_GATE_GITLEAKSIGNORE="$( [[ -f $dir/gitleaksignore ]] && echo "$dir/gitleaksignore" )"
     -p Environment=MERGE_GATE_BASE="$base" -p Environment=MERGE_GATE_TAIL=200
     ${gate_jobs:+-p} ${gate_jobs:+Environment=MERGE_GATE_JOBS=$gate_jobs}
-    /bin/bash --noprofile --norc "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
+    /bin/bash --noprofile --norc -c 'exec 2>&1; exec /bin/bash --noprofile --norc "$@"' merge-gate
+    "$dir/merge-gate.sh" "$gate_root/candidates.git" "$sha")
   [[ -z $pid_note ]] || echo "lead-integrate: NOTE $pid_note" | tee -a "$log"
   # Shown and logged as run, except the addresses that are this host's and the site's (its global IPv6 addresses and the
   # public IPv4, from MERGE_GATE_PUBLIC_IPV4 or learned by DNS): counted, never printed.
@@ -767,14 +776,22 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   set +e
   # Control characters out, long lines folded, and nothing kept past output_max (a marker says so; a cut PASS line
   # fails the gate). The unit's own exit code is what counts.
-  sudo -n "${gate_argv[@]}" </dev/null 2>&1 | clean | fold -b -w 8192 \
+  local unit_sys=$private/$label.$mode.$sha.systemd-run
+  sudo -n "${gate_argv[@]}" </dev/null 2>"$unit_sys" | clean | fold -b -w 8192 \
     | LC_ALL=C awk -v max="$output_max" '{ n += length($0) + 1 } n <= max { print; fflush(); next }
         !cut { print "lead-integrate: [unit output cut after " max " bytes]"; fflush(); cut = 1 }' \
     | tee "$unit_out" | tee -a "$log"
   unit_rc=${PIPESTATUS[0]}
   set -e
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$mode" "$attempt" "$unit_rc" "$unit_start" "$(us_now)" "$unit_out" \
-    >> "$private/units.tsv"
+  local unit_end peak
+  unit_end=$(us_now)
+  # systemd-run's own lines (and sudo's errors): shown and logged, never part of the unit's output.
+  [[ ! -s $unit_sys ]] || head -c 65536 "$unit_sys" | clean | sed 's/^/lead-integrate: systemd-run | /' | tee -a "$log"
+  peak=$(LC_ALL=C sed -n 's/^[[:space:]]*Memory peak: \([0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}[BKMGTPE]\{0,1\}\)\([[:space:]].*\)\{0,1\}$/\1/p' \
+    "$unit_sys" | tail -n 1)
+  [[ -n $peak ]] || echo "lead-integrate: NOTE systemd-run reported no memory peak for $unit (it prints one from systemd 256 on): the report records none" | tee -a "$log"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$mode" "$attempt" "$unit_rc" "$unit_start" "$unit_end" "$unit_out" \
+    "$peak" >> "$private/units.tsv"
   current_unit=""
   # The output above is all that is kept: the run directory goes, so no later run can read it.
   sudo -n rm -rf --one-file-system -- "$run" || die "could not remove $run"
