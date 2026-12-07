@@ -935,10 +935,12 @@ def live_order():
     guide = (ROOT / "docs/guides/wiki.md").read_text().split("## Live checklist: one exporter and the Wiki tabs (TASK-111)", 1)[1]
     guide = guide.split("\n## ", 1)[0]
     steps = ["f/plane/reconcile_every_15min` is still disabled", "make plane-sync-plan", "make plane-sync-apply PLANE_SYNC_APPROVED=yes",
-             "the final `make plane-export`", "`0 operation(s)`", "Only then the OpenProject"]
+             "the final `make plane-export`", "`0 operation(s), 0 drift`", "Only then the OpenProject"]
     places = [guide.find(step) for step in steps]
     assert -1 not in places and places == sorted(places), list(zip(steps, places))
     assert "PLANE_SYNC_LOCAL" not in guide, "the apply checks the schedule itself"
+    # doku-plane's guarded mode reports a `restored` drift for items another account updated last: expected here
+    assert '.kind != "restored" or .fields != ["description"]' in guide and "**Not expected, stop and look:**" in guide
     # the deployed freshness script calls the exporter's removed --freshness: its push is the step after the export
     assert guide.find("1. **Export.**") < guide.find("2. **Freshness check, right after the merge.**") < guide.find("3. **Plane descriptions.**")
     assert "AutomationJobFailing" in guide

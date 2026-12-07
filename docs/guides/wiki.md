@@ -223,19 +223,24 @@ The lead, in this order, after the change is on `main`:
    `"current": true` and `"pages": 147` (or the newer count). The schedule stays enabled. Rollback: push the previous
    version of `windmill/f/wiki/freshness.py` the same way.
 3. **Plane descriptions.**
-   The task records' Wiki.js links leave every description plane-sync renders (task records are no longer pages), so every description plane-sync wrote before no longer equals Git's
-   rendering. Run, in this order, before anything reads plane-sync's report (the OpenProject migration's plan does):
-   `make plane-sync-plan`. Expect one description update per synced task and
-   nothing else: its last stderr line `plane-sync: dry-run (git): <N> operation(s), 0 drift, 0 conflict(s), 0 failed,
-   0 description(s) refused …` with N the number of synced tasks, and every operation of the report a description
-   update: `jq '[.operations[] | select(.op != "update_work_item" or (.changes | keys) != ["description"])] |
-   length' .local/plane-sync/report.json` prints 0 (doku-plane's `update_work_item` names its fields in `changes`).
-   Anything else (a create, a state, a drift line) is a change of the records, not
-   of this merge: stop and look. Then
-   `make plane-sync-apply PLANE_SYNC_APPROVED=yes` once (it reads `/plane` and `/windmill` itself and refuses while the schedule is enabled), then
-   the final `make plane-export`, then `make plane-sync-plan` again: `0 operation(s)`. Only then the OpenProject
-   migration's plan (docs/guides/openproject-migration.md, "The real run"); before this, it flags every one of these
-   descriptions as a conflict.
+   The task records' Wiki.js links leave every description plane-sync renders (task records are no longer pages), so
+   every description plane-sync wrote before no longer equals Git's rendering. Run, in this order, before anything
+   reads plane-sync's report (the OpenProject migration's plan does): `make plane-sync-plan`. Expect one description
+   update per synced task and nothing else: its last stderr line `plane-sync: dry-run (git): <N> operation(s), <D>
+   drift, 0 conflict(s), 0 failed, 0 description(s) refused …` with N the number of synced tasks, and every operation
+   of the report a description update: `jq '[.operations[] | select(.op != "update_work_item" or (.changes | keys)
+   != ["description"])] | length' .local/plane-sync/report.json` prints 0 (doku-plane's `update_work_item` names its
+   fields in `changes`).
+   **Expected drift:** D may be above 0. doku-plane reports a drift of kind `restored` for every update of a work item
+   that another account than the sync's (a person, the broker) updated last, naming the fields the update restores;
+   here those are `["description"]` only. `jq '[.drift[] | select(.kind != "restored" or .fields != ["description"])]
+   | length' .local/plane-sync/report.json` prints 0.
+   **Not expected, stop and look:** any other operation (a create, a state, a label, a module), any drift of another
+   kind or naming another field, any conflict or failure. That is a change of the records or of Plane, not of this
+   merge. Otherwise: `make plane-sync-apply PLANE_SYNC_APPROVED=yes` once (it reads `/plane` and `/windmill` itself
+   and refuses while the schedule is enabled), then the final `make plane-export`, then `make plane-sync-plan` again:
+   `0 operation(s), 0 drift`. Only then the OpenProject migration's plan (docs/guides/openproject-migration.md, "The
+   real run"); before this, it flags every one of these descriptions as a conflict.
 4. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines, homelab-iac's
    `Homelab/homelab-iac: built-in wiki -> external https://wiki.doku-lab.net/ (built-in wiki: 236 page(s), 236 generated)`
    and six `<repository>: built-in wiki -> no Wiki tab (built-in wiki: 0 page(s), 0 generated)` (more if the old publication ran again meanwhile, still all
