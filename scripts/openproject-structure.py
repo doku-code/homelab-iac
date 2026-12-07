@@ -579,7 +579,7 @@ def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int
 
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
-         role_clients: dict | None = None, environ=None) -> int:
+         role_clients: dict | None = None, role_endpoints: dict | None = None, environ=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
                                                           "ack", "assign", "release", "notifications"),
@@ -610,7 +610,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     if args.command == "checks":
         try:
             clients = role_clients or {role: op.from_environment(env) for role, env in openproject_checks.TOKEN_ENV.items()}
-            return openproject_checks.run(clients, out)
+            return openproject_checks.run(clients, out, endpoints=role_endpoints)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
             return 1
