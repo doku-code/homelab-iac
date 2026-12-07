@@ -263,6 +263,17 @@ SKIPS = {
      "0dfe51cf37a62db6d13488991a98672cfa9e6609e2cce4a1d7dbaf60f4f0a26b"): (
         "apt-get on the CI container; the workstation has the packages", ("git", "python3")),
 }
+# A reviewed new text of a skipped step on its way (the two-step rule of the trigger pins): (workflow, step name, new
+# sha256) -> its key in SKIPS, the same skip under either text. Main's parser judges a candidate's workflows, so the new
+# digest lands here one change before the workflows; the candidate's parser also plans the base's, so the old key
+# stays. A later change puts the new digest in SKIPS and empties this.
+SKIPS_NEXT = {
+    # The checkout action pinned by commit, its tag in a comment (Renovate, pull request 4).
+    ("validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
+        ("validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
+    ("harness-docs-validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
+        ("harness-docs-validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
+}
 # workflow -> [(CI machine path, replacement)]: applied to every step of that workflow that the gate runs.
 SUBSTITUTIONS = {
     "validate.yml": [("/opt/controller-python/bin/python3", '"$MERGE_GATE_CONTROLLER_PYTHON"')],
@@ -547,7 +558,7 @@ def plan(root: Path) -> list[dict]:
                     raise PlanError(f"{here}: unsupported keys {sorted(extra)}")
                 digest = step_digest(step)
                 entry = {"workflow": workflow, "job": job_id, "name": name, "digest": digest}
-                skip = SKIPS.get((workflow, name, digest))
+                skip = SKIPS.get(SKIPS_NEXT.get((workflow, name, digest), (workflow, name, digest)))
                 if skip:
                     entry.update(action="skip", reason=skip[0], requires=list(skip[1]))
                 elif any(k[:2] == (workflow, name) for k in SKIPS):

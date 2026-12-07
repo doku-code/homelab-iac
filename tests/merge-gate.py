@@ -329,6 +329,7 @@ def check_real_workflows():
     for entry, (workflow, raw) in zip(workflow_steps, expected):
         assert entry["workflow"] == workflow and entry["name"] == raw["name"], (entry["name"], raw.get("name"))
         key = (workflow, raw["name"], M.step_digest(raw))
+        key = M.SKIPS_NEXT.get(key, key)  # a reviewed new text on its way counts as the skip it stands for
         if key in M.SKIPS:
             used_skips.add(key)
             assert entry["action"] == "skip" and len(entry["reason"]) > 20, key
@@ -345,6 +346,9 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
+    # A new text on its way stands for a skip of the same workflow and step under another digest, never for another one.
+    for new, old in M.SKIPS_NEXT.items():
+        assert old in M.SKIPS and new[:2] == old[:2] and new[2] != old[2] and re.fullmatch(r"[0-9a-f]{64}", new[2]), (new, old)
     # Only the gate sets MERGE_GATE_NO_LOOPBACK, and only the tests with a loopback case read it: a workflow or a
     # Makefile naming it would make CI skip those cases after the merge (lead-integrate.sh also flags an added one).
     named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
@@ -646,6 +650,30 @@ def check_parser(tmp: Path):
             assert isinstance(pins, tuple) and 1 <= len(pins) <= 2 and len(set(pins)) == len(pins), (name, pins)
             assert all(re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins), (name, pins)
             assert M._on_digest(M.load(ROOT, name)) in pins, f"{name}: its `on:` is none of its pins"
+    # A skipped step's reviewed new text on its way (SKIPS_NEXT): the workflows with it plan the same skip; any other
+    # text of that step is still refused.
+    for new, old in M.SKIPS_NEXT.items():
+        workflow, name, _ = new
+        for uses, accepted in (("https://code.forgejo.org/actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3", True),
+                               ("https://code.forgejo.org/actions/checkout@" + "0" * 40, False)):
+            root = tmp / f"skips-next-{workflow}-{accepted}"
+            shutil.copytree(real_wf, root / M.WORKFLOW_DIR, dirs_exist_ok=True)
+            path = root / M.WORKFLOW_DIR / workflow
+            text = path.read_text()
+            line = next(l for l in text.splitlines() if "uses: https://code.forgejo.org/actions/checkout@" in l)
+            path.write_text(text.replace(line, line[:line.index("uses: ")] + "uses: " + uses
+                                         + (" # v6.0.0" if accepted else "")))
+            if accepted:
+                assert M.step_digest(next(s for j in M.load(root, workflow)["jobs"].values() for s in j["steps"]
+                                          if s.get("name") == name)) == new[2], (new, "the entry is the checkout pin")
+                assert any(e["workflow"] == workflow and e["name"] == name and e["action"] == "skip" for e in M.plan(root))
+            else:
+                try:
+                    M.plan(root)
+                except M.PlanError as error:
+                    assert "changed since its skip was reviewed" in str(error), error
+                else:
+                    raise AssertionError(f"{workflow}: another text of {name!r} was accepted")
     # The two-step rule of a pinned trigger list: a candidate whose parser no longer pins the base's list (it changed
     # the list and dropped the old pin in the same change) is refused, the message saying to keep both pins; the
     # base's list pinned (both pins kept, or the list unchanged) passes.
