@@ -117,6 +117,13 @@ report_timeout=${LEAD_INTEGRATE_REPORT_TIMEOUT:-60}
 [[ $report_timeout =~ ^[1-9][0-9]{0,3}$ ]] || die "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds from 1 to 9999"
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
 stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
+# What a steps or checks unit can write outside its run directory, from its properties in run_unit's gate_argv
+# (TASK-118 correction 5): ProtectSystem=strict and ProtectHome=yes make every path read-only but ReadWritePaths=$run
+# and BindPaths=$run/home:<the gate's home> (both below $gate_runs, removed after the unit); PrivateTmp=yes puts /tmp
+# and /var/tmp in the unit's own directories below the host's /tmp and /var/tmp (removed when it stops);
+# PrivateDevices=yes leaves the host's /dev/shm writable. RemoveIPC=yes removes its IPC objects. Between units only
+# these are searched; the full search runs before the first unit and after the last, before main moves.
+write_set=${MERGE_GATE_WRITE_SET:-/tmp /var/tmp /dev/shm}  # an override for the offline tests
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
 runtime_max=2h memory_max=8G tasks_max=4096
 # The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
@@ -704,17 +711,20 @@ check_gate_dir() {  # every entry the lead's, group gate, directories 2550, file
               -o \( -type f ! -perm 440 \) -o \( ! -type d ! -type f \) \) -print -quit)
   [[ -z $odd ]] || die "$odd in the gate's code copy is not $lead_user:$gate_group 2550/0440 (refusing to run the gate)"
 }
-gate_idle() {  # nothing may run as the gate account, and it may own nothing outside its runs directory
-  local rc=0 roots
+gate_idle() {  # gate_idle full|write-set|none <when>: nothing may run as the gate account, and it may own nothing
+               # outside its runs directory (full: the stray roots; write-set: what a unit can write; none: pgrep only)
+  local rc=0 roots kind=$1 when=$2 scan_start
   pgrep -u "$gate_user" >/dev/null || rc=$?
   [[ $rc == 1 ]] || die "processes of $gate_user are running (pgrep exit $rc): refusing to gate"
-  read -r -a roots <<<"$stray_roots"
+  [[ $kind != none ]] || return 0
+  scan_start=$(us_now)
+  if [[ $kind == full ]]; then read -r -a roots <<<"$stray_roots"; else read -r -a roots <<<"$write_set"; fi
   # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
   # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
   # real directory of root:root that no other account can enter (700 or 710, so the gate account cannot have put
   # anything there); each one left out is named. A name is a plain absolute path: find's -path takes a pattern.
-  local dir dirs prune=()
-  read -r -a dirs <<<"$stray_prune"
+  local dir dirs=() prune=()
+  [[ $kind != full ]] || read -r -a dirs <<<"$stray_prune"
   for dir in "${dirs[@]}"; do
     [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* && $dir != */. && $dir != */./* ]] \
       || die "MERGE_GATE_STRAY_PRUNE: $dir is not a plain absolute path"
@@ -729,11 +739,16 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
     cat "$private/strays.err" >&2
     die "cannot search for files of $gate_user (find exit $rc)"
   fi
+  local seconds
+  seconds=$(awk -v us=$(( $(us_now) - scan_start )) 'BEGIN { printf "%.1f", us / 1e6 }')
+  echo "lead-integrate: searched ${roots[*]} for files of $gate_user ($kind, $when): ${seconds}s"
+  printf 'scan\t%s\t%s\t%s\n' "$kind" "$when" "$seconds" >> "$private/lead.tsv"
   if [[ -s $private/strays ]]; then
     head -n 20 "$private/strays" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /' >&2
     die "files of $gate_user exist outside $gate_runs (above; $(wc -l < "$private/strays") in all): remove them before gating"
   fi
 }
+full_scans=0
 # The unit's resource figures, read by the lead from the kernel (TASK-118): the unit's cgroup (the manager's
 # ControlGroup property) has cpu.stat (usage_usec, throttled_usec: time its quota held it back), pids.peak and
 # memory.peak, readable by any account and writable by none of the unit's processes. They exist only while the unit
@@ -795,7 +810,10 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   unit_out=$private/$label.$mode.$sha.out
   check_gate_root
   check_gate_dir "$dir"
-  gate_idle
+  # The full search once, before the first unit; before a later one pgrep only: the unit before it was followed by
+  # a search of its write set, and nothing has run as the gate account since.
+  if [[ $full_scans == 0 ]]; then gate_idle full "before the first unit"; full_scans=1
+  else gate_idle none "before the $label $mode unit"; fi
   # No run may read an earlier one: leftovers of an interrupted run go (the lock and gate_idle say none is live).
   for old in "$gate_runs"/run.*; do
     [[ -e $old ]] && { sudo -n rm -rf --one-file-system -- "$old"; echo "lead-integrate: removed the leftover $old"; }
@@ -960,7 +978,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   # The output above is all that is kept: the run directory goes, so no later run can read it.
   sudo -n rm -rf --one-file-system -- "$run" || die "could not remove $run"
   current_run=""
-  gate_idle
+  gate_idle write-set "after the $label $mode unit"
 }
 only_result() {  # only_result <result word> <what>: exactly one "merge-gate: <word> " line, and no gate line after it
   # A step runs as the same account as the gate's bash and can write to the unit's output (/proc/<pid>/fd/1), also
@@ -1089,6 +1107,9 @@ for attempt in 1 2; do
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
   apply_maps_patch
 done
+# The full search again after the last unit, before anything is stamped or main moves: what a unit could have left
+# outside its write set (a misconfigured property) is found here.
+gate_idle full "after the last unit"
 cp -- "$log" "$stamps/$sha.log"
 # For the report (main's merge-gate-report.py reads lead.tsv beside units.tsv; an older one ignores it).
 [[ -z $candidate_gate ]] || printf 'candidate_gate\t%s\n' "$candidate_gate" >> "$private/lead.tsv"

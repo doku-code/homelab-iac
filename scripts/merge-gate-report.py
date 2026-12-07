@@ -358,6 +358,12 @@ def markdown(report: dict) -> str:
                                                     "not reported (systemd-run prints it from systemd 256 on)"),
              "- memory.events of the steps unit: " + memory_line(report),
              "- resources of the steps units (the lead's): " + resources_line(report)]
+    scans = report.get("scans") or []
+    if scans:
+        full = [x["seconds"] for x in scans if x["kind"] == "full"]
+        lines.append(f"- the lead's searches for files of the gate account: {len(scans)} in {report['scan_seconds']:.0f}s "
+                     f"({len(full)} full: {', '.join(f'{x:.0f}s' for x in full) or 'none'}; {len(scans) - len(full)} of "
+                     f"the units' write set); outside the units {report.get('seconds_outside_units', 0):.0f}s")
     if report.get("candidate_gate"):
         lines.append(f"- candidate gate: {cell(report['candidate_gate'])}")
     lines.append("")
@@ -428,8 +434,9 @@ def load_pusher():
 
 def read_lead(path: Path) -> dict:
     """The lead's own facts beside units.tsv (lead.tsv, TASK-118 part 2; absent: an older lead, nothing recorded):
-    `candidate_gate<TAB>text` (the candidate's steps unit not run, and why)."""
-    lead = {"candidate_gate": None}
+    `candidate_gate<TAB>text` (the candidate's steps unit not run, and why) and `scan<TAB>kind<TAB>when<TAB>seconds`
+    (each search for files of the gate account: full, or only what a unit can write)."""
+    lead = {"candidate_gate": None, "scans": []}
     try:
         lines = path.read_text(errors="replace").splitlines()[:1000]
     except OSError:
@@ -438,6 +445,9 @@ def read_lead(path: Path) -> dict:
         fields = line.split("\t")
         if fields[0] == "candidate_gate" and len(fields) == 2 and fields[1]:
             lead["candidate_gate"] = text(fields[1])
+        elif fields[0] == "scan" and len(fields) == 4 and fields[1] in ("full", "write-set") \
+                and re.fullmatch(r"\d{1,7}(\.\d)?", fields[3]):
+            lead["scans"].append({"kind": fields[1], "when": text(fields[2]), "seconds": float(fields[3])})
     return lead
 
 
@@ -491,6 +501,11 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log, l
             "warnings": budget_warnings(units),
             # The lead's: the candidate's steps unit not run because its executor is main's (None: run, or no gate change).
             "candidate_gate": lead.get("candidate_gate"),
+            # The lead's overhead (TASK-118 part 2): its searches for files of the gate account, and the integration's
+            # time outside the units (the searches, the plan, the code copies, the merge, the report's start).
+            "scans": lead.get("scans", []),
+            "scan_seconds": round(sum(x["seconds"] for x in lead.get("scans", [])), 1),
+            "seconds_outside_units": round(finished - started - sum(u["seconds"] for u in units), 1),
             "trust": "steps, tools and timing lines come from the units' output (evidence); unit times, exit codes and "
                      "the resource figures are the lead's (systemd-run's summary, the unit's cgroup read while it ran)"}
 
