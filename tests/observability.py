@@ -525,6 +525,9 @@ EMPTY_IS_SILENT = {
     "PodNotReady": "a count of bad pods per pod: none is the healthy case",
     "KubernetesMemoryNotN1": "a demand: no request series is KubernetesMetricsSourceMissing (kube-state-metrics)",
     "CiliumPolicyDrops": "a rate of drops: none is the healthy case",
+    "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
+                                      "with no member reporting at all there is no expectation, which is "
+                                      "PostgreSQLBackupUnobserved's case",
 }
 
 
