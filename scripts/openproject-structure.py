@@ -7,6 +7,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py checklist        # the administration steps (no connection)
     openproject-structure.py checks           # the permission table, as the lead, worker and reader (non-administrators)
     openproject-structure.py text-check --prefix scratch- [--dump .local/FILE] [--openproject-version V]   # as the lead
+    openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -41,6 +42,7 @@ import openproject_checklist  # noqa: E402
 import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_text as opt  # noqa: E402
+import openproject_ready  # noqa: E402
 import openproject_text_check  # noqa: E402
 
 ROUNDS = 6
@@ -532,8 +534,9 @@ def apply(client: op.Client, config: dict, root: Path, out) -> int:
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
          role_clients: dict | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check"), default="plan")
-    parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan only)")
+    parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready"),
+                        default="plan")
+    parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan), the selection under .local/ (ready)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
     parser.add_argument("--prefix", help="a scratch hierarchy: identifiers and names prefixed (guide \"Scratch run\")")
     parser.add_argument("--dump", type=Path, help="text-check only: also write each entry's source, text sent, HTML and "
@@ -555,6 +558,13 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             return openproject_checks.run(clients, out)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
+            return 1
+    if args.command == "ready":
+        try:
+            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            return openproject_ready.run(lead, config, out, json_path=args.json)
+        except (op.OpenProjectError, op.NoToken, openproject_ready.Refused) as error:
+            print(f"error: {openproject_ready.shown(error)}", file=out)   # an error identifier or login is the instance's
             return 1
     if args.command == "text-check":
         try:

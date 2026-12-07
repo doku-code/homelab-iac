@@ -160,7 +160,7 @@ once in each project. Filters combine with AND only.
 | Query | Filter | What the filter cannot express |
 |---|---|---|
 | Active assignments | status in Implementation, Review, Waiting for CI, Publication, Integration; assignee set | |
-| Dependency-ready work | status Ready; no assignee | "not blocked by an open work package": the `blocked` filter takes work-package ids, not the blocker's status. **The lead's selection** reads each candidate's `blocked` relations (`GET /api/v3/work_packages/{id}/relations`) and keeps it only when every blocker's status is closed |
+| Dependency-ready work | status Ready; no assignee | "not blocked by an open work package": the `blocked` filter takes work-package ids, not the blocker's status. **The lead's selection**, `make openproject-ready` ([orchestration guide](engineering-orchestration.md)), reads the query's results (`GET /api/v3/queries/{id}`) and each candidate's relations (`GET /api/v3/relations` with the `involved` filter; `blocks` to it or `blocked` from it) and keeps it only when every blocker's status is closed (`isClosed`) |
 | Unassigned backlog | status Backlog or Ready; no assignee | |
 | Review queue, Waiting for CI, Waiting for publication, Blocked, Operational verification | the one status | |
 | Operator decisions and approvals | open; label "Approval: operator" | no OR across filters. Waiting for Approval work carries the label too, so the label alone selects both |

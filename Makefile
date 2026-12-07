@@ -2928,6 +2928,14 @@ openproject-text-check:
 	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "The text check runs only in the scratch hierarchy: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) text-check --prefix $(OPENPROJECT_PREFIX)$(if $(OPENPROJECT_TEXT_DUMP), --dump '$(OPENPROJECT_TEXT_DUMP)' --openproject-version '$(OPENPROJECT_PINNED_VERSION)')
 
+# The lead's ready-work selection (docs/guides/engineering-orchestration.md): the saved query "Dependency-ready work"
+# and each candidate's blocking relations, as the lead (OPENPROJECT_LEAD_TOKEN at /openproject-lead, refused if an
+# administrator); read-only. OPENPROJECT_PREFIX=scratch- reads the scratch hierarchy's query; OPENPROJECT_READY_JSON:
+# a new file under .local/.
+.PHONY: openproject-ready
+openproject-ready:
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ready$(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')$(if $(OPENPROJECT_READY_JSON), --json '$(OPENPROJECT_READY_JSON)')
+
 .PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
 
 openproject-migrate-check:

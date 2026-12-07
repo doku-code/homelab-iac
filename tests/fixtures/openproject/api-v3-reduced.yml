@@ -109,6 +109,16 @@ paths:
     post:
       operationId: create_query
       summary: Create query
+  /api/v3/queries/{id}:
+    delete:
+      operationId: delete_query
+      summary: Delete query
+    get:
+      operationId: get_query
+      summary: View query
+    patch:
+      operationId: update_query
+      summary: Edit Query
   /api/v3/queries/form:
     post:
       operationId: validate_query_create_form

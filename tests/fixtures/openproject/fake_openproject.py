@@ -88,7 +88,15 @@ class Fake:
         self.write_readonly_attributes = False   # the administration setting `apiv3_write_readonly_attributes`
         # The specification's relation model has one stored direction per pair; whether a posted `blocked` reads back
         # as `blocks` with the ends swapped is not documented (unverified live): the fake swaps, the tools accept both.
+        # 18.0.1 (read live 2026-12-07, the lead's token): every relation reads back as `blocks` from the blocker,
+        # `reverseType` `blocked`, whatever form created it.
         self.canonical_relations = True
+        # 18.0.1 (read live 2026-12-07): the relations collection carries no `_embedded.from`/`to`, although the
+        # specification's read model documents them; True answers with them, as a server that follows the model.
+        self.embed_relations = False
+        # A server that answers fewer elements than asked (a cap on pageSize) while `total` counts them all: None for
+        # none (not observed on 18.0.1; a fault the tools must report, not take for the whole collection).
+        self.max_page_size: int | None = None
         # 18.0.1 (2026-12-07, the lead's probe): the version filter is `targetVersion` (singular), `version` answers too;
         # `targetVersions` is 404. No tool filters by version.
         self.filter_names = {"status", "assignee", "label", "priority", "updatedAt", "project", "type", "blocked",
@@ -247,7 +255,7 @@ class Fake:
         return status, {"Content-Type": "application/hal+json"}, json.dumps(data).encode()
 
     def collection(self, elements, query):
-        size = int(query.get("pageSize", 20))
+        size = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9)
         offset = int(query.get("offset", 1))
         page = elements[(offset - 1) * size: offset * size]
         return self.ok({"_type": "Collection", "total": len(elements), "count": len(page), "pageSize": size,
@@ -449,9 +457,91 @@ class Fake:
                                             "project": links.get("project") or {"href": None},
                                             "sortBy": links.get("sortBy", []), "columns": self.known_columns(links.get("columns", [])),
                                             "groupBy": links.get("groupBy") or {"href": None}},
-                                 "showHierarchies": payload.get("showHierarchies", True)}
+                                 "showHierarchies": payload.get("showHierarchies", False)}   # 18.0.1, read live 2026-12-07: created without it, stored false
             return self.ok(self.queries[qid], 201)
+        if len(parts) == 2 and parts[1].isdigit() and method == "GET":
+            return self.view_query(int(parts[1]), query)
         raise KeyError(parts)
+
+    # -- a saved query's results (TASK-096) ---------------------------------------------------------------------
+    # GET /api/v3/queries/{id} (query.yml, 18.0.1): the query with `_embedded.results`, a WorkPackageCollection
+    # paged by `pageSize` and `offset`, a page number, 20 a page without a page size (read live 2026-12-07: the
+    # scratch query's 12 results came 20 a page, `pageSize=5&offset=2` gave the 6th to 10th). Without a `filters` parameter
+    # the persisted filters apply; the fake evaluates the filters and sort criteria the DokuLab queries use (status,
+    # assignee, priority, type, project; priority and id) and answers 400 to another, so that a test never passes on a
+    # filter it ignored. Visibility (query.yml's 404): a public query or one's own; results only of work packages in
+    # projects with view_work_packages.
+    QUERY_OPERATORS = {"=", "!", "*", "!*", "o", "c"}
+
+    REVERSE = {"blocks": "blocked", "blocked": "blocks", "precedes": "follows", "follows": "precedes",
+               "includes": "partof", "partof": "includes", "requires": "required", "required": "requires",
+               "duplicates": "duplicated", "duplicated": "duplicates", "relates": "relates"}
+
+    def view_query(self, qid: int, query: dict):
+        stored = self.queries.get(qid)
+        me = self.users[self.me]
+        if stored is None or not (me["admin"] or stored["public"] or _id(stored["_links"]["user"]) == str(self.me)):
+            return self.error(404, "NotFound")
+        items = [w for w in self.work_packages.values()
+                 if me["admin"] or self.may("view_work_packages", _id(w["_links"]["project"]))]
+        for item in stored.get("filters", []):
+            name = _id(item["_links"]["filter"])
+            operator = urllib.parse.unquote(_id(item["_links"]["operator"]) or "")
+            values = {_id(v) for v in item["_links"].get("values") or []} | {str(v) for v in item.get("values") or []}
+            link = {"status": "status", "assignee": "assignee", "priority": "priority", "type": "type",
+                    "project": "project"}.get(name)
+            if link is None or operator not in self.QUERY_OPERATORS:
+                return self.error(400, "InvalidQuery", f"the fake does not evaluate filter {name} {operator}")
+            def value(w, link=link):
+                return _id((w["_links"].get(link) or {}).get("href") if isinstance(w["_links"].get(link), dict) else None)
+            if operator == "=":
+                items = [w for w in items if value(w) in values]
+            elif operator == "!":
+                items = [w for w in items if value(w) not in values]
+            elif operator == "*":
+                items = [w for w in items if value(w)]
+            elif operator == "!*":
+                items = [w for w in items if not value(w)]
+            else:   # o / c: open / closed status
+                closed = operator == "c"
+                items = [w for w in items if self.statuses[int(value(w))]["isClosed"] == closed]
+        for href in reversed(stored["_links"].get("sortBy") or []):
+            attribute, direction = _id(href).rsplit("-", 1)
+            if attribute == "priority":
+                key = lambda w: self.priorities.get(int(_id(w["_links"].get("priority")) or 0), {}).get("position", 0)  # noqa: E731
+            elif attribute == "id":
+                key = lambda w: w["id"]  # noqa: E731
+            else:
+                return self.error(400, "InvalidQuery", f"the fake does not sort by {attribute}")
+            items = sorted(items, key=key, reverse=direction == "desc")
+        size, offset = min(int(query.get("pageSize", 20)), self.max_page_size or 10**9), int(query.get("offset", 1))
+        page = [self.titled(w) for w in items[(offset - 1) * size: offset * size]]
+        results = {"_type": "WorkPackageCollection", "total": len(items), "count": len(page), "pageSize": size,
+                   "offset": offset, "_embedded": {"elements": page}}
+        columns = [dict(c, title=self.column_title(_id(c))) for c in stored["_links"].get("columns") or []]
+        return self.ok({**stored, "_links": {**stored["_links"], "columns": columns}, "_embedded": {"results": results}})
+
+    def column_title(self, name: str) -> str:
+        field = self.custom_fields.get(int(name[len("customField"):])) if name.startswith("customField") else None
+        return field["name"] if field else name
+
+    def titled(self, wp: dict) -> dict:
+        """A work package as a collection or an embedding shows it: its links carry the linked resource's title
+        (link.yml: `title`), here for the links the selection prints."""
+        stores = {"project": (self.projects, "name"), "type": (self.types, "name"), "priority": (self.priorities, "name"),
+                  "status": (self.statuses, "name"), "targetVersions": (self.versions, "name")}
+        links = dict(wp["_links"])
+        for name, (store, attribute) in stores.items():
+            def title(link):
+                ident = _id(link)
+                found = store.get(int(ident)) if ident and ident.isdigit() else None
+                return dict(link, title=found[attribute]) if found else link
+            value = links.get(name)
+            if isinstance(value, list):
+                links[name] = [title(v) for v in value]
+            elif isinstance(value, dict) and value.get("href"):
+                links[name] = title(value)
+        return {**wp, "_links": links}
 
     # -- work packages (TASK-095) -------------------------------------------------------------------------------
     def wp_repr(self, wp):
@@ -714,6 +804,18 @@ class Fake:
                     items = [r for r in items if any(str(_id(r["_links"][e])) in values for e in ends)]
                 elif name == "type":
                     items = [r for r in items if r["type"] in values]
+                else:   # 18.0.1 (read live 2026-12-07): a filter it does not know is refused, not ignored
+                    return self.error(400, "InvalidQuery")
+            if not self.users[self.me]["admin"]:   # relations between work packages one may see
+                items = [r for r in items if all(self.may("view_work_packages", _id(self.work_packages[int(_id(r["_links"][e]))]["_links"]["project"]))
+                                                 for e in ("from", "to") if int(_id(r["_links"][e])) in self.work_packages)]
+            # relation_read_model.yml (18.0.1) documents `_embedded.from` and `_embedded.to`, the two work packages; that
+            # the collection embeds them is the specification's model, not read live (2026-12-07). `embed_relations`
+            # False answers without them, as a server that does not.
+            if self.embed_relations:
+                items = [{**r, "_embedded": {e: self.titled(self.work_packages[int(_id(r["_links"][e]))])
+                                             for e in ("from", "to") if int(_id(r["_links"][e])) in self.work_packages}}
+                         for r in items]
             return self.collection(items, query)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "relations":
             wid = int(parts[1])
@@ -724,7 +826,7 @@ class Fake:
                     kind = {"blocked": "blocks", "follows": "precedes", "duplicated": "duplicates",
                             "partof": "includes", "requires": "required"}[kind]
                     frm, to = to, frm
-                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind,
+                self.relations[rid] = {"_type": "Relation", "id": rid, "type": kind, "reverseType": self.REVERSE.get(kind),
                                        "_links": {"self": _href("relations", rid), "from": frm, "to": to}}
                 return self.ok(self.relations[rid], 201)
         if head == "work_packages" and len(parts) == 3 and parts[2] == "activities":
