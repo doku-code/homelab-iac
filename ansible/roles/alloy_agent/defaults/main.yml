@@ -46,7 +46,9 @@ alloy_agent_workstation: "{{ 'mgmt_control' in group_names }}"
 #     <description>", which can be a command line). So only SYSLOG_FACILITY 0 with SYSLOG_IDENTIFIER kernel: the
 #     kernel turns facility 0 into LOG_USER for anything user space writes;
 #   - the system units listed here, their own lines: ssh, the package manager, journald, systemd-oomd (Ubuntu's
-#     desktop kills whole slices under memory pressure), smartd, filesystem checks and trims, and Alloy itself;
+#     desktop kills whole slices under memory pressure), smartd, filesystem checks and trims, and Alloy itself (only
+#     its level=warn and level=error lines, and its log level pinned to info: at debug it echoes the lines it
+#     processes);
 #   - systemd's own state changes (init.scope), rebuilt from their structured fields only: the unit's name, the job and
 #     its result, a unit's result, a process's exit code and status, the CPU time used. The message text is never
 #     shipped: it holds the unit's description, and the description of a systemd-run unit is its command line

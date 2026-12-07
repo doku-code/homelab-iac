@@ -244,6 +244,12 @@ loki.relabel "journal" {
   }
 }
 
+// Alloy's own log level, pinned: at debug its stage errors echo the whole line being processed (review 120).
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
 loki.source.journal "journal" {
   max_age        = "12h"
   format_as_json = true
@@ -282,6 +288,13 @@ loki.process "journal" {
 
   stage.output {
     source = "message"
+  }
+
+  // Alloy's own lines only when they warn or fail: a lower one may quote a line it was processing, in a form (escaped
+  // quotes) the JSON guard below does not see; journald records Alloy's stdout at info whatever its level.
+  stage.match {
+    selector = "{unit=\"alloy.service\"} !~ \"level=(warn|error)\""
+    action   = "drop"
   }
 
   // systemd's state changes: the line is rebuilt from their fields and replaces the message, which holds the unit's

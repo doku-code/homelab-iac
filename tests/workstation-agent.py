@@ -388,6 +388,16 @@ PROCESSED = [
                                              "UNIT": "session-3.scope", "JOB_TYPE": "start"}, None),
     ("systemd with a unit but no job, result or CPU: dropped", {"_TRANSPORT": "journal", "_SYSTEMD_UNIT": "init.scope", "_UID": "0",
                                                                 "MESSAGE": SUDO, "UNIT": "run-p1-i2.scope"}, None),
+    # Alloy's own lines (review 120, finding 2): journald records its stdout at info whatever Alloy's level
+    ("Alloy warns", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "alloy.service", "_UID": "997",
+                     "MESSAGE": 'ts=2026-12-07T23:00:00Z level=warn msg="error sending batch, will retry"'},
+     'ts=2026-12-07T23:00:00Z level=warn msg="error sending batch, will retry"'),
+    ("Alloy fails", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "alloy.service", "_UID": "997",
+                     "MESSAGE": 'ts=2026-12-07T23:00:00Z level=error msg="failed to start"'}, 'ts=2026-12-07T23:00:00Z level=error msg="failed to start"'),
+    ("Alloy's debug echo of a line", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "alloy.service", "_UID": "997",
+                                      "MESSAGE": r'ts=2026-12-07T23:00:00Z level=debug msg="stage failed" line="{\"_CMDLINE\":\"sudo -n\"}"'}, None),
+    ("Alloy at info", {"_TRANSPORT": "stdout", "_SYSTEMD_UNIT": "alloy.service", "_UID": "997",
+                       "MESSAGE": 'ts=2026-12-07T23:00:00Z level=info msg="tailing journal"'}, None),
     ("systemd's line through kmsg: dropped", {"_TRANSPORT": "kernel", "SYSLOG_FACILITY": "3", "SYSLOG_IDENTIFIER": "systemd",
                                               "_PID": "1", "MESSAGE": SUDO}, None),
 ]
@@ -395,6 +405,8 @@ PROCESSED = [
 
 def test_workstation_process(head):
     text = head[WORKSTATION]
+    # Alloy's own level pinned to info, on the workstation (the other hosts are byte-identical to BASE)
+    assert re.search(r'\nlogging \{\n  level  = "info"\n', text), "the workstation's Alloy log level is not pinned"
     wrong = [(what, shipped(text, fields), want) for what, fields, want in PROCESSED if shipped(text, fields) != want]
     assert not wrong, f"shipped the wrong line: {wrong}"
     # nothing shipped names a command line, sudo or the JSON form
