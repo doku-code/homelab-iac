@@ -425,7 +425,8 @@ class Admin:
         form = page.form("role: edit page", f"/admin/roles/{rid}")
         form.require("role: edit form", f"/admin/roles/{rid}", ["role[name]", "role[permissions][]"],
                      ["role[assignable]", "role[move_to]"])
-        return form, {v for v in form.checked("role[permissions][]") if v}
+        # public permissions are never compared, even if a page showed their boxes (every role holds them)
+        return form, {v for v in form.checked("role[permissions][]") if v} - oc.public_permissions()
 
     def roles(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "roles", "roles")}

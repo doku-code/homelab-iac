@@ -421,6 +421,14 @@ for interrupt in (KeyboardInterrupt, SystemExit):
           and len(fake.log) == seen.get("log") and "SENTINEL" not in out.getvalue(),
           f"{interrupt.__name__} during the store: the warning, no further request ({len(fake.log)} vs {seen.get('log')})")
 
+# a role form that shows public permissions' boxes (checked, as every role holds them): still no difference
+r = Run()
+r("apply")
+r.fake.public_boxes = True
+code, out, err = r("plan")
+check(not lines(out, "DIFFERENT") and all(f"role       {spec['name']}: ok" in out for spec in CONFIG["roles"].values()),
+      f"public permissions checked on the role form are not compared ({lines(out, 'role ')[:2]})")
+
 # the form editor's item id goes into a path: digits only
 r = Run()
 r.fake.fail("PUT", r"^/forms/\d+/attributes/\d+/move$")

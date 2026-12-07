@@ -50,6 +50,7 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.public_boxes = False                    # a variant: the role form shows the public permissions' boxes too
         self.password_keeps_invited = False          # a fault: a first password does not activate an invited user
         self.expire_after_generate = False           # a fault: the session ends right after a token is generated
         self.expire_on_revoke = False                # a fault: a revocation lands on the login page, nothing revoked
@@ -588,7 +589,8 @@ class Fake:
         have = role["permissions"] if role else self.role_named("Non member")[1]["permissions"]
         fields = [("text", "role[name]", role["name"] if role else "", "required"),
                   ("hidden", "role[permissions][]", "", None),
-                  *[("box", "role[permissions][]", p, p in have) for p in self.permissions]]
+                  *[("box", "role[permissions][]", p, p in have)
+                    for p in self.permissions + (sorted(self.public) if self.public_boxes else [])]]
         if role is None:
             fields += [("checkbox", "global_role", False, None),
                        ("select", "copy_workflow_from", "", ["", *[str(r) for r in self.roles]])]
