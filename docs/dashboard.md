@@ -235,6 +235,7 @@ gantt
 
 ## Needs attention
 
+- REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric — docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md
 - TASK-019 — Phase on k3s with the shared PostgreSQL and migration from Infisical
 - TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins
 - TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar

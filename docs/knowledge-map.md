@@ -218,6 +218,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-forgejo-17-0-1-which-workflow-files-actions-reads | api-reference | current | Forgejo 17.0.1+gitea-1.22.0 | [Forgejo 17.0.1: which workflow files Actions reads](reference/external/forgejo-17-0-1-which-workflow-files-actions-reads.md) |
 
+### Forgejo Actions REST API (api/v1)
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric | api-reference | needs-revalidation | Forgejo 17.0.1+gitea-1.22.0 | [Forgejo Actions 17: runs, jobs and runner queues for CI metrics](reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md) |
+
 ### Garage (S3-compatible object store), TrueNAS community catalog app garage
 
 | ID | Type | Status | Version | Title |
@@ -430,7 +436,7 @@ _No commit records. Generate with `harness history sync`._
 - **capacity**: ADR-025
 - **ceph**: ADR-012
 - **cert-manager**: TASK-022
-- **ci**: ADR-008, ADR-014, ADR-025, ADR-028, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113
+- **ci**: ADR-008, ADR-014, ADR-025, ADR-028, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-014, TASK-033, TASK-090, TASK-107, TASK-112, TASK-113
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
@@ -458,9 +464,9 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: GUIDE-alerts, TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
-- **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, TASK-014, TASK-102, TASK-111
+- **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
 - **gitops**: ADR-005, TASK-024
@@ -511,7 +517,7 @@ _No commit records. Generate with `harness history sync`._
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
-- **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112
+- **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112
 - **openproject**: ADR-027, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018
 - **operations**: GUIDE-map-operations
@@ -543,7 +549,7 @@ _No commit records. Generate with `harness history sync`._
 - **records**: TASK-114
 - **recovery**: ADR-020, ADR-024, ARCH-backup-and-recovery, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **registry**: TASK-114
 - **release**: TASK-110
 - **releases**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
@@ -618,6 +624,7 @@ _No commit records. Generate with `harness history sync`._
 
 - **Forgejo Actions (forgejo-runner), actions/upload-artifact and download-artifact forks**: REF-forgejo-actions-17-0-artifact-actions-and-job-logs
 - **Forgejo Actions (workflow discovery)**: REF-forgejo-17-0-1-which-workflow-files-actions-reads
+- **Forgejo Actions REST API (api/v1)**: REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric
 - **Garage (S3-compatible object store), TrueNAS community catalog app garage**: REF-garage-v2-admin-api
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **NetBox**: REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll

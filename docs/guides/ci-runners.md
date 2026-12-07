@@ -8,8 +8,8 @@ importance: 4
 created: 2026-12-05
 updated: 2026-12-07
 tags: [guide, ci, runner, forgejo]
-related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr]
-source_paths: [ansible/playbooks/configure-ci-runner.yml, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
+related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
+source_paths: [ansible/playbooks/configure-ci-runner.yml, scripts/ci-collector.py, services/forgejo/ci-collector, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
 ---
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
@@ -550,3 +550,36 @@ publication base image (by digest) and the work caches of the runner's registrat
 ci-runner-01), and removes stale job containers, every other image and volumes no container uses that are older than
 a day. Do not restart `nftables.service` on a runner: Debian's `/etc/nftables.conf` begins with `flush ruleset`,
 which removes Podman's network rules while jobs run; the exporter's table is loaded on its own.
+
+## CI metrics (TASK-112)
+
+`scripts/ci-collector.py` reads the Actions runs of the repositories in
+`services/forgejo/ci-collector/repositories.yaml` (homelab-iac and the six engineering repositories) and the merge
+gate's reports in `.local/merge-gate`, and pushes them to VictoriaMetrics. Grafana's dashboard **CI** shows queue
+time, durations, failure rate, the runners' queues and the gate's steps; vmalert's `CiCollectorNotRunning` (group
+`automation`, warning) fires when the collector has not pushed for 30 minutes, or never has in seven days.
+
+- **What it reads.** GET only; anonymous for a public repository. A private one needs a read-only token
+  (`read:repository`) as `CI_COLLECTOR_TOKEN` in `.local/ci-collector.env` (mode 0600, written by the operator); the
+  token goes to `git.doku-lab.net` only and is never printed. The fields it relies on, and which of them are still to
+  be confirmed by a live call:
+  [Forgejo Actions runs and jobs](../reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric.md).
+- **What it writes.** One sample per finished run and job, stamped at its end: duration, queue time and a `1` for its
+  conclusion; the jobs running and waiting per runner label now; each step of each new gate report. Labels:
+  repository, workflow file, job name, runner label, conclusion, never a commit, run number or branch (a value that
+  looks like one is masked). Why samples rather than a histogram: `quantile_over_time` and `count_over_time` give
+  exact percentiles, counts and failure rates over any window, from fewer series and without cumulative counters to
+  rebuild after the state is lost. `.local/ci-collector/report.json` holds the last run's outcome per repository
+  (`missing` for a 404, `error`, runs counted, re-runs, jobs the API gave no times).
+- **State.** `.local/ci-collector/state.json`: per repository the highest run id read, the runs in progress and the
+  end time of the recent runs counted (a re-run keeps its id and is counted again when it ends anew), and the last gate
+  report read. It advances only after VictoriaMetrics accepted the push, so a failed push is retried whole. A
+  repository read for the first time contributes its newest 200 runs. Deleting the state re-reads them: their samples
+  carry the same timestamps, and VictoriaMetrics runs without `-dedup.minScrapeInterval`, so counts in that window
+  may double (to verify live before relying on it).
+- **Running it.** `make ci-collector` (once; `CI_COLLECTOR_METRICS_URL=off` writes the report and leaves the state),
+  `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` (user timer, every 5 minutes;
+  `journalctl --user -u ci-collector`).
+- **Baseline.** `make ci-collector-baseline` prints, per repository and workflow (and job), the median and p90 of
+  the 20 successful runs before the latest (nearest rank), from the state file only. A line is a warning when the
+  latest is both 20 % and 30 s above the median, the merge gate report's thresholds. Its exit status is always 0.
