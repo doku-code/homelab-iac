@@ -20,6 +20,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -1002,6 +1003,9 @@ CONCURRENT_MAKEFILE = TOY_MAKEFILE + """\
 %-check:
 \t@echo "start $* $$(date +%s.%N) $$$$" >> "$(MARKS)/times"; sleep $(or $(SLEEP_$*),1); \\
 \t  test "$*" != fail || exit 3; echo "end $* $$(date +%s.%N)" >> "$(MARKS)/times"
+# A check whose child ignores TERM (and records its pid): only KILL to its process group ends it.
+stubborn-check:
+\t@sh -c 'trap "" TERM; sleep 120 & echo $$! > "$(MARKS)/stubborn.pid"; wait'
 """
 
 
@@ -1090,6 +1094,66 @@ def check_gate_concurrency(tmp: Path):
         os.kill(pids["slow"], 0)
         raise AssertionError("the stopped step's shell still runs")
     assert out.index("merge-gate: FAIL step 5/") < out.index("merge-gate: cancel  7/"), "the plan's order"
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+
+def gone(pid):
+    """True when no process has this pid (a zombie of ours counts as gone)."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return state == "Z"
+
+
+def wait_for(path, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not (path.exists() and path.read_text().strip()):
+        assert time.monotonic() < deadline, f"{path} never appeared"
+        time.sleep(0.05)
+    return int(path.read_text())
+
+
+def check_gate_stop(tmp: Path):
+    """TASK-112 review: after a failure a stopped step's process group gets KILL when the grace period ends, even when
+    its leader is already gone (a child that ignores TERM); INT or TERM to the gate stops every running step."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-stop"
+    write_files(repo, toy_gate_files(marks) | {"Makefile": CONCURRENT_MAKEFILE, ".forgejo/workflows/validate.yml":
+                CONCURRENT_VALIDATE.format(marks=marks, middle=concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a stubborn check beside a failing one")
+    gate = repo / "scripts/merge-gate.sh"
+    start = time.monotonic()
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="2"), check=False)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1 and time.monotonic() - start < 30, out
+    assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: stubborn \(stopped after ", out, re.M), out
+    assert gone(int((marks / "stubborn.pid").read_text())), "the child that ignores TERM is killed when the gate returns"
+
+    # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("stubborn", "0"), ("long", "120")))})
+    commit_all(repo, env, "toy: a stubborn check beside a long one")
+    for signal_number, code, word in ((signal.SIGINT, 130, "INT"), (signal.SIGTERM, 143, "TERM")):
+        (marks / "stubborn.pid").unlink()
+        with contextlib.suppress(FileNotFoundError):
+            (marks / "times").unlink()
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="2"))
+        stubborn = wait_for(marks / "stubborn.pid")
+        deadline = time.monotonic() + 30
+        while "start long" not in ((marks / "times").read_text() if (marks / "times").exists() else ""):
+            assert time.monotonic() < deadline, "the long check never started"
+            time.sleep(0.05)
+        _, _, pids = intervals(marks)
+        gate_process.send_signal(signal_number)
+        out, _ = gate_process.communicate(timeout=30)
+        assert gate_process.returncode == code and f"merge-gate: interrupted ({word}): the running steps were stopped" in out, out
+        assert gone(stubborn) and gone(pids["long"]), f"{word}: every running step is stopped"
     for kept in tmp.glob("merge-gate.*"):
         shutil.rmtree(kept)
 
@@ -3261,7 +3325,7 @@ def run_isolated(check) -> tuple[str, float, str]:
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
 # check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
 # this process, as before.
-CHECKS = ("check_integration", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+CHECKS = ("check_integration", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",

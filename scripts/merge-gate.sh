@@ -284,7 +284,11 @@ skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 # step before it has ended, and no step after it starts before it ends. Results are printed in the plan's order, each
 # step's output in its own log. After the first failure nothing new starts and the steps still running are stopped
 # (their process group: TERM, KILL after $stop_grace s); each is named as cancelled, like every step not started.
+# The process groups that were sent TERM are kept: after the last leader is reaped, whatever of them is still alive (a
+# child that ignores TERM) gets KILL when the grace period ends. INT or TERM to the gate itself (Ctrl-C in local mode)
+# stops every running step the same way before the gate exits.
 declare -A st=() t0=() secs=() rcs=() pid_index=()
+stop_groups=() stop_at=0
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
 gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog=""
@@ -307,13 +311,38 @@ sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-director
 }
 stop_running() {  # after a failure: TERM to every running step's process group, KILL after the grace period
   local pid groups=()
+  stop_at=$(us_now)
   for pid in "${!pid_index[@]}"; do
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-    groups+=("-$pid")
+    groups+=("-$pid") stop_groups+=("$pid")
   done
   (( ${#groups[@]} == 0 )) && return 0
+  # A leader that ignores TERM would block the reap loop: the watchdog KILLs the groups when the grace period ends.
   (sleep "$stop_grace"; kill -KILL -- "${groups[@]}" 2>/dev/null) </dev/null >/dev/null 2>&1 &
   watchdog=$!
+}
+groups_alive() { local g; for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && return 0; done; return 1; }
+kill_stopped() {  # the rest of the grace period for the stopped groups, then KILL to every one still alive
+  local g deadline=$(( stop_at + stop_grace * 1000000 ))
+  (( ${#stop_groups[@]} > 0 )) || return 0
+  while groups_alive && (( $(us_now) < deadline )); do sleep 0.1; done
+  for g in "${stop_groups[@]}"; do kill -KILL -- "-$g" 2>/dev/null || true; done
+}
+on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
+  trap '' INT TERM
+  local pid
+  if (( ${#pid_index[@]} > 0 )); then
+    stop_at=$(us_now)
+    for pid in "${!pid_index[@]}"; do
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      stop_groups+=("$pid")
+    done
+    kill_stopped
+  fi
+  [[ -z $watchdog ]] || kill "$watchdog" 2>/dev/null || true
+  echo "merge-gate: interrupted ($1): the running steps were stopped; candidate $sha NOT validated; work directory kept: $work"
+  if [[ $1 == INT ]]; then exit 130; fi
+  exit 143
 }
 reap() {  # wait for one running step and record its result
   local pid="" rc=0 i
@@ -375,6 +404,8 @@ flush() {  # print every result that is final, in the plan's order, up to the fi
   done
 }
 
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
 barrier() { [[ ${r_action[$1]} != run || -z ${concurrent[${r_index[$1]}]:-} ]] || (( jobs == 1 )); }
 for ((p = 0; p < nrows; p++)); do
   [[ -z $failed_at ]] || break
@@ -395,7 +426,9 @@ for ((p = 0; p < nrows; p++)); do
   fi
 done
 while (( running > 0 )); do reap; done
+kill_stopped
 [[ -z $watchdog ]] || { kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true; }
+trap - INT TERM
 if [[ -n $failed_at ]]; then
   for ((p = 0; p < nrows; p++)); do
     i=${r_index[p]}
