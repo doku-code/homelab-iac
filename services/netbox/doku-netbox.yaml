@@ -1149,6 +1149,7 @@ iac:
     group: ci_runner
     role: ci-runner
     platform: debian-13
+    unapplied: true
   - root: k3s
     group: k3s_cluster
     role: k3s-server

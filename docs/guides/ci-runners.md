@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr]
 source_paths: [ansible/playbooks/configure-ci-runner.yml, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, tests/ci-runner.py]
@@ -119,6 +119,10 @@ minutes.
    scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
    ssh debian@192.168.0.34 'systemctl is-active forgejo-runner ci-runner-prune.timer prometheus-node-exporter; grep -E "capacity|timeout|valid_volumes|cgroup" /etc/forgejo-runner/config.yml; systemctl show ci-jobs.slice -p MemoryMax'
    ```
+
+   In the change that follows this first apply, remove `unapplied: true` from the `ci-runner-pool` entry of
+   `iac_roots` in `services/netbox/inventory.yaml` (then `scripts/netbox-sync.py doku-config`): until then the NetBox
+   sync skips the root and does not see VM 304, and once the root has a state the sync refuses the mark.
 
    The plan shows `Plan: 1 to add, 0 to change, 0 to destroy` (`module.runner["ci-runner-02"].proxmox_virtual_environment_vm.this`,
    VM 304, 4 cores, 5120 MiB, 48 GB on `local-lvm`), then the preflight's `fits` line, then the plan's checksum; a
