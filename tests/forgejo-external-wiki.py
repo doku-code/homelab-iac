@@ -10,6 +10,7 @@ import io
 import os
 import re
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -112,17 +113,15 @@ def declaration():
                      ({"repository": "o/r", "wiki": "off", "url": "https://wiki.doku-lab.net/"}, "only goes with")):
         data = yaml.safe_load(tool.CONFIG.read_text())
         data["repositories"] = [bad]
-        path = ROOT / ".local" / "external-wiki-test.yaml"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(yaml.safe_dump(data))
-        try:
-            tool.load(path)
-        except ValueError as refused:
-            assert why in str(refused), (why, refused)
-        else:
-            raise AssertionError(f"accepted {bad}")
-        finally:
-            path.unlink()
+        with tempfile.TemporaryDirectory(prefix="external-wiki-") as directory:  # never inside the checkout
+            path = Path(directory) / "external-wiki.yaml"
+            path.write_text(yaml.safe_dump(data))
+            try:
+                tool.load(path)
+            except ValueError as refused:
+                assert why in str(refused), (why, refused)
+            else:
+                raise AssertionError(f"accepted {bad}")
 
 
 def plan_and_apply():
