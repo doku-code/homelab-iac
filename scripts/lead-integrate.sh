@@ -253,6 +253,14 @@ check_gate_root
 cgit() { git --git-dir="$gate_root/candidates.git" "${nohooks[@]}" "$@"; }
 # One integration per gate tree, whichever checkout starts it (the lock above is per checkout): what an earlier run
 # left below $gate_root, and the units it started, can then only be an interrupted run's (TASK-118).
+# The lock and the units' record: made with umask 027 (the gate root is setgid to the gate's group, which must not
+# write them) and checked like the gate root's other entries.
+units_record=$gate_root/.units
+for entry in "$gate_root/.integrate.lock" "$units_record"; do
+  [[ ! -L $entry ]] || die "$entry is a link"
+  (umask 027; : >> "$entry")
+  expect_stat "$entry" "$lead_user" "$gate_group" '640|600' 'regular (empty )?file'
+done
 exec 8>>"$gate_root/.integrate.lock"
 flock -n 8 || die "another integration is using $gate_root"
 # An interrupted run (the lead's script killed, the machine rebooted) never reached its cleanup: what it left of its
@@ -264,15 +272,15 @@ flock -n 8 || die "another integration is using $gate_root"
 # (merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt>). Stopped as cleanup() does: root's systemctl, never the
 # override of the offline tests. Then the code copies: directories named as mktemp names them (code.XXXXXX), the
 # lead's own, not links. The private directories go below (they live beside the stamps).
-units_record=$gate_root/.units
-[[ ! -L $units_record ]] || die "$units_record is a link"
-touch -- "$units_record"
+# A failed listing stops the run before the record is emptied: the next run can still stop a unit left running.
+leftover_list=$("$systemctl_bin" list-units --all --plain --no-legend --type=service 'merge-gate-*' 2>/dev/null) \
+  || die "could not list the merge-gate units (systemctl list-units failed): nothing stopped, the record $units_record kept; retry"
 while read -r leftover_unit _; do
   [[ $leftover_unit =~ ^merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+\.service$ ]] || continue
   grep -qxF -- "$leftover_unit" "$units_record" || continue
   sudo -n systemctl stop -- "$leftover_unit" || die "could not stop $leftover_unit, left running by an interrupted integration"
   echo "lead-integrate: stopped the leftover unit $leftover_unit"
-done < <("$systemctl_bin" list-units --all --plain --no-legend --type=service 'merge-gate-*' 2>/dev/null || true)
+done <<<"$leftover_list"
 : > "$units_record"
 for leftover in "$gate_root"/code.*; do
   [[ $leftover =~ /code\.[A-Za-z0-9]{6}$ && -d $leftover && ! -L $leftover && -O $leftover ]] || continue
@@ -748,7 +756,7 @@ sample_unit() {  # sample_unit <unit> <file>: in the background while the unit r
   trap 'kill $nap 2>/dev/null; exit 0' TERM
   printf '%s\n' "$BASHPID" > "$file.sampler"
   while :; do
-    stat=$(< "/proc/$BASHPID/stat") || exit 0
+    read -r stat < "/proc/$BASHPID/stat" || exit 0  # read, not $( ): no child whose pid would be read instead
     read -r _ parent _ <<<"${stat##*) }"
     [[ $parent == "$lead" ]] || exit 0
     if [[ -z $cg ]]; then

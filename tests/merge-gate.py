@@ -2327,11 +2327,25 @@ def check_integration_leftovers(tmp: Path):
         left_unit, other_unit, hand_unit, odd_label, "merge-gate-budget-probe.service",
         "merge-gate-0123456789ab-main-steps-x-1.service")))
     (gate_root / ".units").write_text(f"{left_unit}\n{odd_label}\n")
+    (gate_root / ".units").chmod(0o640)
     other_root = tmp / "merge-gate-relocated"
     other_root.mkdir()
     other_root.chmod(0o2750)
     (other_root / ".units").write_text(f"{other_unit}\n")
+    (other_root / ".units").chmod(0o640)
     worker_branch(lead, env, "task/after-interruption", {"feature-1.txt": "one\n"})
+    # The record and the lock are checked like the gate root's other entries: writable by the gate's group, refused.
+    (gate_root / ".units").chmod(0o660)
+    rc, out = integrate(lead, env, "task/after-interruption")
+    assert rc != 0 and f"{gate_root}/.units is " in out and "refusing to run the gate" in out, out
+    (gate_root / ".units").chmod(0o640)
+    # A failed listing of the units (the manager busy) stops the run before anything is stopped or the record emptied
+    # (review round 2, minor 1): the next run can still stop the unit.
+    (tmp / "list.fail").touch()
+    rc, out = integrate(lead, dict(env, STUB_LIST_FAIL=str(tmp / "list.fail")), "task/after-interruption")
+    assert rc != 0 and "could not list the merge-gate units (systemctl list-units failed): nothing stopped" in out, out
+    assert (gate_root / ".units").read_text() == f"{left_unit}\n{odd_label}\n" and not (tmp / "units.stopped").exists()
+    assert "lead-integrate: running" not in out
     rc, out = integrate(lead, env, "task/after-interruption")
     assert rc == 0 and "main fast-forwarded" in out, out
     assert f"lead-integrate: stopped the leftover unit {left_unit}" in out, out
@@ -2354,6 +2368,9 @@ def check_integration_leftovers(tmp: Path):
     assert (gate_root / "code.notes").is_file() and (gate_root / "code.Zz99Yy").is_symlink() and (tmp / "stray").is_dir()
     assert (gate_root / "code.keep").is_dir(), "a directory named otherwise than mktemp names it is not this script's"
     assert (stamps / ".private.keep").is_dir(), "a name mktemp does not make is not this script's"
+    # Only the lead's own leftovers (-O): no test can make an entry of another owner here, so the source pins it.
+    script = INTEGRATE.read_text()
+    assert script.count("&& -d $leftover && ! -L $leftover && -O $leftover ]] || continue") == 2, "both leftover loops test -O"
     # This run left nothing of its own: no code copy, no private directory.
     assert sorted(p.name for p in gate_root.glob("code.*")) == ["code.Zz99Yy", "code.keep", "code.notes"], list(gate_root.iterdir())
     assert sorted(p.name for p in stamps.glob(".private.*")) == [".private.keep"], list(stamps.iterdir())
@@ -2878,7 +2895,9 @@ case "$*" in
     [ "${SYSTEMD_VERSION:-259}" = unreadable ] && exit 1
     echo "${SYSTEMD_VERSION:-259}.9-1ubuntu1" ;;
   "show -p ControlGroup --value -- merge-gate-"*) [ -z "${STUB_CGROUP:-}" ] || echo "$STUB_CGROUP" ;;
-  "list-units --all --plain --no-legend --type=service merge-gate-*") [ ! -e "${STUB_UNITS:-/nonexistent}" ] || cat "$STUB_UNITS" ;;
+  "list-units --all --plain --no-legend --type=service merge-gate-*")
+    [ ! -e "${STUB_LIST_FAIL:-/nonexistent}" ] || { echo "Failed to list units: Connection timed out" >&2; exit 1; }
+    [ ! -e "${STUB_UNITS:-/nonexistent}" ] || cat "$STUB_UNITS" ;;
   "stop -- merge-gate-"*)
     echo "$3" >> "${STUB_STOPPED:-/dev/null}"
     [ -z "${STUB_RELEASE:-}" ] || : > "$STUB_RELEASE"
