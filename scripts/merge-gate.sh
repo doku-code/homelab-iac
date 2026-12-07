@@ -294,13 +294,22 @@ fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
 gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog=""
 stop_grace=${MERGE_GATE_STOP_GRACE:-10}
 log_of() { printf '%s/logs/%03d.log' "$work" "$1"; }
+# bash starts every background command with SIGINT and SIGQUIT ignored (no job control), and an ignored signal stays
+# ignored across exec: each step would differ from CI's even with MERGE_GATE_JOBS=1. The plan's Python puts them back
+# to their default before it execs the step, and SIGPIPE and SIGXFSZ too (Python itself ignores those at startup).
+signal_reset='import os, signal, sys
+for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE, signal.SIGXFSZ):
+    signal.signal(number, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])'
+
 launch() {  # launch <row>: start the step in the background, its own process group when steps overlap
   local p=$1 i=${r_index[$1]} log
   log=$(log_of "$i")
   t0[$i]=$(us_now) st[$i]=running
   if [[ ${r_action[p]} == run ]]; then
     # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
-    (cd "$co" && exec "${launcher[@]}" bash --noprofile --norc -eo pipefail "${r_detail[p]}") >"$log" 2>&1 </dev/null &
+    (cd "$co" && exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail \
+       "${r_detail[p]}") >"$log" 2>&1 </dev/null &
   else
     # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
     (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main

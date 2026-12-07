@@ -1158,6 +1158,28 @@ def check_gate_stop(tmp: Path):
         shutil.rmtree(kept)
 
 
+def check_gate_signals(tmp: Path):
+    """TASK-112 review: what a step runs starts with the signal dispositions CI gives it (SIGINT, SIGQUIT, SIGPIPE not
+    ignored; read by a program of the step: bash ignores SIGQUIT in itself, never in what it starts),
+    alone or beside others (bash starts background commands with SIGINT and SIGQUIT ignored, and that survives exec)."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-signals"
+    write_files(repo, toy_gate_files(marks, body='grep "^SigIgn:" /proc/self/status >> "$MARKS/sigign"'))
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a step that reports its ignored signals")
+    for jobs in ("1", "2"):
+        with contextlib.suppress(FileNotFoundError):
+            (marks / "sigign").unlink()
+        result = run(["bash", str(repo / "scripts/merge-gate.sh"), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS=jobs),
+                     check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
+        mask = int((marks / "sigign").read_text().split()[1], 16)
+        for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE):
+            assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
+
+
 REPORT = ROOT / "scripts/merge-gate-report.py"
 SHA_A, SHA_B, TREE = "a" * 40, "b" * 40, "c" * 40
 
@@ -3325,7 +3347,7 @@ def run_isolated(check) -> tuple[str, float, str]:
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
 # check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
 # this process, as before.
-CHECKS = ("check_integration", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+CHECKS = ("check_integration", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
