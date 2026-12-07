@@ -54,6 +54,11 @@ runner label is the guard.
 
 - A release needs the lead at the workstation (a plan, then an approved upload) within the artifact's one-day
   retention; the upload cannot happen unattended.
+- The credential-holding host now parses untrusted input: a run artifact's zip, the wheel's zip and the sdist's tar,
+  `pyproject.toml` (TOML) and METADATA from the tag, all with the standard library, in memory, size-bounded and never
+  extracted; and it clones an untrusted repository (bare, anonymous, no git configuration, nothing checked out or
+  run). A parser flaw in those would run on the machine that holds Phase; the bounds and the plan mode (no
+  credential in the environment) limit it, they do not remove it.
 - The check proves the uploaded files are the tagged source; it does not judge the source: the lead reads the tag's
   diff, and only the operator's account may push `v*` tags (tag protection).
 - Follow-up: the CI image publication moves to the workstation as well (then `REGISTRY_PUBLISH_*`, `publish-ci-base.yml`
