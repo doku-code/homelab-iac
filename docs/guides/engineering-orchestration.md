@@ -463,7 +463,13 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
 2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
-   candidate's second, and both must pass. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
+   candidate's second, and both must pass. The candidate's steps unit runs only when its executor
+   (`scripts/merge-gate.sh` or `scripts/merge-gate-steps.py`, mode or content) differs from main's: both steps units
+   run the same candidate commit with the same plan, harness, ignore list, network and properties, all made on the
+   lead's side by main's parser (the plan from the candidate's workflows, checked against main's; the harness and
+   the ignore list main's), so with main's executor the second unit would repeat the first.
+   The stamp and the report then say `candidate_gate=skipped (executor identical)`; every other check of a gate
+   change stands. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
    `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
    `paths` or `documents`, which decide where the harness reads and writes, is named separately), the workflows the
    gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`), **an added workflow, and a
@@ -775,6 +781,18 @@ yet, and the lead accepted the candidate's with `--accept-gate-change`). Every l
 the candidate's unit returned it). `copy_gate` stages a commit's gate files in a directory of their own, so copying an
 accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
 gate account, from that unit's read-only code copy (`tests/merge-gate.py` `check_integration_main_parser`).
+
+**The searches for the gate account's files.** Nothing may run as the gate account between units, and it may own
+nothing outside its runs directory. The full search (`MERGE_GATE_STRAY_ROOTS`, the whole host by default) runs before
+the first unit and again after the last, before anything is stamped or `main` moves. After each unit only what a unit
+can write outside its run directory is searched (`/tmp`, `/var/tmp`, `/dev/shm`). The run's `gate_argv` makes the
+rest read-only (`ProtectSystem=strict`, `ProtectHome=yes`, `ReadWritePaths=` and `BindPaths=` only below the runs
+directory), `PrivateTmp=yes` puts its `/tmp` and `/var/tmp` below the host's, and `PrivateDevices=yes` leaves the
+host's `/dev/shm`. Before the next unit, `pgrep` checks that nothing runs. Every root must be a plain absolute path
+and an existing directory, and any error of `find` stops the run, except a file that vanished below a root during
+the walk (a live host's `/tmp` and `/run`). Each search's roots and duration are logged
+and reported, with the integration's time outside the units (`tests/merge-gate.py` `check_integration_scans`: a file
+planted outside the write set during a unit is found by the last full search, and nothing moves).
 
 **The execution budget** ([TASK-118](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
 After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
