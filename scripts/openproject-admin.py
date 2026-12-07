@@ -297,6 +297,7 @@ class Admin:
         self.login, self._password = login, password
         self.new_session = session_factory
         self.ids: dict[str, dict[str, str]] = {"statuses": {}, "types": {}, "roles": {}, "fields": {}}
+        self.mismatches: list[str] = []   # the form check: every form that differs from 18.0.1, read without writing
         self.admin_id: str | None = None
 
     def __repr__(self):
@@ -410,13 +411,22 @@ class Admin:
             raise Stop(f"status {spec['name']}: read back differs in {', '.join(diff)}")
 
     # C: types ----------------------------------------------------------------------------------------------------
+    # 18.0.1 creation_wizard_controller#new: without `step` it renders the first step, `start` (no form); the details
+    # form is `?step=details` (Wizard::Steps::FIRST_EDITABLE). Its POST creates the type (create_type) and redirects
+    # to the next step; the remaining steps (defaults, form configuration, workflows, …) are optional.
+    WIZARD = "/types/creation_wizard/new?step=details"
+    TYPE_FIELDS = ["type[name]", "type[allow_project_variants]"]
+    TYPE_KNOWN = ["type[description]", "type[color_id]", "type[is_milestone]", "type[is_in_roadmap]"]
+
+    def type_form(self) -> web.Form:
+        page = self.s.get("type: creation wizard", self.WIZARD)
+        form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
+        form.require("type: creation form", self.WIZARD, self.TYPE_FIELDS, self.TYPE_KNOWN)
+        return form
+
     def types(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "types", "types")}
-        page = self.s.get("type: creation wizard", "/types/creation_wizard/new")
-        form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
-        form.require("type: creation form", "/types/creation_wizard", ["type[name]"],
-                     ["type[description]", "type[color_id]", "type[is_milestone]", "type[is_in_roadmap]",
-                      "type[allow_project_variants]"])
+        self.type_form()
         for name in oc.type_names(self.config):
             if name in found:
                 self.r.ok("type", name)
@@ -426,9 +436,10 @@ class Admin:
                 continue
             self.r.change("type", name, "create")
             if self.apply:
-                page = self.s.get("type: creation wizard", "/types/creation_wizard/new")
-                form = page.form("type: creation wizard", "/types/creation_wizard", "POST")
-                self.s.submit(f"type {name}: create", form, [("type[name]", name)], as_offered=True)
+                form = self.type_form()
+                # project variants stay off (structure.yaml asks for none); the other fields as the wizard offers
+                self.s.submit(f"type {name}: create", form, [("type[name]", name), ("type[allow_project_variants]", "0")],
+                              as_offered=True)
                 found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "types", "types")}
                 if name not in found:
                     raise Stop(f"type {name}: created, but the type list does not show it")
@@ -1126,22 +1137,36 @@ class Admin:
                         login=self.login, password="", session_factory=self.new_session)
             dry.admin_id = self.admin_id
             dry.steps()
+            if dry.mismatches:
+                for line in dry.mismatches:
+                    self.r.problem("form", line.split(":", 1)[0], line)
+                raise Stop(f"form check: {len(dry.mismatches)} form(s) differ from {VERSION} (listed above); "
+                           "nothing written")
         self.steps()
+
+    def checked(self, step, *args):
+        """Run one step. In a read-only pass (plan, apply's form check) a form that differs from 18.0.1 is recorded
+        as a PROBLEM and the next step runs, so one plan shows every form that differs; a writing pass stops."""
+        if self.apply:
+            return step(*args)
+        try:
+            return step(*args)
+        except web.FormMismatch as mismatch:
+            self.s.keep_last(mismatch.step)
+            self.mismatches.append(str(mismatch))
+            self.r.problem("form", str(mismatch).split(":", 1)[0], str(mismatch))
+            return None
 
     def steps(self):
         self.any_role = next((str(e["id"]) for e in collection(self.s, "roles", "roles")), "")
-        self.statuses()
-        self.types()
-        self.roles()
-        self.custom_fields()
-        self.forms()
-        self.workflows()
-        self.admin_token()
+        for step in (self.statuses, self.types, self.roles, self.custom_fields, self.forms, self.workflows,
+                     self.admin_token):
+            self.checked(step)
         projects = self.projects()
-        self.project_types(projects)
-        self.admin_membership(projects)
-        self.accounts()
-        self.boards(projects)
+        self.checked(self.project_types, projects)
+        self.checked(self.admin_membership, projects)
+        self.checked(self.accounts)
+        self.checked(self.boards, projects)
 
     def demo(self):
         self.start()
@@ -1235,6 +1260,8 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
         else:
             admin.run()
     except (web.WebError, Refused, Stop, oc.ConfigError) as error:
+        if isinstance(error, web.FormMismatch) and "session" in locals():
+            session.keep_last(error.step)
         kind = {Refused: "refused", Stop: "stopped"}.get(type(error), "error")
         print(f"{kind}: {error}", file=err)
         return 1

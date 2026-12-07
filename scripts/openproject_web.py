@@ -41,7 +41,8 @@ class WebError(RuntimeError):
                  detail: str = ""):
         self.step, self.method, self.path, self.status = step, method, path, status
         self.messages = [m for m in (messages or []) if m]
-        line = f"{step}: {method} {path}: {status if status is not None else 'no answer'}"
+        unanswered = "form differs" if isinstance(self, FormMismatch) else "no answer"
+        line = f"{step}: {method} {path}: {status if status is not None else unanswered}"
         if detail:
             line += f" ({detail})"
         if self.messages:
@@ -311,6 +312,7 @@ class Session:
         self._cookies: dict[str, str] = {}
         self._csrf: str | None = None
         self.user: str | None = None
+        self._last_page: Page | None = None   # the last page that was not a secret request (for keep_last)
 
     def __repr__(self) -> str:  # never shows a cookie or a token
         return f"Session({self.base!r}, user={self.user!r})"
@@ -373,6 +375,7 @@ class Session:
         page = Page(status, path.split("?", 1)[0], answer, answer_headers)
         if page.meta.get("csrf-token"):
             self._csrf = page.meta["csrf-token"]
+        self._last_page = None if secret else page   # a secret page is never held for keeping
         if status not in expect:
             self._debug(step, page, secret)
             # the password fields' values this request sent, the cookies and the CSRF token are blanked even when a
@@ -448,11 +451,18 @@ class Session:
             handle.write(_sanitized(page.html))
         os.chmod(target, 0o600)
 
+    def keep_last(self, step: str):
+        """After a FormMismatch: keep the page the form was read from in the debug directory, as a failed request's
+        page is kept (values blanked, mode 600); nothing when that read was a secret request (sign-in, tokens)."""
+        if self._last_page is not None:
+            self._debug(step, self._last_page, False)
+
     def forget(self):
         """Drop the session (cookies, CSRF): after a sign-out, or before signing in as another account."""
         self._cookies.clear()
         self._csrf = None
         self.user = None
+        self._last_page = None
 
 
 def token_login(base_url: str, token: str, *, transport=None, timeout: float = TIMEOUT) -> str | None:
