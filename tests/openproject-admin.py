@@ -677,8 +677,8 @@ worker = next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker"
 r.store.values.pop(("/openproject-checks", "OPENPROJECT_WORKER_TOKEN"))
 r.fake.echo_passwords = True
 code, out, err = r("apply")
-check(code == 1 and "is too common" in err and "Password … is too common" in err,
-      f"a password quoted by a validation message is blanked ({code}; {err.strip()})")
+check(code == 1 and "Password … of dokulab-worker is too common" in err,
+      f"a password quoted by a validation message is blanked, the login it names is kept ({code}; {err.strip()})")
 check(not r.leaked(), f"no generated password in the output when a page quotes it: {r.leaked()[:1]}")
 check(any(not c.isalnum() for c in r.fake.passwords_seen[-1]), "the quoted password has punctuation redact() alone misses")
 r = Run()

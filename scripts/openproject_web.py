@@ -345,7 +345,8 @@ class Session:
         return status, answer_headers, answer
 
     def request(self, step: str, method: str, path: str, fields: list[tuple[str, str]] | None = None, *,
-                headers: dict | None = None, secret: bool = False, expect=(200,), json_body: bytes | None = None) -> Page:
+                headers: dict | None = None, secret: bool = False, expect=(200,), json_body: bytes | None = None,
+                blank: list[str] | None = None) -> Page:
         """One request; a redirect after it is followed with GET on the same origin. A status outside `expect` (after
         the redirects) is a WebError with the page's messages."""
         body = None
@@ -374,11 +375,11 @@ class Session:
             self._csrf = page.meta["csrf-token"]
         if status not in expect:
             self._debug(step, page, secret)
-            # what this request sent as a secret, the cookies and the CSRF token are blanked even when a message
-            # echoes them in a form redact() does not recognise
-            sent = [v for _, v in (fields or [])] if secret else []
+            # the password fields' values this request sent, the cookies and the CSRF token are blanked even when a
+            # message quotes them in a form redact() does not recognise (an API token is token-shaped: redact());
+            # the login, names and other values stay, so a message keeps what it names
             raise WebError(step, method, page.path, status,
-                           page.messages([*sent, *self._cookies.values(), self._csrf or ""]))
+                           page.messages([*(blank or []), *self._cookies.values(), self._csrf or ""]))
         return page
 
     def get(self, step: str, path: str, **kwargs) -> Page:
@@ -401,7 +402,9 @@ class Session:
         if verb != http_verb and not any(n == "_method" for n, _ in fields):
             fields.append(("_method", verb.lower()))
         headers = {"Accept": TURBO} if turbo else None
-        return self.request(step, http_verb, action, fields, headers=headers, secret=secret, expect=expect)
+        passwords = {f.name for f in form.fields if f.kind == "password"}
+        return self.request(step, http_verb, action, fields, headers=headers, secret=secret, expect=expect,
+                            blank=[v for n, v in fields if n in passwords])
 
     def action(self, step: str, method: str, path: str, values: list[tuple[str, str]], *, turbo: bool = True,
                secret: bool = False, expect=(200,)) -> Page:

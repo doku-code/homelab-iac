@@ -525,8 +525,8 @@ class Fake:
                     if password != form.get("user[password_confirmation]", [""])[0] or len(password) < 10:
                         return self.page(422, '<div class="errorExplanation">Password is invalid</div>', session)
                     if self.echo_passwords:   # a fault: the validation message quotes the password
-                        return self.page(422, f'<div class="errorExplanation">Password {esc(password)} is too '
-                                         'common</div>', session)
+                        return self.page(422, f'<div class="errorExplanation">Password {esc(password)} of '
+                                         f'{esc(user["login"])} is too common</div>', session)
                     user["password"] = password
                     if user["status"] == "invited":   # users_controller#update: activates, forces a change, mails it
                         user["status"] = "invited" if self.password_keeps_invited else "active"
