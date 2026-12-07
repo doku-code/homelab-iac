@@ -143,6 +143,19 @@ Conclusions that are plausible but not proven.
 | Inventory safe against an unavailable provider | **Not safe** before the correction (saved by a validation error) |
 | Automatic recovery of the frozen host | **Absent** (watchdog did not act) |
 
+## Corrections since the outage
+
+Remediation is kept apart from the findings above; each line names its task, where the evidence is.
+
+| Finding | Correction | State on 2026-12-07 |
+|---|---|---|
+| Two servers could not carry the workload of three | `k3s-server-02` 8 → 12 GiB, `k3s-server-03` 6 → 8 GiB, one member at a time through the OpenTofu root; any two servers now hold at least 16 GiB against a need of about 15.3 GiB ([TASK-115](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)) | applied and verified 14:12–14:19Z |
+| The kubelet reserved nothing and could not evict for memory; no priorities; requests below use | role and manifests in work (TASK-115) | not deployed |
+| No alert for the control-plane failure | rules and a delivery test in work ([TASK-116](../../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md)) | not deployed |
+| The NetBox synchronisation read an unreachable node as empty guests | interim filter in `scripts/netbox-sync.py`; the correction itself in `doku-netbox` 0.3.0, in review ([TASK-117](../../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)) | scheduled runs succeed again since 13:47Z (the node is back); the filter is not on `main` yet |
+| The restore drill asked one member for the primary | every member that answers is asked; a review of the other tooling found one major and five minor member assumptions, in work ([TASK-070](../../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)) | drill fix in the merge gate; the drill itself not rerun yet |
+| The node froze without a trace, for the second time | none: a reset from outside the host is the operator's decision ([TASK-106](../../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md)) | open |
+
 ## Open questions
 
 - The cause of the freeze and a reset from outside the host: TASK-106.

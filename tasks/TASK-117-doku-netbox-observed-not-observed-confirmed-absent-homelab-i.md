@@ -20,7 +20,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 the scheduled synchronisation resumed by itself once pve-core answered again: netbox-autosync applied ''1 created, 1 updated, nothing deleted'' at 13:47:41Z and ''0 created, 0 updated'' at 14:03:00Z (user journal on the workstation), and AutomationJobStale no longer fires. The package change is delivered on the worker''s branch task/observation-states (0.3.0, unreleased; 212 tests pass on Forgejo''s main plus the branch in a clean environment; the live fixture fails on 0.2.1 as it must); independent review in progress, not yet released or consumed'
 program:
   repo: doku-automation/doku-netbox-sdk
   stage: implementation
