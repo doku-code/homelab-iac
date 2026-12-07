@@ -175,6 +175,17 @@ or the storage work in progress on the host); whether the host's watchdog acted;
 counter was 2 since boot and newly collected, and VictoriaMetrics' `increase()` counts the first sample of a series
 as an increase from zero. The two host-counter rules now use `increase_prometheus` (samples inside the window only).
 
+**Found two hours in (17:25Z): a merge stopped Homepage.** A change merged to `main` altered Homepage's pod template
+(its configuration digest). Homepage is a Recreate Deployment: the controller stopped the running pod, then waited
+for every old pod to be gone, and the old pod on the lost node stays Terminating until that node answers. Homepage
+had no pod from about 17:25Z to 17:32Z. The Terminating pod was not force-deleted; automated sync was removed from
+that one Argo CD application and the digest set back by hand, which let the previous replica set start a pod on
+`k3s-server-03` (to undo when the node is back: apply `services/argocd/apps/homepage.yaml` again). Verified: the
+sequence in the Deployment's events and status (`terminatingReplicas: 1`, replica set scaled to 0). It shows a
+dependency the morning did not: with a node lost, any pod-template change of a Recreate Deployment or a StatefulSet
+that had a pod on it stops that service until the node returns, and Argo CD applies such a change by itself. Until
+three servers are Ready no change of that kind is merged ([TASK-115](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)).
+
 ## Corrections since the outage
 
 Remediation is kept apart from the findings above; each line names its task, where the evidence is.
