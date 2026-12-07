@@ -624,6 +624,42 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    only, never the value), a fast-forward of `main`, and `git push origin main` (with `--no-push` the push is left to
    the lead; the stamp still covers it).
 
+**Cleaning up after integrations** ([TASK-121](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md)).
+A run that stops leaves its worktree under `.local/integrate/` on purpose, and candidate branches pile up (on
+2026-12-07 the disk filled and the lead cleaned by hand). `make lead-cleanup` (`scripts/lead-cleanup.sh`, in the
+main checkout) prints a table (what, state, size, action), the totals and the free space; it changes nothing.
+`make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` then removes what the table said. The lead runs it **after a
+candidate has landed** and **when the disk alert fires**. What it does:
+
+- **Refuses the whole run** while an integration or a gate runs: an integration lock (`.local/merge-gate/` or the
+  gate root's) is held, or a `merge-gate-*` unit is active. Both checks are read-only, and when neither can be
+  read it refuses too.
+- **Worktrees** directly under `.local/integrate/`: removed with `git worktree remove`, never `--force`, only
+  when clean and not locked, and only when its HEAD is contained in `main` or the lead names it
+  (`LEAD_CLEANUP_ARGS="--name <dir>"`). Clean means no uncommitted, untracked or ignored entry except a `.venv`
+  link; the link goes first, never its target. A commit git cannot read counts as not merged. A directory
+  already gone is pruned.
+- **Branches** `cand/*`, `integrate/*`, `review/*`, `gate/*` and `worker/*`: `git branch -d` only, only when
+  contained in `main` and checked out nowhere else.
+- **Exit status:** a name it refuses (dirty, locked, not merged, not found) or a failed removal gives 1. The other
+  items are still handled.
+
+`LEAD_CLEANUP_ARGS="workers [--keep slug,...]"` covers the workers' area instead. That part needs sudo; the other
+never does. Everything in it runs as `claude-worker` (`find`, `du`, `rm -rf --one-file-system`, paths after `--`),
+so the lead's own process still reads nothing in the work area. It removes:
+
+- `.venv` and `.local/tofu-check` of a clone and of its `.claude/worktrees/<name>/`, in exact shapes only
+  (anything else is reported and left; a `.venv` link is removed as a link), unless the clone has a session in
+  `scripts/agent-worker.sh list` that is not finished or is named in `--keep`;
+- the `tmp` of a job under the worker's `~/.claude/jobs/` whose session is not live (`state.json` and
+  `timeline.jsonl` stay);
+- `.verify.*` directories of the work area older than a day.
+
+An unreadable session list refuses the run. It never touches a clone's `.git`, branches or other contents,
+transcripts, OpenTofu state, `/srv/merge-gate`, or another filesystem. A clone whose caches went is retired as it
+stands. To work in it again, either the worker rebuilds its `.venv` (`make setup-controller`), or the lead removes
+the clone and runs `scripts/agent-worker.sh prepare` again (`prepare` refuses an existing directory).
+
 **The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
 directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
 `harness-docs-validate.yml`, in order, plus the generated-docs step. Run by hand (`scripts/merge-gate.sh . HEAD`,
