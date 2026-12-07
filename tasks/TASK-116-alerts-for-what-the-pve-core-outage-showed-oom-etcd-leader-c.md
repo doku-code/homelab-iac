@@ -20,7 +20,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 worker branch task/monitoring-outage-gaps (3 commits, merged into the candidate after the lead''s review round): collection added (API probes from the observability guest, OOM counter, k3s unit state, etcd leader changes, kube-state-metrics fields); rules for memory at two levels and PSI, OOM kills, API through its address and per server, k3s service restarts, node not Ready, etcd (members, quorum, fsync, leader changes), restarts with their reason, stuck Terminating pods, unavailable replicas, N-1 memory, missing metric sources, a timeline change, a job never observed; host-silent rules that keep firing for the length of an outage; inhibitions limited to five redundancy warnings, each with a never-held critical for the second failure (new KubernetesNodesLost, PostgresSingleMember); every count of healthy members fires on no data. Lead''s review corrected: an inhibition that would have hidden the second failure of that day, counts over nothing that returned no sample, and EtcdNoLeader, which reads 1 at every collected sample of the outage (EtcdQuorumAtRisk is the rule for that sequence; fixture in tests/observability.py). Not deployed; delivery not tested; the rule fixtures run on the test''s own evaluator, not on vmalert'
 program:
   repo: homelab-iac
   stage: implementation
