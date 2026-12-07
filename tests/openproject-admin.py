@@ -52,9 +52,11 @@ class Store:
     """The secret store: probe answers as scripts/secrets.py run … probe-token would; put can be made to fail."""
 
     def __init__(self, fake):
-        self.fake, self.values, self.broken = fake, {}, False
+        self.fake, self.values, self.broken, self.unreadable = fake, {}, False, set()
 
     def probe(self, path, var, login):
+        if path in self.unreadable:
+            return "unreadable"
         token = self.values.get((path, var))
         if not token:
             return "absent"
@@ -387,6 +389,23 @@ check(code == 1 and "PROBLEM memberships #" in out and "nothing deleted" in out 
       f"a membership that is not the administrator's in this project is a PROBLEM, nothing is deleted ({code}; {lines(out, 'member ')[:2]})")
 check(not [w for w in r.fake.writes if w[0] == "DELETE" and "/memberships/" in w[1]], "no membership DELETE was sent")
 
+# a store that cannot be read is a PROBLEM: no password reset, no mint
+for path, who in (("/openproject", "token      admin"), ("/openproject-checks", "account    dokulab-worker")):
+    r = Run()
+    r.fake.structure_apply()
+    r.store.unreadable.add(path)
+    for command in ("plan", "apply"):
+        users_before = {u["login"]: u["password"] for u in r.fake.users.values()}
+        code, out, err = r(command)
+        check(code == 1 and f"{who}: PROBLEM the store could not be read at {path}" in out,
+              f"{command}: an unreadable store at {path} is a PROBLEM ({code}; {lines(out, path)[:2]})")
+        if path == "/openproject":
+            check(not any(t["user"] == 1 for t in r.fake.tokens.values()), f"{command}: nothing minted for an unreadable {path}")
+        else:
+            worker = {u["login"]: u for u in r.fake.users.values()}["dokulab-worker"]
+            check(worker["password"] == users_before["dokulab-worker"] and not any(t["user"] == worker["id"] for t in r.fake.tokens.values()),
+                  f"{command}: no password set and nothing minted for an account whose store path is unreadable")
+
 # the approvals are checked by the tool itself, before any request (not even the sign-in)
 for command, var in (("apply", "OPENPROJECT_ADMIN_APPROVED"), ("demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED")):
     r = Run(approved=False)
@@ -453,6 +472,18 @@ try:
     check(store.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin") == "valid" and calls[-1][0][2] == "run"
           and calls[-1][0][-3:] == ["probe-token", "OPENPROJECT_ADMIN_TOKEN", "admin"],
           "after a write the token is read back from the store (secrets.py run … probe-token), not the old environment")
+    # a failed run of the path: absent when the control read of /openproject succeeds, unreadable when it fails too
+    store2 = adm.Store(URL)
+    adm.subprocess.run = lambda command, **kwargs: Done(0 if command[3] == "/openproject" else 2)
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "absent",
+          "a path the store cannot run while /openproject reads: absent (not created yet)")
+    adm.subprocess.run = lambda command, **kwargs: Done(2)
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
+          "a path the store cannot run, and /openproject neither: unreadable")
+    adm.os.environ.pop("OPENPROJECT_ADMIN_TOKEN", None)
+    check(store2.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin") == "absent",
+          "the administrator's token not in the run's /openproject environment: absent")
+    adm.os.environ["OPENPROJECT_ADMIN_TOKEN"] = "stale-SENTINELSTALE"
     adm.subprocess.run = lambda command, **kwargs: Done(2)
     try:
         store.put("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "SENTINELNEWTOKEN0123456789")

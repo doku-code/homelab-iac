@@ -72,6 +72,10 @@ CORRECTABLE = {
               "columns' queries stay, no work package changes)",
 }
 TABS = ("always", "author", "assignee")
+# Only an absent or an invalid stored token leads to a new password and a new token; a store that cannot be read
+# says nothing about the token in it.
+UNREADABLE = ("the store could not be read at {path} (scripts/secrets.py run failed): {var} unknown, nothing minted; "
+              "check the store (.local/secret-store, its login), then run again")
 _RNG = random.SystemRandom()   # `secrets` would be scripts/secrets.py on this path
 CHARS = string.ascii_lowercase + string.ascii_uppercase + string.digits + "-_.,:;!?+*=#%"
 
@@ -135,16 +139,27 @@ class Store:
         self.written: set[tuple[str, str]] = set()
 
     def probe(self, path: str, var: str, login: str) -> str:
-        """'valid', 'absent', 'invalid' or 'unreadable' (the store refused or the path does not exist yet)."""
-        if path == ADMIN_TOKEN[0] and var in os.environ and (path, var) not in self.written:
+        """'valid', 'absent', 'invalid' or 'unreadable'.
+
+        `secrets.py run` fails alike for a path that does not exist yet and for a store that cannot be read. When the
+        path's run fails, a control run of ADMIN_TOKEN's path (the one this tool was started under, so it exists)
+        decides: it succeeds, so the store answers and the path has no secrets yet ('absent'); it fails too
+        ('unreadable')."""
+        if path == ADMIN_TOKEN[0] and (path, var) not in self.written:
             # the run already holds /openproject; after this run wrote the key, only the store has the new value
+            if var not in os.environ:
+                return "absent"
             found = web.token_login(self.base_url, os.environ[var])
             return "valid" if found == login else "invalid"
-        command = [sys.executable, str(ROOT / "scripts/secrets.py"), "run", path, "--", sys.executable,
-                   str(Path(__file__).resolve()), "probe-token", var, login]
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, cwd=ROOT, env={**os.environ, URL_ENV: self.base_url})
-        return {10: "valid", 11: "absent", 12: "invalid"}.get(result.returncode, "unreadable")
+        code = self._run(path, [str(Path(__file__).resolve()), "probe-token", var, login])
+        if code in (10, 11, 12):
+            return {10: "valid", 11: "absent", 12: "invalid"}[code]
+        return "absent" if self._run(ADMIN_TOKEN[0], ["-c", ""]) == 0 else "unreadable"
+
+    def _run(self, path: str, args: list[str]) -> int:
+        command = [sys.executable, str(ROOT / "scripts/secrets.py"), "run", path, "--", sys.executable, *args]
+        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              cwd=ROOT, env={**os.environ, URL_ENV: self.base_url}).returncode
 
     def put(self, path: str, var: str, value: str):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/secrets.py"), "set", path], input=f"{var}={value}\n",
@@ -739,6 +754,9 @@ class Admin:
         if state == "valid":
             self.r.ok("token", self.login, f"{var} in {path} answers as {self.login}")
             return
+        if state not in ("absent", "invalid"):
+            self.r.problem("token", self.login, UNREADABLE.format(path=path, var=var))
+            return
         self.r.change("token", self.login, f"mint, store in {path} as {var} (stored token: {state})")
         if not self.apply:   # form check: the dialog every account's token goes through
             dialog = self.s.get("token: new token dialog", "/my/access_tokens/dialog?token_type=api",
@@ -854,6 +872,9 @@ class Admin:
             state = self.store.probe(path, var, login)
             if state == "valid":
                 self.r.ok("account", login, f"{user.get('status')}; {var} in {path} answers as {login}")
+                continue
+            if state not in ("absent", "invalid"):
+                self.r.problem("account", login, UNREADABLE.format(path=path, var=var))
                 continue
             self.r.change("account", login, f"{user.get('status')}; set a password, mint a token, store it in {path} as "
                           f"{var} (stored token: {state})")
