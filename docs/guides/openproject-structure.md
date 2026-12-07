@@ -213,9 +213,13 @@ created by `openproject-structure apply` like the service accounts. TASK-097, th
 **The live order.** One step at a time; each one's output is read before the next.
 
 0. Before anything is stored: `make openproject-structure-plan`. It must print
-   `operator   operator: not planned: OPENPROJECT_OPERATOR_EMAIL is not set` and nothing else new. If it prints
-   `the existing account's memberships are checked`, an account `operator` already exists: stop and find out whose
-   it is. Until step 2 has created the role, this plan blocks on `role DokuLab Operator: missing`: that is expected.
+   `operator   operator: not planned: OPENPROJECT_OPERATOR_EMAIL is not set` and nothing else new. Until step 2 has
+   created the role, this plan blocks on `role DokuLab Operator: missing`: that is expected. Stop on any of these:
+   - `the existing account's memberships are checked`: an account `operator` already exists; find out whose it is;
+   - `differs: its roles are not exactly …`, `holds 2 memberships in this project` or `does not show admin`: the plan
+     now compares every DokuLab membership's roles exactly and reads every account's administrator flag, which no
+     run has done live yet. Inspect that membership or account in *Project settings → Members* (or *Administration
+     → Users*) and decide from what you read; never change it by hand without that read.
 1. The operator stores the address at `/openproject-operator` (above). The lead reads back key names only:
    `scripts/secrets.py inventory`.
 2. `make openproject-admin-plan` and read it: role DokuLab Operator to create, with its permissions (checklist E5),
@@ -233,10 +237,25 @@ created by `openproject-structure apply` like the service accounts. TASK-097, th
 4. `scripts/secrets.py run /openproject-operator -- make openproject-structure-apply OPENPROJECT_STRUCTURE_APPROVED=yes`.
    This prints `created    user operator` and one `created    member <project>/operator` per project. Run it again:
    it prints `applied: 0 created; nothing to do`.
+
+   If the first apply stops with `operator   operator: BLOCKING an account with this login exists and is not the
+   operator's` right after `created    user operator`, the account just created is the operator's: the identity check
+   needs the `email` field in the users list an administrator reads, and 18.0.1 showing it is not verified. Stop; do not
+   retry and do not loosen the check. Check that the field exists without printing its value, through the repository's
+   client (it prints the number of accounts, whether `email` is in the answer, and the status):
+
+   `scripts/secrets.py run /openproject -- env OPENPROJECT_URL=https://openproject.doku-lab.net .venv/bin/python -c 'import sys; sys.path.insert(0, "scripts"); import openproject_api as op; c = op.Client(token_env=op.ADMIN_TOKEN_ENV); u = [x for x in c.collection("users", [{"login": {"operator": "=", "values": ["operator"]}}]) if x.get("login") == "operator"]; print(len(u), "account(s); email field present:", bool(u) and "email" in u[0], "; status:", u[0].get("status") if u else "-")'`
+
+   `1 account(s); email field present: False` means the field is missing: report it, and the identity check is
+   changed in the code (reviewed) before anything else runs. `True` with status `invited` means the address differs
+   from the stored one: compare the two in the store's and OpenProject's web interfaces.
 5. `make openproject-structure-plan`, without the address: the line `the existing account's memberships are checked;
    its identity (address and status) is not compared in this run`, `member     <project>/operator: ok (DokuLab
-   Operator)` per project, and `plan: nothing to do`. Read one membership's roles directly as well
-   (`GET /api/v3/memberships?filters=…` for the parent project, with the administrator's token): exactly one role.
+   Operator)` per project, and `plan: nothing to do`. The plan compares each membership's roles exactly, so no direct
+   read of a membership is needed.
+
+   5b. Optional: the step 3 plan again, now with the address. It must print `the existing account's address and
+   status match`: the identity check works live.
 6. The operator does the sign-in steps below. Afterwards, plan again: no BLOCKING. The operator confirms in
    *My account* that the account is not an administrator.
 
