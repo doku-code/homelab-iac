@@ -46,13 +46,17 @@ GATED = ("validate.yml", "harness-docs-validate.yml")
 # Every other workflow, why the gate does not run it, and the only triggers it may have: "triggers" lists the
 # allowed keys of `on:`, "on_sha256" pins `on:` exactly (sha256 of its canonical JSON; a tuple while a reviewed change
 # of the trigger list is on its way: main's parser judges a candidate's workflows, so the new pin lands one change
-# before the list it pins, and the old one leaves with that change). A listed workflow with other
+# before the list it pins; the candidate's parser in turn plans the base's workflows, so the old pin stays in the
+# change of the list and leaves in a later one). A listed workflow with other
 # triggers, and an unlisted one that runs on a push, a workflow_run or a schedule, are refused.
 NOT_GATED = {
     "deploy.yml": {"reason": "manual OpenTofu plan/apply on the deploy runner: an operation, not a check",
                    "triggers": ("workflow_dispatch",)},
     "harness-wiki-publish.yml": {"reason": "publishes the documentation to the Wiki.js page tree (branch wiki): publication, not a check",
-                                 "on_sha256": "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195"},
+                                 # The first is the list before TASK-111: it stays while a base that still has
+                                 # it may be read (the parser of a candidate also plans the base's workflows).
+                                 "on_sha256": ("63046e43ad3c1d363ead0f1bd0184e4658cfe887822a2f6e54033870b7ef25b5",
+                                               "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195")},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
 }
