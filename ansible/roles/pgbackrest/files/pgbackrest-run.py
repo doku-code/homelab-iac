@@ -137,7 +137,7 @@ def write_marker(runner=run):
 def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=None, now=None, sleep=time.sleep,
            clock=time.monotonic):
     if not decide_primary(config, opener, sleep, clock):
-        print("pgbackrest-run: not the primary; the primary takes the backup")
+        print("pgbackrest-run: not the primary; the primary takes the backup", flush=True)
         return 0
     # One run at a time on this member: the timer's and a manual one would collide on pgBackRest's own lock, fail the
     # second (a FAILED line, an alert) and leave a marker row for a backup that never ran. The timer's run skips
@@ -153,7 +153,7 @@ def backup(requested, config, runner=run, opener=urllib.request.urlopen, today=N
                 break
             except BlockingIOError:
                 if requested == "auto":
-                    print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing")
+                    print("pgbackrest-run: another backup run of this member holds the lock; this one does nothing", flush=True)
                     return 0
                 if clock() >= deadline:
                     raise LockBusy(f"another backup run of this member held the lock for {config['lock_wait']} s; "
@@ -176,7 +176,7 @@ def locked_backup(requested, config, runner, today, now):
                   if b.get("type") == kind and not b.get("error") and current - int(b["timestamp"]["stop"]) < RECENT]
         if recent:
             print(f"pgbackrest-run: a {kind} backup finished {(current - int(recent[-1]['timestamp']['stop'])) / 3600:.1f} h ago "
-                  f"({recent[-1]['label']}); this automatic run does nothing")
+                  f"({recent[-1]['label']}); this automatic run does nothing", flush=True)
             return 0
     marker, _ = write_marker(runner)
     started = time.monotonic()
@@ -193,7 +193,7 @@ def locked_backup(requested, config, runner, today, now):
     if newest is not None and newest.get("error"):
         raise Failure(f"backup {newest['label']} completed with invalid page checksums in the database "
                       "(pgbackrest info --set=<label> lists the files): the data on the primary is damaged")
-    print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)")
+    print(f"pgbackrest-run: backup succeeded (type {kind}, marker {marker}, {time.monotonic() - started:.0f} s)", flush=True)
     return 0
 
 
@@ -204,12 +204,12 @@ def expire(keep, config, runner=run, opener=urllib.request.urlopen, sleep=time.s
     if keep not in ("1", "2"):
         raise Failure(f"keep {keep!r}: 1 or 2 full backups")
     if not decide_primary(config, opener, sleep, clock):
-        print("pgbackrest-run: not the primary; the primary expires")
+        print("pgbackrest-run: not the primary; the primary expires", flush=True)
         return 0
     result = runner(["pgbackrest", f"--stanza={config['stanza']}", f"--repo1-retention-full={keep}", "expire"], check=False)
     if result.returncode != 0:
         raise Failure(f"pgbackrest expire exited {result.returncode}: {result.stderr.strip()[-400:]}")
-    print(f"pgbackrest-run: expire done, {keep} full backup(s) kept")
+    print(f"pgbackrest-run: expire done, {keep} full backup(s) kept", flush=True)
     return 0
 
 

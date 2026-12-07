@@ -167,9 +167,12 @@ it is the primary. When the API does not answer (the timer's catch-up at boot, `
 A member that knows it is the primary and cannot back up always alerts (`backup FAILED`); a member that cannot know
 leaves the alert to Patroni's own series and to the age of the newest backup. `make postgresql-backup-now` and
 `make postgresql-backup-expire` act on the primary named by the members themselves ("With a member down") and run only
-there; when that member's own run says `not the primary` (a switchover between the two questions), nothing was done
-and the target fails, as it does for `NOT DECIDED` or `FAILED`. A second `make postgresql-backup-now` while a backup of
-that type still runs is refused (the first one's result is in its journal), and the lines shown are this run's own.
+there. `make postgresql-backup-expire` fails on a non-zero exit and on `not the primary` (a switchover between the two
+questions: nothing was expired). `make postgresql-backup-now` takes the journal's position before it starts the unit
+and shows the unit's lines after it (waiting up to 10 s for journald to receive the last one); it succeeds only when
+they hold `pgbackrest-run: backup succeeded`, and otherwise fails with the reason: `not the primary` (nothing was
+backed up), `NOT DECIDED`, the unit failed, or no such line (read `journalctl -u pgbackrest-backup@<type>.service`
+there). A second `make postgresql-backup-now` while a backup of that type still runs is refused.
 
 ### Dropped WAL
 

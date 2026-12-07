@@ -21,6 +21,9 @@
     pg_action: ""
     pg_backup_type: full
     pg_expire_keep: ""
+    # How long to wait for the run's last line to reach the journal after the unit ended: retries x delay seconds.
+    pg_journal_retries: 10
+    pg_journal_delay: 1
     pg_on_primary: "{{ pg_action in ['now', 'expire'] and inventory_hostname == (pgbackrest_leaders | default([''], true) | first) }}"
   tasks:
     - name: Refuse an unknown action
@@ -61,7 +64,12 @@
 
     # ansible.builtin.systemd_service counts an "activating" unit as started: a second make postgresql-backup-now while
     # the first still runs would return at once and show the old lines as this run's. Read the state, refuse a run in
-    # progress, then systemctl start, which waits for the oneshot unit to end (its result is the run's).
+    # progress, then systemctl start, which waits for the oneshot unit to end.
+    #
+    # This run's lines are the unit's lines after the journal's position taken before the start: not by the run's
+    # InvocationID read afterwards, which is empty once systemd has unloaded the finished instance (observed live
+    # 2026-12-07 on pgbackrest-backup@auto: inactive, InvocationID empty). The target succeeds only on positive
+    # evidence, the run's own "backup succeeded" line; a missing line fails it, never a silent success.
     - name: Read whether a backup of this type is running
       ansible.builtin.command:
         argv: [systemctl, show, -p, ActiveState, --value, "pgbackrest-backup@{{ pg_backup_type }}.service"]
@@ -76,6 +84,21 @@
           was started. Its result: journalctl -u pgbackrest-backup@{{ pg_backup_type }}.service there.
       when: pg_on_primary | bool and pg_action == 'now' and pg_backup_state.stdout in ['activating', 'active', 'reloading']
 
+    # "-n 0 --show-cursor" shows no entry and the cursor of the journal's last one (systemd 259, observed).
+    - name: Mark the journal's end before the start
+      ansible.builtin.command:
+        argv: [journalctl, -q, -n, "0", --show-cursor, --no-pager]
+      register: pg_backup_mark
+      changed_when: false
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Refuse without a journal position
+      ansible.builtin.fail:
+        msg: "journalctl on {{ inventory_hostname }} gave no cursor ({{ pg_backup_mark.stdout }}): nothing was started."
+      when: pg_on_primary | bool and pg_action == 'now' and pg_backup_cursor | length == 0
+      vars:
+        pg_backup_cursor: "{{ pg_backup_mark.stdout_lines | select('match', '-- cursor: ') | list }}"
+
     - name: Start the backup on the primary and wait for it
       ansible.builtin.command:
         argv: [systemctl, start, "pgbackrest-backup@{{ pg_backup_type }}.service"]
@@ -84,36 +107,49 @@
       changed_when: true
       when: pg_on_primary | bool and pg_action == 'now'
 
-    - name: Read which run this was
+    # journald reads the unit's output asynchronously: its last line may land shortly after systemctl start returns.
+    - name: Read this run's lines (after the mark)
       ansible.builtin.command:
-        argv: [systemctl, show, -p, InvocationID, --value, "pgbackrest-backup@{{ pg_backup_type }}.service"]
-      register: pg_backup_invocation
-      changed_when: false
-      when: pg_on_primary | bool and pg_action == 'now'
-
-    - name: Read this run's lines
-      ansible.builtin.command:
-        argv: [journalctl, "_SYSTEMD_INVOCATION_ID={{ pg_backup_invocation.stdout }}", -n, "20", --no-pager, -o, cat]
+        argv:
+          - journalctl
+          - -q
+          - -u
+          - "pgbackrest-backup@{{ pg_backup_type }}.service"
+          - "--after-cursor={{ (pg_backup_mark.stdout_lines | select('match', '-- cursor: ') | first)[11:] }}"
+          - --no-pager
+          - -o
+          - cat
       register: pg_backup_journal
       changed_when: false
+      until: "'pgbackrest-run: ' in pg_backup_journal.stdout"
+      retries: "{{ pg_journal_retries | int }}"
+      delay: "{{ pg_journal_delay | int }}"
+      ignore_errors: true
       when: pg_on_primary | bool and pg_action == 'now'
 
-    - name: Show the backup unit's last lines
+    - name: Show this run's lines
       ansible.builtin.debug:
-        msg: "{{ pg_backup_journal.stdout_lines }}"
+        msg: "{{ pg_backup_journal.stdout_lines | default([]) }}"
       when: pg_on_primary | bool and pg_action == 'now'
 
-    # Between the lookup above and the run's own question to Patroni (/primary), a switchover makes this member a
-    # replica: the run says so and exits 0, and nobody backed up. That is not a success of this target.
+    # Only the run's own success line is a success. "not the primary": a switchover between the lookup above and the
+    # run's own question to Patroni (/primary); the run exits 0 and nobody backed up.
     - name: Stop when the backup did not succeed
       ansible.builtin.fail:
         msg: >-
-          The backup on {{ inventory_hostname }} did not succeed: {{ 'the unit failed' if pg_backup_start is failed else
-          'it is no longer the primary (a switchover since the lookup?): nothing was backed up; make postgresql-status,
-          then again' }} (its lines above)
+          The backup on {{ inventory_hostname }} did not succeed:
+          {{ 'it is no longer the primary (a switchover since the lookup?): nothing was backed up; make postgresql-status,
+          then again' if 'pgbackrest-run: not the primary' in pg_lines
+          else 'Patroni did not say whether it is the primary (NOT DECIDED): nothing was backed up'
+          if 'pgbackrest-run: backup NOT DECIDED' in pg_lines
+          else 'the unit failed' if pg_backup_start is failed
+          else 'no "pgbackrest-run: backup succeeded" line from this run in the journal; read journalctl -u
+          pgbackrest-backup@' ~ pg_backup_type ~ '.service there' }} (its lines above)
       when: >-
-        pg_on_primary | bool and pg_action == 'now' and (pg_backup_start is failed
-        or 'pgbackrest-run: not the primary' in pg_backup_journal.stdout)
+        pg_on_primary | bool and pg_action == 'now'
+        and (pg_backup_start is failed or 'pgbackrest-run: backup succeeded' not in pg_lines)
+      vars:
+        pg_lines: "{{ pg_backup_journal.stdout | default('') }}"
 
     - name: Expire on the primary
       ansible.builtin.shell:

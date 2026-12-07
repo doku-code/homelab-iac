@@ -989,7 +989,7 @@ def test_alerts(metrics_text):
     # The Make target shows the run's own lines whatever the start returned, and keeps its exit status: the members
     # playbook (test_member_targets) reads the journal after a start that may fail, then fails for it.
     tasks = [t["name"] for t in load_yaml("ansible/playbooks/postgresql-backup-members.yml")[0]["tasks"]]
-    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read this run's lines") \
+    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read this run's lines (after the mark)") \
         < tasks.index("Stop when the backup did not succeed")
 
     # The textfile collector reads the role's directory on the PostgreSQL members only.
@@ -1148,11 +1148,15 @@ def test_member_targets():
     now = {"pg_action": "now", "pg_backup_type": "full"}
     keep_one = {"pg_action": "expire", "pg_expire_keep": "1"}
 
-    def backup_calls(member):
-        """The state read, the start that waits for the unit, the run's id and its own lines (never an older run's)."""
-        return [[member] + running, [member, "systemctl", "start", unit_name],
-                [member, "systemctl", "show", "-p", "InvocationID", "--value", unit_name],
-                [member, "journalctl", "_SYSTEMD_INVOCATION_ID=5f0c2a", "-n", "20", "--no-pager", "-o", "cat"]]
+    mark = ["journalctl", "-q", "-n", "0", "--show-cursor", "--no-pager"]
+    lines = ["journalctl", "-q", "-u", unit_name, "--after-cursor=s=0639;i=5350a;b=267d;m=c0ea;t=6620;x=e634", "--no-pager",
+             "-o", "cat"]
+    quick = {"pg_journal_retries": 2, "pg_journal_delay": 0}
+
+    def backup_calls(member, reads=1):
+        """The state read, the journal's position, the start that waits for the unit, then the unit's lines after that
+        position (never an older run's), read again while no pgbackrest-run line is there."""
+        return [[member] + running, [member] + mark, [member, "systemctl", "start", unit_name]] + [[member] + lines] * reads
     expire = "/usr/local/sbin/pgbackrest-run expire 1"
     scenarios = (
         # name, action, Patroni per member, down, extra state, exit 0, the calls (member, words) or a text
@@ -1172,6 +1176,15 @@ def test_member_targets():
         # A switchover between the lookup and the run's own question: the run backs nothing up and exits 0.
         ("now, the picked member is no longer the primary", now, after, ("pg-01",),
          {"journal": "pgbackrest-run: not the primary; the primary takes the backup"}, False, backup_calls("pg-03")),
+        # Positive evidence only: no line from the run (lost, or later than the retries) fails, never a silent success.
+        ("now, no line from the run", {**now, **quick}, after, ("pg-01",), {"journal": ""}, False, backup_calls("pg-03", 3)),
+        ("now, the run's line reaches the journal late", {**now, **quick}, after, ("pg-01",), {"journal_late": 2}, True,
+         backup_calls("pg-03", 3)),
+        ("now, not decided", now, after, ("pg-01",),
+         {"journal": "pgbackrest-run: backup NOT DECIDED: Patroni's API did not answer for 180 s",
+          "fails": ["systemctl start pgbackrest"]}, False, backup_calls("pg-03")),
+        ("now, no journal position", now, after, ("pg-01",), {"mark": "-- No entries --"}, False,
+         [["pg-03"] + running, ["pg-03"] + mark]),
         ("now, the named primary down", now, {"pg-02": one, "pg-03": one}, ("pg-01",), {}, False,
          "or the primary itself did not answer"),
         ("now, two primaries named", now, {"pg-01": one, "pg-02": three, "pg-03": three}, (), {}, False, "name 2 primary"),
@@ -1218,6 +1231,12 @@ def test_member_targets():
             assert "pgbackrest-run: backup succeeded" in flat and "did not succeed: the unit failed" in flat, "its lines, then the failure"
         if "no longer the primary" in name and "now" in name:
             assert "not the primary; the primary takes the backup" in flat and "nothing was backed up" in flat, out[-3000:]
+        if name == "now, no line from the run":
+            assert 'no "pgbackrest-run: backup succeeded" line from this run' in flat, out[-3000:]
+        if name == "now, not decided":
+            assert "Patroni did not say whether it is the primary (NOT DECIDED)" in flat, out[-3000:]
+        if name == "now, no journal position":
+            assert "gave no cursor" in flat and "nothing was started" in flat, out[-3000:]
         if "already runs" in name:
             assert "A full backup already runs on pg-03 (activating): nothing was started" in flat, out[-3000:]
         return name
@@ -1819,12 +1838,22 @@ for match, (rc, stdout) in state.get("answers", {}).items():
         module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
 if "drill-expect" in text:
     stdout = json.dumps({"label": "20261207-041500F", "marker": "42"})
+elif words[0] == "journalctl" and "--show-cursor" in words:
+    # systemd 259: "-n 0 --show-cursor" shows no entry, then the cursor of the journal's last one.
+    stdout = state.get("mark", "-- No entries --\\n-- cursor: s=0639;i=5350a;b=267d;m=c0ea;t=6620;x=e634")
+elif words[0] == "journalctl" and any(word.startswith("--after-cursor=") for word in words):
+    # The unit's lines after the mark: state["journal"] (a succeeded backup), empty for the first state["journal_late"]
+    # reads (journald reads the unit's output asynchronously).
+    reads = sum(1 for call in state["calls"] if call[0] == member and call[1] == "journalctl" and "-u" in call)
+    stdout = "" if reads <= state.get("journal_late", 0) else state.get(
+        "journal", "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)")
 elif words[0] == "journalctl":
     stdout = state.get("journal", "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)")
 elif words[:4] == ["systemctl", "show", "-p", "ActiveState"]:
     stdout = state.get("active_state", "inactive")
 elif words[:4] == ["systemctl", "show", "-p", "InvocationID"]:
-    stdout = "5f0c2a"
+    # As live (2026-12-07): empty once the finished instance is unloaded.
+    stdout = ""
 else:
     stdout = "read on " + member
 module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
@@ -1997,6 +2026,10 @@ def test_keys_and_gates():
     halfway = guide.split("- **A switchover that stopped half way**", 1)[1].split("\n- **", 1)[0]
     assert 'Never straight from "pgbackrest" to "off"' in after and "Never straight" not in halfway, halfway
     assert "within 1 MiB of lag, 0 after a minute" in guide
+    # backup-now decides on positive evidence (the run's success line after a journal position taken before the start).
+    monitoring = " ".join(guide.split("**Which member backs up.**", 1)[1].split("\n### ", 1)[0].split())
+    assert "it succeeds only when they hold `pgbackrest-run: backup succeeded`" in monitoring, monitoring
+    assert "this run's own" not in guide and "InvocationID" not in guide
     # Switching to "retiring" ahead of a drop: the backup role writes ARCHIVING_EXPECTED, so the emergency path runs
     # both targets, as the rollback does; otherwise PostgreSQLWALArchiveUnreported pages during the Garage outage.
     before_drop = " ".join(guide.split("**Before the drop.**", 1)[1].split("\n\n", 1)[0].split())
