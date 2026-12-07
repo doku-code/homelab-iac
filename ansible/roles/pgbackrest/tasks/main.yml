@@ -1,0 +1,258 @@
+---
+# pgBackRest on a member of doku-pg (TASK-070). Changes nothing of PostgreSQL itself: no restart, no pg_hba, no
+# replication or firewall rule (it only connects out, to Garage through the edge pair, on 443). The WAL-archiving
+# parameters are the Patroni role's (postgresql_wal_archive). Guide: docs/guides/postgresql-backups.md.
+- name: Require a member of the PostgreSQL platform on Debian 13
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.distribution_major_version == '13'
+      - "'postgresql' in group_names"
+      - postgresql_wal_archive in ['off', 'pgbackrest', 'retiring']
+    fail_msg: The role pgbackrest configures the members of doku-pg (terraform/stacks/postgresql) only.
+
+- name: Require the backup credentials from the environment
+  ansible.builtin.assert:
+    that:
+      - pgbackrest_s3_key | length >= 16
+      - pgbackrest_s3_key_secret | length >= 32
+      - pgbackrest_cipher_pass | length >= 32
+      - pgbackrest_cipher_pass is not search("[\s\n]")
+    fail_msg: >-
+      Set DOKU_PG_BACKUP_ACCESS_KEY_ID, DOKU_PG_BACKUP_SECRET_ACCESS_KEY (make garage-buckets-apply writes them) and
+      PG_BACKUP_CIPHER_PASS (make postgresql-backup-secrets) in store path /postgresql.
+  no_log: true
+
+- name: Look for the PostgreSQL project's repository (the Patroni role adds it)
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/pgdg.sources
+  register: pgbackrest_pgdg
+
+- name: Refuse without that repository
+  ansible.builtin.assert:
+    that: pgbackrest_pgdg.stat.exists
+    fail_msg: /etc/apt/sources.list.d/pgdg.sources is missing; run make postgresql-configure first.
+
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+# pgBackRest only: never an upgrade or a removal of the PostgreSQL and Patroni stack as a side effect (a new libpq5
+# would reach the running server's processes at their next start). The stack as the role patroni_postgresql installs
+# it: postgresql-*, libpq*, patroni, etcd-server and etcd-client, vip-manager2, python3-psycopg2, python3-etcd.
+# apt-get -s simulates without taking the lock; output it does not understand refuses too.
+- name: Simulate the installation
+  ansible.builtin.command:
+    argv: [apt-get, -s, install, --no-install-recommends, "pgbackrest={{ pgbackrest_version }}"]
+  environment:
+    LC_ALL: C # the checks below read apt's English lines ("Inst …", "is already the newest version")
+  register: pgbackrest_simulation
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a simulation it does not understand
+  ansible.builtin.assert:
+    that: >-
+      pgbackrest_simulation.stdout_lines | select('match', '^Inst pgbackrest ') | list | length > 0
+      or pgbackrest_simulation.stdout is search('pgbackrest is already the newest version')
+    fail_msg: >-
+      apt-get -s install pgbackrest={{ pgbackrest_version }} on {{ inventory_hostname }} printed neither an "Inst pgbackrest"
+      line nor "pgbackrest is already the newest version": nothing installed. Its output: {{ pgbackrest_simulation.stdout_lines[-5:] | join(' / ') }}
+
+- name: Refuse an installation that would upgrade or remove the PostgreSQL and Patroni stack
+  ansible.builtin.assert:
+    that: pgbackrest_side_effects | length == 0
+    fail_msg: >-
+      Installing pgbackrest={{ pgbackrest_version }} would also upgrade or remove {{ pgbackrest_side_effects | join(', ') }}
+      on {{ inventory_hostname }}: nothing installed. That is a PostgreSQL change of its own (docs/guides/postgresql-backups.md).
+  vars:
+    pgbackrest_side_effects: >-
+      {{ pgbackrest_simulation.stdout_lines | select('match', '^(Inst \S+ \[|Remv )')
+         | map('regex_replace', '^(?:Inst|Remv) (\S+).*$', '\1')
+         | select('match', '^(postgresql|libpq|patroni|etcd-server|etcd-client|vip-manager|python3-psycopg|python3-etcd)') | list }}
+
+- name: Install pgBackRest {{ pgbackrest_version }}
+  ansible.builtin.apt:
+    name: "pgbackrest={{ pgbackrest_version }}"
+    state: present
+    install_recommends: false
+
+- name: Resolve Garage's S3 name without DNS
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '\s{{ pgbackrest_s3_endpoint | regex_escape }}$'
+    line: "{{ pgbackrest_s3_address }} {{ pgbackrest_s3_endpoint }}"
+
+- name: Create pgBackRest's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: postgres
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/pgbackrest, owner: root, mode: "0750"}
+    - {path: /etc/pgbackrest/conf.d, owner: root, mode: "0750"}
+    - {path: /var/log/pgbackrest, owner: postgres, mode: "0750"}
+    - {path: /var/spool/pgbackrest, owner: postgres, mode: "0750"}
+    # Read by Alloy (user alloy) through the textfile collector: world-readable, writable by postgres only.
+    - {path: "{{ pgbackrest_metrics_directory }}", owner: postgres, mode: "0755"}
+
+- name: Write pgBackRest's configuration
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: /etc/pgbackrest/pgbackrest.conf
+    owner: root
+    group: postgres
+    mode: "0640"
+
+- name: Write the repository's key and passphrase
+  ansible.builtin.template:
+    src: secrets.conf.j2
+    dest: /etc/pgbackrest/conf.d/secrets.conf
+    owner: root
+    group: postgres
+    mode: "0640"
+  no_log: true
+
+- name: Install the scheduled runs' script
+  ansible.builtin.copy:
+    src: pgbackrest-run.py
+    dest: /usr/local/sbin/pgbackrest-run
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the script's settings
+  ansible.builtin.template:
+    src: pgbackrest-run.default.j2
+    dest: /etc/default/pgbackrest-run
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the backup and metrics units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pgbackrest-backup@.service
+    - pgbackrest-backup.timer
+    - pgbackrest-metrics.service
+    - pgbackrest-metrics.timer
+  notify: Reload systemd
+
+- name: Apply the units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+# Everything above works on a member being built (Patroni not running yet). The stanza is the primary's business: ask
+# each member's own Patroni, take the leader from whichever answers, and skip the stanza when none does.
+- name: Ask this member's Patroni for the cluster
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:8008/cluster"
+    return_content: true
+    timeout: 10
+  register: pgbackrest_cluster
+  failed_when: false
+  check_mode: false
+
+- name: Name the primary from any member that answers
+  ansible.builtin.set_fact:
+    pgbackrest_answers: "{{ pgbackrest_answers_expr }}"
+    pgbackrest_leader: "{{ pgbackrest_leader_expr }}"
+  vars:
+    pgbackrest_answers_expr: >-
+      {{ ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
+         | map(attribute='json') | selectattr('members', 'defined') | list }}
+    pgbackrest_leader_expr: >-
+      {{ (ansible_play_hosts | map('extract', hostvars, 'pgbackrest_cluster') | selectattr('json', 'defined')
+          | map(attribute='json') | selectattr('members', 'defined') | map(attribute='members') | flatten
+          | selectattr('role', 'equalto', 'leader') | map(attribute='name') | list + ['']) | first }}
+
+- name: Say why the stanza step is skipped
+  ansible.builtin.debug:
+    msg: >-
+      No member of this run has a running Patroni ({{ ansible_play_hosts | join(', ') }}): pgBackRest is configured,
+      the stanza is neither created nor checked. A rebuilt member needs nothing more; on a new cluster run this target
+      again once Patroni runs (docs/guides/postgresql-backups.md).
+  when: pgbackrest_answers | length == 0
+  run_once: true
+
+- name: Require one running primary where Patroni answers
+  ansible.builtin.assert:
+    that: pgbackrest_leader in groups['postgresql']
+    fail_msg: >-
+      Patroni answers on {{ ansible_play_hosts | length }} member(s) but reports no leader (a failover in progress?):
+      the stanza is created on the primary; run this target again once a leader runs.
+  when: pgbackrest_answers | length > 0
+
+# Creates the repository's stanza on the first run, checks it against this cluster on every later one (pgBackRest
+# refuses a stanza of another database system). Writes to the bucket only.
+- name: Create or check the stanza (on the primary)
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", stanza-create]
+  become_user: postgres
+  register: pgbackrest_stanza_create
+  changed_when: "'already exists' not in (pgbackrest_stanza_create.stdout + pgbackrest_stanza_create.stderr)"
+  failed_when: false
+  when: inventory_hostname == pgbackrest_leader
+
+# After make postgresql-upgrade the repository's stanza belongs to the previous database system: stanza-create says
+# "backup and archive info files exist but do not match the database". Say what to run instead.
+- name: Stop with what to run when the stanza is of an earlier database system
+  ansible.builtin.fail:
+    msg: >-
+      The repository's stanza {{ pgbackrest_stanza }} does not match this database (after a major-version upgrade):
+      run the stanza upgrade on the primary, then this target again, then a full backup (docs/guides/postgresql-backups.md,
+      "After a major-version upgrade").
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - pgbackrest_stanza_create.rc | default(0) != 0
+    - "'do not match the database' in (pgbackrest_stanza_create.stderr | default('')) + (pgbackrest_stanza_create.stdout | default(''))"
+
+- name: Stop when the stanza could not be created or checked
+  ansible.builtin.fail:
+    msg: "pgbackrest stanza-create failed (exit {{ pgbackrest_stanza_create.rc }}): {{ (pgbackrest_stanza_create.stderr or pgbackrest_stanza_create.stdout)[-600:] }}"
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - pgbackrest_stanza_create.rc | default(0) != 0
+
+- name: Read whether WAL archiving is in effect
+  ansible.builtin.command:
+    argv: [psql, -X, -At, -c, SHOW archive_mode]
+  become_user: postgres
+  register: pgbackrest_archive_mode
+  changed_when: false
+  check_mode: false
+  when: inventory_hostname == pgbackrest_leader
+
+# Proves the whole path once archiving runs: a WAL switch on the primary, the segment pushed, found in the bucket.
+- name: Check archiving end to end (on the primary, after the restart)
+  ansible.builtin.command:
+    argv: [pgbackrest, "--stanza={{ pgbackrest_stanza }}", check]
+  become_user: postgres
+  changed_when: false
+  when:
+    - inventory_hostname == pgbackrest_leader
+    - postgresql_wal_archive == 'pgbackrest'
+    - pgbackrest_archive_mode.stdout == 'on'
+
+- name: Report the metrics on every member
+  ansible.builtin.systemd_service:
+    name: pgbackrest-metrics.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}" # the unit file does not exist yet in a first check run
+
+# Scheduled only while WAL is archived: a backup without its WAL cannot be restored. Before the restart archive_mode is
+# still off: the timer then fails loudly (PostgreSQLBackupFailed), which is what the guide's order avoids.
+- name: Schedule the daily backup
+  ansible.builtin.systemd_service:
+    name: pgbackrest-backup.timer
+    enabled: "{{ postgresql_wal_archive == 'pgbackrest' }}"
+    state: "{{ 'started' if postgresql_wal_archive == 'pgbackrest' else 'stopped' }}"
+  ignore_errors: "{{ ansible_check_mode }}"

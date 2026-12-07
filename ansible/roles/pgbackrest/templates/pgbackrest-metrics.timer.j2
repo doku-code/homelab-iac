@@ -1,0 +1,10 @@
+# Managed by Ansible (role pgbackrest).
+[Unit]
+Description=pgBackRest metrics of {{ pgbackrest_stanza }}, every {{ pgbackrest_metrics_interval }}
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ pgbackrest_metrics_interval }}
+
+[Install]
+WantedBy=timers.target

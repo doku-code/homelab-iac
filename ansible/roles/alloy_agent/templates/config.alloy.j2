@@ -36,7 +36,14 @@ prometheus.relabel "host" {
 }
 
 prometheus.exporter.unix "host" {
-  set_collectors = {{ (alloy_agent_collectors + (alloy_agent_hardware_collectors if alloy_agent_hardware | bool else [])) | to_json }}
+  set_collectors = {{ (alloy_agent_collectors + (alloy_agent_hardware_collectors if alloy_agent_hardware | bool else []) + (['textfile'] if alloy_agent_textfile_directory else [])) | to_json }}
+{% if alloy_agent_textfile_directory %}
+
+  // Metrics other tools on this host write as files (*.prom): the pgBackRest repository's state (TASK-070).
+  textfile {
+    directory = "{{ alloy_agent_textfile_directory }}"
+  }
+{% endif %}
 
   // Network mounts (fs type nfs/nfs4) and the Proxmox storage mounts under /mnt/pve are never statted: a stalled NAS
   // would otherwise stall the scrape (TASK-067, the shared storage media).
@@ -134,6 +141,23 @@ loki.relabel "journal" {
     source_labels = ["__journal_priority_keyword"]
     target_label  = "level"
   }
+
+  // A container's lines through Docker's journald driver (Authentik, Phase, the observability VM: TASK-103).
+  rule {
+    source_labels = ["__journal_container_name"]
+    target_label  = "container"
+  }
+
+  // Docker's journald driver splits a line over 16 KB into parts; a continuation part has lost the key names the
+  // redaction recognises a secret by. Every part of a split line is dropped: CONTAINER_PARTIAL_MESSAGE=true on each part
+  // but the last, CONTAINER_PARTIAL_ID on every part where the Docker release writes it (TASK-103 review 1 item 10;
+  // field names and lower-casing not verified live: docs/guides/tracing-a-failed-request.md).
+  rule {
+    source_labels = ["__journal_container_partial_message", "__journal_container_partial_id"]
+    separator     = ";"
+    regex         = "true;.*|.*;.+"
+    action        = "drop"
+  }
 }
 
 loki.source.journal "journal" {
@@ -143,9 +167,10 @@ loki.source.journal "journal" {
   forward_to    = [loki.process.journal.receiver]
 }
 
-// Drop debug lines and Patroni's ten-second heartbeat ("no action. I am ..."): volume without information.
+// Drop debug lines and Patroni's ten-second heartbeat ("no action. I am ..."): volume without information. Then the
+// redaction (TASK-103), the only way into Loki.
 loki.process "journal" {
-  forward_to = [loki.write.default.receiver]
+  forward_to = [loki.process.redact.receiver]
 
   stage.drop {
     source = "level"
@@ -156,6 +181,8 @@ loki.process "journal" {
     expression = "no action\\. I am"
   }
 }
+
+{{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/redaction.alloy') }}
 {% if alloy_agent_infrastructure | bool %}
 
 {{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/infrastructure.alloy') }}

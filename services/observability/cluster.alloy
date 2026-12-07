@@ -246,9 +246,10 @@ loki.source.kubernetes "pods" {
 	forward_to = [loki.relabel.pods.receiver]
 }
 
-// The source adds instance="namespace/pod:container", which repeats the three labels above.
+// The source adds instance="namespace/pod:container", which repeats the three labels above. Then the redaction
+// (TASK-103), the only way into Loki: the copy of redaction.alloy at the end of this file.
 loki.relabel "pods" {
-	forward_to = [loki.write.default.receiver]
+	forward_to = [loki.process.redact.receiver]
 
 	rule {
 		regex  = "instance"
@@ -421,5 +422,192 @@ prometheus.relabel "cilium" {
 		source_labels = ["__name__"]
 		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(flows_processed_total|drop_total|tcp_flags_total|icmp_total|dns_.+|port_distribution_total|lost_events_total)"
 		action        = "keep"
+	}
+}
+
+// ---- Verbatim copy of services/observability/redaction.alloy (tests/log-redaction.py compares them). ----
+// Redaction of every log line before it is written to Loki (TASK-103). ONE component, the only one that forwards to
+// loki.write.default: the k3s collector (services/observability/cluster.alloy, which carries a verbatim copy of this
+// file, checked by tests/log-redaction.py) and every Alloy agent on a VM or Proxmox host (ansible/roles/alloy_agent
+// includes this file) send their pod logs and journals here. Drop stages first, then masks; a mask replaces the
+// captured group only, so a parameter or header keeps its name and loses its value. Every expression is RE2 (no
+// lookaround, no back-reference) and has exactly one capture group. What a stage must remove is listed in
+// tests/log-redaction.py with a synthetic sample line of each stream.
+loki.process "redact" {
+	forward_to = [loki.write.default.receiver]
+
+	// Volume: the blackbox exporter's own probes from the observability VM (192.168.0.55) that met a 2xx or 3xx; their result is a metric already. Only that client address: a User-Agent is the client's choice, and a 4xx or 5xx is always kept. Traefik writes its JSON keys in order (ClientHost, DownstreamStatus, request_User-Agent).
+	stage.drop {
+		expression          = "\"ClientHost\":\\s*\"192\\.168\\.0\\.55\",.*\"DownstreamStatus\":\\s*[23]\\d\\d,.*\"request_User-Agent\":\\s*\"Blackbox Exporter/"
+		drop_counter_reason = "platform_probe"
+	}
+
+	// Plane worker's process_logs task: one line per public API call with its headers, request body and response body (triage of 2026-12-05). Dropped whole: the API's own request line keeps method, path and status, and Plane is being retired (ADR-027).
+	stage.drop {
+		expression          = "\\bprocess_logs\\b"
+		drop_counter_reason = "plane_process_logs"
+	}
+
+	// Traefik (k3s and edge) JSON access log: the query string leaves the request path entirely (escaped characters included).
+	stage.replace {
+		expression = "\"RequestPath\":\\s*\"(?:\\\\.|[^\"?\\\\])*(\\?(?:\\\\.|[^\"\\\\])*)\""
+		replace    = ""
+	}
+
+	// Traefik: the query string of a redirect target, as the person got it (downstream_) and as the backend sent it (origin_): a sign-in redirect carries state and the client's parameters.
+	stage.replace {
+		expression = "\"(?:downstream|origin)_Location\":\\s*\"(?:\\\\.|[^\"?\\\\])*(\\?(?:\\\\.|[^\"\\\\])*)\""
+		replace    = ""
+	}
+
+	// Query parameters anywhere (Authentik and Argo CD request lines, Vaultwarden's truncated access_token, presigned URLs): the value goes, the name stays.
+	stage.replace {
+		expression = "(?i)(?:[?&;]|\\\\u0026)(?:code|state|session_state|access_token|id_token|refresh_token|token|jwt|sig|signature|client_secret|password|passwd|api_key|apikey|key|x-amz-[a-z-]+|(?:secret|access|private|signing|client)[_-]?key|x-plex-token|x-emby-token|x-mediabrowser-token)=([^&\\s\\\"'#\\\\]+)"
+		replace    = "<redacted>"
+	}
+
+	// The same, URL-encoded once (a redirect target inside rd= or redirect_uri=); %26 ends the value.
+	stage.replace {
+		expression = "(?i)(?:%3f|%26)(?:code|state|session_state|access_token|id_token|refresh_token|token|jwt|sig|signature|client_secret|password|passwd|api_key|apikey|key|x-amz-[a-z-]+|(?:secret|access|private|signing|client)[_-]?key|x-plex-token|x-emby-token|x-mediabrowser-token)%3d((?:[^%&\\s\\\"'\\\\]|%[013-9a-f][0-9a-f]|%2[0-57-9a-f])+)"
+		replace    = "<redacted>"
+	}
+
+	// The password of a database or broker URL, which may hold a raw / ? # or @: everything to the last @ before a space or a quote. The host goes with it when the query holds an @ (postgresql://u:p@host/db?x=a@b keeps only b).
+	stage.replace {
+		expression = "(?i)\\b(?:postgres(?:ql)?|mysql|mariadb|rediss?|amqps?|mongodb(?:\\+srv)?|ldaps?)://[^:/?#@\\s\\\"'\\\\]*:([^\\s\\\"'\\\\]+)@"
+		replace    = "<redacted>"
+	}
+
+	// The password of a URL's userinfo (scheme://user:PASSWORD@host): scheme, user and host stay.
+	stage.replace {
+		expression = "(?i)\\b[a-z][a-z0-9+.-]*://[^:/?#@\\s\\\"'\\\\]*:([^@/?#\\s\\\"'\\\\]+)@"
+		replace    = "<redacted>"
+	}
+
+	// Key=value (logfmt, environment, command lines): password, passwd, *secret, *token, api key, secret/access/private/signing/client key; a quoted value to its closing quote, escapes included, also inside a JSON string.
+	stage.replace {
+		expression = "(?i)(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key)=(\\\"(?:\\\\.|[^\"\\\\])*\\\"|\\\\\\\"(?:\\\\\\\\\\\\\\\\|\\\\\\\\\\\\\"|\\\\\\\\[^\\\\\"]|\\\\[^\\\\\"]|[^\\\\])*\\\\\\\"|(?:\\\\[^\\\"]|[^\\s\\\"'&,;}\\\\])+)"
+		replace    = "<redacted>"
+	}
+
+	// JSON fields holding an array (secrets, Authorization, Cookie and Set-Cookie (also Traefik's request_/downstream_ header fields), session ids, X-authentik-* but X-authentik-username): every element.
+	stage.replace {
+		expression = "(?i)\\\"[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))\\\"\\s*:\\s*\\[\\s*(\\\"(?:\\\\.|[^\"\\\\])*\\\"(?:\\s*,\\s*\\\"(?:\\\\.|[^\"\\\\])*\\\")*)\\s*\\]"
+		replace    = "\"<redacted>\""
+	}
+
+	// JSON fields: secrets, Authorization, Cookie and Set-Cookie (also Traefik's request_/downstream_ header fields), session ids, X-authentik-* but X-authentik-username; the value to its closing quote, escapes included.
+	stage.replace {
+		expression = "(?i)\\\"[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))\\\"\\s*:\\s*\\\"((?:\\\\.|[^\"\\\\])*)\\\""
+		replace    = "<redacted>"
+	}
+
+	// JSON fields named like a secret holding a number (a numeric PIN or password): the number becomes a masked string, the line stays JSON.
+	stage.replace {
+		expression = "(?i)\\\"[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))\\\"\\s*:\\s*(-?[0-9]+(?:\\.[0-9]+)?)"
+		replace    = "\"<redacted>\""
+	}
+
+	// The same inside an escaped JSON string (a body logged as a string): an array, every element.
+	stage.replace {
+		expression = "(?i)\\\\\\\"[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))\\\\\\\"\\s*:\\s*\\[\\s*(\\\\\\\"(?:\\\\\\\\\\\\\\\\|\\\\\\\\\\\\\"|\\\\\\\\[^\\\\\"]|\\\\[^\\\\\"]|[^\\\\])*\\\\\\\"(?:\\s*,\\s*\\\\\\\"(?:\\\\\\\\\\\\\\\\|\\\\\\\\\\\\\"|\\\\\\\\[^\\\\\"]|\\\\[^\\\\\"]|[^\\\\])*\\\\\\\")*)\\s*\\]"
+		replace    = "\\\"<redacted>\\\""
+	}
+
+	// The same inside an escaped JSON string: a value, escaped quotes and backslashes included.
+	stage.replace {
+		expression = "(?i)\\\\\\\"[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))\\\\\\\"\\s*:\\s*\\\\\\\"((?:\\\\\\\\\\\\\\\\|\\\\\\\\\\\\\"|\\\\\\\\[^\\\\\"]|\\\\[^\\\\\"]|[^\\\\])*)\\\\\\\""
+		replace    = "<redacted>"
+	}
+
+	// Python dictionaries in task arguments and Django lines (repr quotes with a single quote, or a double quote when the value holds a single quote).
+	stage.replace {
+		expression = "(?i)'[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|(?:secret|access|private|signing|client)[_-]?key|authorization|cookie|session[_-]?(?:id|key)?|credential|signature|x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-]))'\\s*:\\s*b?('(?:\\\\.|[^'\\\\])*'|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|-?[0-9]+(?:\\.[0-9]+)?)"
+		replace    = "<redacted>"
+	}
+
+	// Authorization and Proxy-Authorization headers in plain text (dumps, error messages), whatever the scheme.
+	stage.replace {
+		expression = "(?i)authorization[\\\"']?\\s*[:=]\\s*\\[?\\s*[\\\"']?(?:(?:bearer|basic|digest|token|negotiate|aws4-hmac-sha256)\\s+)?([^\\s\\\"',\\]]+)"
+		replace    = "<redacted>"
+	}
+
+	// S3 SigV4: the credential and the signature, in a header or a query.
+	stage.replace {
+		expression = "(?i)\\b(?:credential|signature)=([^,\\s\\\"&\\\\]+)"
+		replace    = "<redacted>"
+	}
+
+	// Cookie and Set-Cookie headers in plain text: the whole value (a word of its own: securecookie's errors stay).
+	stage.replace {
+		expression = "(?i)\\b(?:set-)?cookie[\\\"']?\\s*[:=]\\s*\\[?\\s*[\\\"']?([^\\\"'\\]\\r\\n]+)"
+		replace    = "<redacted>"
+	}
+
+	// Session cookies by name, wherever they appear, as name=value, JSON or a Python dictionary (Authentik, its outpost, Proxmox, Grafana, Argo CD, Django, Gitea/Forgejo, Nextcloud: names in docs/guides/tracing-a-failed-request.md).
+	stage.replace {
+		expression = "(?i)\\b(?:authentik_session|authentik_proxy_[a-z0-9]+|authentik_csrf|authentik_device|pveauthcookie|grafana_session(?:_expiry)?|argocd\\.token|sessionid|csrftoken|i_like_gitea|_csrf|phpsessid|nc_session_id|oc_sessionpassphrase|session-id|gitea_incredible|nc_token|oc(?:[0-9][a-z0-9]{9}|[a-z]{1}[0-9][a-z0-9]{8}|[a-z]{2}[0-9][a-z0-9]{7}|[a-z]{3}[0-9][a-z0-9]{6}|[a-z]{4}[0-9][a-z0-9]{5}|[a-z]{5}[0-9][a-z0-9]{4}|[a-z]{6}[0-9][a-z0-9]{3}|[a-z]{7}[0-9][a-z0-9]{2}|[a-z]{8}[0-9][a-z0-9]{1}|[a-z]{9}[0-9]))[\\\"']?\\s*[:=]\\s*[\\\"']?([^;\\s\\\"'&,\\\\]+)"
+		replace    = "<redacted>"
+	}
+
+	// X-authentik-* headers in plain text (forward authentication passes them to the application); X-authentik-username stays, the operator's diagnostic.
+	stage.replace {
+		expression = "(?i)x-authentik-(?:[a-z0-9-]{1,7}|[a-z0-9-]{9,}|[a-tv-z0-9-][a-z0-9-]{7}|u[a-rt-z0-9-][a-z0-9-]{6}|us[a-df-z0-9-][a-z0-9-]{5}|use[a-qs-z0-9-][a-z0-9-]{4}|user[a-mo-z0-9-][a-z0-9-]{3}|usern[b-z0-9-][a-z0-9-]{2}|userna[a-ln-z0-9-][a-z0-9-]{1}|usernam[a-df-z0-9-])[\\\"']?\\s*[:=]\\s*\\[?\\s*[\\\"']?([^\\\"'\\],&\\s\\\\]+)"
+		replace    = "<redacted>"
+	}
+
+	// API key and token headers in plain text (X-Api-Key, X-Amz-Security-Token, GitLab/Forgejo PRIVATE-TOKEN, X-Auth-Token, X-Vault-Token).
+	stage.replace {
+		expression = "(?i)\\b(?:x-api-key|x-amz-security-token|private-token|x-auth-token|x-vault-token|x-plex-token|x-emby-token|x-mediabrowser-token)[\\\"']?\\s*[:=]\\s*\\[?\\s*[\\\"']?([^\\s\\\"',\\]\\\\&]+)"
+		replace    = "<redacted>"
+	}
+
+	// Secrets as command-line options with a space (--password VALUE); the = form is key=value above. -p is not matched: it is a port as often as a password.
+	stage.replace {
+		expression = "(?i)(?:^|\\s)--(?:password|passwd|token|secret|client-secret|api-key|access-key|secret-key)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'[^']*'|[^\\s\\\"']+)"
+		replace    = "<redacted>"
+	}
+
+	// Bearer tokens anywhere.
+	stage.replace {
+		expression = "(?i)\\bbearer\\s+([a-z0-9._~+/=-]{8,})"
+		replace    = "<redacted>"
+	}
+
+	// Basic credentials anywhere: a base64 run of 8 or more (whole quadruplets) or a word with a digit, + / or =; prose such as "basic auth" stays.
+	stage.replace {
+		expression = "(?i)\\bbasic\\s+((?:[a-z0-9+/]{4}){2,}(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?|[a-z0-9+/]*[0-9+/=][a-z0-9+/=]*)(?:[^a-z0-9+/=]|$)"
+		replace    = "<redacted>"
+	}
+
+	// Phase service and user tokens.
+	stage.replace {
+		expression = "(pss_(?:service|user):v\\d+:[A-Za-z0-9:_-]+)"
+		replace    = "<redacted>"
+	}
+
+	// S3 access key ids (AWS and Garage).
+	stage.replace {
+		expression = "\\b((?:AKIA|ASIA)[0-9A-Z]{16}|GK[0-9a-f]{24})\\b"
+		replace    = "<redacted>"
+	}
+
+	// JSON Web Tokens anywhere, all three parts (Plane's invitation token, the outpost's state, X-authentik-jwt).
+	stage.replace {
+		expression = "(eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*)"
+		replace    = "<jwt>"
+	}
+
+	// OAuth values as JSON fields (Authentik's event context: http_request.args) when opaque: 24 or more token characters, or 16 or more with a digit or one of ._~+/=-. A word such as "state": "CrashLoopBackOff" stays; a JWT and a query value are masked by their own stages above.
+	stage.replace {
+		expression = "\\\"(?:code|state|nonce|session_state|code_verifier|id_token_hint)\\\"\\s*:\\s*\\\"([A-Za-z0-9._~+/=-]{24,}|[A-Za-z0-9._~+/=-]{15,}[0-9._~+/=-][A-Za-z0-9._~+/=-]*|[0-9._~+/=-][A-Za-z0-9._~+/=-]{15,}|[A-Za-z0-9._~+/=-]{1}[0-9._~+/=-][A-Za-z0-9._~+/=-]{14,}|[A-Za-z0-9._~+/=-]{2}[0-9._~+/=-][A-Za-z0-9._~+/=-]{13,}|[A-Za-z0-9._~+/=-]{3}[0-9._~+/=-][A-Za-z0-9._~+/=-]{12,}|[A-Za-z0-9._~+/=-]{4}[0-9._~+/=-][A-Za-z0-9._~+/=-]{11,}|[A-Za-z0-9._~+/=-]{5}[0-9._~+/=-][A-Za-z0-9._~+/=-]{10,}|[A-Za-z0-9._~+/=-]{6}[0-9._~+/=-][A-Za-z0-9._~+/=-]{9,}|[A-Za-z0-9._~+/=-]{7}[0-9._~+/=-][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{8}[0-9._~+/=-][A-Za-z0-9._~+/=-]{7,}|[A-Za-z0-9._~+/=-]{9}[0-9._~+/=-][A-Za-z0-9._~+/=-]{6,}|[A-Za-z0-9._~+/=-]{10}[0-9._~+/=-][A-Za-z0-9._~+/=-]{5,}|[A-Za-z0-9._~+/=-]{11}[0-9._~+/=-][A-Za-z0-9._~+/=-]{4,}|[A-Za-z0-9._~+/=-]{12}[0-9._~+/=-][A-Za-z0-9._~+/=-]{3,}|[A-Za-z0-9._~+/=-]{13}[0-9._~+/=-][A-Za-z0-9._~+/=-]{2,}|[A-Za-z0-9._~+/=-]{14}[0-9._~+/=-][A-Za-z0-9._~+/=-]{1,})\\\""
+		replace    = "<redacted>"
+	}
+
+	// Which redaction a line went through: a fingerprint of the stages above (tests/log-redaction.py computes it). A line
+	// without the current value comes from a collector that runs another, or none: alert RedactionOutdated
+	// (services/observability/log-alerts.yml) and docs/guides/tracing-a-failed-request.md.
+	stage.static_labels {
+		values = { redaction = "r-fd22aed561a4" }
 	}
 }

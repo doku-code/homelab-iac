@@ -159,13 +159,14 @@ def wanted_cors(bucket):
 
 
 def state(admin):
-    """What Garage holds: layout, nodes, buckets by alias, keys by name, grants, quotas and CORS rules per bucket."""
+    """What Garage holds: layout, nodes, buckets by alias, keys by name, grants, quotas, CORS rules and bytes per bucket."""
     layout = admin.call("GetClusterLayout")
     status = admin.call("GetClusterStatus")
     if not layout.get("roles"):
         # Without a layout Garage answers every table read with HTTP 500 "Layout not ready" (observed on v2.6.0,
         # 2026-12-05): nothing can exist yet, so there is nothing to list.
-        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "settings": {}}
+        return {"layout": layout, "nodes": status.get("nodes", []), "buckets": {}, "keys": {}, "grants": {}, "settings": {},
+                "usage": {}}
     buckets = {}
     for item in admin.call("ListBuckets"):
         for alias in item.get("globalAliases", []):
@@ -173,14 +174,17 @@ def state(admin):
     keys = {}
     for item in admin.call("ListKeys"):
         keys.setdefault(item["name"], []).append(item["id"])
-    grants, settings = {}, {}
+    grants, settings, usage = {}, {}, {}
     for alias, bucket_id in buckets.items():
         info = admin.call("GetBucketInfo", {"id": bucket_id})
         grants[alias] = {k["accessKeyId"]: {p for p in PERMISSIONS if k["permissions"].get(p)} for k in info.get("keys", [])}
         quotas = info.get("quotas") or {}
         settings[alias] = {"quotas": {"maxSize": quotas.get("maxSize"), "maxObjects": quotas.get("maxObjects")},
                            "cors": [cors_rule(r) for r in info.get("corsRules") or []]}
-    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants, "settings": settings}
+        # GetBucketInfo's "bytes": the objects' total size, what the size quota is measured against (v2.6.0 OpenAPI).
+        usage[alias] = int(info.get("bytes") or 0)
+    return {"layout": layout, "nodes": status.get("nodes", []), "buckets": buckets, "keys": keys, "grants": grants, "settings": settings,
+            "usage": usage}
 
 
 def plan(config, current):
@@ -243,6 +247,16 @@ def plan(config, current):
             notes.append(f"bucket {name}: has a quota {json.dumps(have['quotas'])} the file does not declare (left alone)")
         if "cors" not in bucket and have["cors"]:
             notes.append(f"bucket {name}: has CORS rules the file does not declare (left alone)")
+        # Garage refuses writes beyond a size quota, so one consumer cannot fill the others' space; a full quota also
+        # stops that consumer (for pgBackRest: backups and WAL pushes, and expire runs only after a successful backup,
+        # TASK-070), so what the bucket holds is said when it is at the quota or close to it.
+        size, used = (bucket.get("quota") or {}).get("max_size"), current.get("usage", {}).get(name)
+        if size and used is not None and used >= size:
+            notes.append(f"WARNING bucket {name}: holds {used / 2 ** 30:.1f} GiB, at or above its quota of {size / 2 ** 30:.1f} "
+                         "GiB: every write to it fails until it shrinks or the quota grows")
+        elif size and used is not None and used > 0.8 * size:
+            notes.append(f"bucket {name}: holds {used / 2 ** 30:.1f} GiB, {100 * used / size:.0f} % of its quota of "
+                         f"{size / 2 ** 30:.1f} GiB")
     for name in sorted(set(current["buckets"]) - set(config["buckets"])):
         notes.append(f"bucket {name}: in Garage, not in the file (left alone)")
     for name in sorted(set(current["keys"]) - set(config["keys"])):

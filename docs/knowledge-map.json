@@ -323,6 +323,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
         },
@@ -341,6 +349,10 @@
         {
           "from": "GUIDE-map-identity",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -1262,6 +1274,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -1283,6 +1303,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -1690,6 +1714,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
           "field": "related"
         },
@@ -1998,6 +2026,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -2277,6 +2309,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2302,6 +2342,10 @@
         },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-tracing-a-failed-request",
           "field": "related"
         },
         {
@@ -2475,6 +2519,10 @@
         },
         {
           "from": "GUIDE-proxmox-installation-media",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
           "field": "related"
         },
         {
@@ -2722,6 +2770,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "M025",
           "field": "related_decisions"
         },
@@ -2882,6 +2934,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-data-services",
           "field": "related"
         },
@@ -2903,6 +2963,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
         {
@@ -3017,6 +3081,18 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
@@ -3219,6 +3295,14 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_decisions"
         },
@@ -3249,6 +3333,104 @@
         {
           "from": "TASK-098",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-backup-and-recovery",
+      "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
+      "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "backup",
+        "recovery",
+        "coverage",
+        "restore-order",
+        "key-custody",
+        "failure-domain",
+        "3-2-1"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/pbs/backup-jobs.yaml",
+        "services/garage/buckets.yaml",
+        "services/argocd/apps",
+        "ansible/roles/pgbackrest",
+        "tests/backup-coverage.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/backup-and-recovery.md",
+      "tags": [
+        "architecture",
+        "backup",
+        "recovery",
+        "pbs",
+        "garage",
+        "postgresql",
+        "pgbackrest"
+      ],
+      "component": "backup",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Backup and recovery",
+        "Overview",
+        "Structure",
+        "Failure domain: one disk",
+        "Coverage matrix",
+        "Data that needs a copy outside `backup-pool`",
+        "Key flows",
+        "Constraints",
+        "Design notes for the rest of TASK-070",
+        "Follow-up tasks"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "TASK-066",
+          "TASK-068",
+          "TASK-071",
+          "TASK-073",
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004",
+          "ARCH-data-services",
+          "GUIDE-postgresql-backups"
+        ],
+        "related_decisions": [
+          "ADR-024",
+          "ADR-023",
+          "ADR-020",
+          "ADR-012",
+          "ADR-004"
+        ],
+        "related_implementations": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ],
+        "source_paths": [
+          "services/pbs/backup-jobs.yaml",
+          "services/garage/buckets.yaml",
+          "services/argocd/apps",
+          "ansible/roles/pgbackrest",
+          "tests/backup-coverage.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         }
       ]
     },
@@ -3342,6 +3524,10 @@
       "backrefs": [
         {
           "from": "ADR-023",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
         {
@@ -3479,6 +3665,14 @@
         },
         {
           "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
         {
@@ -4882,6 +5076,10 @@
         {
           "from": "GUIDE-plane",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
         }
       ]
     },
@@ -6277,6 +6475,185 @@
       ]
     },
     {
+      "id": "GUIDE-postgresql-backups",
+      "title": "PostgreSQL backups: pgBackRest into Garage, key custody, restore drill",
+      "summary": "Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "postgresql",
+        "pgbackrest",
+        "wal-archiving",
+        "point-in-time-recovery",
+        "key-recovery",
+        "restore-drill",
+        "garage"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/pgbackrest",
+        "ansible/vars/postgresql-backup.yml",
+        "ansible/playbooks/configure-postgresql-backup.yml",
+        "ansible/playbooks/restart-postgresql-pending.yml",
+        "ansible/playbooks/restore-drill-postgresql.yml",
+        "ansible/roles/patroni_postgresql",
+        "services/garage/buckets.yaml",
+        "services/observability/alerts.yml",
+        "services/observability/log-alerts.yml",
+        "tests/postgresql-backup.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/postgresql-backups.md",
+      "tags": [
+        "guide",
+        "postgresql",
+        "patroni",
+        "backup",
+        "pgbackrest",
+        "garage",
+        "recovery"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "PostgreSQL backups",
+        "Design",
+        "Sizing",
+        "prints per member: <database_bytes>|<wal_bytes since reset>|<seconds since reset>; W = wal_bytes / seconds · 86400",
+        "Key custody and recovery",
+        "Monitoring",
+        "Dropped WAL",
+        "A full bucket",
+        "Restore drill",
+        "After a major-version upgrade",
+        "A rebuilt or new member",
+        "Limits",
+        "Live checklist (the lead)",
+        "1. Sizing (read only). Record D, W and the formula's result in TASK-070; adjust the quota first if peak > 32 GiB.",
+        "prints three lines like \"pg-01 | CHANGED | rc=0 >>\" then \"<database_bytes>|<wal_bytes>|<seconds>\"",
+        "2. The bucket, its two keys and its quota.",
+        "prints: \"key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID …\",",
+        "the same for doku-pg-backup-read, \"bucket doku-pg-backup: would create\", two grants,",
+        "'bucket doku-pg-backup: would set the quota to {\"maxSize\": 42949672960, \"maxObjects\": null}",
+        "(now {\"maxSize\": null, \"maxObjects\": null})'; nothing else for this bucket",
+        "prints the same as done, then \"after apply:\" and \"Garage matches services/garage/buckets.yaml\"",
+        "3. The passphrase (made once, never printed).",
+        "4. The bundle with the new values of /postgresql (OPERATOR: then the copy outside the homelab, which lifts the blocker,",
+        "and the paper copy of the passphrase if wanted).",
+        "5. First the package, simulated on one member (read only; apt-get -s takes no lock):",
+        "\"Inst pgbackrest (2.60.1-1.pgdg13+1 …)\" and perhaps new libraries; STOP if any line is \"Inst <name> [\" (an",
+        "upgrade: the bracket holds the installed version) or \"Remv <name>\" for postgresql-*, libpq*, patroni, etcd-server,",
+        "etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too (\"Refuse an",
+        "installation that would upgrade or remove the PostgreSQL and Patroni stack\"), and output with neither \"Inst",
+        "pgbackrest\" nor \"pgbackrest is already the newest version\" (\"Refuse a simulation it does not understand\").",
+        "STOP POINT: read the simulation's output and then the check-mode run's output below before anything else.",
+        "Then pgBackRest on the members, check mode first: package, files, units \"changed\"; stanza-create skipped; no failure.",
+        "recap failed=0 on pg-01..03; \"Create or check the stanza\" changed on the primary only",
+        "each member: \"stanza: doku-pg\", \"status: error (no valid backups)\" — expected before the first backup",
+        "6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block",
+        "makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.",
+        "STOP POINT: \"active\"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):",
+        "pgbackrest_metrics_timestamp_seconds{instance=\"pg-01\"} exists. Only then the other two:",
+        "if Alloy is not active on pg-01: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes",
+        "in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~\"pg-0.\"} is 1 on three members",
+        "7. The switch: commit postgresql_wal_archive: \"pgbackrest\" in ansible/vars/postgresql-backup.yml (the Patroni role",
+        "refuses it on a member without step 5). Check mode, then the settings (a reload; nothing restarts):",
+        "STOP POINT after the check mode: the diff of /etc/patroni/dcs.yml holds exactly the three keys archive_command,",
+        "archive_mode \"on\", archive_timeout 900, and nothing restarts (no \"Restart\" task changed). Then the real run: the",
+        "same diff; \"Apply the cluster-wide Patroni settings\" changed once",
+        "STOP POINT: the three members with \"Pending restart: *\", the same leader and timeline as before, none restarted",
+        "8. Nothing archives yet (archive_mode is still off): no alert expected besides PostgreSQLBackupNeverCompleted later.",
+        "9. OPERATOR'S APPROVAL (given: \"supported rolling restart and controlled switchover procedures\"): the standbys",
+        "restarted one at a time, then a controlled switchover. Applications connected to the primary lose their",
+        "connections once, at the switchover (seconds: they reconnect to the new primary); a standby's restart drops only",
+        "that standby's connections. Never all members at once.",
+        "\"Refuse unless the cluster is healthy\" ok first (not paused, one running leader, every member streaming with a",
+        "known lag; otherwise nothing restarts and the message names the member); the same check at the start of every",
+        "member's turn (\"Refuse this member's turn unless the cluster is healthy\"); each standby restarted, then \"Wait",
+        "until /cluster shows this member streaming again\" retries for tens of seconds (Patroni publishes a member's state",
+        "once per 10-s loop: a restarted standby reads \"running\" first) and is ok, up to five minutes; \"Read the cluster",
+        "again\" may retry up to a minute for a candidate at lag 0 (lag in /cluster is up to a loop old); \"Refuse the",
+        "primary's turn unless every standby streams again\" ok (also every standby within 1 MiB of lag,",
+        "maximum_lag_on_failover, and a candidate at lag 0); \"Switch over to the restarted standby\"",
+        "changed on the old primary (patronictl: 'Successfully switched over to \"pg-0N\"'); \"Wait until the candidate leads",
+        "and the old primary streams from it\" ok; \"Require one leader, every other member streaming, nothing pending, and",
+        "the expected timeline\" ok.",
+        "If the switchover is refused or does not complete, the play stops with \"did not complete (…)\" and the cluster as",
+        "it is: read `patronictl -c /etc/patroni/config.yml list` and `journalctl -u patroni` on both members; nothing was",
+        "restarted in place. Run the step again once the cluster is healthy (members already restarted are skipped).",
+        "If the old primary leads again before its own restart (a failback), the play stops with \"leads again\" and",
+        "restarts nothing in place.",
+        "POSTGRESQL_PRIMARY_IN_PLACE=yes restarts the primary in place instead: the lesser path (a longer interruption, the",
+        "same leader), only on the operator's word.",
+        "restart, every replica streaming within 1 MiB of lag, 0 after a minute",
+        "STOP POINT right after the switchover, on the new primary: the first real push.",
+        "a segment archived, failed_count 0, \"pushed WAL file\" lines; if pushes fail and keep failing, go to \"retiring\"",
+        "(Rollback) before the queue fills.",
+        "10. Archiving end to end and the daily timer.",
+        "\"Check archiving end to end\" ok on the primary; \"Schedule the daily backup\" changed",
+        "11. The first full backup (minutes; the primary's load stays at idle priority).",
+        "the primary's journal: \"pgbackrest-run: backup succeeded (type full, marker 1, <n> s)\"; the others: \"not the primary\"",
+        "\"status: ok\", one full backup, its database and repository sizes, a WAL range: record them in TASK-070",
+        "STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:",
+        "status.code 0; archive[].database.id and min/max (segment names); backup[].label, type, timestamp.start/stop",
+        "(epoch seconds), info.size, info.repository.delta, annotation.marker, error absent or false. A field that differs",
+        "from the \"unverified until read live\" table: stop, and correct the script and this guide first.",
+        "12. The restore drill into a disposable VM, then the point-in-time variant.",
+        "JSON with \"name\": \"lab-disp-0N\", \"status\": \"ok\"",
+        "\"restore drill passed: backup <label> (full), marker 1:<nonce>, <n> databases read\"; the clean-up tasks ok",
+        "wait two minutes, note the time T (UTC). WAL written at T reaches the repository only when its segment closes",
+        "(archive_timeout: at most 15 minutes later): wait until T + 17 minutes. Earlier, the drill refuses before restoring",
+        "anything (\"the segment holding the target is not archived yet: wait until HH:MM UTC\"); wait and run it again.",
+        "Never force a WAL switch for the drill. Then:",
+        "\"restore drill passed: …, marker 2:<nonce>, …\" (the newest marker before T, reached by WAL replay)",
+        "13. OPERATOR (the bundle's copy outside the homelab exists): the key-recovery run, with the bundle as the store.",
+        ".local/secret-store = recovery (the handoff's procedure), SECRET_STORE unset; then",
+        "the same \"restore drill passed\" line: the bundle's passphrase and read key restore. Select phase again.",
+        "14. Alerts reach Discord: a failed run on purpose (an unknown type fails on the primary, after nothing was written).",
+        "the primary: non-zero exit and \"pgbackrest-run: backup FAILED: unknown backup type 'induced'\";",
+        "PostgreSQLBackupFailed (instance pg-0N) in Discord within ~15 minutes, resolved after",
+        "Rollback"
+      ],
+      "relations": {
+        "related": [
+          "TASK-070",
+          "ADR-015",
+          "ADR-023",
+          "ADR-024",
+          "ADR-004",
+          "ADR-012",
+          "ARCH-backup-and-recovery",
+          "GUIDE-garage",
+          "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
+        ],
+        "source_paths": [
+          "ansible/roles/pgbackrest",
+          "ansible/vars/postgresql-backup.yml",
+          "ansible/playbooks/configure-postgresql-backup.yml",
+          "ansible/playbooks/restart-postgresql-pending.yml",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/roles/patroni_postgresql",
+          "services/garage/buckets.yaml",
+          "services/observability/alerts.yml",
+          "services/observability/log-alerts.yml",
+          "tests/postgresql-backup.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "title": "PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back",
       "summary": "What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.",
@@ -6317,6 +6694,12 @@
         "The upgrade",
         "1. raise patroni_postgresql_version in the role, commit",
         "2. from the workstation:",
+        "3. always, once it ends: a full configure, all members, no --limit. The upgrade applies the role to the leader",
+        "alone, then to one standby at a time; with WAL archiving \"off\" (TASK-070) the cluster-wide Patroni settings are",
+        "written only by a run that reaches every member, so the upgrade's last play may say \"The cluster-wide Patroni",
+        "settings were not written during the upgrade\".",
+        "expected: \"Apply the cluster-wide Patroni settings\" ok or changed on the leader, no \"were not applied\" line,",
+        "every member ok; then make postgresql-status shows three members, one leader, the new version.",
         "What it leaves behind",
         "The way back",
         "Rehearsing",
@@ -6833,6 +7216,64 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-tracing-a-failed-request",
+      "title": "Tracing a failed request",
+      "summary": "From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "access-log",
+        "redaction",
+        "alloy",
+        "loki"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/redaction.alloy",
+        "services/observability/cluster.alloy",
+        "ansible/roles/alloy_agent",
+        "tests/log-redaction.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/tracing-a-failed-request.md",
+      "tags": [
+        "guide",
+        "observability",
+        "loki",
+        "logging",
+        "traefik",
+        "authentik"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Tracing a failed request",
+        "What never reaches Loki",
+        "Rollout: the redaction alone (first step, before any new source)"
+      ],
+      "relations": {
+        "related": [
+          "TASK-103",
+          "ADR-017",
+          "ADR-020"
+        ],
+        "source_paths": [
+          "services/observability/redaction.alloy",
+          "services/observability/cluster.alloy",
+          "ansible/roles/alloy_agent",
+          "tests/log-redaction.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "title": "TrueNAS: metrics, alerts, apps and storage as files",
       "summary": "How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository",
@@ -6977,6 +7418,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related"
+        },
+        {
           "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related"
         },
@@ -7034,6 +7479,310 @@
           "TASK-080",
           "TASK-081",
           "TASK-082"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "title": "Engineering audit 2026-12: executive assessment and remediation backlog",
+      "summary": "What the four audit parts of 2026-12-07 establish, what the lead verified live, and the remediation order with its tasks",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-executive-assessment-and-remediati.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "sdk",
+        "ci",
+        "documentation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12: executive assessment and remediation backlog",
+        "Question",
+        "Method",
+        "Findings",
+        "Inferences",
+        "Open questions",
+        "Remediation backlog"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-107",
+          "TASK-108",
+          "TASK-109",
+          "TASK-110",
+          "TASK-111",
+          "TASK-112",
+          "TASK-113",
+          "TASK-114"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "title": "Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations",
+      "summary": "Inventory, six-stage adoption matrix, libraries without consumers, duplicate implementations and ownership boundaries of the DokuLab packages against homelab-iac, 2026-12-07.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "sdk",
+        "architecture",
+        "adoption"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations",
+        "1. Summary",
+        "2. What was inspected",
+        "3. Inventory",
+        "4. Adoption matrix",
+        "5. Libraries without a real consumer",
+        "6. Duplicate implementation inventory",
+        "7. Ownership boundaries",
+        "8. Findings",
+        "9. For the lead to verify live",
+        "10. What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-051",
+          "TASK-053",
+          "TASK-056",
+          "TASK-057",
+          "TASK-058",
+          "TASK-059",
+          "TASK-060",
+          "TASK-097"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "title": "Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain",
+      "summary": "Read-only audit of published packages, releases, CI/CD durations, workflow structure and supply chain across homelab-iac and the doku SDKs (TASK-107, findings A2).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "packaging",
+        "releases",
+        "ci",
+        "performance",
+        "supply-chain"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain",
+        "Summary",
+        "What was inspected",
+        "1. Package and artifact quality",
+        "2. Release quality",
+        "3. CI/CD baseline",
+        "4. Workflow structure",
+        "5. Supply chain and hygiene",
+        "Findings",
+        "For the lead to verify live",
+        "What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "INV-ci-cd-baseline-and-runner-topology-2026-12-04"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-080",
+          "TASK-081",
+          "TASK-082"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "title": "Engineering audit 2026-12, part 3: repository presentation, documentation publication and shared conventions",
+      "summary": "READMEs, conventions, reusable tooling, documentation publication (Forgejo wiki, Wiki.js), external wiki and PR descriptions of the seven DokuLab repositories; findings A3-01 to A3-19.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "wiki",
+        "forgejo",
+        "sdk",
+        "documentation",
+        "renovate",
+        "release-notes",
+        "audit"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-3-repository-presentation-doc.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "documentation",
+        "wiki",
+        "conventions"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 3: repository presentation, documentation publication and shared conventions",
+        "Summary",
+        "Question",
+        "Method",
+        "1. Repository presentation",
+        "README against directive section 23",
+        "One dense passage per repository (quoted, not rewritten)",
+        "Other entry documents",
+        "2. Conventions as they are",
+        "3. What exists to reuse, and options for a shared toolkit",
+        "Inventory",
+        "Options",
+        "Mature tools that would do the generic work",
+        "Smallest first version with real consumers",
+        "4. Documentation ownership and publication as built",
+        "Where documents live",
+        "Publication as built",
+        "Gap to directive sections 16 to 22",
+        "5. Forgejo external wiki",
+        "6. Pull request descriptions",
+        "Findings",
+        "Inferences",
+        "Open questions",
+        "What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-wiki",
+          "ARCH-dokulab-program",
+          "ADR-027"
+        ],
+        "related_tasks": [
+          "TASK-107",
+          "TASK-029",
+          "TASK-035",
+          "TASK-088",
+          "TASK-054"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "title": "Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations",
+      "summary": "Audit part 4 (TASK-107): vertical workflow coverage, Windmill, task records as OpenProject will see them, the orchestration path, Plane and other obsolete integrations, human-facing acceptance.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/engineering-audit-2026-12-part-4-operational-workflows-proje.md",
+      "tags": [
+        "investigation",
+        "audit",
+        "workflows",
+        "openproject",
+        "plane",
+        "orchestration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations",
+        "1. Summary",
+        "2. What was inspected",
+        "3. Workflow coverage matrix (directive section 39)",
+        "4. Windmill",
+        "5. Project management and orchestration",
+        "5.1 Task records as work packages (offline plan, 112 records)",
+        "5.2 Orchestration as built",
+        "6. Obsolete integration inventory",
+        "6.1 Plane (replaced by OpenProject, ADR-027). Removal only after TASK-097's verified cutover and TASK-098",
+        "6.2 Other integrations for things that no longer exist (named only; nothing destructive recommended)",
+        "7. Human-facing acceptance (section 41), as the repository shows it",
+        "8. Findings",
+        "9. For the lead to verify live",
+        "10. What works and should be kept"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021",
+          "ADR-022",
+          "ADR-027",
+          "M025",
+          "M027"
+        ],
+        "related_tasks": [
+          "TASK-107"
         ]
       },
       "backrefs": []
@@ -9471,6 +10220,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+          "field": "related_milestones"
+        },
+        {
           "from": "REF-plane-external-s3-garage",
           "field": "related_milestones"
         },
@@ -9684,6 +10437,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
           "from": "TASK-092",
           "field": "milestone"
         },
@@ -9885,10 +10642,16 @@
           "TASK-109",
           "TASK-110",
           "TASK-111",
-          "TASK-112"
+          "TASK-112",
+          "TASK-113",
+          "TASK-114"
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
         {
           "from": "TASK-107",
           "field": "milestone"
@@ -9911,6 +10674,14 @@
         },
         {
           "from": "TASK-112",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-113",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-114",
           "field": "milestone"
         }
       ]
@@ -10496,6 +11267,71 @@
         },
         {
           "from": "GUIDE-openproject-structure",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
+      "title": "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+      "summary": "pgBackRest 2.60.1 (trixie-pgdg) for PostgreSQL 18 under Patroni: package, S3 calls Garage v2.6.0 serves, client-side encryption, settings and restore options",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "pgbackrest",
+        "postgresql",
+        "garage",
+        "s3",
+        "backup"
+      ],
+      "component": null,
+      "technology": "pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pgbackrest.org/configuration.html",
+      "version": "pgBackRest 2.60.1-1.pgdg13+1 (apt.postgresql.org trixie-pgdg); PostgreSQL 18; Garage v2.6.0",
+      "headings": [
+        "pgBackRest 2.60: S3 repository on Garage, encryption and Patroni",
+        "Purpose",
+        "Package",
+        "Commands",
+        "Usage example",
+        "Settings used (`/etc/pgbackrest/pgbackrest.conf`)",
+        "Garage v2.6.0 against what pgBackRest calls",
+        "Patroni",
+        "Controlled switchover (Patroni 4.0.7)",
+        "Alloy's textfile collector (the metrics' path)",
+        "Log rotation (package)",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-070"
+        ],
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "ansible/roles/pgbackrest",
+          "ansible/playbooks/restore-drill-postgresql.yml",
+          "ansible/vars/postgresql-backup.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
       ]
@@ -13165,6 +14001,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
+        {
           "from": "M010",
           "field": "related_tasks"
         },
@@ -13567,6 +14407,10 @@
         {
           "from": "GUIDE-wiki",
           "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
         },
         {
           "from": "M010",
@@ -14755,6 +15599,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M021",
           "field": "related_tasks"
         }
@@ -14874,6 +15722,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M021",
           "field": "related_tasks"
         }
@@ -14937,6 +15789,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
         {
           "from": "M017",
           "field": "related_tasks"
@@ -15105,6 +15961,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M017",
           "field": "related_tasks"
         },
@@ -15168,6 +16028,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
         {
           "from": "M018",
           "field": "related_tasks"
@@ -15244,6 +16108,10 @@
           "field": "related"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M019",
           "field": "related_tasks"
         },
@@ -15311,6 +16179,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M020",
           "field": "related_tasks"
         }
@@ -15366,6 +16238,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
         {
           "from": "M018",
           "field": "related_tasks"
@@ -15753,6 +16629,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
         },
@@ -15894,6 +16774,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -16063,6 +16947,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -16071,11 +16959,19 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
         {
           "from": "M023",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
           "field": "related_tasks"
         },
         {
@@ -16148,6 +17044,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "GUIDE-garage",
@@ -16291,6 +17191,10 @@
         {
           "from": "ADR-023",
           "field": "related_tasks"
+        },
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
         },
         {
           "from": "REF-helm-charts-bundled-data-services",
@@ -16735,6 +17639,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -16795,6 +17703,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-082",
           "field": "depends_on"
         }
@@ -16851,6 +17763,10 @@
       "backrefs": [
         {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
           "field": "related_tasks"
         }
       ]
@@ -17160,6 +18076,10 @@
         {
           "from": "GUIDE-wiki",
           "field": "related"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
         },
         {
           "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -17741,6 +18661,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
           "from": "M025",
           "field": "related_tasks"
         },
@@ -18132,6 +19056,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_tasks"
         }
@@ -18334,7 +19262,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
       "tags": [
         "audit",
@@ -18368,6 +19296,26 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         },
@@ -18389,6 +19337,14 @@
         },
         {
           "from": "TASK-112",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-113",
+          "field": "depends_on"
+        },
+        {
+          "from": "TASK-114",
           "field": "depends_on"
         }
       ]
@@ -18437,6 +19393,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
         {
           "from": "M027",
           "field": "related_tasks"
@@ -18495,6 +19455,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -18545,6 +19509,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
         {
           "from": "M027",
           "field": "related_tasks"
@@ -18597,6 +19565,10 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -18647,6 +19619,118 @@
       },
       "backrefs": [
         {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-113",
+      "title": "Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators",
+      "summary": "Audit 2026-12 security findings: publishing credentials leave the shared validation runner, the CI image is rebuilt by its workflow and pinned by digest, READMEs stop inviting dependency confusion",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md",
+      "tags": [
+        "security",
+        "ci",
+        "supply-chain"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "critical",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
+          "from": "M027",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-114",
+      "title": "Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies",
+      "summary": "The program registry states what exists, superseded and Plane-only records are marked, completed records match their evidence, and checks keep it so, before the real migration plan",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "planned",
+      "path": "tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md",
+      "tags": [
+        "records",
+        "openproject",
+        "registry"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "depends_on": [
+          "TASK-107"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -18668,12 +19752,14 @@
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform"
     ],
     "cli-reference": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
@@ -18734,15 +19820,22 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -18906,7 +19999,9 @@
       "TASK-109",
       "TASK-110",
       "TASK-111",
-      "TASK-112"
+      "TASK-112",
+      "TASK-113",
+      "TASK-114"
     ]
   },
   "by_tag": {
@@ -18923,6 +20018,7 @@
       "TASK-022"
     ],
     "adoption": [
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "TASK-109"
     ],
     "adr": [
@@ -18960,10 +20056,12 @@
       "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "architecture": [
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
-      "GUIDE-map-architecture"
+      "GUIDE-map-architecture",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk"
     ],
     "archive": [
       "ADR-007"
@@ -18980,6 +20078,11 @@
       "TASK-092"
     ],
     "audit": [
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-107"
     ],
@@ -18989,6 +20092,7 @@
     "authentik": [
       "ADR-017",
       "GUIDE-map-identity",
+      "GUIDE-tracing-a-failed-request",
       "M014",
       "M026",
       "TASK-026",
@@ -19009,8 +20113,11 @@
     "backup": [
       "ADR-012",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-003",
       "TASK-004",
@@ -19047,6 +20154,8 @@
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -19055,7 +20164,8 @@
       "TASK-033",
       "TASK-090",
       "TASK-107",
-      "TASK-112"
+      "TASK-112",
+      "TASK-113"
     ],
     "cilium": [
       "ADR-019",
@@ -19068,6 +20178,7 @@
     ],
     "cli": [
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains"
     ],
@@ -19086,6 +20197,7 @@
       "TASK-094"
     ],
     "conventions": [
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-108",
       "TASK-110"
     ],
@@ -19174,6 +20286,8 @@
       "TASK-046"
     ],
     "documentation": [
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-029",
       "TASK-035",
       "TASK-088",
@@ -19208,6 +20322,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-api-v3",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -19238,11 +20353,14 @@
     ],
     "garage": [
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-garage",
       "GUIDE-openproject",
+      "GUIDE-postgresql-backups",
       "REF-garage-v2-admin-api",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "TASK-092",
       "TASK-100",
@@ -19276,10 +20394,12 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-wiki"
     ],
@@ -19361,6 +20481,11 @@
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -19411,9 +20536,11 @@
       "INV-legacy-inventory"
     ],
     "logging": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-103"
     ],
     "loki": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-020",
       "TASK-046",
       "TASK-103"
@@ -19515,6 +20642,7 @@
     "observability": [
       "ADR-026",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-tracing-a-failed-request",
       "M026",
       "TASK-020",
       "TASK-031",
@@ -19529,6 +20657,7 @@
       "GUIDE-openproject",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-api-v3",
@@ -19538,7 +20667,8 @@
       "TASK-095",
       "TASK-096",
       "TASK-097",
-      "TASK-100"
+      "TASK-100",
+      "TASK-114"
     ],
     "opentofu": [
       "ADR-003",
@@ -19561,6 +20691,7 @@
       "ADR-027",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M016",
       "M025",
       "TASK-047",
@@ -19578,24 +20709,35 @@
       "ARCH-dokulab-program",
       "M016"
     ],
+    "packaging": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
+    ],
     "patroni": [
       "ADR-013",
       "ADR-015",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-018",
       "TASK-038"
     ],
     "pbs": [
       "ADR-024",
+      "ARCH-backup-and-recovery",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
     ],
     "performance": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "TASK-028",
       "TASK-112"
+    ],
+    "pgbackrest": [
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro"
     ],
     "phase": [
       "ADR-004",
@@ -19613,6 +20755,7 @@
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
       "GUIDE-plane",
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-plane-external-s3-garage",
       "TASK-089",
@@ -19636,11 +20779,14 @@
       "ADR-013",
       "ADR-015",
       "ADR-023",
+      "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-openproject",
+      "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "TASK-018",
       "TASK-038",
       "TASK-092"
@@ -19740,9 +20886,14 @@
       "ARCH-platform",
       "DOC-project-overview"
     ],
+    "records": [
+      "TASK-114"
+    ],
     "recovery": [
       "ADR-020",
       "ADR-024",
+      "ARCH-backup-and-recovery",
+      "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",
       "M023",
@@ -19770,6 +20921,7 @@
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-api-v3",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -19779,8 +20931,14 @@
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
+    "registry": [
+      "TASK-114"
+    ],
     "release": [
       "TASK-110"
+    ],
+    "releases": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
     ],
     "reliability": [
       "ADR-026",
@@ -19834,11 +20992,14 @@
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],
     "sdk": [
       "ARCH-dokulab-program",
+      "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
+      "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
       "M016",
       "TASK-089",
       "TASK-107",
@@ -19857,7 +21018,8 @@
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "TASK-048",
       "TASK-096",
-      "TASK-102"
+      "TASK-102",
+      "TASK-113"
     ],
     "service": [
       "GUIDE-adding-a-service"
@@ -19903,6 +21065,10 @@
     "strategy": [
       "ADR-001"
     ],
+    "supply-chain": [
+      "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
+      "TASK-113"
+    ],
     "terraform": [
       "ADR-003"
     ],
@@ -19914,6 +21080,7 @@
       "TASK-110"
     ],
     "traefik": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-021",
       "TASK-022",
       "TASK-042",
@@ -19958,6 +21125,7 @@
     "wiki": [
       "ARCH-dokulab-program",
       "GUIDE-wiki",
+      "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "TASK-029",
@@ -19975,6 +21143,9 @@
     ],
     "workflow": [
       "TASK-094"
+    ],
+    "workflows": [
+      "INV-engineering-audit-2026-12-part-4-operational-workflows-proje"
     ],
     "workstation": [
       "ADR-009",

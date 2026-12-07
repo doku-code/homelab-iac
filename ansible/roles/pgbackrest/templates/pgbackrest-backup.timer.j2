@@ -1,0 +1,11 @@
+# Managed by Ansible (role pgbackrest). On every member; only the primary backs up.
+[Unit]
+Description=Daily pgBackRest backup of {{ pgbackrest_stanza }}
+
+[Timer]
+OnCalendar={{ pgbackrest_schedule }}
+Persistent=true
+Unit=pgbackrest-backup@auto.service
+
+[Install]
+WantedBy=timers.target

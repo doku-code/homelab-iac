@@ -13,6 +13,7 @@
     headless_baseline_hostname: "{{ stage_a_hostname }}"
   vars_files:
     - ../vars/postgresql-apps.yml
+    - ../vars/postgresql-backup.yml
   roles:
     - doku.infra.headless_baseline
     - patroni_postgresql

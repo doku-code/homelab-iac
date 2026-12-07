@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-05
 last_verified: 2026-11-27
 tags: [guide, postgresql, patroni, upgrade]
 topics: [postgresql, patroni, etcd, pg_upgrade]
@@ -41,6 +41,13 @@ is not an upgrade**: the data directory carries the version (`/var/lib/postgresq
 # 1. raise patroni_postgresql_version in the role, commit
 # 2. from the workstation:
 scripts/secrets.py run /postgresql -- make postgresql-upgrade POSTGRESQL_UPGRADE_FROM=<running version> POSTGRESQL_UPGRADE_APPROVED=yes
+# 3. always, once it ends: a full configure, all members, no --limit. The upgrade applies the role to the leader
+#    alone, then to one standby at a time; with WAL archiving "off" (TASK-070) the cluster-wide Patroni settings are
+#    written only by a run that reaches every member, so the upgrade's last play may say "The cluster-wide Patroni
+#    settings were not written during the upgrade".
+scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes
+#    expected: "Apply the cluster-wide Patroni settings" ok or changed on the leader, no "were not applied" line,
+#    every member ok; then make postgresql-status shows three members, one leader, the new version.
 ```
 
 ```mermaid
@@ -60,6 +67,10 @@ flowchart TD
 - The upgraded cluster has a new identifier, so Patroni's keys (leader, members, history) are removed from etcd;
   the cluster-wide settings (`config`) stay.
 - The leader starts first and alone. A standby started first would create a new, empty cluster.
+- With the backups' WAL archiving on (`postgresql_wal_archive: "pgbackrest"`, TASK-070), the new system needs
+  `pgbackrest --stanza=doku-pg stanza-upgrade` on the leader and a full backup right after: until then WAL archiving
+  fails and `PostgreSQLWALArchiveFailing` fires ([PostgreSQL backups](postgresql-backups.md#after-a-major-version-upgrade)).
+  The upgrade's own dump stays the way back.
 
 ## What it leaves behind
 
