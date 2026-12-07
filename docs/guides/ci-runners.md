@@ -637,8 +637,21 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   by a window function; an instant query finds a sample only within the 5-minute staleness interval after a run).
   It fires when the last day is both 1.5 times (twice for the queue) and 60 s (gate step) or 120 s (run, queue)
   above, with at least 5 runs in the day and 10 in the baseline, successful runs only, held for 6 hours: one slow run
-  moves neither median. The reasons for each number are beside the rules. A new or renamed step or workflow has no
-  baseline and no warning until 10 successful runs lie in the 14 days before the last day. A lasting change becomes
-  the baseline within two weeks and the warning resolves. The dashboard's row **Regressions** shows both windows.
-  The work package is the lead's act: a warning still firing after 3 days becomes one work package per alert name and
-  step or workflow (search it first; the alert's labels are its title), linking the dashboard row; none is created automatically.
+  moves neither median. A firing warning stays firing for 60 hours after its condition stops (`keep_firing_for`): a
+  quiet weekend (under 5 runs in a day, about 50 hours) neither resolves it nor restarts its clock; a regression that
+  ends resolves 60 hours later; a quiet stretch over 60 hours resets it. The reasons for each number are beside the
+  rules. A new or renamed step or workflow has no baseline and no warning until 10 successful runs lie in the 14 days
+  before the last day. The dashboard's row **Regressions** shows both windows; its table lists the most regressed
+  gate step first. Alertmanager sends one message per rule and repeats it once a day.
+  - *Limits.* A lasting regression becomes the baseline after about a week (once regressed runs are half the
+    window) and the warning then resolves by itself; a gradual one (a few percent a day) never fires, since the
+    baseline follows it. The main confounder is load: gate steps are timed on the workstation, whatever runs beside
+    them, and a whole day of heavy parallel work (several workers, an integration as `claude-gate`) can lift many
+    steps at once. A load warning names many unrelated steps at once (one message listing them) and fades when the
+    gate runs on a quiet stretch; a code regression names one step or a few related ones, starts with a merge that
+    touched them, and stays. The workstation has no metrics agent (`OBS_AGENT_ROOTS`), so no panel shows its load:
+    the day's worker sessions (`scripts/agent-worker.sh list`) and its journal say what ran beside the gate.
+  - *Work package.* The lead's manual act until the backlog is in OpenProject (the lead's decision, recorded in
+    TASK-112): a warning firing for 3 days (gaps of a quiet weekend included, see above) becomes one work package per
+    alert name and step or workflow (search it first; the alert's labels are its title), linking the dashboard row.
+    The window to act is therefore roughly days 3 to 8, before the baseline absorbs the regression.
