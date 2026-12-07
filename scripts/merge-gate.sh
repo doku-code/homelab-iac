@@ -47,7 +47,13 @@
 #   scripts/merge-gate-report.py reads them).
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
 #   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
+#
+# bash 5.2 or later (CI's image has 5.2.15, the workstation 5.3): EPOCHREALTIME, associative arrays and `wait <pid>`
+# for a child bash has already reaped are what the gate relies on. It never uses `wait -n`, whose set of children
+# differs between 5.2 and 5.3 (see collect below).
 set -euo pipefail
+(( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 2) )) \
+  || { echo "merge-gate: bash ${BASH_VERSION} is older than 5.2, the oldest the gate supports" >&2; exit 2; }
 [[ -z ${HOME:-} || -d $HOME ]] || mkdir -p -- "$HOME"
 
 die() { echo "merge-gate: $*" >&2; exit 2; }
@@ -296,11 +302,11 @@ skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 # The process groups that were sent TERM are kept: after the last leader is reaped, whatever of them is still alive (a
 # child that ignores TERM) gets KILL when the grace period ends. INT or TERM to the gate itself (Ctrl-C in local mode)
 # stops every running step the same way before the gate exits.
-declare -A st=() t0=() secs=() rcs=() pid_index=() termed=()
+declare -A st=() t0=() secs=() rcs=() pid_index=() termed=() started=()
 stop_groups=() stop_at=0 launching="" bang_before=""
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
-gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog=""
+gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog="" watchdog_started=""
 stop_grace=${MERGE_GATE_STOP_GRACE:-10}
 log_of() { printf '%s/logs/%03d.log' "$work" "$1"; }
 # bash starts every background command with SIGINT and SIGQUIT ignored (no job control), and an ignored signal stays
@@ -311,6 +317,91 @@ for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE, signal.SIGXFSZ):
     signal.signal(number, signal.SIG_DFL)
 os.execvp(sys.argv[1], sys.argv[1:])'
 
+# ── collecting the steps that ended (bash 5.2 and 5.3 alike) ──────────────────────────────────────────────────────
+# `wait -n` is not used: bash 5.2 does not hand out a child that ended while the shell ran a foreground command (a
+# command substitution, flush, a sleep), and 5.3 does; a lost step then looked running until the end. Instead every
+# recorded step is checked in /proc: it has ended when /proc/<pid> is gone, a zombie, or another process (its start
+# time differs from the one read at launch, so a reused pid is never taken for the step). Its exit status then comes
+# from `wait <pid>`, which both versions keep for a child they reaped and which cannot block for an ended child.
+# Between checks the gate sleeps 50 ms in `read -t` on a FIFO of its own (no process started).
+proc_start() {  # proc_start <pid>: REPLY="<state> <parent>:<start time>" from /proc/<pid>/stat, or "" when unread
+  local stat="" fields
+  REPLY=""
+  # The whole file, not its first line: the command name is the step's to choose and may hold a newline.
+  { IFS= read -r -d '' stat < "/proc/$1/stat" || [[ -n $stat ]]; } 2>/dev/null || return 0
+  stat=${stat##*) }  # after "<pid> (<comm>) ": state (field 3), parent (4), ..., start time (22); no ")" after it
+  read -r -d '' -a fields <<<"$stat" || true
+  (( ${#fields[@]} >= 20 )) || return 0
+  REPLY="${fields[0]} ${fields[1]}:${fields[19]}"
+}
+stop_watchdog() {  # TERM to the watchdog only while it is still the process started (it is never collected before)
+  [[ -n $watchdog ]] || return 0
+  proc_start "$watchdog"
+  [[ -z $REPLY || ${REPLY%% *} == Z || ${REPLY#* } != "$watchdog_started" ]] || kill "$watchdog" 2>/dev/null || true
+}
+step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
+  # Ended: no /proc entry, a zombie, or another process under the pid (not the gate's child started then). An entry
+  # that is there but could not be read (no memory, no descriptor) says nothing: the step is asked again at the next
+  # check, never waited for while it may still run.
+  [[ -e /proc/$1 ]] || return 0
+  proc_start "$1"
+  [[ -n $REPLY ]] || return 1
+  if [[ -z ${started[$1]-} ]]; then  # not read at launch: read now, as the gate's child or not at all
+    [[ ${REPLY%% *} != Z && ${REPLY#* } == "$$:"* ]] || return 0
+    started[$1]=${REPLY#* }
+    return 1
+  fi
+  [[ ${REPLY%% *} == Z || ${REPLY#* } != "${started[$1]}" ]]
+}
+# What wait writes goes to a file that is opened and unlinked before any step runs: no step can plant it as a link
+# (a step of the same account could still reach the descriptor through /proc: that only fails the gate), and whatever
+# reaches the FAIL line is cleaned like the steps' other text. bash writes two things there: its notice for a child
+# ended by a signal ("Killed": the step's own status follows, above 128, and the notice is dropped), and wait's
+# complaint for a pid it does not know (status 127): only that one means the step's status is lost.
+wait_err=$(mktemp "$work/wait-err.XXXXXX")
+exec {wait_err_w}>"$wait_err" {wait_err_r}<"$wait_err"
+nap_fifo=$work/nap.$$
+mkfifo -m 0600 "$nap_fifo"
+exec {nap_fd}<>"$nap_fifo"
+rm -f -- "$wait_err" "$nap_fifo"
+collect() {  # record every step that has ended; 0 when there was one. Failures act after the whole batch.
+  local pid i rc line="" said batch=() first=""
+  for pid in "${!pid_index[@]}"; do step_ended "$pid" && batch+=("$pid"); done
+  (( ${#batch[@]} > 0 )) || return 1
+  for pid in "${batch[@]}"; do
+    i=${pid_index[$pid]} rc=0
+    wait "$pid" 2>&"$wait_err_w" || rc=$?
+    said=""
+    while IFS= read -r line <&"$wait_err_r" || [[ -n $line ]]; do said=${said:-$line} line=""; done
+    if (( rc == 127 )) && [[ -n $said ]]; then
+      give_up "lost the exit status of step $i: wait says '$(printf '%s' "$said" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)'"
+    fi
+    unset 'pid_index[$pid]' 'started[$pid]'
+    running=$((running - 1))
+    secs[$i]=$(( $(us_now) - ${t0[$i]} ))
+    summed=$((summed + secs[$i]))
+    # Cancelled: only a step the gate sent TERM that ended by TERM or KILL (143, 137). Any other exit is its own
+    # failure, printed with its output, whether or not another step failed first.
+    if [[ $rc == 0 ]]; then st[$i]=ok
+    elif [[ -n ${termed[$i]:-} ]] && (( rc == 143 || rc == 137 )); then st[$i]=cancelled rcs[$i]=$rc
+    else st[$i]=failed rcs[$i]=$rc; [[ -n $first ]] && (( first < i )) || first=$i
+    fi
+  done
+  # Every step of the batch is classified before any is stopped: a step that failed on its own in the same instant as
+  # another is never called cancelled. The first failure is the batch's lowest step, in the plan's order.
+  if [[ -n $first && -z $failed_at ]]; then failed_at=$first; stop_running; fi
+  flush
+  return 0
+}
+reap() {  # until at least one running step has ended
+  until collect; do check_signal; read -r -t 0.05 -u "$nap_fd" _ || true; done
+  check_signal
+}
+# INT and TERM are only recorded by their traps and acted on here, at the loop's points (every nap, every launch
+# decision, before the result): a trap that ran inside `read -t` would be cut short when the read's timeout fires.
+pending_signal=""
+check_signal() { [[ -z $pending_signal ]] || on_signal "$pending_signal"; }
+
 launch() {  # launch <row>: start the step in the background, its own process group when steps overlap
   local p=$1 i=${r_index[$1]} log
   log=$(log_of "$i")
@@ -319,14 +410,23 @@ launch() {  # launch <row>: start the step in the background, its own process gr
   bang_before=${!:-} launching=$i
   if [[ ${r_action[p]} == run ]]; then
     # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
-    (cd "$co" && exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail \
-       "${r_detail[p]}") >"$log" 2>&1 </dev/null &
+    # The gate's own descriptors (wait's complaints, the nap FIFO) are closed first.
+    (exec {wait_err_w}>&- {wait_err_r}<&- {nap_fd}<&-; cd "$co"
+     exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail "${r_detail[p]}"
+    ) >"$log" 2>&1 </dev/null &
   else
     # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
-    (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
+    (exec {wait_err_w}>&- {wait_err_r}<&- {nap_fd}<&-; cd "$co"; "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
 sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null &
   fi
+  # A pid still recorded for a step that was not collected: two steps under one pid cannot be told apart.
+  [[ -z ${pid_index[$!]+set} ]] || give_up "step $i was started under the pid of step ${pid_index[$!]}, which is not collected yet"
   pid_index[$!]=$i launching=""
+  # Its parent (the gate) and start time identify it (a pid can be reused once it has ended); a step already gone, or
+  # one whose entry could not be read, is settled by step_ended.
+  proc_start "$!"
+  started[$!]=""
+  [[ -z $REPLY || ${REPLY#* } != "$$:"* ]] || started[$!]=${REPLY#* }
   running=$((running + 1))
 }
 stop_running() {  # after a failure: TERM to every running step's process group, KILL after the grace period
@@ -343,17 +443,35 @@ stop_running() {  # after a failure: TERM to every running step's process group,
   (trap 'kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$stop_grace" & nap=$!; wait "$nap"
    for g in "${groups[@]}"; do kill -0 -- "$g" && kill -KILL -- "$g"; done) </dev/null >/dev/null 2>&1 &
   watchdog=$!
+  proc_start "$watchdog"
+  watchdog_started=${REPLY#* }
 }
-groups_alive() { local g; for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && return 0; done; return 1; }
+# Alive: a process of the group that is not a zombie. Where the first process of the PID namespace reaps nothing (a CI
+# job container), a killed orphan stays a zombie for good and kill -0 still finds its group: the gate would wait out
+# the whole grace period for processes that are already dead.
+group_alive() {
+  local f rest state pgrp
+  kill -0 -- "-$1" 2>/dev/null || return 1
+  for f in /proc/[0-9]*/stat; do
+    # read, never $(<file): bash 5.2 ends the whole shell (status 1, here silently) when $(<file) cannot open its
+    # file, also inside a condition; a process that ended since the glob is the ordinary case on a busy host.
+    rest=""
+    { IFS= read -r -d '' rest < "$f" || [[ -n $rest ]]; } 2>/dev/null || continue
+    rest=${rest##*) }                           # after the command name (spaces, newlines): state ppid pgrp ...
+    read -r -d '' state _ pgrp _ <<<"$rest" || true
+    if [[ $pgrp == "$1" && $state != Z ]]; then return 0; fi
+  done
+  return 1
+}
+groups_alive() { local g; for g in "${stop_groups[@]}"; do group_alive "$g" && return 0; done; return 1; }
 kill_stopped() {  # the rest of the grace period for the stopped groups, then KILL to every one still alive
   local g deadline=$(( stop_at + stop_grace * 1000000 ))
   (( ${#stop_groups[@]} > 0 )) || return 0
-  while groups_alive && (( $(us_now) < deadline )); do sleep 0.1; done
+  while groups_alive && (( $(us_now) < deadline )); do check_signal; sleep 0.1; done
   for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && { kill -KILL -- "-$g" 2>/dev/null || true; }; done
   return 0
 }
-on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
-  trap '' INT TERM
+stop_everything() {  # every running step's process group: TERM, KILL when the grace period ends; then the watchdog
   local pid pids=("${!pid_index[@]}")
   [[ -z $launching || ${!:-} == "$bang_before" ]] || pids+=("$!")  # started, not recorded yet
   # Groups stopped after a failure already had their TERM: the signal ends their grace period now.
@@ -368,41 +486,21 @@ on_signal() {  # INT or TERM to the gate: stop every running step (its process g
   # Also when every leader is already reaped (a signal during the wait after a failure): every stopped group still gets
   # KILL (above, or when its grace period ends) before the watchdog that would have sent it is stopped.
   kill_stopped
-  [[ -z $watchdog ]] || kill "$watchdog" 2>/dev/null || true
+  stop_watchdog
+}
+give_up() {  # give_up <message>: the gate cannot go on while steps run: stop them all, then fail
+  trap '' INT TERM
+  pending_signal=""
+  stop_everything
+  fail "$1"
+}
+on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
+  trap '' INT TERM
+  pending_signal=""
+  stop_everything
   echo "merge-gate: interrupted ($1): the running steps were stopped; candidate $sha NOT validated; work directory kept: $work"
   if [[ $1 == INT ]]; then exit 130; fi
   exit 143
-}
-reap() {  # wait for one running step and record its result
-  local pid="" rc=0 i
-  wait -n -p pid || rc=$?
-  if [[ -z ${pid:-} ]]; then
-    # No child left for bash (127; -p leaves the name unset) while a step is still counted: bash before 5.3 reaps
-    # two children that end together (a step killed by the watchdog, and the watchdog) and hands only one of them
-    # to wait -n. The other is no job any more, but its exit status is kept for wait <pid>, which cannot block here.
-    (( rc == 127 )) || fail "lost track of a running step (wait exit $rc)"
-    for pid in "${!pid_index[@]}" $watchdog; do break; done
-    [[ -n ${pid:-} ]] || fail "lost track of a running step (wait exit 127, none recorded)"
-    rc=0
-    wait "$pid" 2>"$work/wait.err" || rc=$?
-    [[ ! -s $work/wait.err ]] || fail "lost track of a running step: $(head -n 1 "$work/wait.err")"
-  fi
-  if [[ $pid == "$watchdog" ]]; then watchdog=""; return 0; fi
-  [[ -n ${pid_index[$pid]+set} ]] || return 0  # no step of ours
-  i=${pid_index[$pid]}
-  unset 'pid_index[$pid]'
-  running=$((running - 1))
-  secs[$i]=$(( $(us_now) - ${t0[$i]} ))
-  summed=$((summed + secs[$i]))
-  # Cancelled: only a step the gate sent TERM that ended by TERM or KILL (143, 137). Any other exit is its own failure,
-  # printed with its output, whether or not another step failed first.
-  if [[ $rc == 0 ]]; then st[$i]=ok
-  elif [[ -n ${termed[$i]:-} ]] && (( rc == 143 || rc == 137 )); then st[$i]=cancelled rcs[$i]=$rc
-  else
-    st[$i]=failed rcs[$i]=$rc
-    [[ -n $failed_at ]] || { failed_at=$i; stop_running; }
-  fi
-  flush
 }
 flush() {  # print every result that is final, in the plan's order, up to the first one that is not
   local i action label detail log n
@@ -447,8 +545,8 @@ flush() {  # print every result that is final, in the plan's order, up to the fi
   done
 }
 
-trap 'on_signal INT' INT
-trap 'on_signal TERM' TERM
+trap 'pending_signal=INT' INT
+trap 'pending_signal=TERM' TERM
 barrier() { [[ ${r_action[$1]} != run || -z ${concurrent[${r_index[$1]}]:-} ]] || (( jobs == 1 )); }
 for ((p = 0; p < nrows; p++)); do
   [[ -z $failed_at ]] || break
@@ -457,6 +555,9 @@ for ((p = 0; p < nrows; p++)); do
     flush
     continue
   fi
+  # Whatever ended meanwhile is recorded before a launch decides on a free slot (and a failure stops the launches).
+  check_signal
+  collect || true
   if barrier "$p"; then
     while (( running > 0 )); do reap; done
   else
@@ -469,9 +570,11 @@ for ((p = 0; p < nrows; p++)); do
   fi
 done
 while (( running > 0 )); do reap; done
+check_signal
 kill_stopped
-[[ -z $watchdog ]] || { kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true; }
+[[ -z $watchdog ]] || { stop_watchdog; wait "$watchdog" 2>/dev/null || true; }
 trap - INT TERM
+check_signal  # one that came after the last check, before its trap was removed
 if [[ -n $failed_at ]]; then
   for ((p = 0; p < nrows; p++)); do
     i=${r_index[p]}
