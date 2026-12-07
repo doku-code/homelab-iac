@@ -638,6 +638,14 @@ def check_parser(tmp: Path):
             assert name in str(error) and ("may only run on" in str(error) or "triggers changed" in str(error)), error
         else:
             raise AssertionError(f"a trigger change of {name} was accepted")
+    # An exact pin is one digest or several (a reviewed trigger change on its way): each is 64 hex characters, the
+    # workflow as it is matches one of them, and nothing but a listed digest is accepted (the case above).
+    for name, rule in M.NOT_GATED.items():
+        if "on_sha256" in rule:
+            pins = (rule["on_sha256"],) if isinstance(rule["on_sha256"], str) else rule["on_sha256"]
+            assert isinstance(pins, tuple) and 1 <= len(pins) <= 2 and len(set(pins)) == len(pins), (name, pins)
+            assert all(re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins), (name, pins)
+            assert M._on_digest(M.load(ROOT, name)) in pins, f"{name}: its `on:` is none of its pins"
 
     # YAML that Forgejo (YAML 1.2) and PyYAML (1.1) would read differently, or that only serves to blow up: refused.
     for label, text, needle in (
