@@ -475,7 +475,9 @@ and the stamp names it as an override). Each step's output goes to its own log; 
 lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
 steps still running are stopped (their process group, `setsid`: TERM, then KILL after `MERGE_GATE_STOP_GRACE`, 10 s),
 and every step that did not finish is named with `cancel` (stopped after how long, or not started); the first failure
-keeps its `FAIL` block with its name and output tail. Stopping rather than finishing them: the candidate is refused
+keeps its `FAIL` block with its name and output tail. Only a step the gate sent TERM that ended by TERM or KILL (exit 143
+or 137) is cancelled: any other non-zero exit is a failure of its own and gets its `FAIL` block too, in the plan's
+order. Stopping rather than finishing them: the candidate is refused
 either way, a serial run never got that far, and the lead gets the answer sooner. The trust boundary is unchanged: the
 plan and `concurrent.tsv` come from main's parser in the lead's read-only code copy, the candidate's workflows are its
 data, and a candidate can only make its own steps serial (an unknown line) or concurrent with each other (check lines);

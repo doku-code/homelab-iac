@@ -1024,7 +1024,7 @@ jobs:
 CONCURRENT_MAKEFILE = TOY_MAKEFILE + """\
 %-check:
 \t@echo "start $* $$(date +%s.%N) $$$$" >> "$(MARKS)/times"; sleep $(or $(SLEEP_$*),1); \\
-\t  test "$*" != fail || exit 3; echo "end $* $$(date +%s.%N)" >> "$(MARKS)/times"
+\t  case "$*" in fail*) echo "exit $*" >> "$(MARKS)/times"; exit 3 ;; esac; echo "end $* $$(date +%s.%N)" >> "$(MARKS)/times"
 # A check whose child ignores TERM (and records its pid): only KILL to its process group ends it.
 stubborn-check:
 \t@sh -c 'trap "" TERM; sleep 120 & echo $$! > "$(MARKS)/stubborn.pid"; wait'
@@ -1044,6 +1044,8 @@ def intervals(marks):
             starts[rest[0]], pids[rest[0]] = float(rest[1]), int(rest[2])
         elif kind == "end":
             ends[rest[0]] = float(rest[1])
+        elif kind == "exit":
+            continue
         else:
             ends["after"] = starts["after"] = float(rest[0])
     return starts, ends, pids
@@ -1155,6 +1157,35 @@ def check_gate_stop(tmp: Path):
     assert result.returncode == 1 and time.monotonic() - start < 30, out
     assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: stubborn \(stopped after ", out, re.M), out
     assert gone(int((marks / "stubborn.pid").read_text())), "the child that ignores TERM is killed when the gate returns"
+
+    # Two steps that fail on their own while the gate cannot reap (stopped): both are reported as FAIL with their output,
+    # in the plan's order; neither is called cancelled (it was sent TERM after it had already exited with 2).
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("failone", "1"), ("failtwo", "1")))})
+    commit_all(repo, env, "toy: two failing checks")
+    with contextlib.suppress(FileNotFoundError):
+        (marks / "times").unlink()
+    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2"))
+
+    def marked(*words, seconds=30):
+        deadline = time.monotonic() + seconds
+        while not all(w in ((marks / "times").read_text() if (marks / "times").exists() else "") for w in words):
+            assert time.monotonic() < deadline, f"never marked: {words}"
+            time.sleep(0.05)
+
+    marked("start failone", "start failtwo")
+    gate_process.send_signal(signal.SIGSTOP)
+    try:
+        marked("exit failone", "exit failtwo")
+        time.sleep(0.5)
+    finally:
+        gate_process.send_signal(signal.SIGCONT)
+    out, _ = gate_process.communicate(timeout=60)
+    assert gate_process.returncode == 1, out
+    fails = re.findall(r"^merge-gate: FAIL step (\d+)/\d+ validate\.yml: (\w+) \(exit 2, ", out, re.M)
+    assert fails == [("4", "failone"), ("5", "failtwo")], out
+    assert out.count("Error 3") == 2 and not re.search(r"^merge-gate: cancel +[45]/", out, re.M), out
 
     # A signal to the gate (Ctrl-C in local mode, or TERM): every running step is stopped, the gate says so and exits.
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(

@@ -287,7 +287,7 @@ skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
 # The process groups that were sent TERM are kept: after the last leader is reaped, whatever of them is still alive (a
 # child that ignores TERM) gets KILL when the grace period ends. INT or TERM to the gate itself (Ctrl-C in local mode)
 # stops every running step the same way before the gate exits.
-declare -A st=() t0=() secs=() rcs=() pid_index=()
+declare -A st=() t0=() secs=() rcs=() pid_index=() termed=()
 stop_groups=() stop_at=0
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
 fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
@@ -323,7 +323,7 @@ stop_running() {  # after a failure: TERM to every running step's process group,
   stop_at=$(us_now)
   for pid in "${!pid_index[@]}"; do
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-    groups+=("-$pid") stop_groups+=("$pid")
+    groups+=("-$pid") stop_groups+=("$pid") termed[${pid_index[$pid]}]=1
   done
   (( ${#groups[@]} == 0 )) && return 0
   # A leader that ignores TERM would block the reap loop: the watchdog KILLs the groups when the grace period ends.
@@ -364,9 +364,13 @@ reap() {  # wait for one running step and record its result
   running=$((running - 1))
   secs[$i]=$(( $(us_now) - ${t0[$i]} ))
   summed=$((summed + secs[$i]))
+  # Cancelled: only a step the gate sent TERM that ended by TERM or KILL (143, 137). Any other exit is its own failure,
+  # printed with its output, whether or not another step failed first.
   if [[ $rc == 0 ]]; then st[$i]=ok
-  elif [[ -n $failed_at ]]; then st[$i]=cancelled rcs[$i]=$rc
-  else st[$i]=failed rcs[$i]=$rc failed_at=$i; stop_running
+  elif [[ -n ${termed[$i]:-} ]] && (( rc == 143 || rc == 137 )); then st[$i]=cancelled rcs[$i]=$rc
+  else
+    st[$i]=failed rcs[$i]=$rc
+    [[ -n $failed_at ]] || { failed_at=$i; stop_running; }
   fi
   flush
 }
