@@ -7,6 +7,7 @@ throw-away key. Nothing reaches a real store.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -361,7 +362,10 @@ def reexec():
 
 
 if __name__ == "__main__":
-    main()
+    if shutil.which("age") and shutil.which("age-keygen"):
+        main()
+    else:  # the end-to-end part encrypts a real bundle; the delegation and name checks below need no age
+        print("SKIPPED: the end-to-end store tests (age or age-keygen is not installed); run make phase-check where they are")
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
     cli_settings()

@@ -7,11 +7,11 @@ Compose deployment.)
 """
 import ast
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 import yaml
+from chart_render import ChartUnavailable, template
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/windmill"
@@ -28,11 +28,9 @@ def make_var(name):
 
 
 def chart():
-    result = subprocess.run(["helm", "template", "windmill", "windmill", "--repo", make_var("WINDMILL_K3S_REPO"), "--version",
-                             make_var("WINDMILL_K3S_CHART_VERSION"), "--namespace", "windmill", "-f", str(DIR / "values.yaml")],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    rendered = template(["windmill", "windmill", "--repo", make_var("WINDMILL_K3S_REPO"), "--version",
+                         make_var("WINDMILL_K3S_CHART_VERSION"), "--namespace", "windmill", "-f", str(DIR / "values.yaml")])
+    docs = [d for d in yaml.safe_load_all(rendered) if d]
     kinds = [d["kind"] for d in docs]
     assert "Secret" not in kinds and "StatefulSet" not in kinds and "Ingress" not in kinds, "no bundled database, no secret, no chart ingress"
     deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
@@ -126,7 +124,10 @@ def admin_tool():
 
 
 def main():
-    chart()
+    try:
+        chart()
+    except ChartUnavailable as reason:  # the scripts' checks below need no chart
+        print(f"SKIPPED: the chart rendering ({reason}); run tests/windmill-k3s.py where helm and the chart download are")
     admin_tool()
     access_and_database()
     scripts()
