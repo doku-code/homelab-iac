@@ -114,6 +114,12 @@ def callers():
             assert str(error) == f'GET {server.url}/api2/json/missing: HTTP 404 {{"errors": "no such path"}}', error
         else:
             raise AssertionError("netbox-sync: an HTTP error is a RuntimeError")
+        try:
+            proxmox.get("/missing?type=vm")
+        except RuntimeError as error:  # the message names the path without its query string, as before
+            assert str(error).startswith(f"GET {server.url}/api2/json/missing: HTTP 404"), error
+        else:
+            raise AssertionError("netbox-sync: an HTTP error is a RuntimeError")
         verified = sync.Proxmox({"endpoint": server.url, "ca": "keys/pve-management-root-ca.crt"}, TOKEN)
         assert verified.context.verify_mode == ssl.CERT_REQUIRED
 

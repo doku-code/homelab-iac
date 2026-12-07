@@ -153,7 +153,7 @@ class Proxmox:
             return self.reader.get(path)
         except urllib.error.HTTPError as error:
             # The body explains validation errors; it holds field names and messages, not credentials.
-            raise RuntimeError(f"GET {self.base + path}: HTTP {error.code} {error.read().decode()[:400]}") from None
+            raise RuntimeError(f"GET {(self.base + path).split('?')[0]}: HTTP {error.code} {error.read().decode()[:400]}") from None
 
 
 # ───────────────────────── the package's inputs: configuration, observations, intended machines ─────────────────────────
