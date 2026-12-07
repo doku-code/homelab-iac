@@ -185,7 +185,9 @@ def test_main_guards_and_output():
 
 def test_script_only_reads():
     source = (ROOT / "scripts/media-audit.py").read_text()
-    assert 'method="GET"' in source and "POST" not in source and "DELETE" not in source and "PUT" not in source
+    assert "POST" not in source and "DELETE" not in source and "PUT" not in source and "urlopen" not in source
+    # Proxmox is read through the shared GET-only client (scripts/proxmox_read.py, tests/shared-clients.py).
+    assert "ProxmoxReader(" in source and 'method="GET"' in (ROOT / "scripts/proxmox_read.py").read_text()
     for verb in ("rm ", "mv ", "cp ", "rsync", "pvesm free", "pvesm alloc", "unlink", "shutil"):
         assert verb not in source, verb
 

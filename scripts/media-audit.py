@@ -25,13 +25,12 @@ import json
 import os
 import re
 import shlex
-import ssl
 import subprocess
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 
 ENDPOINT_RE = re.compile(r"^https://192\.168\.0\.(10|11):8006/?\Z")
 NODE_ADDRESSES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-infra": "192.168.0.12",
@@ -88,21 +87,6 @@ class Failure(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
-
-
-class Proxmox:
-    """GET-only Proxmox VE API client with verified TLS. The token is never printed."""
-
-    def __init__(self, endpoint, token, cafile=None):
-        self.base = endpoint.rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
-        self.context = ssl.create_default_context(cafile=cafile)
-
-    def get(self, path, **params):
-        url = self.base + path + (("?" + urllib.parse.urlencode(params)) if params else "")
-        request = urllib.request.Request(url, headers=self.headers, method="GET")
-        with urllib.request.urlopen(request, context=self.context, timeout=30) as response:
-            return json.load(response)["data"]
 
 
 def remote_command(argv):
@@ -334,7 +318,7 @@ def main(argv=None, api=None, run=ssh_runner, out=sys.stdout):
             token = os.environ.get("PROXMOX_VE_API_TOKEN")
             if not token:
                 raise Failure(EXIT_GUARD, "PROXMOX_VE_API_TOKEN missing: run through the secret store (make media-audit)")
-            api = Proxmox(args.endpoint, token, args.cafile)
+            api = ProxmoxReader(args.endpoint, token, args.cafile, timeout=30)
         desired = json.loads(DEFINITION.read_text()) if args.storage == "media" else None
         report = audit(api, args.storage, args.checksum, run, desired)
     except Failure as failure:

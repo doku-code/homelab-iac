@@ -22,15 +22,14 @@ TLS is always verified (the cluster's authority keys/pve-management-root-ca.crt,
 import argparse
 import json
 import os
-import ssl
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 MIB = 1024 ** 2
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 # The disposable slots of terraform/stacks/disposable-vm: lab-disp-01..04, VMIDs 901-904, at most "medium" (2 GiB).
 SLOT_NODE, SLOT_VMIDS, SLOT_MAX_MIB = "pve-lab", range(901, 905), 2048
 DEFAULT_RESERVE_MIB = 3072
@@ -98,16 +97,7 @@ def assess(node, total_bytes, guests, runners, reserve_mib, exclude=frozenset())
     return verdict, lines
 
 
-class Client:
-    def __init__(self, endpoint, token, cafile):
-        self.base = endpoint.rstrip("/") + "/api2/json"
-        self.headers = {"Authorization": f"PVEAPIToken={token}"}
-        self.context = ssl.create_default_context(cafile=cafile)
-
-    def get(self, api_path):
-        request = urllib.request.Request(self.base + api_path, headers=self.headers, method="GET")
-        with urllib.request.urlopen(request, context=self.context, timeout=20) as response:
-            return json.load(response)["data"]
+Client = ProxmoxReader  # scripts/proxmox_read.py; a name tests/ci-runner.py replaces with its fake
 
 
 def main(argv=None):
