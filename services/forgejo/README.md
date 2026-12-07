@@ -1,7 +1,7 @@
 # Forgejo: the Charcoal Titanium theme
 
 Forgejo runs as a TrueNAS catalog app and is not deployed from this repository. The operator allowed its theme to be
-installed (2026-11-27); nothing else of the app is managed here.
+installed (2026-11-27); the only other thing managed here is the Wiki tab of each repository (below).
 
 `install-theme.py` does it and can be run again (after a change of the theme, or after an update of Forgejo):
 
@@ -41,3 +41,11 @@ The theme imports Forgejo's own dark theme and only replaces its grey ramp and i
 Forgejo keeps working as long as `theme-forgejo-dark.css` keeps its `--steel-*` and `--color-primary*` variables
 (`make theme-check` compares the names this file sets with `forgejo-17.0.1-dark-variables.txt`, the list taken from the
 installed version; refresh that list when Forgejo is upgraded).
+
+## The Wiki tab of each repository
+
+[`external-wiki.yaml`](external-wiki.yaml) declares where each repository's Wiki tab leads: its page of the Wiki.js
+portal (TASK-111, ADR-028). `make forgejo-external-wiki-plan` shows the differences; `make forgejo-external-wiki-apply
+FORGEJO_EXTERNAL_WIKI_APPROVED=yes` with `FORGEJO_TOKEN` in the environment sets them through the API and reads each
+back. It never deletes a wiki page, and leaves alone a repository whose built-in wiki holds a page nobody generated.
+How and why: [the wiki guide](../../docs/guides/wiki.md#the-wiki-tab-of-each-repository).
