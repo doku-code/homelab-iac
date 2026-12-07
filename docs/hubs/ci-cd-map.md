@@ -82,6 +82,6 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 
 A push to `main` that touches the documentation publishes it once: the page tree that Wiki.js pulls
 ([`scripts/wiki-export.py`](../../scripts/wiki-export.py), <https://wiki.doku-lab.net>, [guide](../guides/wiki.md)).
-The Forgejo built-in wiki is no longer published (ADR-028); each repository's Wiki tab links to its page of the
-portal ([`services/forgejo/external-wiki.yaml`](../../services/forgejo/external-wiki.yaml)). The portal is generated:
+The Forgejo built-in wiki is no longer published (ADR-028); homelab-iac's Wiki tab links to the portal, the SDK
+repositories have none for now ([`services/forgejo/external-wiki.yaml`](../../services/forgejo/external-wiki.yaml)). The portal is generated:
 edit the repository, never the wiki.

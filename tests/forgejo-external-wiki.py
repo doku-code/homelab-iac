@@ -87,25 +87,28 @@ def quiet(function, *args):
 
 
 def declaration():
-    """Every repository the portal publishes has its Wiki tab declared, pointing at its own page of the export."""
+    """Every repository the portal publishes has its Wiki tab declared: homelab-iac's to the portal, the SDKs' off."""
     forgejo, portal, generators, entries = tool.load()
     assert forgejo == export.FORGEJO.rstrip("/") and portal == "https://wiki.doku-lab.net"
     assert generators and all("@" in g for g in generators)
     published = {name for name, _, _ in export.registry()}
     declared = {name: (mode, url) for name, mode, url in entries}
     assert set(declared) == published | {export.REPOSITORY}, f"declared {sorted(declared)}, the portal publishes {sorted(published)}"
+    # homelab-iac's tab opens the portal; the SDK repositories have none until TASK-110 has made their READMEs
+    # sufficient and the operator has decided (lead, review of TASK-111). Either mode is checked below.
+    assert declared[export.REPOSITORY] == ("external", f"{portal}/"), declared[export.REPOSITORY]
+    assert all(mode == "off" for name, (mode, _) in declared.items() if name != export.REPOSITORY), declared
     for name, (mode, url) in declared.items():
-        assert mode == "external", f"{name}: the lead's default is the portal page"
-        page = "" if name == export.REPOSITORY else f"repositories/{name.rsplit('/', 1)[1]}"
-        assert url == f"{portal}/{page}", f"{name}: {url}"
-        if page:  # the path the export gives the repository's README (wiki-export.py, Site)
-            assert export.sdk_repository(name, ROOT, "v0.0.0").prefix.rstrip("/") == page
+        assert mode in ("external", "off"), f"{name}: Wiki.js is the one portal, no built-in wiki"
+        if mode == "external" and name != export.REPOSITORY:  # the path the export gives the repository's README
+            assert url == f"{portal}/repositories/{name.rsplit('/', 1)[1]}", f"{name}: {url}"
     access = (ROOT / "services/wiki/access.yaml").read_text()
     assert "wiki.doku-lab.net" in access, "the portal's route is the LAN-only one"
     # A broken declaration is refused before any call.
     for bad, why in (({"repository": "x", "wiki": "external", "url": "https://wiki.doku-lab.net/"}, "owner/repository"),
                      ({"repository": "o/r", "wiki": "external", "url": "https://elsewhere.test/"}, "page of the portal"),
                      ({"repository": "o/r", "wiki": "sideways"}, "one of"),
+                     ({"repository": "o/r", "wiki": False}, "quoted string"),
                      ({"repository": "o/r", "wiki": "off", "url": "https://wiki.doku-lab.net/"}, "only goes with")):
         data = yaml.safe_load(tool.CONFIG.read_text())
         data["repositories"] = [bad]
@@ -129,6 +132,7 @@ def plan_and_apply():
     (todo, problems), lines = quiet(tool.plan, api, generators, entries)
     assert len(todo) == len(entries) and problems == 0, lines
     assert "Homelab/homelab-iac: built-in wiki -> external https://wiki.doku-lab.net/ (built-in wiki: 236 page(s), 236 generated)" in lines
+    assert "doku-automation/doku-secrets-sdk: built-in wiki -> no Wiki tab (built-in wiki: 0 page(s), 0 generated)" in lines, lines
     assert all(method == "GET" for method, _, _ in api.calls), "plan only reads"
     assert sum(1 for _, path, _ in api.calls if "/wiki/pages" in path and "Homelab" in path) == 6, "236 pages in pages of 50, then the empty one"
     # A server that caps the page size below 50: the hand-written page on its third page is still found.
@@ -140,7 +144,10 @@ def plan_and_apply():
     problems, lines = quiet(tool.apply, api, generators, entries)
     assert problems == 0, lines
     patches = [(path, body) for method, path, body in api.calls if method == "PATCH"]
-    assert patches == [(f"/repos/{name}", {"has_wiki": True, "external_wiki": {"external_wiki_url": url}}) for name, _, url in entries]
+    assert patches == [(f"/repos/{name}", {"has_wiki": True, "external_wiki": {"external_wiki_url": url}} if mode == "external"
+                        else {"has_wiki": False}) for name, mode, url in entries]
+    assert patches[1] == ("/repos/doku-automation/doku-secrets-sdk", {"has_wiki": False}), "off: the Wiki tab is switched off"
+    assert "doku-automation/doku-secrets-sdk: no Wiki tab (read back)" in lines, lines
     for name, _, _ in entries:
         after = [method for method, path, _ in api.calls if path == f"/repos/{name}"]
         assert after[-2:] == ["PATCH", "GET"], f"{name}: read back after the change"
@@ -167,6 +174,13 @@ def refusals():
                for line in lines), lines
     assert "Homelab/homelab-iac" not in [path.rsplit("/repos/", 1)[1] for method, path, _ in api.calls if method == "PATCH"]
     assert len([c for c in api.calls if c[0] == "PATCH"]) == len(entries) - 1
+    # `off` is refused the same way when the built-in wiki holds a page nobody generated.
+    repositories, wikis = live_like()
+    wikis["doku-automation/doku-netbox-sdk"] = [("Install notes", {"email": "someone@example.org"})]
+    api = FakeForgejo(repositories, wikis)
+    (todo, problems), lines = quiet(tool.plan, api, generators, entries)
+    assert problems == 1 and "doku-automation/doku-netbox-sdk" not in [name for name, _, _ in todo]
+    assert any(line.startswith("doku-automation/doku-netbox-sdk: left alone") and "'Install notes'" in line for line in lines), lines
     # A wiki already external is not inventoried, and `off` from external needs no inventory either.
     repositories, wikis = live_like()
     api = FakeForgejo(repositories, wikis, obey=False)
@@ -283,7 +297,7 @@ def main():
     refusals()
     command_line_and_token()
     readme_sufficient()
-    print("PASS: every published repository's Wiki tab declared as its page of the portal; plan reads only and inventories the built-in "
+    print("PASS: every published repository's Wiki tab declared (homelab-iac's to the portal, the SDKs' off); plan reads only and inventories the built-in "
           "wiki; apply needs its approval and a token, sends one PATCH per repository and reads it back, leaves a repository whose "
           "built-in wiki holds a hand-written page alone, never deletes; the token is a header, never printed; the README stands alone")
 

@@ -3,9 +3,12 @@
 #
 # wiki: external  the tab opens `url` (has_wiki true with an external URL: Forgejo no longer serves the built-in wiki
 #                 in the tab); the URL is the repository's page of the Wiki.js portal. The link discloses nothing:
-#                 the portal answers on the LAN only (services/wiki/access.yaml), and each public repository's
-#                 README is sufficient by itself (installation, usage, links to its own docs/ on Forgejo).
-# wiki: off       no Wiki tab at all (has_wiki false).
+#                 the portal answers on the LAN only (services/wiki/access.yaml), and the repository's README is
+#                 sufficient by itself (installation, usage, links to its own docs/ on Forgejo; tests/forgejo-external-wiki.py).
+# wiki: off       no Wiki tab at all (has_wiki false). The six SDK and configuration repositories, for now (lead's
+#                 decision, review of TASK-111): their built-in wikis are empty, and a tab pointing public readers at
+#                 a LAN-only portal waits until TASK-110 has made their READMEs sufficient and the operator has
+#                 decided; the portal still publishes them (repositories/<name>).
 # wiki: builtin   the built-in wiki (has_wiki true, no external URL). Not used: Wiki.js is the one portal.
 #
 # The tool switches a repository away from its built-in wiki only while every page that wiki holds was written by
@@ -24,20 +27,14 @@ repositories:
     wiki: external
     url: https://wiki.doku-lab.net/
   - repository: doku-automation/doku-secrets-sdk
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/doku-secrets-sdk
+    wiki: "off"
   - repository: doku-automation/doku-netbox-sdk
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/doku-netbox-sdk
+    wiki: "off"
   - repository: doku-platform/renovate-config
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/renovate-config
+    wiki: "off"
   - repository: doku-automation/doku-tofu-modules
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/doku-tofu-modules
+    wiki: "off"
   - repository: doku-automation/doku-ansible-collection
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/doku-ansible-collection
+    wiki: "off"
   - repository: doku-automation/doku-plane-sdk
-    wiki: external
-    url: https://wiki.doku-lab.net/repositories/doku-plane-sdk
+    wiki: "off"

@@ -66,10 +66,12 @@ replaced Plane with OpenProject.
   no longer published, and nothing else may publish documentation without a decision replacing this one.
 - **OpenProject** holds the work state of tasks and milestones (ADR-027). Their Git records stay in Git, readable on
   Forgejo, and are not published to the portal; the portal links them there.
-- **Each repository's Wiki tab** is an external link to its page of the portal
-  (`services/forgejo/external-wiki.yaml`, applied by `scripts/forgejo-external-wiki.py`). The link discloses
-  nothing; a reader off the LAN does not need it, because **every public repository's README is sufficient by
-  itself**: what it is, installation, usage, and links to its own documents on Forgejo.
+- **A repository's Wiki tab** is an external link to its page of the portal, or off
+  (`services/forgejo/external-wiki.yaml`, applied by `scripts/forgejo-external-wiki.py`); never the built-in wiki.
+  The link discloses nothing; a reader off the LAN does not need it, because **every public repository's README is
+  sufficient by itself**: what it is, installation, usage, and links to its own documents on Forgejo. homelab-iac's
+  tab leads to the portal; the SDK repositories have none until their READMEs are sufficient (TASK-110) and the
+  operator has decided.
 - **Wiki.js is never a prerequisite**: not for recovering anything (Wiki.js included: every page is regenerated from
   Git), not for using a public SDK, not for a build. Ordinary validation never holds a Wiki.js or publication
   credential; the publication runs after a merge to `main`, with the job's own token only.

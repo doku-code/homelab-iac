@@ -178,8 +178,12 @@ on k3s with nothing outside it depending on it. A wiki lost with its database is
 ## The Wiki tab of each repository
 
 [`services/forgejo/external-wiki.yaml`](../../services/forgejo/external-wiki.yaml) declares each repository's Wiki
-tab: an external link to its page of the portal (homelab-iac's to the home page, each SDK's to
-`repositories/<name>`). [`scripts/forgejo-external-wiki.py`](../../scripts/forgejo-external-wiki.py) applies it
+tab. homelab-iac's is an external link to the portal's home page. The six SDK and configuration repositories have
+**no Wiki tab** for now (`wiki: off`, the lead's decision in the review of TASK-111): they are public, the portal
+answers on the LAN only, and a tab pointing public readers at a host they cannot reach waits until TASK-110 has
+made their READMEs sufficient by themselves and the operator has decided; their built-in wikis are empty, so
+nothing is lost. The portal still publishes them (`repositories/<name>`), and `wiki: external` with that page is
+the switch once decided. [`scripts/forgejo-external-wiki.py`](../../scripts/forgejo-external-wiki.py) applies it
 through Forgejo's API (`PATCH /api/v1/repos/{owner}/{repo}` with `has_wiki` and `external_wiki.external_wiki_url`):
 
 - `make forgejo-external-wiki-plan` reads each repository (anonymously when `FORGEJO_TOKEN` is not set) and prints
@@ -232,15 +236,15 @@ The lead, in this order, after the change is on `main`:
    the final `make plane-export`, then `make plane-sync-plan` again: `0 operation(s)`. Only then the OpenProject
    migration's plan (docs/guides/openproject-migration.md, "The real run"); before this, it flags every one of these
    descriptions as a conflict.
-4. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines
-   `<repository>: built-in wiki -> external https://wiki.doku-lab.net/…`, homelab-iac's with
-   `(built-in wiki: 236 page(s), 236 generated)` (more if the old publication ran again meanwhile, still all
+4. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines, homelab-iac's
+   `Homelab/homelab-iac: built-in wiki -> external https://wiki.doku-lab.net/ (built-in wiki: 236 page(s), 236 generated)`
+   and six `<repository>: built-in wiki -> no Wiki tab (built-in wiki: 0 page(s), 0 generated)` (more if the old publication ran again meanwhile, still all
    generated), and exit 2. Any line `left alone` names a page to reconcile first: move its content into `docs/` or
    record that it is not needed, then plan again.
 5. **Apply.** With a token of an account that administers the seven repositories (entered at the keyboard, never
    stored in the repository): `FORGEJO_TOKEN=… make forgejo-external-wiki-apply FORGEJO_EXTERNAL_WIKI_APPROVED=yes`.
    Expect seven lines ending `(read back)`, exit 0; `make forgejo-external-wiki-plan` then prints seven `unchanged`
-   lines, exit 0. In a browser: each repository's Wiki tab opens its portal page; on homelab-iac,
+   lines, exit 0. In a browser: homelab-iac's Wiki tab opens the portal, the SDK repositories show none;
    `https://git.doku-lab.net/Homelab/homelab-iac/wiki` no longer shows the generated pages.
    Rollback: set `wiki: builtin` for a repository in the file and apply again (the built-in wiki and its pages are
    still in `<repository>.wiki.git`), or Settings → Units → Wiki in Forgejo.

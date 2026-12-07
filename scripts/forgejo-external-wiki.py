@@ -109,7 +109,9 @@ def load(path=CONFIG):
     generators = [str(g).lower() for g in data.get("generators") or []]
     entries, seen = [], set()
     for entry in data["repositories"]:
-        name, mode, url = str(entry["repository"]), str(entry["wiki"]), entry.get("url")
+        name, mode, url = str(entry["repository"]), entry["wiki"], entry.get("url")
+        if not isinstance(mode, str):  # YAML 1.1 reads a bare off as false: the file quotes it
+            raise ValueError(f"{name}: wiki must be a quoted string, one of {', '.join(MODES)}")
         if not REPOSITORY.fullmatch(name) or name in seen:
             raise ValueError(f"{name!r}: not owner/repository, or listed twice")
         if mode not in MODES:
