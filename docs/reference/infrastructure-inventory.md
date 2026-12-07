@@ -16,7 +16,7 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-11-30 · **Source:** Homelab/homelab-iac · commit [821fad7d246a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/821fad7d246a92f59dd8f53fc2940c6892e5302e/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-11-30 · **Source:** Homelab/homelab-iac · commit [2a40df0d0870](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a40df0d0870074cd28ad82e0efc24d19a2b8327/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](/milestones/m013-netbox-inventory-and-ipam) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](/tasks/task-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -44,7 +44,7 @@ Serial numbers and hardware addresses are in NetBox only. "(to verify)" marks a 
 | pve-lab | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16/24 |  | Active | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
 | pve-management | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10/24 |  | Active | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | switch | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3/24 | rack-01 | Active | Core switch; every Proxmox host of doku-lab is plugged into it |
-| truenas | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13/24 |  | Active | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository |
+| truenas | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13/24 |  | Active | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core's former boot disk, one disk: the apps since 2026-12-06), fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), boot-pool (180 GB SATA SSD alone since 2026-12-07, no mirror; the eUSB module stays installed, unused). Not built from this repository |
 
 ## Cabling
 

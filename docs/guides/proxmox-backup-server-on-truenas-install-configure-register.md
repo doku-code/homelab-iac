@@ -11,13 +11,13 @@ tags:
 - proxmox
 - recovery
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [019d9819001f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/019d9819001fce114ea1033683aab1ab203ebc07/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2a40df0d0870](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a40df0d0870074cd28ad82e0efc24d19a2b8327/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](/tasks/task-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](/tasks/task-058-first-operational-workflow-provision-a-disposable-linux-vm-f) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -30,7 +30,7 @@ it is in the repository; facts about PBS and its tools, with versions and source
 | What | Where |
 |---|---|
 | Name, address | `pbs.doku-lab.net` (edge pair, LAN only) → `https://192.168.0.15:8007`; the previous PBS's address (NetBox: VM `pbs`, cluster `truenas`, reserved) |
-| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart; virtio disks on `apps-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/media/template/iso/pbs-installer.iso` |
+| VM | `services/truenas/vms/pbs.yaml`: 2 vCPU (host CPU), 4 GiB, UEFI, autostart **off until step 5** (on 2026-12-06 the VM started at the NAS's boot and sat in the installer; off live since that day); virtio disks on `fast-pool/vms/pbs-os` (32 GiB, serial `PBS-OS`; `fast-pool` is one NVMe disk, moved from `apps-pool` on 2026-12-06) and `backup-pool/pbs-datastore` (500 GiB, serial `PBS-DATASTORE`, attached after the installation); virtio NIC on `bond0` (macvtap: the API offers no bridge; the NAS itself cannot reach the VM, nothing needs it to); CD-ROM `/mnt/backup-pool/media/template/iso/pbs-installer.iso` |
 | Shared values | `services/pbs/pbs.yaml` (address, gateway, DNS, MAC, ISO and checksum, the assistant's container) |
 | Installation | `services/pbs/answer.toml.j2` + `services/pbs/first-boot.sh`, prepared by `scripts/pbs-iso.py` |
 | Configuration | `ansible/roles/pbs`, `ansible/playbooks/configure-pbs.yml`, `ansible/inventories/pbs.yml` |
@@ -496,7 +496,9 @@ operator to choose:
 2. **exclude named guests** (`excluded` in `services/pbs/backup-jobs.yaml`, with the reason): the largest used share is
    pve-management's (74.9 GiB, VM 100 and VM 390 among them);
 3. **grow the zvol**: `backup-pool` has 899 GiB, 730 already reserved or capped (TASK-065), so at most about 169 GiB
-   more, which leaves the pool without headroom.
+   more, which leaves the pool without headroom. Since 2026-12-06 Garage's datasets are on `fast-pool`: 600 GiB are
+   reserved or capped, about 299 GiB could be added once the kept copy `backup-pool/garage` is removed; the pool was
+   SUSPENDED after an I/O fault that day (cleared, scrub clean) and may fail again.
 
 The adjustments applied (2026-12-05):
 1. **keep-monthly 3 → 1** (`pbs_prune` in the role): about a third less stored (daily job 3.74 → 2.52 at 2 %/day);
@@ -569,7 +571,7 @@ What must exist outside PBS, and where it lives:
 | Master private key (passphrase-protected) and the newest configuration archive | the bundle's PBS companion `pbs-recovery-<date>.tar.age` (`make pbs-recovery-export`, same age recipients, next to the bundle) | the configuration archive holds secrets: never in Git, Plane, CI artifacts, logs or public documentation |
 | Master private key on paper, and its passphrase | the operator | independent of every service here |
 | Authentik client secret | Phase `/authentik` | not needed to rebuild: without it the sign-in realm is left alone and root@pam is the way in |
-| The chunks | the zvol `backup-pool/pbs-datastore` | survives a lost system disk; the single USB disk is the open risk below |
+| The chunks | the zvol `backup-pool/pbs-datastore` | survives a lost system disk (`fast-pool`, another disk); the single USB disk is the open risk below |
 
 **The bundle change** (decided, ADR-024 item 4): `doku-secrets.toml` lists `/pbs` in `bootstrap_paths`. The same default
 in `scripts/secrets.py` and the expected tuple in `tests/secrets.py` (`cli_settings()` compares them with the file) are
@@ -582,7 +584,7 @@ Which case needs what:
 - **Phase lost, PBS running**: the cluster keeps its own copies of the token secret and the key
   (`/etc/pve/priv/storage/pbs.pw`, `pbs.enc`): restore `mgmt-secrets-01` (VM 308) from the cluster (*Backup* of the VM,
   or `qmrestore` on its node) without Phase. Nothing here needs the store.
-- **PBS system disk lost, Phase running** (the datastore zvol intact): recreate `apps-pool/vms/pbs-os` (TASK-065), then
+- **PBS system disk lost, Phase running** (the datastore zvol intact): recreate `fast-pool/vms/pbs-os` (TASK-065), then
   checklist steps 2 to 9. The role finds the labelled XFS on the datastore disk, mounts it and takes the datastore over
   without emptying it (`--reuse-datastore`). The tokens are gone with `/etc/proxmox-backup`: the role generates new ones
   and `make pbs-configure` stores them; then `make pbs-proxmox-apply … PBS_PROXMOX_SET_PASSWORD=yes` writes the new
@@ -604,7 +606,8 @@ Which case needs what:
 - **The key itself replaced or lost on the cluster**: never replace it by hand while backups made with it are kept;
   `pbs-proxmox.py` refuses a storage whose key differs from `/pbs`.
 
-**Open risk**: one USB disk holds every backup; a second copy (another disk on the NAS, or a PBS sync job to Garage, the
+**Open risk**: one USB disk holds every backup (it was SUSPENDED by an I/O fault on 2026-12-06, cleared, scrub clean;
+the operator expects it may fail again); a second copy (another disk on the NAS, or a PBS sync job to Garage, the
 data already encrypted by the clients) is follow-up work.
 
 ## Service integration
@@ -638,7 +641,7 @@ data already encrypted by the clients) is follow-up work.
 
 Prerequisites: this change merged, with the `scripts/secrets.py` default and `tests/secrets.py` updated for `/pbs`
 (*Recovery*). **Right after the merge, step 1's `make pbs-secrets`**: `/pbs` is now a bootstrap path, and
-`scripts/secrets.py recovery-export` refuses while it is empty (the bundle already exported stays readable). TASK-065 applied (`make truenas-storage-apply`: zvols `apps-pool/vms/pbs-os` and
+`scripts/secrets.py recovery-export` refuses while it is empty (the bundle already exported stays readable). TASK-065 applied (`make truenas-storage-apply`: zvols `fast-pool/vms/pbs-os` and
 `backup-pool/pbs-datastore`, dataset `backup-pool/media` with `template/iso/` in it); no VM named `pbs` on TrueNAS, or
 one deliberately adopted (step 3); Docker on the workstation; SSH as root to a Proxmox node (192.168.0.10) for the two copies (the workstation has no SSH access to TrueNAS);
 the operator present for step 8 (the master passphrase, kept apart from the paper) with a printer, ideally one that
@@ -689,12 +692,12 @@ sha256sum .local/pbs/pbs-installer.iso
 # 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; watch it on the
 #    VM's display: TrueNAS → Virtualization → pbs → Display) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
-#    prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/apps-pool/vms/pbs-os:
+#    prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/fast-pool/vms/pbs-os:
 #    to attach (order 1000)", the CD-ROM (1001), the NIC (1002), "device DISPLAY: to attach (order 1004); password: set
 #    from the environment", and the datastore disk "attached after the installation (run again with --installed)".
 #    For the VM the first live run left (id 2, STOPPED, its disk with serial 'LvZQ5aZp', no display):
-#      pbs: exists (id 2, STOPPED)
-#        device DISK /dev/zvol/apps-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')
+#      pbs: exists (id 2, STOPPED)     (autostart already False: set by hand on 2026-12-06, no line for it)
+#        device DISK /dev/zvol/fast-pool/vms/pbs-os (id 6): serial to set ('LvZQ5aZp' -> 'PBS-OS')
 #        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)
 #        device DISPLAY: to attach (order 1004); password: set from the environment
 #    "manual: … TRUENAS_VM_DISPLAY_PASSWORD_PBS is not set" means make truenas-vms-secrets has not run.
@@ -710,9 +713,9 @@ scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENA
 #      the TrueNAS interface: Virtualization → pbs) (its devices are attached then)
 #    (exit 3, make: "Error 3": the run stops there; either try may also just succeed). A few minutes later the plan shows
 #    "pbs: exists (id N, STOPPED)" and the devices to attach; apply again: "pbs: attached DISK …", "… CDROM …",
-#    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
+#    "… NIC …", "… DISPLAY", and "pbs: set the serial of DISK /dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'" when TrueNAS
 #    stored another serial (as it did live); exit 0. For the VM of the first run: "pbs: set the serial of DISK
-#    /dev/zvol/apps-pool/vms/pbs-os to 'PBS-OS'", "pbs: attached DISPLAY"; exit 0. "TrueNAS did not keep serial …"
+#    /dev/zvol/fast-pool/vms/pbs-os to 'PBS-OS'", "pbs: attached DISPLAY"; exit 0. "TrueNAS did not keep serial …"
 #    (exit 1): set it in the TrueNAS interface as the line says. Live check: the plan right after the display is
 #    attached shows neither `differs from the store` nor `not comparable` for the display's password; record in
 #    TASK-066 what it showed (no line: compared and equal; "not comparable": vm.query does not return it).
@@ -738,12 +741,15 @@ ssh root@192.168.0.10 'chmod 0644 /mnt/pve/media/template/iso/pbs-installer.iso;
 #    prints: 2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e (the official ISO, services/pbs/pbs.yaml)
 rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 
-# 5. Attach the datastore disk to the stopped VM, start it again.
+# 5. Attach the datastore disk to the stopped VM, start it again. The system is installed and the official ISO has
+#    replaced the prepared one (step 4): set `autostart: true` in services/truenas/vms/pbs.yaml (and its expectation in
+#    tests/truenas-vms.py) first, so the VM comes back with the NAS.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
-#    prints: "pbs: exists (id N, STOPPED)" and "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
+#    prints: "pbs: exists (id N, STOPPED)", "  autostart: False -> True" and
+#    "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
 #    (exit 2, changes to apply: the target succeeds)
 scripts/secrets.py run /truenas -- make truenas-vms-apply TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes TRUENAS_VMS_APPROVED=yes
-#    prints: "pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore", and, when TrueNAS stored a serial of its own
+#    prints: "pbs: updated autostart (a running VM takes it at its next start)", "pbs: attached DISK /dev/zvol/backup-pool/pbs-datastore", and, when TrueNAS stored a serial of its own
 #    for it (as it did for pbs-os), "pbs: set the serial of DISK /dev/zvol/backup-pool/pbs-datastore to
 #    'PBS-DATASTORE'" (configure-pbs.yml formats the datastore disk only by that serial); exit 0
 scripts/secrets.py run /truenas -- make truenas-vms-start TRUENAS_VMS=pbs TRUENAS_VMS_APPROVED=yes

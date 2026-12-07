@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Infrastructure map
 
-> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [793782b29a26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/793782b29a26430bbd34a6da73a3fab3d22b2552/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2a40df0d0870](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a40df0d0870074cd28ad82e0efc24d19a2b8327/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -87,7 +87,7 @@ flowchart TB
 | `pve-lab` | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16 | k3s-server-03, pg-02, dns-02 | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
 | `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-control-01, ts-router-02, home-assistant-01 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | `switch` | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3 |  | Core switch; every Proxmox host of doku-lab is plugged into it |
-| `truenas` | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13 | pbs | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent; pools tank (2 x 8 TB mirror), fastpool (1 TB), apps-pool (180 GB). Not built from this repository |
+| `truenas` | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13 | pbs | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM; pools tank (2 x 8 TB mirror), fast-pool (1 TB NVMe, pve-core's former boot disk, one disk: the apps since 2026-12-06), fastpool (1 TB USB SSD: downloads), backup-pool (1 TB USB disk: PBS datastore, installation media), boot-pool (180 GB SATA SSD alone since 2026-12-07, no mirror; the eUSB module stays installed, unused). Not built from this repository |
 <!-- map:hosts:end -->
 
 `pve-lab` is the holding node: guests of a host under maintenance are parked there, experiments run there, and the

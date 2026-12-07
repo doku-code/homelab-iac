@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [fffa0a2cec4f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fffa0a2cec4f8390ae0d83a5ab69771c30adb32f/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [448b2f786354](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/448b2f786354a524f72ac5ec6bdf1e898d47d551/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -95,6 +95,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-102 | [Authentik integration audit and remediation: applications, providers, outposts and flows against deployed services, Forgejo sign-in, documented exceptions](/tasks/task-102-authentik-integration-audit-and-remediation-applications-pro) | planned | M026 | 2026-12-05 |
 | TASK-103 | [Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](/tasks/task-103-request-and-authentication-logs-access-logs-of-traefik-and-t) | planned | M026 | 2026-12-05 |
 | TASK-104 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](/tasks/task-104-automated-accessibility-verification-synthetic-checks-of-eve) | planned | M026 | 2026-12-05 |
+| TASK-105 | [Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](/tasks/task-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest) | in-progress | M023 | 2026-12-07 |
+| TASK-106 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](/tasks/task-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r) | planned | M023 | 2026-12-07 |
 <!-- map:tasks:end -->
 
 ## Milestones

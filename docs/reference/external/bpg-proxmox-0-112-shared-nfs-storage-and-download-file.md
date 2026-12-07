@@ -11,15 +11,15 @@ tags:
 - opentofu
 - storage
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-06T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # bpg/proxmox 0.112.0: NFS storage, download_file and datastores
 
-> **ID:** REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [5c18d3d39dc9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5c18d3d39dc9b5e5622aa0619a5b8cd228491d05/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md) · `docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md)
+> **ID:** REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [cac40ea26dbf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cac40ea26dbf7d46af5b638be101379021abfdc7/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md) · `docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md)
 >
-> **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
+> **Related:** [Proxmox hosts](/docs/guides/proxmox-hosts) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](/milestones/m023-p0-storage-backup-pool-proxmox-backup-server-shared-installa)
 
 ## Purpose
 
@@ -136,3 +136,21 @@ lead's checklist in the [installation media guide](/docs/guides/proxmox-installa
 - Provider schema printed by `tofu providers schema -json` for `registry.opentofu.org/bpg/proxmox` 0.112.0.
 - Proxmox VE API viewer, `apidoc.js` (Last-Modified 2026-11-25): permission rules of `GET`/`POST /storage`,
   `GET`/`PUT /storage/{storage}`, `GET /nodes/{node}/storage`, `GET`/`DELETE …/content`, `POST …/download-url`.
+
+## Changing the datastore of an existing guest
+
+Read in the provider's source at tag v0.112.0 (`proxmoxtf/resource/vm/vm.go`, `vm/disk/schema.go`,
+`container/container.go`, 2026-12-06), not observed on the cluster:
+
+- `proxmox_virtual_environment_vm`, `disk.datastore_id` (default `local-lvm`) is not `ForceNew`. A change is an
+  update in place: `vmPlanDiskLocationAndSizeChanges` queues a `move_disk` (`delete` of the original) for a disk the
+  VM owns and sets `shutdownForDisksRequired`; `vmUpdate` powers the VM off first, or fails with "move disks
+  between datastores" when `reboot_after_update = false` forbids it (every root of this repository sets it).
+- `initialization.datastore_id` (default `local-lvm`) is not `ForceNew` either. On a change `vmUpdate` powers the
+  VM off, deletes the cloud-init drive and creates `<datastore>:cloudinit` again.
+- `proxmox_virtual_environment_container`, `disk.datastore_id` (default `local`) **is `ForceNew`**: a change
+  replaces the container (destroy, create from the template).
+
+Consequence for the roots: a `disk_datastore` that differs from the live storage shows in the plan as an in-place
+update of a VM's `disk[*].datastore_id` or `initialization[0].datastore_id`, or as `-/+` of a container. See
+[Proxmox hosts](/docs/guides/proxmox-hosts).

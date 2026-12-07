@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Operations
 
-> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [c94b4b3a172d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c94b4b3a172da0a030432401839dbf54efcac987/docs/hubs/operations.md) · `docs/hubs/operations.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
+> **ID:** GUIDE-map-operations · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [cac40ea26dbf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cac40ea26dbf7d46af5b638be101379021abfdc7/docs/hubs/operations.md) · `docs/hubs/operations.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/operations.md)
 >
 > **Related:** [Current handoff and next steps](/docs/handoff)
 
@@ -40,7 +40,8 @@ The commands in use and the current state are in the [handoff](/docs/handoff) ("
    so its pods restart elsewhere one by one. Without that, Kubernetes waits five minutes before it moves them, and
    every service with its single replica on that node is down meanwhile (observed on 2026-11-25).
 3. Volumes of the `local-path` class stay on their node: what uses them waits for the node to return.
-4. Afterwards: `kubectl uncordon <node>`, move the guests back, check PostgreSQL (`patronictl list`) and the runners.
+4. Afterwards: `kubectl uncordon <node>`, move the guests back onto their node's guest storage (`--targetstorage core-vms`
+   to `pve-core`, `lab-vms` to `pve-compute`, `local-lvm` elsewhere: [Proxmox hosts](/docs/guides/proxmox-hosts)), check PostgreSQL (`patronictl list`) and the runners.
 
 ## Known issues
 

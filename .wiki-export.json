@@ -1,12 +1,12 @@
 {
   "generator": "scripts/wiki-export.py",
-  "pages": 258,
+  "pages": 262,
   "repositories": [
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "8611f5b71d51372a0e65810565f9cf4ec1d1f18b",
-      "documents": 218
+      "commit": "3d1e123ce0fee1886540a45814d04499f42c6a13",
+      "documents": 222
     },
     {
       "repository": "doku-automation/doku-netbox-sdk",

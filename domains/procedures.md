@@ -11,7 +11,7 @@ editor: markdown
 
 > How to do things: the guides and the day-to-day operations. Documents whose front matter names one of: `handoff`, `operations`, `type:guide`. [All domains](/domains)
 
-The 16 documents of `docs/guides/` are listed in [docs/guides](/docs/guides); the others:
+The 17 documents of `docs/guides/` are listed in [docs/guides](/docs/guides); the others:
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
