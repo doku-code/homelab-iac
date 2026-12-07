@@ -11,13 +11,13 @@ tags:
 - postgresql
 - garage
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # OpenProject Community Edition
 
-> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [ac3403b2cb77](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ac3403b2cb779aab1c2cf5aea00154d11edda439/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
+> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [579fe81a30c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/579fe81a30c637d6a7cff492a6822f330b253b7b/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
 >
 > **Related:** [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](/tasks/task-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](/tasks/task-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar) · [Garage](/docs/guides/garage) · [Plane Community Edition on k3s](/docs/guides/plane)
 
@@ -123,7 +123,12 @@ The lead runs these on the workstation, in this order (each target refuses witho
 4. `make garage-buckets-plan`, then `make garage-buckets-apply GARAGE_APPLY_APPROVED=yes` (with its usual
    environment, [Garage guide](/docs/guides/garage)) — bucket, key with read and write on it only, the 20 GiB quota and the
    CORS rule.
-5. `make dns-plan`, then `make dns-apply DNS_APPLY_APPROVED=yes DNS_PLAN_SHA256=<printed by the plan>` — the answer `openproject.doku-lab.net → 192.168.0.45`.
+5. `scripts/secrets.py run /dns -- make dns-configure-plan` (read only: Ansible's check mode on both resolvers), then
+   `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes` — the answer
+   `openproject.doku-lab.net → 192.168.0.45`, one resolver at a time. Not `dns-plan`/`dns-apply`: those are the
+   OpenTofu root of the two DNS guests. The check mode hides the configuration's diff (it holds the administrator's
+   hash), so compare the answers instead: before the run only this name differs between `ansible/vars/dns.yml` and
+   what `dig @192.168.0.70` and `@192.168.0.71` answer; after it none does.
 6. `make argocd-access ARGOCD_ACCESS_APPROVED=yes` — applies only `services/argocd/access.yaml`, where the project
    `platform` now allows the chart repository `https://charts.openproject.org` and the namespace `openproject`. Nothing
    else applies that file except `make argocd-deploy`, which also upgrades Argo CD. Without it the project refuses the
@@ -151,17 +156,17 @@ is allowed. Set through Garage's admin API (`UpdateBucket corsRules`), without a
 
 ## Live checklist
 
-Run after the deployment; record the observed output in TASK-092. Every expected output below is what should be seen;
-none of it has been observed yet.
+Run after the deployment; record the observed output in TASK-092. Steps 1 to 5, 9 and 10 were observed as written on
+2026-12-07 (first deployment); the others are still expectations.
 
 | # | Step | Command or action | Expected |
 |---|---|---|---|
-| 1 | Secrets in the store | `scripts/secrets.py inventory` (folders and key names only) | `/openproject`: `OPENPROJECT_SECRET_KEY_BASE`, `OPENPROJECT_ADMIN_PASSWORD`, `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY`; `/postgresql`: `PG_APP_OPENPROJECT_PASSWORD` |
+| 1 | Secrets in the store | `scripts/secrets.py run /openproject -- sh -c 'env \| cut -d= -f1 \| grep ^OPENPROJECT_'` and the same for `/postgresql` with `^PG_APP_OPENPROJECT` (key names only, never a value) | `/openproject`: `OPENPROJECT_SECRET_KEY_BASE`, `OPENPROJECT_ADMIN_PASSWORD`, `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY`; `/postgresql`: `PG_APP_OPENPROJECT_PASSWORD` |
 | 2 | Secrets in the cluster | `kubectl --context doku-lab -n openproject get secrets` | `openproject-secret-key-base`, `openproject-database`, `openproject-s3-credentials`, `openproject-seed-admin`, then the chart's `openproject-core`, `-s3`… after the sync (no value displayed) |
 | 3 | Database and extensions | on the leader as `postgres`: `psql -d openproject -Atc "select extname, extnamespace::regnamespace from pg_extension order by 1"` and `psql -Atc "select rolsuper from pg_roles where rolname='openproject'"` | `btree_gist|pg_catalog`, `pg_trgm|pg_catalog`, `plpgsql|pg_catalog`, `unaccent|pg_catalog`; `f` |
 | 4 | Bucket, quota, CORS | `make garage-buckets-plan` after the apply | `Garage matches services/garage/buckets.yaml` (exit 0); the plan before the apply listed `would set the quota` and `would set the CORS rules` |
 | 5 | First sync | `make openproject-status` | `application openproject: Synced Healthy`; web and worker `1/1`; seeder Job `Complete` (or already replaced); `health check: HTTP 200` |
-| 6 | Demo data replaced | sign in as `admin`; **first** create the first real project (*+ New project*), **then** delete the seeded demonstration projects (`demo-project`, `your-scrum-project`) in *Administration → Projects*, or `DELETE /api/v3/projects/{id}` with the administrator's token. The seeder runs at every sync and seeds the demonstration projects whenever no project exists: deleted in the other order, the next sync (any change, a self-heal, a retry) brings them back | only the projects created on purpose remain, also after the next sync; deletion is a background job (a minute) |
+| 6 | Demo data replaced | **first** create the first real project (`make openproject-structure-apply` creates them all, [structure guide](/docs/guides/openproject-structure#live-checklist-the-lead)), **then** delete the seeded demonstration projects: `make openproject-admin-demo-plan`, then `make openproject-admin-demo-apply OPENPROJECT_DEMO_REMOVAL_APPROVED=yes`. They delete `demo-project` and `your-scrum-project` by exact identifier, only once every DokuLab project exists, and list any other project as kept (by hand, the fallback: *Administration → Projects*). The seeder runs at every sync and seeds the demonstration projects whenever no project exists: deleted in the other order, the next sync (any change, a self-heal, a retry) brings them back | only the projects created on purpose remain, also after the next sync; deletion is a background job (a minute) |
 | 7 | Sign-in | `admin` with the password from Phase; then the operator's own account | dashboard, no password change asked; the sign-in page has no "Create a new account" and no SSO button |
 | 8 | Attachment up and down | attach a small file to a work package, then download it | upload succeeds; the download URL starts with `https://s3.doku-lab.net/openproject-attachments/uploads/` and the file opens; `make garage-buckets-plan` still clean |
 | 9 | Refused access to another bucket | with the attachments key (`scripts/secrets.py run /openproject -- …` an S3 client listing `plane-uploads` or `garage-selftest`) | `AccessDenied` (403) |

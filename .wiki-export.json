@@ -1,12 +1,18 @@
 {
   "generator": "scripts/wiki-export.py",
-  "pages": 286,
+  "pages": 296,
   "repositories": [
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "1b54bd23754d671aefd6cc3804971fd0e01363e6",
-      "documents": 246
+      "commit": "4c7c79a67f1e5c7185390aef0fb59c092ef8dd03",
+      "documents": 248
+    },
+    {
+      "repository": "doku-automation/doku-secrets-sdk",
+      "ref": "tag/v0.1.0",
+      "commit": "d161b01327a80a267cd848b18793260d1e4b0250",
+      "documents": 3
     },
     {
       "repository": "doku-automation/doku-netbox-sdk",
@@ -16,21 +22,27 @@
     },
     {
       "repository": "doku-platform/renovate-config",
-      "ref": "tag/v1.0.0",
-      "commit": "0fc8fce241ffefb35ae61c33b4b5372658c82616",
+      "ref": "tag/v1.1.0",
+      "commit": "ced0678ff0eaae510b3a960abbc9efce2b23d554",
       "documents": 1
     },
     {
       "repository": "doku-automation/doku-tofu-modules",
-      "ref": "tag/v1.0.0",
-      "commit": "a13b0a54412c07e89b2116868f01f3630098ffab",
-      "documents": 5
+      "ref": "tag/v1.2.0",
+      "commit": "15582e400df366af5116ab06013421ba67064988",
+      "documents": 6
     },
     {
       "repository": "doku-automation/doku-ansible-collection",
       "ref": "tag/v0.1.0",
       "commit": "3fc773407d39bd6799d66d8cc60d88a4d6efa019",
       "documents": 3
+    },
+    {
+      "repository": "doku-automation/doku-plane-sdk",
+      "ref": "tag/v0.3.0",
+      "commit": "0ce9d769e79fccb4d632541a0c7f3cbf095b77a0",
+      "documents": 4
     }
   ]
 }

@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2a5197db3953](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a5197db395331de5ab66847c96737ae98f29031/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [a0fbd7422437](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0fbd74224377bdd48d44b9de830f6e33cf56634/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -82,7 +82,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-089 | [doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form](/tasks/task-089-doku-plane-description-write-policy-overwrite-or-unless-edit) | planned | M018 | 2026-12-05 |
 | TASK-090 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](/tasks/task-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the) | planned | M024 | 2026-12-05 |
 | TASK-091 | [Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](/tasks/task-091-guests-keep-resolving-internal-names-no-public-resolver-besi) | in-progress | M015 | 2026-12-05 |
-| TASK-092 | [OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations](/tasks/task-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag) | in-progress | M025 | 2026-12-05 |
+| TASK-092 | [OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations](/tasks/task-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag) | in-progress | M025 | 2026-12-07 |
 | TASK-093 | [Migration source inventory, manifest and a verified pre-migration backup of Plane](/tasks/task-093-migration-source-inventory-manifest-and-a-verified-pre-migra) | in-progress | M025 | 2026-12-05 |
 | TASK-094 | [OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards](/tasks/task-094-openproject-engineering-structure-as-code-project-hierarchy) | in-progress | M025 | 2026-12-05 |
 | TASK-095 | [Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping](/tasks/task-095-migration-tooling-task-records-relations-comments-and-attach) | in-progress | M025 | 2026-12-05 |

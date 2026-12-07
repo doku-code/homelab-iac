@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [6ef62c15a739](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6ef62c15a739c10f51956022984dbffe9f95c2f7/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [9d9e26e99649](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9d9e26e996490496a95dca2971d09bf793d9f589/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](/tasks/task-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](/tasks/task-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](/tasks/task-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file)
 
@@ -227,9 +227,9 @@ what is really there).
 | `scripts/pve-discover.py` (`make mgmt-discover`) | storage check (`--image-datastore local`) | `local` | `pve-management` | — | — | read-only, unchanged |
 | Ansible `get_url` (roles and playbooks) | binaries, archives, signing keys (OpenTofu, k3s, Traefik, runner, …) | — | guests | — | pinned versions | **no installation media**: out of scope |
 
-The doku-tofu-modules module `headless-vm-disposable` (consumed by `disposable-vm`) and the in-repository
-`terraform/modules/headless-vm` (consumed by `deploy-runner` and the legacy `pve-lab-k3s`) take the image as a
-volume ID (`image_id`): they need no change; their callers choose `media`.
+The doku-tofu-modules modules `headless-vm-disposable` (consumed by `disposable-vm`) and `headless-vm` (consumed by
+`deploy-runner` since TASK-109), and the in-repository copy `terraform/modules/headless-vm` (kept only for the legacy
+`pve-lab-k3s`) take the image as a volume ID (`image_id`): they need no change; their callers choose `media`.
 
 ## Live roots: migration notes for the lead
 
@@ -237,7 +237,7 @@ Switching `datastore_id` of a live root's `proxmox_download_file` replaces it: t
 file (the token lacks `Datastore.Allocate`, so the apply fails half-way; with the privilege it deletes a file a
 running guest may still name) and downloads it again. **Do not switch in place.** Per root:
 
-- **VM roots whose disk ignores `import_from`** (`deploy-runner` through `modules/headless-vm`, `ci-runner`, `k3s`,
+- **VM roots whose disk ignores `import_from`** (`deploy-runner` through doku-tofu-modules `headless-vm`, `ci-runner`, `k3s`,
   `storage`, `postgresql`, `dns`, `phase`, `authentik`, `observability`) and **container roots that ignore
   `template_file_id`** (`edge`, `vaultwarden`, `media`): leave as is until a guest is rebuilt. To switch one later,
   in one change: add `removed { from = proxmox_download_file.<name> lifecycle { destroy = false } }` (the pattern

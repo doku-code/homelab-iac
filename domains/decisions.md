@@ -11,7 +11,7 @@ editor: markdown
 
 > Decision records and the contracts the platform keeps. Documents whose front matter names one of: `contract`, `decisions`, `type:decision`. [All domains](/domains)
 
-The 27 documents of `docs/decisions/` are listed in [Decisions](/docs/decisions); the others:
+The 28 documents of `docs/decisions/` are listed in [Decisions](/docs/decisions); the others:
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|

@@ -11,13 +11,13 @@ tags:
 - postgresql
 - garage
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # TASK-092 — OpenProject on k3s through Argo CD: external PostgreSQL, Garage attachments, Phase, edge route and the platform integrations
 
-> **ID:** TASK-092 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [6b65e1ae2b2b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6b65e1ae2b2b49184ddf2f4c673c469852ca349a/tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md) · `tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md)
+> **ID:** TASK-092 · **Type:** task · **Status:** in-progress · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a0fbd7422437](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0fbd74224377bdd48d44b9de830f6e33cf56634/tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md) · `tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-092-openproject-on-k3s-through-argo-cd-external-postgresql-garag.md)
 >
 > **Related:** [M025 — OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](/milestones/m025-openproject-replaces-plane-native-mcp-project-hierarchy-and) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio)
 
@@ -67,7 +67,15 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Merged and gated | cand/b8 through the merge gate (two passes, the workflow file changed); CI success | main 8d659dde31 | 2026-12-07 |
+| Secrets | three values generated into the store (`/openproject` two, `/postgresql` one), none printed; key names present; four Secrets applied in the namespace, the chart's own beside them | `make openproject-secrets-init`, `kubectl get secrets` | 2026-12-07 |
+| Database | role, database and the three extensions created on the leader (pg-03), nothing else changed on the members; `btree_gist`, `pg_trgm`, `unaccent` in `pg_catalog`; role flags super, createdb, createrole all false; 260 tables after the migrations; cluster: leader and two standbys streaming, lag 0 | `make postgresql-configure` (check mode first: no change before the application step), `psql` on the leader | 2026-12-07 |
+| Garage | key, bucket, grant, 20 GiB quota and the CORS rule created; plan again "Garage matches services/garage/buckets.yaml"; with the application's key: its own bucket lists (200), `plane-uploads` and `garage-selftest-a` answer 403 AccessDenied for list and put | `make garage-buckets-plan/apply`, S3 requests signed with the key | 2026-12-07 |
+| DNS | both resolvers and the shared address answer `192.168.0.45`; before the run this was the only name of `ansible/vars/dns.yml` that differed from the live answers (37 names compared); other names and outside names still answer | `make dns-configure-plan`, `make dns-configure` (the guide named the wrong targets: corrected) | 2026-12-07 |
+| Argo CD project | diff showed one namespace and one chart repository added, nothing else | `kubectl diff`, `make argocd-access` | 2026-12-07 |
+| First sync | application Synced, Healthy; seeder Job complete in 73 s; web and worker 1/1 after about 9 minutes; health check HTTP 200; `/mcp` without a token HTTP 401; web 876 Mi, worker 719 Mi at rest (worker close to its expected 768 Mi: checklist step 11 after a day) | `make openproject-deploy`, `make openproject-status` | 2026-12-07 |
+| Homepage | deployed with the card | `make homepage-deploy` | 2026-12-07 |
+| Not done yet | the probe and the two alerts (the agent configuration on `main` does not validate: a stray brace from an earlier merge, corrected by the next change); sign-in, first project, attachment up and down, demonstration projects (the administration tool, in review); isolated restore | | 2026-12-07 |
 
 ## Completion summary
 

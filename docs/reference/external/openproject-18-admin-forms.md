@@ -1,0 +1,204 @@
+---
+title: OpenProject 18.0.1 administration pages and forms
+description: The 18.0.1 routes, form fields, data attributes and API v3 calls scripts/openproject-admin.py relies on, file by file, and what the source did not settle.
+published: true
+tags:
+- api-reference
+- current
+- reference
+- external
+- openproject
+- administration
+editor: markdown
+date: '2026-12-07T00:00:00.000Z'
+dateCreated: '2026-12-07T00:00:00.000Z'
+---
+
+# OpenProject 18.0.1 administration pages and forms
+
+> **ID:** REF-openproject-18-admin-forms · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [a7da750a9268](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7da750a926837399b67818b035b5b9ad2bba77f/docs/reference/external/openproject-18-admin-forms.md) · `docs/reference/external/openproject-18-admin-forms.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-admin-forms.md)
+>
+> **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration)
+
+`scripts/openproject-admin.py` ([guide](/docs/guides/openproject-structure#administration)) submits the
+administration forms of OpenProject 18.0.1 as a browser does. Everything below was read in the source at tag
+`v18.0.1` of `opf/openproject` (paths relative to it). Nothing here was observed on a running instance. The fake
+(`tests/fixtures/openproject/fake_openproject_web.py`) is built from these names.
+
+## Session, sign-in, version
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb` | `match "/login"` (GET, POST), `get "/logout"`, `/account/consent`, `post "/account/confirm_consent"` |
+| `app/views/account/_login.html.erb`, `app/forms/login_form.rb` | the form posts to `/login` with `username`, `password`, optional hidden `back_url`, the `autologin` check box only when that setting is on, submit `login` |
+| `app/controllers/account_controller.rb`, `app/controllers/concerns/accounts/authentication_stages.rb` | a failed sign-in renders the login page with 422. A forced or expired password renders a password-change page instead of signing in. Success redirects (first login: `Setting.after_first_login_redirect_url` or the home page). An authentication stage (consent, a second factor) redirects to its own path. |
+| `app/controllers/concerns/accounts/user_consent.rb`, `app/views/account/_user_consent_check.html.erb` | consent is asked only when `consent_required` is set (default `false`, `config/constants/settings/definition.rb`); the form posts `consent_check` |
+| `lib_static/open_project/authentication/strategies/warden/session.rb` | API v3 accepts the session cookie for a GET. For other methods it needs `Sec-Fetch-Site: same-origin`; without https, `X-Requested-With: XMLHttpRequest` is accepted instead. The tool sends both. |
+| `docs/api/apiv3/tags/root.yml` | `GET /api/v3` shows `coreVersion` to an administrator: the version guard |
+| `config/constants/settings/definition.rb` | `password_active_rules` default lowercase, uppercase, numeric, special; `password_min_length` 10; `api_tokens_enabled` true; `consent_required` false |
+
+## Statuses (checklist B)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb`, `app/controllers/statuses_controller.rb` | `GET /statuses/new`; `POST /statuses` redirects to the index; `GET /statuses/:id/edit`; `PATCH /statuses/:id` (form `_method`), 303. Administrators only. |
+| `app/forms/statuses/form.rb`, `app/models/permitted_params.rb` (`status`) | `status[name]` (required), `status[default_done_ratio]` (required), `status[category]` (radio), `status[is_default]`, `status[is_readonly]`, `status[excluded_from_totals]` (check boxes with a hidden `0`), `status[color_id]` |
+| `app/models/status.rb` | `enum :category, { to_do, in_progress, closed }`. `after_save :unmark_old_default_value`: a new default unmarks the old one. |
+
+## Types (checklist C)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb` | `resources :types` (index, destroy); `GET /types/creation_wizard/new`, `POST /types/creation_wizard`; per type the `type_variant_configuration` concern: `/types/:id/form_configuration/edit`, `/types/:id/workflow/edit`, `/types/:id/workflow/matrix`, `/types/:id/projects/edit`, `POST /types/:id/projects/link` |
+| `app/controllers/work_package_types/creation_wizard_controller.rb` | `type[name]` (also `description`, `color_id`, `is_milestone`, `is_in_roadmap`, `allow_project_variants`). The type exists after this first POST, which redirects to the next wizard step. The new type reuses a workflow already in use (the first in display order) and the first form configuration, and discards its own. |
+| `app/models/type.rb`, `app/models/type_variant.rb` | each type has a default variant; a variant names a `Workflow` and a `FormConfiguration` |
+
+## Custom fields and form configurations (checklist D)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb` (`resources :work_package_custom_fields`) | `/admin/settings/work_package_custom_fields` (index), `/new`, `POST` (create), `/:id/edit`, `PATCH /:id` |
+| `app/controllers/admin/settings/custom_fields_base_controller.rb`, `app/controllers/concerns/custom_fields/shared_actions.rb` | the new page takes `field_format`. The create action needs a top-level `type` (`permitted_params.custom_field_type`) and redirects to the edit page. |
+| `app/forms/custom_fields/details_form.rb` | on the new page only: the top-level hidden `type` and the hidden `custom_field[field_format]` (so an edit page does not show the format; the structure plan checks it in the work package schema); then `custom_field[name]` (required), `min_length`, `max_length`, `regexp`, `default_value`, `is_required`, `is_filter`, `searchable`, `admin_only`, each when the format offers it |
+| `app/models/projects/scopes/available_custom_fields.rb` | a work package field is offered in a project when a variant enabled there has it in its form configuration. There is no "For all projects" for work package fields. |
+| `app/components/work_package_types/form_configuration/read_only_banner_component.html.erb` | the type's form configuration tab links `/forms/:id/edit` (for an administrator, in administration) |
+| `config/routes.rb` (`resources :form_configurations, path: "forms"`), `app/controllers/form_configurations/attributes_controller.rb`, `app/services/work_package_types/form_configuration_rows/move_service.rb` | `GET /forms/:id/edit` (reconciles the editor's records). `PUT /forms/:form_id/attributes/:id/move` with `list_type=attribute`, `list_id=<group id>`, `prev_id` (the item to follow; empty for first); `list_type=inactive_attribute` deactivates. |
+| `group_component.rb`, `inactive_attributes_list_component.rb`, `attribute_item_data.rb`, `sortable_types.rb` (`work_package_types/form_configuration`) | groups carry `data-group-key` (`details` for Details, `app/models/type/attribute_groups.rb`) and a list with `data-sortable-lists--list-type-value="attribute"` and `data-sortable-lists--list-id-value=<group id>`; the inactive list has `…list-type-value="inactive_attribute"`; each row has `data-attr-key="custom_field<N>"` and `data-sortable-lists--item-id-value=<record id>` |
+
+## Roles (checklist E)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb`, `app/controllers/roles_controller.rb` | `GET /admin/roles/new`, `POST /admin/roles`, `GET /admin/roles/:id/edit`, `PATCH /admin/roles/:id` (sets the permissions exactly) |
+| `app/views/roles/_form.html.erb`, `_permissions.html.erb`, `app/models/permitted_params.rb` (`role`) | `role[name]`, `role[permissions][]` (one check box per permission, value = permission name, and a hidden empty value), `global_role`, `copy_workflow_from` |
+| `app/helpers/roles_helper.rb#setable_permissions`, `app/contracts/roles/base_contract.rb#assignable_permissions` | the form's check boxes are the assignable permissions without the public and the hidden ones (`reject { (!keep_public && permission.public?) \|\| permission.hidden? }`), grouped by enabled module |
+| `app/services/roles/set_attributes_service.rb` | every save of a project role adds all public permissions (`model.permissions += OpenProject::AccessControl.public_permissions`); the edit form does not show them |
+| `app/contracts/roles/base_contract.rb#check_permission_prerequisites` | a permission's `dependencies` are validated (an unmet one refuses the save), never added; hidden permissions are exempt |
+| `app/controllers/roles_controller.rb#new` | the new form pre-checks the permissions of the built-in role *Non member*; the tool submits only its own values |
+
+Public project permissions at v18.0.1 (`public: true`), recorded with their line in
+`services/openproject/permissions-18.0.1.yaml` (`tests/fixtures/openproject/reduce-permissions.py`):
+
+| Permission | Declared at |
+|---|---|
+| `view_project` | `config/initializers/permissions.rb:120` |
+| `search_project` | `config/initializers/permissions.rb:128` |
+| `view_news` | `config/initializers/permissions.rb:563` |
+| `view_messages` | `config/initializers/permissions.rb:613` |
+| `view_project_activity` | `config/initializers/permissions.rb:645` |
+
+No project permission of the two files is hidden. `structure.yaml` keeps the public ones it names (`view_project` in
+every role, `search_project` and `view_project_activity` in the lead's) as the statement of what a role can do; the
+tool neither looks for their check boxes nor compares them. A save adds no dependency, so the read back expects
+exactly the file's other permissions; `scripts/openproject_config.py` refuses a role without a non-public
+dependency of one of its permissions.
+
+## Workflows (checklist F)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb` (`resources :workflows`) | `/workflows/:id/edit`, `GET`/`PATCH /workflows/:workflow_id/matrix` |
+| `app/controllers/workflows/matrix_controller.rb` | `show` answers only a Turbo Frame request (otherwise it redirects); `update` answers turbo streams |
+| `app/models/workflows/matrix_context.rb` | `tab` ∈ always, author, assignee; an update needs an explicit selection (`role_ids[]` naming exactly the roles shown); `status_ids[]` chooses the statuses shown; a variant's matrix under a type is read-only, the standalone one is not |
+| `app/services/workflows/matrix_update_service.rb`, `bulk_update_service.rb` | `status[<old>][<new>]` keys; the update replaces that role's transitions on that tab in that workflow |
+| `app/components/workflows/matrix_table_component.html.erb` | check boxes named `status[<old>][<new>]`, `checked` when the transition exists |
+| `app/components/workflows/matrix_editor_component.html.erb` | the type's matrix frame (`/types/:id/workflow/matrix?role_ids[]=…`) shows the read-only box with the link `/workflows/:id/edit` |
+
+## Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)
+
+| File | Relied on |
+|---|---|
+| `app/controllers/work_package_types/projects_tab_controller.rb`, `app/components/work_package_types/projects_tab/add_form_component.rb` | `POST /types/:id/projects/link` with `project_ids[]` = `{"nodeId":"<project id>"}` adds the type's variant to those projects (a switch from another variant of the type asks first: the tool links only projects without the type) |
+| `app/controllers/projects/settings/work_packages/types_controller.rb` | the per-project way (`variant_id` from an autocompleter): not used |
+| `docs/api/apiv3/paths/project.yml` | `DELETE /api/v3/projects/:id`: 204, deleted by a background job; no status endpoint |
+| API v3 (`REF-openproject-api-v3`) | memberships filtered by `project` and `principal`; `DELETE /api/v3/memberships/:id` |
+
+## Accounts and API tokens (the live checklist's account step)
+
+| File | Relied on |
+|---|---|
+| `config/routes.rb` | `get "/users/:id/edit(/:tab)"`, `PUT /users/:id`, `POST /users/:id/change_status` |
+| `app/views/users/_general.html.erb`, `app/components/users/form_component.rb`, `app/forms/users/form/authentication_form.rb` | the general tab's form (`method: :put`) has `user[password]`, `user[password_confirmation]`, `user[force_password_change]` (check box) and the unscoped `assign_random_password`, `send_information` |
+| `app/controllers/users_controller.rb#update`, `app/models/permitted_params.rb#user_create_as_admin` | an administrator sets another user's password without confirming its own (`Users::BaseContract#password_writable?`). A password for an *invited* user activates the account, sets `force_password_change` and mails the password; for an active user the form's `force_password_change` applies. |
+| `app/controllers/my/access_tokens_controller.rb`, `config/routes.rb` (`namespace :my`) | `GET /my/access_tokens/dialog?token_type=api`; `POST /my/access_tokens/generate_api_key` with `token_api[token_name]`, `token_api[expiry]` (`never` = no expiry); `DELETE /my/access_tokens/:id/revoke_api_key` (the owner revokes their own; it answers `redirect_to action: :index, status: :see_other`, line 132). The tool takes a tokens-page read or a revocation as valid only when it ends on `/my/access_tokens` and lists every token known to exist: an expired session's login page answers 200 too |
+| `app/components/my/access_token/new_access_token_form.rb`, `access_token_created_dialog_component.html.erb`, `api/row_component.rb` | the created dialog shows the token once in an input named `openproject_api_access_token`; each row of the list shows the token's name and its revoke path |
+| `app/contracts/api_tokens/create_contract.rb` (lines 36, 44-46), `app/models/token/named.rb` | a user's API token names are unique (`token_name_is_unique`: `errors.add(:token_name, :in_use)`); API tokens are not single-valued, so older ones stay until revoked. The tool revokes the older `homelab-iac` tokens before it mints |
+| `app/components/my/access_token/api/table_component.rb`, `app/components/op_primer/border_box_row_component.html.erb` | `token_name` is the main column: rendered first in its row as the cell with `role="rowheader"`; the revoke link sits in the row's action cell after it. The tool reads the name from that cell and compares it exactly |
+
+## Boards
+
+| File | Relied on |
+|---|---|
+| `modules/boards/config/routes.rb`, `modules/boards/app/controllers/boards/boards_controller.rb`, `modules/boards/app/views/boards/boards/_form.html.erb` | `GET /projects/:id/boards/new`; `POST /projects/:id/boards` with `boards_grid[name]`, `boards_grid[attribute]` (`status`) |
+| `modules/boards/app/services/boards/status_board_create_service.rb`, `base_create_service.rb` | an action board with one widget, `work_package_query`, whose options are `queryId` and the filter of the default status; its query is public, sorted manual then id |
+| `docs/api/apiv3/paths/grids.yml`, `grid.yml`, `components/schemas/grid_write_model.yml`, `grid_widget_model.yml` | `GET /api/v3/grids`, `GET`/`PATCH /api/v3/grids/:id` with `rowCount`, `columnCount`, `widgets` (`id` null for a new one) |
+
+## What the source did not settle
+
+In the order the lead meets them. First administration plan and apply (live checklist steps 2 and 3):
+
+1. **Login page.** The administrator's login is `admin` (`OPENPROJECT_ADMIN_LOGIN` otherwise). The sign-in answers
+   with a redirect away from `/login` on success.
+2. **Form markup.** The Primer forms render a `required` attribute on required inputs, and Rails check boxes render
+   a hidden `0` before the box. The form check depends on both.
+   - On the edit page of the status that is the default now, `status[is_default]` may be disabled. If it is, the
+     read back of the default flag reads the hidden `0`, and making Backlog the default (or checking it again)
+     stops with "read back differs in default".
+3. **Custom field list.** `/admin/settings/work_package_custom_fields` links each field's edit page with the field
+   name as the link text.
+4. **Type wizard.** A type created by the wizard's first step alone (no further wizard step) is complete and
+   usable.
+5. **Form configuration editor.**
+   - The editor lists a new custom field as a movable inactive row after its first `GET /forms/:id/edit`.
+   - Groups and their rows appear in document order (list, then its rows).
+   - The tool places the field after the last row of Details.
+6. **Workflow ids.** The type's matrix frame (`/types/:id/workflow/matrix` with a `Turbo-Frame` header) carries
+   the `/workflows/:id/edit` link even when no role has a transition yet.
+   - Before the DokuLab roles exist (the plan), the frame is asked for the first role of `/api/v3/roles`, which
+     may be a built-in role (Non member, Anonymous). The frame is assumed to link the workflow for that role too;
+     if not, the plan shows a PROBLEM `… links no workflow` for each type (exit 1) until the roles exist.
+7. **Workflow matrix.**
+   - `status_ids[]` with every status id shows every pair.
+   - The `PATCH` needs no further parameter (`displayed_status_ids`, `indeterminate_status`) for a single role.
+8. **Token dialog.**
+   - The dialog answers a GET with the form inside a turbo stream.
+   - The created-token input's `value` attribute is the plain token.
+   - Every row of the token list shows its name in the `rowheader` cell before its revoke path.
+9. **Secret store** (first met when the administrator's token is stored).
+   - Settled in review 1 from the code: `scripts/secrets.py set <path>` reads the path, writes only the given keys
+     and deletes nothing, so `OPENPROJECT_ADMIN_PASSWORD` at `/openproject` stays, and the worker's and the
+     reader's tokens can share `/openproject-checks`.
+   - `secrets.py run` exits 2 alike for a path with no secrets yet (doku_secrets `EmptyPathError`, and the
+     Infisical branch: "<store>: no secrets at <path>") and for a store it cannot read (`StoreCommandError`). The
+     tool reads the run's standard error (names only, never values): "no secrets at <path>" means absent. For other
+     wording it runs `/openproject` (the path it was started under) as a control: that succeeds, so the path is
+     absent and a token is minted; that fails too, so the store is unreadable, a PROBLEM, and nothing is minted or
+     reset.
+   - After `set` succeeded (it reads the value back and compares it), a confirming read that answers absent or
+     unreadable stops apply without revoking: the token is stored and verified ("run plan again"). Only a stored
+     token that answers as another account, or not at all, is revoked.
+
+Second administration apply (live checklist step 6) and the demonstration projects (step 8):
+
+10. **Projects tab.** `POST /types/:id/projects/link` accepts the JSON node values without the tree's other
+    fields, and answers 200.
+11. **Session API writes.** The reverse proxy in front of OpenProject passes `Sec-Fetch-Site` through unchanged.
+    If it does not, the first API write (removing the administrator's membership, or a board query) fails with 401.
+12. **Accounts.**
+    - The first password of an invited account is mailed to the `.invalid` address. The tool throws it away: a
+      second submit, on the now active account and without `send_information`, sets a fresh password with no
+      forced change, and only that one signs in. The mailed one never authenticates anything.
+    - The instance's password rules are no stricter than 40 random characters of every class.
+    - A second factor is not enforced. If it is, the account's sign-in stops with an error.
+13. **Boards.**
+    - The grid's scope is `/projects/<identifier>/boards` (or the project id).
+    - The default status at board creation is Backlog (step B makes it so).
+    - A column query created through API v3 with `hidden: true`, sorted manually then by id, behaves as one the
+      interface creates.
+    - Copying the first widget's options with another status id makes a valid column.
+14. **Demonstration projects.** `DELETE /api/v3/projects/:id` with the session (the documentation names an
+    administrator, not the authentication).
+    - `/api/v3/projects` with the filter `active` = `f` lists the archived projects to an administrator. The tool
+      reads `t` and `f` separately and merges them, so an archived subproject keeps its demonstration parent. If
+      archived projects are not listed, an archived child goes unseen and is deleted with its parent: look under
+      Administration → Projects for archived children of the two before `demo-apply`.

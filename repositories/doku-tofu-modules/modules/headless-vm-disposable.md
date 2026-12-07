@@ -8,7 +8,7 @@ editor: markdown
 
 # headless-vm-disposable
 
-> **Source:** doku-automation/doku-tofu-modules · commit [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/a13b0a54412c07e89b2116868f01f3630098ffab/modules/headless-vm-disposable/README.md) · `modules/headless-vm-disposable/README.md` · [on v1.0.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.0.0/modules/headless-vm-disposable/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/modules/headless-vm-disposable/README.md) · `modules/headless-vm-disposable/README.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/modules/headless-vm-disposable/README.md)
 
 The [`headless-vm`](/repositories/doku-tofu-modules/modules/headless-vm) module for short-lived VMs (CI runners, test machines): same inputs,
 outputs, defaults and resource body, but **without** `lifecycle { prevent_destroy = true }`, so
@@ -25,7 +25,7 @@ the change here.
 
 ```hcl
 module "ci_vm" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.0.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.2.0"
 
   profile = {
     node           = "pve-lab"
@@ -43,8 +43,14 @@ module "ci_vm" {
   image_id       = proxmox_download_file.debian.id
   ssh_public_key = file("${path.module}/keys/ci.pub")
   started        = true
+  description    = "netbox-lease: ${var.lease_id}" # `description` needs v1.1.0 or later
+  # The image has no qemu-guest-agent; Ansible installs it after the apply, so do not wait 15 minutes for it.
+  agent_timeout = "30s" # `agent_timeout` needs v1.2.0 or later
 }
 ```
+
+Set `agent_timeout` only when the guest agent is installed after `tofu apply`; the configuration step must then
+not depend on the agent (see [Guest agent wait](/repositories/doku-tofu-modules/modules/headless-vm#guest-agent-wait)).
 
 Do not switch an existing long-lived VM to this module only to destroy it; changing `source` between the two
 modules keeps the resource address, so a switch alone plans no changes but silently removes the guard.
@@ -57,6 +63,7 @@ Identical to [`headless-vm`](/repositories/doku-tofu-modules/modules/headless-vm
 
 `tests/profiles.tftest.hcl` and `tests/fixtures/` are copies of the `headless-vm` tests;
 `tests/disposable.tftest.hcl` (only here) additionally applies the module with the mock provider and then
-destroys it in a second run that switches the module call off (`tests/fixtures/toggle`). With `prevent_destroy`
+destroys it in a second run that switches the module call off (`tests/fixtures/toggle`), both with
+`agent_timeout = "30s"` as a disposable root sets it. With `prevent_destroy`
 that run fails. The destroy is an explicit run because a destroy refused during `tofu test` cleanup is only
 printed and does not change the exit code (OpenTofu 1.13.9); `scripts/ci-checks.sh` also fails on that message.

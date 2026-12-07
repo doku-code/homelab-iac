@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [793782b29a26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/793782b29a26430bbd34a6da73a3fab3d22b2552/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [a0fbd7422437](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0fbd74224377bdd48d44b9de830f6e33cf56634/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -60,6 +60,8 @@ flowchart TB
   subgraph pve_compute["pve-compute · 192.168.0.14"]
     deploy_runner_01["deploy-runner-01<br/>Deployment runner"]
     ci_runner_01["ci-runner-01<br/>CI runner"]
+    mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
+    mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
     k3s_server_01["k3s-server-01<br/>k3s server"]
     storage_01["storage-01<br/>Storage"]
     pg_03["pg-03<br/>PostgreSQL"]
@@ -69,8 +71,10 @@ flowchart TB
     k3s_server_02["k3s-server-02<br/>k3s server"]
     pg_01["pg-01<br/>PostgreSQL"]
     dns_01["dns-01<br/>DNS"]
+    infra_edge_02["infra-edge-02<br/>Edge proxy"]
   end
   subgraph pve_infra["pve-infra · 192.168.0.12"]
+    infra_edge_01["infra-edge-01<br/>Edge proxy"]
     jellyfin["jellyfin<br/>Media"]
     seerr["seerr<br/>Media"]
     radarr["radarr<br/>Media"]
@@ -79,12 +83,15 @@ flowchart TB
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]
     k3s_server_03["k3s-server-03<br/>k3s server"]
+    infra_identity_01["infra-identity-01<br/>Single sign-on"]
     pg_02["pg-02<br/>PostgreSQL"]
     dns_02["dns-02<br/>DNS"]
+    lab_disp_01["lab-disp-01<br/>Disposable VM"]
   end
   subgraph pve_management["pve-management · 192.168.0.10"]
     mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     ts_router_02["ts-router-02<br/>Tailscale router"]
+    infra_observability_01["infra-observability-01<br/>Observability"]
     home_assistant_01["home-assistant-01<br/>Home automation"]
   end
   switch["switch · 192.168.0.3<br/>Switch"]

@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [43922bd7dc3b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/43922bd7dc3b08767809f5a8c231badf82f0f650/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2ae7154a50d3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2ae7154a50d338765d976e7c1d3924ea3dfa6d86/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -62,6 +62,7 @@ The table lists paths, never values.
 | `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-configure`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
+| `/forgejo-packages` | `make sdk-release-upload` |
 | `/forgejo-runner/ci-runner-02` | `make ci-runner-pool-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/publish` | `make ci-runner-configure` |

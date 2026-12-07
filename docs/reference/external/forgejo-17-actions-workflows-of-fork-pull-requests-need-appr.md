@@ -11,13 +11,13 @@ tags:
 - forgejo
 - security
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Forgejo 17 Actions: workflows of fork pull requests need approval
 
-> **ID:** REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [d4081584118f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d4081584118f87c3959cd72b108f7b26cc87f759/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md) · `docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md)
+> **ID:** REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [f77836f370be](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f77836f370be70f1113779605da007237b228af4/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md) · `docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) · [M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](/milestones/m024-ci-cd-performance-runner-pool-runtime-images-caching-workflo)
 
@@ -45,7 +45,7 @@ to it). No API call is used by this project. [verified: source]
 | Expiry | trust given with Approve always is revoked automatically when that author has submitted no pull request for more than three months [verified: source] |
 | Blocking a user | revokes their trust on every repository of the blocker and cancels their runs there [verified: source] |
 | Which workflow files run | for a trusted author, the pull request's own, except for `pull_request_target`, which always runs the base branch's; for an untrusted pull request a trusted user triggers, the target branch's [verified: source] |
-| Secrets | the page does not say what a fork pull request's run receives [unverified] |
+| Secrets | this page does not say; the Actions reference (v17.0) does: the `secrets` context "is empty if the event that triggered the workflow is `pull_request` and the head is from a fork"; `pull_request_target` gets the base repository's secrets; organization secrets reach every repository of the organization (basic concepts). Every non-fork job is handed all of them, named or not (Gitea/Forgejo source `GetSecretsOfTask`) [verified: docs 2026-12-07; source: not yet read at v17.0.1] |
 
 ### Jobs waiting for a runner (used before starting the publication process)
 

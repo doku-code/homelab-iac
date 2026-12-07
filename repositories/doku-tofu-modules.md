@@ -8,7 +8,7 @@ editor: markdown
 
 # doku-tofu-modules
 
-> **Source:** doku-automation/doku-tofu-modules · commit [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/a13b0a54412c07e89b2116868f01f3630098ffab/README.md) · `README.md` · [on v1.0.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.0.0/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/README.md) · `README.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/README.md)
 
 Reusable OpenTofu modules for DokuLab (Proxmox VE via the `bpg/proxmox` provider), released as Git tags.
 Roots in other repositories consume a module by tag; nothing here holds state, credentials or environment data.
@@ -24,7 +24,7 @@ Reference a release tag, never a branch:
 
 ```hcl
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.0.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.2.0"
   # inputs: see modules/headless-vm/README.md
 }
 ```
@@ -32,7 +32,7 @@ module "runner" {
 Then run `tofu init -upgrade` (or `tofu get -update`) in the root. The root keeps pinning its engine and its own
 `bpg/proxmox` version in its lock file; the module pins `bpg/proxmox` exactly (`0.112.0`), so the root's
 constraint must allow that version. Switching from the former local path (`../../modules/headless-vm`) to the
-`v1.0.0` tag keeps the resource addresses, so the plan shows no changes.
+`v1.0.0` tag (or any later 1.x tag) keeps the resource addresses, so the plan shows no changes.
 
 The `.terraform.lock.hcl` files under `modules/` and `examples/` only make CI's `tofu init -lockfile=readonly`
 reproducible; OpenTofu ignores a module's lock file, so they do not constrain consumers (only the root's own lock
@@ -70,11 +70,12 @@ Proxmox. CI runs the same script on pull requests and pushes to `main` (`.forgej
 
 ## License
 
-[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.0.0/LICENSE)
+[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/LICENSE)
 
 ## Documentation of this release
 
 - [AGENTS.md](/repositories/doku-tofu-modules/agents) (`AGENTS.md`)
 - [Changelog](/repositories/doku-tofu-modules/changelog) (`CHANGELOG.md`)
+- [Guest agent wait in `bpg/proxmox` 0.112.0](/repositories/doku-tofu-modules/docs/bpg-proxmox-agent-wait) (`docs/bpg-proxmox-agent-wait.md`)
 - [headless-vm-disposable](/repositories/doku-tofu-modules/modules/headless-vm-disposable) (`modules/headless-vm-disposable/README.md`)
 - [headless-vm](/repositories/doku-tofu-modules/modules/headless-vm) (`modules/headless-vm/README.md`)

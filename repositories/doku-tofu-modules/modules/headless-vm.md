@@ -8,7 +8,7 @@ editor: markdown
 
 # headless-vm
 
-> **Source:** doku-automation/doku-tofu-modules · commit [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/a13b0a54412c07e89b2116868f01f3630098ffab/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.0.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.0.0/modules/headless-vm/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/modules/headless-vm/README.md)
 
 One headless Proxmox VE VM (`proxmox_virtual_environment_vm.this`) for the `bpg/proxmox` provider:
 q35, VirtIO SCSI single, one VirtIO NIC with the Proxmox firewall on, QEMU guest agent, a disk
@@ -22,7 +22,7 @@ which is identical apart from that guard.
 
 ```hcl
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.0.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.2.0"
 
   profile = {
     node           = "pve-core"
@@ -44,10 +44,13 @@ module "runner" {
   on_boot        = true
   disk_discard   = "on"
   disk_ssd       = true
+  description    = "Deploy runner, managed by OpenTofu." # optional (v1.1.0+); omit to leave it unset
+  # agent_timeout: omit (provider default 15m) when the image or cloud-init starts qemu-guest-agent;
+  # see "Guest agent wait" below (v1.2.0+).
 }
 ```
 
-A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.0.0/examples/headless-vm/).
+A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/examples/headless-vm/).
 
 ## Requirements
 
@@ -70,6 +73,8 @@ A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-aut
 | `disk_discard` | `string` | `"ignore"` | `"on"` passes guest TRIM through (thin pools) or `"ignore"`. |
 | `disk_ssd` | `bool` | `false` | Expose the disk to the guest as an SSD. |
 | `cpu_type` | `string` | `"x86-64-v2-AES"` | QEMU CPU model. `x86-64-v2-AES` keeps guests migratable; standalone hosts may use `host`. |
+| `description` | `string` | `null` | VM description (Proxmox "Notes"), passed to the provider unchanged (the provider or Proxmox VE may normalise whitespace or CRLF). `null` leaves the argument unset, exactly as in v1.0.0. The module limits it to 8192 UTF-8 bytes, stricter than Proxmox VE's 8 KiB character limit; no other restriction. Since v1.1.0. |
+| `agent_timeout` | `string` | `null` | How long the provider waits for the QEMU guest agent to report an IP address (`agent.timeout`), at the end of a create or update and on every refresh of a VM whose `started` is `true`. On expiry the provider only warns. `null` leaves the argument unset (provider default `15m`), exactly as in v1.1.0. Whole hours, minutes and seconds greater than zero (`"30s"`, `"2m"`, `"1h30m"`). Since v1.2.0; see [Guest agent wait](#guest-agent-wait). |
 
 ## Outputs
 
@@ -83,6 +88,20 @@ A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-aut
 - `lifecycle`: `prevent_destroy = true`; `ignore_changes = [started, disk[0].import_from]`, so a stopped/started VM
   or a VM live-migrated to a node with its own image copy is not touched.
 
+## Guest agent wait
+
+The agent is always enabled, so `bpg/proxmox` waits for it to report an IP address after creating a started VM
+and on every refresh, by default for 15 minutes, and then only warns. A cloud image without `qemu-guest-agent`
+whose agent is installed later (for example by Ansible after `tofu apply`) therefore makes every apply wait the
+full 15 minutes. Such roots set `agent_timeout` short (for example `"30s"`); the agent-reported addresses in the
+`vm` output (`ipv4_addresses`, …) then stay empty until a refresh after the agent runs. Leave it unset when the
+image or cloud-init starts the agent. Setting it on an existing VM is an in-place update of the `agent` block that
+does not reboot the VM (the provider warns that a reboot is required).
+
+What the provider does in each case, the options considered (this input, the agent installed by cloud-init, an
+image that ships it) and the recommendation are in
+[docs/bpg-proxmox-agent-wait.md](/repositories/doku-tofu-modules/docs/bpg-proxmox-agent-wait).
+
 ## Tests
 
 ```sh
@@ -91,5 +110,6 @@ tofu -chdir=modules/headless-vm test
 ```
 
 The tests use `mock_provider "proxmox"` (no credentials, no network to Proxmox) and plan the module through
-the fixture roots in `tests/fixtures/` for a defaults-only profile and a fully overridden profile, plus
-the input validations.
+the fixture roots in `tests/fixtures/` for a defaults-only profile (which also asserts that `description` and
+`agent.timeout` stay null, as in v1.1.0) and a fully overridden profile, the `description` size limit at 8192 bytes
+(ASCII and multi-byte), `agent_timeout` passed as null and as a compound duration, plus the input validations.

@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [1b54bd23754d](https://git.doku-lab.net/Homelab/homelab-iac/commit/1b54bd23754d671aefd6cc3804971fd0e01363e6). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [4c7c79a67f1e](https://git.doku-lab.net/Homelab/homelab-iac/commit/4c7c79a67f1e5c7185390aef0fb59c092ef8dd03). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Domains
 
@@ -23,13 +23,13 @@ editor: markdown
 - [Databases and data services](/domains/data-services) (17)
 - [Garage object storage](/domains/garage) (11)
 - [Backup and recovery](/domains/recovery) (19)
-- [Forgejo and CI/CD](/domains/forgejo) (22)
+- [Forgejo and CI/CD](/domains/forgejo) (23)
 - [Plane and orchestration](/domains/plane) (14)
-- [SDK catalog and interfaces](/domains/sdk) (29)
+- [SDK catalog and interfaces](/domains/sdk) (33)
 - [Procedures](/domains/procedures) (24)
 - [Troubleshooting](/domains/troubleshooting) (12)
-- [Security and access](/domains/security) (18)
-- [Decisions and contracts](/domains/decisions) (28)
+- [Security and access](/domains/security) (19)
+- [Decisions and contracts](/domains/decisions) (29)
 
 ## Start here
 
@@ -56,11 +56,13 @@ editor: markdown
 
 | Repository | Published revision | Documents |
 |------------|--------------------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [1b54bd23754d](https://git.doku-lab.net/Homelab/homelab-iac/commit/1b54bd23754d671aefd6cc3804971fd0e01363e6) | 246 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [4c7c79a67f1e](https://git.doku-lab.net/Homelab/homelab-iac/commit/4c7c79a67f1e5c7185390aef0fb59c092ef8dd03) | 248 |
+| [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | 3 |
-| [doku-platform/renovate-config](/repositories/renovate-config) | v1.0.0 at [0fc8fce241ff](https://git.doku-lab.net/doku-platform/renovate-config/commit/0fc8fce241ffefb35ae61c33b4b5372658c82616) | 1 |
-| [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.0.0 at [a13b0a54412c](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/a13b0a54412c07e89b2116868f01f3630098ffab) | 5 |
+| [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | 1 |
+| [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.2.0 at [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/15582e400df366af5116ab06013421ba67064988) | 6 |
 | [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.1.0 at [3fc773407d39](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/3fc773407d39bd6799d66d8cc60d88a4d6efa019) | 3 |
+| [doku-automation/doku-plane-sdk](/repositories/doku-plane-sdk) | v0.3.0 at [0ce9d769e79f](https://git.doku-lab.net/doku-automation/doku-plane-sdk/commit/0ce9d769e79fccb4d632541a0c7f3cbf095b77a0) | 4 |
 
 ## Records
 

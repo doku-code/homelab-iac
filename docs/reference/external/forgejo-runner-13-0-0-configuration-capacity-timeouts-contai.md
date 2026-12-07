@@ -11,13 +11,13 @@ tags:
 - ci
 - runner
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache
 
-> **ID:** REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [74c417d4923d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/74c417d4923d5c0ea798b47ffb38d528f25dfec5/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) · `docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md)
+> **ID:** REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [10de1e903f33](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10de1e903f33e58f2e87674d28c6b091ff42e54d/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) · `docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md)
 >
 > **Related:** [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](/tasks/task-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through) · [M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](/milestones/m024-ci-cd-performance-runner-pool-runtime-images-caching-workflo)
 
@@ -37,6 +37,7 @@ of `code.forgejo.org/forgejo/runner`: `internal/pkg/config/config.example.yaml`,
 | `runner.timeout` | longest a job may run (example: `3h`) | the Forgejo instance may stop jobs sooner; a negative value is ignored with a warning [verified: config.go] |
 | `runner.shutdown_timeout` | on TERM/INT, how long running jobs get before they are cancelled; unset or 0 cancels at once | systemd's `TimeoutStopSec` must be longer, or systemd kills the process first [inferred] |
 | `server.connections.<name>` | `url`, `uuid`, `token` (or `token_url`), `labels`, `fetch_interval` | one registration per connection; a connection without labels uses `runner.labels` [verified: config.example.yaml] |
+| `runner.envs`, `runner.env_file` | "Extra environment variables to run jobs" (a map; or a file, ignored when empty or missing) | every job of that process gets them, whatever its workflow says, unmasked in its log: never a credential here (TASK-113, ADR-028) [verified: config.example.yaml at v13.0.0, read 2026-12-07] |
 | `container.options` | extra `docker run` flags for every job and service container | parsed with docker's flag set (`addFlags` in cli.go): `--memory/-m`, `--memory-swap`, `--cpus`, `--pids-limit` exist; merged into `HostConfig` with override; `--network` is ignored with a warning; `privileged` stays off unless `container.privileged` [verified: run.go `mergeConfigOptions`, cli.go] |
 | `container.options` `--cgroup-parent` | parsed (cli.go) and merged with the rest of `HostConfig` | puts every job and service container under one cgroup, e.g. a systemd slice with `MemoryMax`; Podman's compatible API takes `HostConfig.CgroupParent` [verified: cli.go, run.go; Podman side unverified: project] |
 | job `container.options` and `services.<id>.options` (workflow) | only these flags are taken from a workflow: `-v/--volume` (binds and volumes), `--tmpfs`, `--memory` (refused if larger than the runner's), `--hostname`, `--user`, `--group-add`, `--health-*` | everything else a workflow writes there is parsed and **dropped**: `--mount`, `--privileged`, `--cap-add`, `--pid`, `--userns`, `--device`, `--cgroup-parent`, `--cpus`, `--pids-limit`, `--network` [verified: run.go `mergeJobOptions`] |
