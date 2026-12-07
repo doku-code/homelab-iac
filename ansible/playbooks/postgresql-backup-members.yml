@@ -58,17 +58,41 @@
       run_once: true
       when: pg_action in ['now', 'expire']
 
-    - name: Start the backup on the primary and wait for it
-      ansible.builtin.systemd_service:
-        name: "pgbackrest-backup@{{ pg_backup_type }}.service"
-        state: started
-      register: pg_backup_start
-      ignore_errors: true
+    # ansible.builtin.systemd_service counts an "activating" unit as started: a second make postgresql-backup-now while
+    # the first still runs would return at once and show the old lines as this run's. Read the state, refuse a run in
+    # progress, then systemctl start, which waits for the oneshot unit to end (its result is the run's).
+    - name: Read whether a backup of this type is running
+      ansible.builtin.command:
+        argv: [systemctl, show, -p, ActiveState, --value, "pgbackrest-backup@{{ pg_backup_type }}.service"]
+      register: pg_backup_state
+      changed_when: false
       when: pg_on_primary | bool and pg_action == 'now'
 
-    - name: Read the backup unit's last lines
+    - name: Refuse while one runs
+      ansible.builtin.fail:
+        msg: >-
+          A {{ pg_backup_type }} backup already runs on {{ inventory_hostname }} ({{ pg_backup_state.stdout }}): nothing
+          was started. Its result: journalctl -u pgbackrest-backup@{{ pg_backup_type }}.service there.
+      when: pg_on_primary | bool and pg_action == 'now' and pg_backup_state.stdout in ['activating', 'active', 'reloading']
+
+    - name: Start the backup on the primary and wait for it
       ansible.builtin.command:
-        argv: [journalctl, -u, "pgbackrest-backup@{{ pg_backup_type }}.service", -n, "5", --no-pager, -o, cat]
+        argv: [systemctl, start, "pgbackrest-backup@{{ pg_backup_type }}.service"]
+      register: pg_backup_start
+      ignore_errors: true
+      changed_when: true
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Read which run this was
+      ansible.builtin.command:
+        argv: [systemctl, show, -p, InvocationID, --value, "pgbackrest-backup@{{ pg_backup_type }}.service"]
+      register: pg_backup_invocation
+      changed_when: false
+      when: pg_on_primary | bool and pg_action == 'now'
+
+    - name: Read this run's lines
+      ansible.builtin.command:
+        argv: [journalctl, "_SYSTEMD_INVOCATION_ID={{ pg_backup_invocation.stdout }}", -n, "20", --no-pager, -o, cat]
       register: pg_backup_journal
       changed_when: false
       when: pg_on_primary | bool and pg_action == 'now'
@@ -78,10 +102,17 @@
         msg: "{{ pg_backup_journal.stdout_lines }}"
       when: pg_on_primary | bool and pg_action == 'now'
 
+    # Between the lookup above and the run's own question to Patroni (/primary), a switchover makes this member a
+    # replica: the run says so and exits 0, and nobody backed up. That is not a success of this target.
     - name: Stop when the backup did not succeed
       ansible.builtin.fail:
-        msg: "The backup unit on {{ inventory_hostname }} did not succeed: {{ pg_backup_start.msg | default('') }} (its last lines above)"
-      when: pg_on_primary | bool and pg_action == 'now' and pg_backup_start is failed
+        msg: >-
+          The backup on {{ inventory_hostname }} did not succeed: {{ 'the unit failed' if pg_backup_start is failed else
+          'it is no longer the primary (a switchover since the lookup?): nothing was backed up; make postgresql-status,
+          then again' }} (its lines above)
+      when: >-
+        pg_on_primary | bool and pg_action == 'now' and (pg_backup_start is failed
+        or 'pgbackrest-run: not the primary' in pg_backup_journal.stdout)
 
     - name: Expire on the primary
       ansible.builtin.shell:
@@ -89,6 +120,9 @@
       become_user: postgres
       register: pg_expire
       changed_when: true
+      # A switchover since the lookup: the run says "not the primary" and exits 0, and nothing was expired.
+      failed_when: >-
+        pg_expire.rc != 0 or 'pgbackrest-run: not the primary' in pg_expire.stdout
       when: pg_on_primary | bool and pg_action == 'expire'
 
     - name: Show the expire

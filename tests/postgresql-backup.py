@@ -975,10 +975,10 @@ def test_alerts(metrics_text):
                  "pgbackrest-backup@full.service: Main process exited, code=exited, status=75/TEMPFAIL",
                  "pgbackrest-backup@full.service: Failed with result 'exit-code'."):
         assert not alerts(line), line
-    # The Make target shows the unit's last lines whatever the start returned, and keeps its exit status: the members
+    # The Make target shows the run's own lines whatever the start returned, and keeps its exit status: the members
     # playbook (test_member_targets) reads the journal after a start that may fail, then fails for it.
     tasks = [t["name"] for t in load_yaml("ansible/playbooks/postgresql-backup-members.yml")[0]["tasks"]]
-    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read the backup unit's last lines") \
+    assert tasks.index("Start the backup on the primary and wait for it") < tasks.index("Read this run's lines") \
         < tasks.index("Stop when the backup did not succeed")
 
     # The textfile collector reads the role's directory on the PostgreSQL members only.
@@ -1121,9 +1121,18 @@ def test_member_targets():
     plays = load_yaml("ansible/playbooks/postgresql-backup-members.yml")
     assert not any("any_errors_fatal" in play for play in plays), "with it, a play ends at an unreachable member"
     one, three = patroni_answer("pg-01"), patroni_answer("pg-03")
+    leaderless = {"members": [{"name": name, "role": "replica", "state": "streaming"} for name in MEMBERS]}
     after = {"pg-02": three, "pg-03": three}
-    unit = ["systemctl", "started", "pgbackrest-backup@full.service"]
-    journal = ["journalctl", "-u", "pgbackrest-backup@full.service", "-n", "5", "--no-pager", "-o", "cat"]
+    unit_name = "pgbackrest-backup@full.service"
+    running = ["systemctl", "show", "-p", "ActiveState", "--value", unit_name]
+    now = {"pg_action": "now", "pg_backup_type": "full"}
+    keep_one = {"pg_action": "expire", "pg_expire_keep": "1"}
+
+    def backup_calls(member):
+        """The state read, the start that waits for the unit, the run's id and its own lines (never an older run's)."""
+        return [[member] + running, [member, "systemctl", "start", unit_name],
+                [member, "systemctl", "show", "-p", "InvocationID", "--value", unit_name],
+                [member, "journalctl", "_SYSTEMD_INVOCATION_ID=5f0c2a", "-n", "20", "--no-pager", "-o", "cat"]]
     expire = "/usr/local/sbin/pgbackrest-run expire 1"
     scenarios = (
         # name, action, Patroni per member, down, extra state, exit 0, the calls (member, words) or a text
@@ -1132,17 +1141,36 @@ def test_member_targets():
         ("size, one down", {"pg_action": "size"}, after, ("pg-02",), {}, True, ["pg-01", "pg-03"]),
         ("info, all answer", {"pg_action": "info"}, {}, (), {}, True, ["pg-01", "pg-02", "pg-03"]),
         ("info, none answers", {"pg_action": "info"}, {}, ("pg-01", "pg-02", "pg-03"), {}, False, "No member of doku-pg answered"),
-        ("now, the old primary down", {"pg_action": "now", "pg_backup_type": "full"}, after, ("pg-01",), {}, True,
-         [["pg-03"] + unit, ["pg-03"] + journal]),
-        ("now, a member's Patroni stopped", {"pg_action": "now", "pg_backup_type": "full"},
-         {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), {}, True, [["pg-01"] + unit, ["pg-01"] + journal]),
-        ("now, the unit fails: its lines, then the failure", {"pg_action": "now", "pg_backup_type": "full"}, after, ("pg-01",),
-         {"fails": ["systemctl started"]}, False, [["pg-03"] + unit, ["pg-03"] + journal]),
-        ("now, the named primary down", {"pg_action": "now", "pg_backup_type": "full"}, {"pg-02": one, "pg-03": one}, ("pg-01",),
-         {}, False, "or the primary itself did not answer"),
-        ("now, two primaries named", {"pg_action": "now", "pg_backup_type": "full"}, {"pg-01": one, "pg-02": three, "pg-03": three},
-         (), {}, False, "name 2 primary"),
-        ("expire, one down", {"pg_action": "expire", "pg_expire_keep": "1"}, after, ("pg-01",), {}, True, ["pg-03 " + expire]),
+        ("now, the old primary down", now, after, ("pg-01",), {}, True, backup_calls("pg-03")),
+        ("now, a member's Patroni stopped", now, {"pg-01": one, "pg-02": one, "pg-03": "stopped"}, (), {}, True,
+         backup_calls("pg-01")),
+        ("now, the unit fails: its lines, then the failure", now, after, ("pg-01",), {"fails": ["systemctl start pgbackrest"]},
+         False, backup_calls("pg-03")),
+        # A second make postgresql-backup-now while the first runs: refused, never the old run's lines as this one's.
+        ("now, a backup of that type already runs", now, after, ("pg-01",), {"active_state": "activating"}, False,
+         [["pg-03"] + running]),
+        # A switchover between the lookup and the run's own question: the run backs nothing up and exits 0.
+        ("now, the picked member is no longer the primary", now, after, ("pg-01",),
+         {"journal": "pgbackrest-run: not the primary; the primary takes the backup"}, False, backup_calls("pg-03")),
+        ("now, the named primary down", now, {"pg-02": one, "pg-03": one}, ("pg-01",), {}, False,
+         "or the primary itself did not answer"),
+        ("now, two primaries named", now, {"pg-01": one, "pg-02": three, "pg-03": three}, (), {}, False, "name 2 primary"),
+        # Expire deletes backups: the same refusals as a backup, and every way its run can fail fails the target.
+        ("expire, two primaries named", keep_one, {"pg-01": one, "pg-02": three, "pg-03": three}, (), {}, False, "name 2 primary"),
+        ("expire, the named primary down", keep_one, {"pg-02": one, "pg-03": one}, ("pg-01",), {}, False,
+         "or the primary itself did not answer"),
+        ("expire, the named primary's Patroni stopped", keep_one, {"pg-01": "stopped", "pg-02": one, "pg-03": one}, (), {},
+         False, "The members that answered (pg-02, pg-03)"),
+        ("expire, one down", keep_one, after, ("pg-01",), {}, True, ["pg-03 " + expire]),
+        ("expire, not decided (exit 75)", keep_one, after, ("pg-01",),
+         {"answers": {expire: [75, "pgbackrest-run: expire NOT DECIDED: Patroni's API did not answer for 180 s"]}}, False,
+         ["pg-03 " + expire]),
+        ("expire, failed (exit 1)", keep_one, after, ("pg-01",),
+         {"answers": {expire: [1, "pgbackrest-run: expire FAILED: pgbackrest expire exited 56"]}}, False, ["pg-03 " + expire]),
+        ("expire, the picked member is no longer the primary", keep_one, after, ("pg-01",),
+         {"answers": {expire: [0, "pgbackrest-run: not the primary; the primary expires"]}}, False, ["pg-03 " + expire]),
+        ("size, psql fails on a member that answers", {"pg_action": "size"}, after, ("pg-01",), {"fails": ["psql"]}, False,
+         ["pg-02", "pg-03"]),
         ("an unknown action", {"pg_action": "drop"}, after, (), {}, False, "pg_action is now"),
     )
 
@@ -1163,7 +1191,11 @@ def test_member_targets():
         if passes and down:
             assert f"Could not reach {', '.join(down)}: passed over; the other members answered." in flat, (name, out[-2000:])
         if "unit fails" in name:
-            assert "pgbackrest-run: backup succeeded" in flat and "did not succeed" in flat, "its lines, then the failure"
+            assert "pgbackrest-run: backup succeeded" in flat and "did not succeed: the unit failed" in flat, "its lines, then the failure"
+        if "no longer the primary" in name and "now" in name:
+            assert "not the primary; the primary takes the backup" in flat and "nothing was backed up" in flat, out[-3000:]
+        if "already runs" in name:
+            assert "A full backup already runs on pg-03 (activating): nothing was started" in flat, out[-3000:]
         return name
     with concurrent.futures.ThreadPoolExecutor(parallel_jobs()) as pool:
         assert len(list(pool.map(ran, scenarios))) == len(scenarios)
@@ -1707,8 +1739,9 @@ def restart_play(cluster, switchover="ok", in_place=False, drop=(), **extra):
 
 
 MEMBER_STANDINS = {
-    # The members' Patroni, as scripted per member: the cluster it answers with, or "stopped" (SSH answers, :8008
-    # refuses: what ansible.builtin.uri reports for a refused connection).
+    # The members' Patroni, as scripted per member: the cluster it answers with, "stopped" (SSH answers, :8008
+    # refuses: what ansible.builtin.uri reports for a refused connection), or {"error": status, "json": body} (an error
+    # response: ansible.builtin.uri fails and still returns the parsed body).
     "pg_uri_member": """#!/usr/bin/python
 import json, os, urllib.parse
 from ansible.module_utils.basic import AnsibleModule
@@ -1722,10 +1755,15 @@ answer = state["patroni"].get(module.params["member"], "stopped")
 if answer == "stopped":
     module.fail_json(msg="Status code was -1 and not [200]: Request failed: <urlopen error [Errno 111] Connection refused>",
                      status=-1, url=module.params["url"])
+if "error" in answer:
+    module.fail_json(msg="Status code was %d and not [200]: HTTP Error %d" % (answer["error"], answer["error"]),
+                     status=answer["error"], json=answer["json"], url=module.params["url"])
 module.exit_json(changed=False, status=200, json=answer)
 """,
     # Every command a member runs: recorded with its member; drill-expect answers with the expected backup, journalctl
-    # with a line, the rest with "read on <member>"; a command named in state["fails"] fails.
+    # with state["journal"] (a succeeded backup), systemctl show with state["active_state"] (inactive) or an invocation
+    # id, the rest with "read on <member>"; a command named in state["fails"] fails; state["answers"]: {words: [rc,
+    # stdout]} for a command that contains those words.
     "pg_command_member": """#!/usr/bin/python
 import json, os
 from ansible.module_utils.basic import AnsibleModule
@@ -1743,10 +1781,19 @@ with open(path, "w") as handle:
 text = " ".join(words)
 if any(fail in text for fail in state.get("fails", [])):
     module.fail_json(msg="failed: " + text, rc=1, stdout="", stdout_lines=[])
+for match, (rc, stdout) in state.get("answers", {}).items():
+    if match in text:
+        if rc:
+            module.fail_json(msg="non-zero return code", rc=rc, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
+        module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
 if "drill-expect" in text:
     stdout = json.dumps({"label": "20261207-041500F", "marker": "42"})
 elif words[0] == "journalctl":
-    stdout = "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)"
+    stdout = state.get("journal", "pgbackrest-run: backup succeeded (type full, marker 42, 300 s)")
+elif words[:4] == ["systemctl", "show", "-p", "ActiveState"]:
+    stdout = state.get("active_state", "inactive")
+elif words[:4] == ["systemctl", "show", "-p", "InvocationID"]:
+    stdout = "5f0c2a"
 else:
     stdout = "read on " + member
 module.exit_json(changed=True, rc=0, stdout=stdout, stdout_lines=stdout.splitlines(), stderr="")
