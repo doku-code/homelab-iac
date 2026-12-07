@@ -168,11 +168,15 @@ In the order the lead meets them. First administration plan and apply (live chec
    - Settled in review 1 from the code: `scripts/secrets.py set <path>` reads the path, writes only the given keys
      and deletes nothing, so `OPENPROJECT_ADMIN_PASSWORD` at `/openproject` stays, and the worker's and the
      reader's tokens can share `/openproject-checks`.
-   - `secrets.py run` exits 2 alike for a path with no secrets yet (Infisical: "no secrets at"; Phase: a
-     `SecretsError`) and for a store it cannot read. When a path's run fails, the tool runs `/openproject` (the path
-     it was started under) as a control: that succeeds, so the path is absent and a token is minted; that fails
-     too, so the store is unreadable, a PROBLEM, and nothing is minted or reset. A transient failure of the first
-     run alone only replaces a token.
+   - `secrets.py run` exits 2 alike for a path with no secrets yet (doku_secrets `EmptyPathError`, and the
+     Infisical branch: "<store>: no secrets at <path>") and for a store it cannot read (`StoreCommandError`). The
+     tool reads the run's standard error (names only, never values): "no secrets at <path>" means absent. For other
+     wording it runs `/openproject` (the path it was started under) as a control: that succeeds, so the path is
+     absent and a token is minted; that fails too, so the store is unreadable, a PROBLEM, and nothing is minted or
+     reset.
+   - After `set` succeeded (it reads the value back and compares it), a confirming read that answers absent or
+     unreadable stops apply without revoking: the token is stored and verified ("run plan again"). Only a stored
+     token that answers as another account, or not at all, is revoked.
 
 Second administration apply (live checklist step 6) and the demonstration projects (step 8):
 

@@ -96,6 +96,10 @@ class Stop(RuntimeError):
     """Apply stopped: a read-back differs from what was sent, or a store write failed."""
 
 
+class Unconfirmed(Stop):
+    """A token the store wrote and compared, whose confirming read then failed: stopped, never revoked."""
+
+
 # -- output -------------------------------------------------------------------------------------------------------
 class Report:
     def __init__(self, out):
@@ -151,15 +155,21 @@ class Store:
                 return "absent"
             found = web.token_login(self.base_url, os.environ[var])
             return "valid" if found == login else "invalid"
-        code = self._run(path, [str(Path(__file__).resolve()), "probe-token", var, login])
+        code, said = self._run(path, [str(Path(__file__).resolve()), "probe-token", var, login])
         if code in (10, 11, 12):
             return {10: "valid", 11: "absent", 12: "invalid"}[code]
-        return "absent" if self._run(ADMIN_TOKEN[0], ["-c", ""]) == 0 else "unreadable"
+        # doku_secrets EmptyPathError (and the Infisical branch): "<store>: no secrets at <path>"; a store failure
+        # (StoreCommandError) says otherwise. The control read stays the fallback for other wording.
+        if f"no secrets at {path}" in said:
+            return "absent"
+        return "absent" if self._run(ADMIN_TOKEN[0], ["-c", ""])[0] == 0 else "unreadable"
 
-    def _run(self, path: str, args: list[str]) -> int:
+    def _run(self, path: str, args: list[str]) -> tuple[int, str]:
+        """The run's exit code and its standard error (the store's messages name stores, paths and keys only)."""
         command = [sys.executable, str(ROOT / "scripts/secrets.py"), "run", path, "--", sys.executable, *args]
-        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              cwd=ROOT, env={**os.environ, URL_ENV: self.base_url}).returncode
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True, cwd=ROOT, env={**os.environ, URL_ENV: self.base_url})
+        return result.returncode, result.stderr or ""
 
     def put(self, path: str, var: str, value: str):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/secrets.py"), "set", path], input=f"{var}={value}\n",
@@ -709,8 +719,16 @@ class Admin:
                 raise Stop(f"token {login}: the new token does not answer users/me as {login}")
             self.store.put(path, var, token)
             token = ""
-            if self.store.probe(path, var, login) != "valid":
+            state = self.store.probe(path, var, login)
+            if state in ("absent", "unreadable"):
+                # the store already read the value back and compared it: a failed confirmation is no reason to
+                # revoke the token it holds
+                raise Unconfirmed(f"token {login}: stored in {path} as {var} and verified by the store; the "
+                                  f"confirmation read failed ({state}): run plan again")
+            if state != "valid":
                 raise Stop(f"token {login}: stored in {path}, but the store's {var} does not answer as {login}")
+        except Unconfirmed:
+            raise
         except Exception as error:
             token = ""
             cause = str(error) if isinstance(error, (web.WebError, Refused, Stop)) else f"{type(error).__name__}"

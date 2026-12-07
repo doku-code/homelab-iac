@@ -53,10 +53,13 @@ class Store:
 
     def __init__(self, fake):
         self.fake, self.values, self.broken, self.unreadable = fake, {}, False, set()
+        self.confirmation = None   # what a probe answers once the value was put (a failing confirmation read)
 
     def probe(self, path, var, login):
         if path in self.unreadable:
             return "unreadable"
+        if self.confirmation and (path, var) in self.values:
+            return self.confirmation
         token = self.values.get((path, var))
         if not token:
             return "absent"
@@ -438,6 +441,18 @@ def mint_failure(setup, label, broken=True):
     return r, err
 
 
+for confirmation, revoked in (("unreadable", False), ("absent", False), ("invalid", True)):
+    r = Run()
+    r.store.confirmation = confirmation
+    code, out, err = r("apply")
+    kept = ("/openproject", "OPENPROJECT_ADMIN_TOKEN") in r.store.values and any(t["user"] == 1 for t in r.fake.tokens.values())
+    if revoked:
+        check(code == 1 and re.search(r"revoked #\d+ \(read back\)", err) and not any(t["user"] == 1 for t in r.fake.tokens.values()),
+              f"a stored token whose confirmation answers invalid is revoked ({err.strip()})")
+    else:
+        check(code == 1 and "verified by the store; the confirmation read failed" in err and "revoked" not in err and kept,
+              f"a stored token whose confirmation read answers {confirmation} is kept, not revoked ({err.strip()})")
+
 r, err = mint_failure(lambda f: None, "store refuses")
 check("was not written to /openproject" in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
       f"fail closed (store refuses): the new token is revoked and that is read back ({err.strip()})")
@@ -469,8 +484,8 @@ calls = []
 
 
 class Done:
-    def __init__(self, code):
-        self.returncode, self.stderr = code, ""
+    def __init__(self, code, stderr=""):
+        self.returncode, self.stderr = code, stderr
 
 
 def fake_run(command, **kwargs):
@@ -499,6 +514,13 @@ try:
     adm.subprocess.run = lambda command, **kwargs: Done(2)
     check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
           "a path the store cannot run, and /openproject neither: unreadable")
+    runs = []
+    adm.subprocess.run = lambda command, **kwargs: runs.append(command[3]) or Done(2, "secrets: phase: no secrets at /openproject-lead\n")
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "absent" and runs == ["/openproject-lead"],
+          "the store's own 'no secrets at <path>' means absent, without the control read")
+    adm.subprocess.run = lambda command, **kwargs: Done(2, "secrets: phase: phase secrets export failed (exit 1)\n")
+    check(store2.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "dokulab-lead") == "unreadable",
+          "a store failure in other words, and a failing control read: unreadable")
     adm.os.environ.pop("OPENPROJECT_ADMIN_TOKEN", None)
     check(store2.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin") == "absent",
           "the administrator's token not in the run's /openproject environment: absent")
