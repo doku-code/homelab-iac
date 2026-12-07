@@ -891,9 +891,11 @@ Claude Code 2.1.335).
   weakening a gate or a check, repositories outside the program, the local validation budget. Where an allow rule
   and a deny rule both match, the deny rule governs. `classifyAllShell` is on: the project's four narrow command
   permission rules no longer bypass the classifier.
-- **Scope.** The lead session in this repository only; in any other directory the allow rules do not apply. Worker
-  sessions (`claude-worker`) keep their own user settings (deny rules only) and the unmodified defaults: nothing of
-  the lead's configuration reaches them.
+- **Scope.** The lead session in this repository only. The user settings are read by every session of the account,
+  so the block says itself that its allow rules do not apply in any other directory: a statement the classifier
+  follows, not a separation the file enforces (the exact alternative is a settings file given on the command line
+  at every start and resume). Worker sessions (`claude-worker`) keep their own user settings (deny rules only) and
+  the unmodified defaults: nothing of the lead's configuration reaches them.
 - **What it is not.** A supplementary layer. The controls are operating-system permissions, scoped credentials,
   the merge gate, the independent review and the operator's authorization
   ([ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md), `AGENTS.md`
