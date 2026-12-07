@@ -257,6 +257,10 @@ class Fake:
                 shown.pop("admin")
             return self.ok(shown)
         if head == "users":
+            if method == "GET" and not self.users[self.me]["admin"]:
+                # 18.0.1, seen live (2026-12-07): listing users needs a global permission none of the DokuLab roles
+                # has; the lead's token got 403 MissingPermission.
+                return self.error(403, "MissingPermission")
             if method == "GET":
                 login = (flt.get("login") or {}).get("values", [None])[0]
                 users = [self.user_repr(u) for u in self.users.values() if login is None or u["login"] == login]
