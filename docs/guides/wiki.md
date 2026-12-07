@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Wiki.js documentation portal
 
-> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [44a911e420eb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/44a911e420eb3f47879bfef0ada1180019e6022e/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
+> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [740963682ac7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/740963682ac7e340da4434292a3fc03ce2c3aba5/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
 >
 > **Related:** [ADR-029 — Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) · [TASK-111 — Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) · [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) · [TASK-029 — Wiki.js 3 on k3s showing this repository's documentation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md) · [TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) · [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr)
 
@@ -124,6 +124,14 @@ the page and keeps its history; otherwise the old page is deleted and the new on
 branch keeps its history. A force push, or a wiki pointed at another branch, makes the next pull take the branch
 as it stands and apply nothing; the import that follows never deletes, so orphans would remain. The export never
 forces.
+
+Seen once (2026-12-07, Wiki.js 3.5.0, cause not established in its source): the export removed a page together with
+every page of the directory of the same name (`tasks.md` and `tasks/*.md`); the pull deleted 146 of the 147 pages and
+left `tasks`, which the tree held both as a page and as a folder. A later pull changes nothing, since the branch no
+longer differs, and `make wiki-status` reports one page more than the export. The lead removed that one page as the
+wiki's administrator, by its id, after reading it back (`GET`, then `DELETE /_api/sites/<site>/pages/<id>`): the
+wiki then held the export's page count again. When a directory and its index page leave the export together, check
+the count after the pull.
 
 Live check (the lead): after the first export of TASK-088 is pulled, `make wiki-status` must report the same number
 of pages as the export. The old home page `README.md` becomes the portal; the repository README moves to
