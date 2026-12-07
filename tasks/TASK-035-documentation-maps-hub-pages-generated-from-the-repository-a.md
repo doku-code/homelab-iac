@@ -24,7 +24,7 @@ program:
   ci: none
   blockers:
   - 'operator: look at the published Forgejo wiki and the Wiki.js pages in a browser (diagrams, sidebar)'
-  authorization: none
+  authorization: 'needs the operator: a look at the published pages in a browser (diagrams, sidebar)'
   workstream: Engineering Platform
 ---
 

@@ -26,7 +26,7 @@ program:
   - 'operator: API token at /home-assistant (names and rooms)'
   - 'operator: the owner''s steps of the guide (last bulbs, pairing codes in Vaultwarden; WLED once its controller is built)'
   - 'backups: Proxmox Backup Server is TASK-066 (merged, deployment under way) and the restore path TASK-070; operator, 2026-11-30: comes with the backup work (M012)'
-  authorization: none
+  authorization: 'needs the operator: the API token at /home-assistant and the owner''s steps of the guide'
   workstream: Home Services
 ---
 

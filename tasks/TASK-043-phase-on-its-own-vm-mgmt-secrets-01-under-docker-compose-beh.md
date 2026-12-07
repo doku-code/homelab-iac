@@ -24,7 +24,7 @@ program:
   ci: none
   blockers:
   - 'operator: another network adapter for pve-management (frame loss on its I219 port, known issue) before the VM moves there'
-  authorization: none
+  authorization: 'needs the operator: another network adapter for pve-management before the VM moves there'
   workstream: Security and Recovery
 ---
 

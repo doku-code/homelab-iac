@@ -24,7 +24,7 @@ program:
   ci: none
   blockers:
   - 'operator: confirm a sign-in from a device'
-  authorization: none
+  authorization: 'needs the operator: confirm a sign-in from a device'
   workstream: Security and Recovery
 ---
 

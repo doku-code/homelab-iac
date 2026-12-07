@@ -38,7 +38,7 @@ program:
   artifacts: []
   blockers:
   - 'operator decisions before any live step: apply the egress filter or accept its absence in writing (recommended: apply), the node for ci-runner-02, the optional trusted label on ci-runner-01'
-  authorization: 'granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
+  authorization: 'needs the operator: the decisions named in the blockers, before any live step; granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
   workstream: Engineering Platform
 ---
 

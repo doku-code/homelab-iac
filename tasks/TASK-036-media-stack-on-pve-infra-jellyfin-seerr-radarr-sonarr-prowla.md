@@ -25,7 +25,7 @@ program:
   blockers:
   - 'operator: indexer accounts in Prowlarr'
   - 'operator: playback on a real device (HEVC 10-bit, tone mapping)'
-  authorization: none
+  authorization: 'needs the operator: indexer accounts in Prowlarr and playback on a real device'
   workstream: Home Services
 ---
 

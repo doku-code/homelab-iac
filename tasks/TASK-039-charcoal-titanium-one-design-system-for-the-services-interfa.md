@@ -24,7 +24,7 @@ program:
   ci: none
   blockers:
   - 'operator: look at each restyled interface (Homepage, Authentik, Argo CD, NetBox, Forgejo); Argo CD and AdGuard Home adapters not deployed'
-  authorization: none
+  authorization: 'needs the operator: a look at each restyled interface'
   workstream: Infrastructure
 ---
 

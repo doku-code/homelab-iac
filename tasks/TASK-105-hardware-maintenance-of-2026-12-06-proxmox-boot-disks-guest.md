@@ -29,7 +29,7 @@ program:
   blockers:
   - 'operator: the final TrueNAS configuration export in the external recovery copy'
   - 'operator: what becomes of the unused eUSB module'
-  authorization: none
+  authorization: 'needs the operator: the final TrueNAS configuration export in the external recovery copy, and what becomes of the eUSB module'
   workstream: Infrastructure
 ---
 

@@ -34,7 +34,7 @@ program:
   ci: none
   blockers:
   - 'operator: rack positions, the Wi-Fi network names and what sits between switch port 3 and the access point'
-  authorization: none
+  authorization: 'needs the operator: rack positions, the Wi-Fi network names and what sits between switch port 3 and the access point'
   workstream: Infrastructure
 ---
 
