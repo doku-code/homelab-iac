@@ -119,6 +119,13 @@ status and this identifier.
     `to`, `involved`, `type`); `/work_packages/{id}/relations` documents only POST. Whether a posted `blocked` is
     read back as `blocked` or as `blocks` with the ends swapped is not documented (`reverseType` exists): the tools
     accept both, the fake returns the swapped form.
+  - A relation's read model (`relation_read_model.yml`) embeds both work packages, `_embedded.from` and
+    `_embedded.to`; that the `GET /relations` collection carries them on 18.0.1 is not read live (2026-12-07):
+    `make openproject-ready` uses the embedded status and reads the work package when it is missing.
+  - A saved query's results: `GET /api/v3/queries/{id}` (`query.yml`) answers the query with `_embedded.results`, a
+    WorkPackageCollection paged by `pageSize` and `offset`; without a `filters` parameter the persisted filters
+    apply (a `filters` parameter overrides them, it is not added). Its `_links.columns` carry each column's title
+    (the example, `components/examples/query.yml`).
   - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
     open-only default also applies when other filters are given without a status filter is not documented: the
     tools always send `status *`.
