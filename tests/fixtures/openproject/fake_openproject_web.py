@@ -49,7 +49,11 @@ class Fake:
         self.ignored: list[tuple[str, re.Pattern]] = []
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
+        self.matrix_readonly = False                 # a variant: every matrix box disabled (a read-only matrix)
+        self.disabled: dict[str, set[str]] = {}       # a variant: controls a page renders disabled (path → names)
         self.consent_required = False
+        self.readonly_enterprise = False             # Status.can_readonly?: the Enterprise feature readonly_work_packages
+        self.disabled_sent: list[tuple[str, str, str]] = []   # a field sent that the form rendered disabled
         self.token_auth_fault = None                 # 502, 401, 403 or "timeout" for every API-token request
         self.public_boxes = False                    # a variant: the role form shows the public permissions' boxes too
         self.password_keeps_invited = False          # a fault: a first password does not activate an invited user
@@ -167,6 +171,9 @@ class Fake:
     def require_field(self, path, name):
         self.required.setdefault(path, set()).add(name)
 
+    def disable_field(self, path, name):
+        self.disabled.setdefault(path, set()).add(name)
+
     # -- HTTP --------------------------------------------------------------------------------------------------------
     def __call__(self, method, url, headers, body, timeout):
         parts = urllib.parse.urlsplit(url)
@@ -237,22 +244,24 @@ class Fake:
         for kind, name, value, extra in fields:
             if name in self.dropped.get(path, set()):
                 continue
-            if kind == "checkbox":
-                out.append(f'<input type="hidden" name="{esc(name)}" value="0">'
-                           f'<input type="checkbox" name="{esc(name)}" value="1"{" checked" if value else ""}>')
+            off = ' disabled="disabled"' if (extra == "disabled" or name in self.disabled.get(path, set())) else ""
+            if kind == "checkbox":   # disabled: the box and its hidden companion (as 18.0.1 renders them)
+                out.append(f'<input type="hidden" name="{esc(name)}" value="0"{off}>'
+                           f'<input{off} type="checkbox" name="{esc(name)}" value="1"{" checked" if value else ""}>')
             elif kind == "box":       # a checkbox of a list (role[permissions][])
-                out.append(f'<input type="checkbox" name="{esc(name)}" value="{esc(value)}"{" checked" if extra else ""}>')
+                out.append(f'<input{off} type="checkbox" name="{esc(name)}" value="{esc(value)}"'
+                           f'{" checked" if extra else ""}>')
             elif kind == "textarea":
-                out.append(f'<textarea name="{esc(name)}">{esc(value)}</textarea>')
+                out.append(f'<textarea{off} name="{esc(name)}">{esc(value)}</textarea>')
             elif kind == "radio":
-                out.append(f'<input type="radio" name="{esc(name)}" value="{esc(value)}"{" checked" if extra else ""}>')
+                out.append(f'<input{off} type="radio" name="{esc(name)}" value="{esc(value)}"{" checked" if extra else ""}>')
             elif kind == "select":
                 opts = "".join(f'<option value="{esc(v)}"{" selected" if v == value else ""}>{esc(v)}</option>'
                                for v in extra)
-                out.append(f'<select name="{esc(name)}">{opts}</select>')
+                out.append(f'<select{off} name="{esc(name)}">{opts}</select>')
             else:
                 req = " required" if extra == "required" else ""
-                out.append(f'<input type="{kind}" name="{esc(name)}" value="{esc(value)}"{req}>')
+                out.append(f'<input{off if kind != "hidden" else ""} type="{kind}" name="{esc(name)}" value="{esc(value)}"{req}>')
         for name in self.required.get(path, set()):
             out.append(f'<input type="text" name="{esc(name)}" value="" required>')
         out.append('<input type="submit" name="commit" value="Save"></form>')
@@ -369,9 +378,12 @@ class Fake:
             name = form.get("status[name]", [""])[0]
             if not name or any(s["name"] == name for s in self.statuses.values()):
                 return self.page(422, '<div class="errorExplanation">Name has already been taken</div>', session)
+            if "status[is_readonly]" in form and not self.readonly_enterprise:
+                self.disabled_sent.append(("POST", path, "status[is_readonly]"))
             sid = self._status(name, form["status[category]"][0], form.get("status[is_default]", ["0"])[-1] == "1",
                                form.get("status[excluded_from_totals]", ["0"])[-1] == "1")
-            self.statuses[sid]["readonly"] = form.get("status[is_readonly]", ["0"])[-1] == "1"
+            self.statuses[sid]["readonly"] = (self.readonly_enterprise
+                                              and form.get("status[is_readonly]", ["0"])[-1] == "1")
             return self.redirect("/statuses", session)
         if path == "/statuses":
             return ok("<h1>Statuses</h1>")
@@ -381,13 +393,19 @@ class Fake:
             if m.group(2):
                 return ok(self.status_form(path, f"/statuses/{status['id']}", status))
             if verb == "PATCH":
-                if form.get("status[is_default]", ["0"])[-1] == "1":
+                # a browser sends nothing for a disabled box; the fake records it if the tool does
+                if "status[is_default]" in form and status["default"]:
+                    self.disabled_sent.append(("PATCH", path, "status[is_default]"))
+                if "status[is_readonly]" in form and (status["default"] or not self.readonly_enterprise):
+                    self.disabled_sent.append(("PATCH", path, "status[is_readonly]"))
+                if form.get("status[is_default]", ["0"])[-1] == "1":   # after_save :unmark_old_default_value
                     for s in self.statuses.values():
                         s["default"] = False
                     status["default"] = True
                 status.update(name=form["status[name]"][0], category=form["status[category]"][0],
-                              excluded=form.get("status[excluded_from_totals]", ["0"])[-1] == "1",
-                              readonly=form.get("status[is_readonly]", ["0"])[-1] == "1")
+                              excluded=form.get("status[excluded_from_totals]", ["0"])[-1] == "1")
+                if self.readonly_enterprise and not status["default"]:
+                    status["readonly"] = form.get("status[is_readonly]", ["0"])[-1] == "1"
                 return self.redirect("/statuses", session, 303)
         # types
         if path == "/types/creation_wizard/new":   # creation_wizard_controller#new: the start step has no form
@@ -506,7 +524,9 @@ class Fake:
                 rid, tab = int(query["role_ids[]"][0]), query.get("tab", ["always"])[0]
                 shown = [int(s) for s in query.get("status_ids[]", [])] or list(self.statuses)
                 have = self.workflows[wid].get((rid, tab), set())
-                boxes = "".join(f'<input type="checkbox" name="status[{a}][{b}]" value="1"{" checked" if (a, b) in have else ""}>'
+                off = " disabled" if self.matrix_readonly else ""   # matrix_table_component.html.erb:176
+                boxes = "".join(f'<input type="checkbox"{off} name="status[{a}][{b}]" value="1"'
+                                f'{" checked" if (a, b) in have else ""}>'
                                 for a in shown for b in shown if a != b)
                 return ok(f'<turbo-frame id="workflow-table">{boxes}</turbo-frame>', full=False)
             if verb == "PATCH":
@@ -589,8 +609,11 @@ class Fake:
             ("text", "status[name]", status["name"], "required"),
             ("number", "status[default_done_ratio]", status["done_ratio"], "required"),
             *[("radio", "status[category]", c, c == status["category"]) for c in self.categories],
-            ("checkbox", "status[is_default]", status["default"], None),
-            ("checkbox", "status[is_readonly]", status["readonly"], None),
+            # app/forms/statuses/form.rb: the default status's box is disabled (74, 126-128); read-only is disabled
+            # without the Enterprise feature or on the default status (85, 130-135)
+            ("checkbox", "status[is_default]", status["default"], "disabled" if status["default"] else None),
+            ("checkbox", "status[is_readonly]", status["readonly"],
+             "disabled" if status["default"] or not self.readonly_enterprise else None),
             ("checkbox", "status[excluded_from_totals]", status["excluded"], None),
             ("select", "status[color_id]", status["color"], ["", "1", "2"])],
             rails_method="patch" if status["name"] else None)

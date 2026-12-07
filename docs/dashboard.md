@@ -180,9 +180,9 @@ gantt
 
 | ID | Priority | Milestone | Title |
 |----|----------|-----------|-------|
+| TASK-058 | high | M019 | [First operational workflow: provision a disposable Linux VM from one CLI](../tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) |
 | TASK-085 | high | M016 | [DNS: a dry run that applied; read-only plan target, unknown *_ARGS refused, one resolver at a time](../tasks/TASK-085-dns-a-dry-run-that-applied-read-only-plan-target-unknown-arg.md) |
 | TASK-068 | high | M023 | [Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](../tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) |
-| TASK-058 | high | M019 | [First operational workflow: provision a disposable Linux VM from one CLI](../tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) |
 | TASK-069 | high | M023 | [Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](../tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md) |
 | TASK-065 | critical | M023 | [Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](../tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) |
 | TASK-060 | medium | M018 | [Ansible collection doku.infra: generic roles as a versioned collection](../tasks/TASK-060-ansible-collection-doku-infra-generic-roles-as-a-versioned-c.md) |

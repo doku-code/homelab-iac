@@ -222,11 +222,16 @@ def collection(s: web.Session, step: str, path: str, filters: list | None = None
         offset += 1
 
 
-def checked_matrix(page: web.Page) -> set[tuple[str, str]]:
-    """The checked `status[old][new]` boxes of a workflow matrix (18.0.1 matrix_table_component.html.erb)."""
+def checked_matrix(page: web.Page, step: str = "workflow: matrix", path: str = "") -> set[tuple[str, str]]:
+    """The checked `status[old][new]` boxes of a workflow matrix (18.0.1 matrix_table_component.html.erb). Its boxes
+    are disabled only when the whole matrix is read-only (line 176, matrix_context.rb:73: a variant's tab or the
+    wizard), never on the standalone /workflows/:id/matrix the tool reads; a disabled box is a form PROBLEM."""
     found = set()
     for attrs in page.with_attr("name", r"^status\[\d+\]\[\d+\]$"):
-        if "checked" in attrs and "disabled" not in attrs:
+        if "disabled" in attrs:
+            raise web.FormMismatch(step, "GET", path, None,
+                                   detail="the matrix boxes are rendered disabled (a read-only matrix)")
+        if "checked" in attrs:
             old, new = attrs["name"][7:-1].split("][")
             found.add((old, new))
     return found
@@ -342,18 +347,27 @@ class Admin:
     STATUS_KNOWN = ["status[color_id]"]
 
     def status_state(self, sid: str) -> tuple[web.Form, dict]:
-        page = self.s.get("status: edit page", f"/statuses/{sid}/edit")
+        """The state as the edit page shows it. 18.0.1 app/forms/statuses/form.rb renders `is_default` disabled on the
+        status that is the default (lines 74, 126-128: it cannot be unmarked on its own form) and `is_readonly`
+        disabled without the Enterprise feature or on the default status (lines 85, 130-135); both carry state, so
+        they are read as shown. Any other control rendered disabled is a form PROBLEM."""
+        path = f"/statuses/{sid}/edit"
+        page = self.s.get("status: edit page", path)
         form = page.form("status: edit page", f"/statuses/{sid}")
         form.require("status: edit form", f"/statuses/{sid}", self.STATUS_FIELDS, self.STATUS_KNOWN)
-        return form, {"name": form.value("status[name]"), "category": form.value("status[category]"),
-                      "default": form.value("status[is_default]") == "1",
-                      "excluded": form.value("status[excluded_from_totals]") == "1",
-                      "readonly": form.value("status[is_readonly]") == "1"}
+        shown = lambda name, locked=False: form.shown("status: edit form", path, name, allow_disabled=locked)  # noqa: E731
+        return form, {"name": shown("status[name]"), "category": shown("status[category]"),
+                      "default": shown("status[is_default]", True) == "1",
+                      "excluded": shown("status[excluded_from_totals]") == "1",
+                      "readonly": shown("status[is_readonly]", True) == "1"}
 
-    def status_values(self, spec: dict, default: bool) -> list[tuple[str, str]]:
-        return [("status[name]", spec["name"]), ("status[category]", spec["category"]),
-                ("status[is_default]", "1" if default else "0"), ("status[is_readonly]", "0"),
-                ("status[excluded_from_totals]", "1" if spec.get("excluded_from_totals") else "0")]
+    def status_values(self, spec: dict, default: bool, form: web.Form) -> list[tuple[str, str]]:
+        """What a browser sends: nothing for a control the form disables (the default status's own `is_default`
+        stays as it is; `is_readonly` without the Enterprise feature)."""
+        values = [("status[name]", spec["name"]), ("status[category]", spec["category"]),
+                  ("status[is_default]", "1" if default else "0"), ("status[is_readonly]", "0"),
+                  ("status[excluded_from_totals]", "1" if spec.get("excluded_from_totals") else "0")]
+        return [(n, v) for n, v in values if not form.disabled(n)]
 
     def statuses(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "statuses", "statuses")}
@@ -373,7 +387,8 @@ class Admin:
                     page = self.s.get("status: new page", "/statuses/new")
                     form = page.form("status: new page", "/statuses", "POST")
                     form.require("status: new form", "/statuses", self.STATUS_FIELDS, self.STATUS_KNOWN)
-                    self.s.submit(f"status {name}: create", form, self.status_values(spec, want_default), as_offered=True)
+                    self.s.submit(f"status {name}: create", form, self.status_values(spec, want_default, form),
+                                  as_offered=True)
                     found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "statuses", "statuses")}
                     if name not in found:
                         raise Stop(f"status {name}: created, but the status list does not show it")
@@ -388,14 +403,24 @@ class Admin:
                 wrong.append(f"excluded from totals {state['excluded']}")
             if state["readonly"]:
                 wrong.append("read-only")
+            if state["default"] and not want_default:
+                # 18.0.1 disables the default status's own box: it is unmarked only by marking another one
+                default = next((s["name"] for s in self.config["statuses"] if s.get("default")), None)
+                self.r.ok("status", name, f"is the default; it cannot be unmarked on its own form (18.0.1): "
+                          + (f"marking {default} as the default unmarks it" if default else "mark another status as "
+                             "the default by hand"))
+                if not wrong:
+                    continue
             if wrong and "statuses" not in self.correct:
                 self.r.different("status", name, ", ".join(wrong), "statuses")
+            elif wrong and state["readonly"] and form.disabled("status[is_readonly]"):
+                self.r.problem("status", name, "read-only, and its form disables the read-only box: unmark it by hand")
             elif wrong or (want_default and not state["default"]):
                 what = ("correct " + ", ".join(wrong)) if wrong else "make it the default (unmarks the seeded one)"
                 self.r.change("status", name, what)
                 if self.apply:
-                    self.s.submit(f"status {name}: update", form, self.status_values(spec, want_default or state["default"]),
-                                  as_offered=True)
+                    self.s.submit(f"status {name}: update", form,
+                                  self.status_values(spec, want_default or state["default"], form), as_offered=True)
                     self.check_status(found[name], spec, want_default or state["default"])
                     self.r.ok("status", name, "updated (read back)")
             else:
@@ -453,7 +478,9 @@ class Admin:
         form.require("role: edit form", f"/admin/roles/{rid}", ["role[name]", "role[permissions][]"],
                      ["role[assignable]", "role[move_to]"])
         # public permissions are never compared, even if a page showed their boxes (every role holds them)
-        return form, {v for v in form.checked("role[permissions][]") if v} - oc.public_permissions()
+        # 18.0.1 app/views/roles/_permissions.html.erb:66 renders no box disabled; one that is is a form PROBLEM
+        boxes = form.shown_all("role: edit form", f"/admin/roles/{rid}/edit", "role[permissions][]")
+        return form, {v for v in boxes if v} - oc.public_permissions()
 
     def roles(self):
         found = {str(e.get("name")): str(e["id"]) for e in collection(self.s, "roles", "roles")}
@@ -526,11 +553,14 @@ class Admin:
         form = page.form("custom field: edit page", f"{self.CF_BASE}/{fid}")
         form.require("custom field: edit form", path, [f for f in self.CF_FIELDS if f != "custom_field[field_format]"],
                      self.CF_KNOWN + ["custom_field[field_format]"])
-        return form, {"format": form.value("custom_field[field_format]"),
-                      "max_length": form.value("custom_field[max_length]") or "",
-                      "regexp": form.value("custom_field[regexp]") or "",
-                      "searchable": form.value("custom_field[searchable]") == "1",
-                      "required": form.value("custom_field[is_required]") == "1"}
+        # 18.0.1 app/forms/custom_fields/details_form.rb renders none of these disabled (only the Enterprise radios
+        # of project_specific_value_restriction, 217 and 225, which the tool neither reads nor sends)
+        shown = lambda name: form.shown("custom field: edit form", path, name)  # noqa: E731
+        return form, {"format": shown("custom_field[field_format]"),
+                      "max_length": shown("custom_field[max_length]") or "",
+                      "regexp": shown("custom_field[regexp]") or "",
+                      "searchable": shown("custom_field[searchable]") == "1",
+                      "required": shown("custom_field[is_required]") == "1"}
 
     def field_differences(self, state, spec) -> list[str]:
         wrong = []
@@ -672,7 +702,7 @@ class Admin:
         query = [("tab", tab), ("role_ids[]", rid)] + [("status_ids[]", sid) for sid in self.all_status_ids]
         page = self.s.get("workflow: matrix", f"/workflows/{wid}/matrix?{urllib.parse.urlencode(query)}",
                           headers={"Turbo-Frame": "workflow-table"})
-        return checked_matrix(page)
+        return checked_matrix(page, "workflow: matrix", f"/workflows/{wid}/matrix")
 
     def workflows(self):
         self.all_status_ids = [str(e["id"]) for e in collection(self.s, "statuses", "statuses")]
@@ -972,7 +1002,9 @@ class Admin:
                          ["user[password]", "user[password_confirmation]", "user[force_password_change]"],
                          ["user[login]", "user[firstname]", "user[lastname]", "user[mail]", "user[admin]",
                           "user[ldap_auth_source_id]", "user[language]", "assign_random_password", "send_information"])
-            if form.value("user[admin]") == "1":
+            # attributes_form.rb:73 disables the box only on the administrator's own account: read as shown, and a
+            # disabled one is a form PROBLEM (a DokuLab account is never the signed-in administrator)
+            if form.shown(f"account {login}: edit form", f"/users/{user['id']}/edit", "user[admin]") == "1":
                 raise Refused(f"account {login}: its form has 'Administrator' checked")
             state = self.store.probe(path, var, login)
             if state == "valid":
@@ -1015,7 +1047,8 @@ class Admin:
         form = edit.form(f"account {login}: edit page", f"/users/{uid}")
         current = [u for u in collection(self.s, f"user {login}", "users",
                                          [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
-        if form.value("user[force_password_change]") == "1" or not current or current[0].get("status") != "active":
+        forced = form.shown(f"account {login}: edit form", f"/users/{uid}/edit", "user[force_password_change]")
+        if forced == "1" or not current or current[0].get("status") != "active":
             raise Stop(f"account {login}: read back not active, or a password change is still forced")
         if current[0].get("admin"):
             raise Refused(f"account {login} is an administrator")
