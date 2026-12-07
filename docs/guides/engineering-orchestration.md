@@ -450,7 +450,8 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    candidate's second, and both must pass. The candidate's steps unit runs only when its executor
    (`scripts/merge-gate.sh` or `scripts/merge-gate-steps.py`, mode or content) differs from main's: both steps units
    run the same candidate commit with the same plan, harness, ignore list, network and properties, all made on the
-   lead's side by main's parser from main's tree, so with main's executor the second unit would repeat the first.
+   lead's side by main's parser (the plan from the candidate's workflows, checked against main's; the harness and
+   the ignore list main's), so with main's executor the second unit would repeat the first.
    The stamp and the report then say `candidate_gate=skipped (executor identical)`; every other check of a gate
    change stands. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
    `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
@@ -728,7 +729,9 @@ the first unit and again after the last, before anything is stamped or `main` mo
 can write outside its run directory is searched (`/tmp`, `/var/tmp`, `/dev/shm`). The run's `gate_argv` makes the
 rest read-only (`ProtectSystem=strict`, `ProtectHome=yes`, `ReadWritePaths=` and `BindPaths=` only below the runs
 directory), `PrivateTmp=yes` puts its `/tmp` and `/var/tmp` below the host's, and `PrivateDevices=yes` leaves the
-host's `/dev/shm`. Before the next unit, `pgrep` checks that nothing runs. Each search's roots and duration are logged
+host's `/dev/shm`. Before the next unit, `pgrep` checks that nothing runs. Every root must be a plain absolute path
+and an existing directory, and any error of `find` stops the run, except a file that vanished below a root during
+the walk (a live host's `/tmp` and `/run`). Each search's roots and duration are logged
 and reported, with the integration's time outside the units (`tests/merge-gate.py` `check_integration_scans`: a file
 planted outside the write set during a unit is found by the last full search, and nothing moves).
 
