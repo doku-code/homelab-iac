@@ -3,11 +3,12 @@ id: TASK-089
 title: 'doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor''s form'
 summary: SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself.
 type: task
-status: planned
+status: cancelled
+superseded_by: [TASK-097]
 priority: medium
 milestone: M018
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - plane
 - sdk
@@ -23,6 +24,7 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-05: not to be implemented for Plane: the operator replaces Plane with OpenProject (M025). The question it asks (who may overwrite a description) is answered for OpenProject in TASK-096 and TASK-097; supersession is recorded by TASK-098.'
+- '2026-12-07: superseded by TASK-097 (records pass, TASK-114). Nothing was delivered: the record was never started for Plane (2026-12-05 line above). Who owns and may overwrite a description after cutover is decided in TASK-096 and TASK-097; migration-time differences go through TASK-095''s committed decisions file (each Plane-originated difference blocks until decided, the losing value kept as a note).'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: planned

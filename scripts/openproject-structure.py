@@ -360,9 +360,13 @@ def query_payload(query: dict, project_id, seeded: dict, labels: dict, fields: d
     links = {"project": {"href": f"{op.API}/projects/{project_id}" if project_id else None},
              "columns": columns,
              "sortBy": [{"href": f"{op.API}/queries/sort_bys/{a}-{d}"} for a, d in query.get("sort") or []]}
+    payload = {"name": opt.plain(query["name"]), "public": True, "filters": filters, "_links": links}
     if query.get("group_by"):
+        # a grouped query cannot also show the hierarchy, which is the default of a new query (18.0.1: 422 on
+        # showHierarchies when both are set)
         links["groupBy"] = {"href": f"{op.API}/queries/group_bys/{query['group_by']}"}
-    return {"name": opt.plain(query["name"]), "public": True, "filters": filters, "_links": links}
+        payload["showHierarchies"] = False
+    return payload
 
 
 def plan_queries(client, config, plan: Plan, projects: dict, me: dict, seeded: dict, labels: dict, fields: dict):

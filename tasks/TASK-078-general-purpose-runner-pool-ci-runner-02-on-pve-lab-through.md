@@ -3,11 +3,11 @@ id: TASK-078
 title: 'General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01'
 summary: A second CI runner VM on pve-lab from the published modules and collection, one shared validation label across organizations and repositories, capacity and memory of the existing runner set from measurements.
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M024
 created: 2026-12-04
-updated: '2026-12-05'
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -26,18 +26,19 @@ evidence:
 - '2026-12-05 Forgejo read-only: homelab-iac, the five doku-automation repositories and renovate-config are public with pull requests and Actions enabled; no fork and no fork pull request exists'
 - '2026-12-05 review round 1 fixed by the worker (head bd3c764a3): fork-reachable registrations on the pool runner only, publication off by default with its registration removed, digest-pinned base image, job memory slice, scrape monitoring without widening the edge allow-list, read-only pool preflight'
 - '2026-12-05 reviewed implementation merged to main through the merge gate (pool root, runner role with trusted placement, publication label homelab-publish off by default, capacity from size, monitoring by scrape); publish-ci-base.yml now asks for homelab-publish and is manual only: do not dispatch it before the publication process is enabled'
+- '2026-12-07: records pass (TASK-114): status blocked: the implementation is merged to main (2026-12-05 line; d4081584 on main) and nothing live may start before the operator''s decisions in program.blockers; worker fields cleared (stopped, merged)'
 program:
   repo: homelab-iac
   stage: operational-verification
-  agent: task-078-runner-pool (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
-  workspace: /srv/agent-work/task-078-runner-pool
-  branch: task/task-078-runner-pool
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
-  ci: none
+  ci: passed
   artifacts: []
   blockers:
   - 'operator decisions before any live step: apply the egress filter or accept its absence in writing (recommended: apply), the node for ci-runner-02, the optional trusted label on ci-runner-01'
-  authorization: 'granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
+  authorization: 'needs the operator: the decisions named in the blockers, before any live step; granted 2026-12-04: the operator''s CI/CD performance directive (additional runner capacity on pve-lab through IaC, runner identities and registration)'
   workstream: Engineering Platform
 ---
 

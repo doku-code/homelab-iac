@@ -1191,6 +1191,10 @@
         {
           "from": "TASK-055",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
         }
       ]
     },
@@ -1919,6 +1923,10 @@
         {
           "from": "TASK-040",
           "field": "related_decisions"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related_decisions"
         }
       ]
     },
@@ -2341,6 +2349,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -2418,6 +2430,14 @@
         },
         {
           "from": "TASK-104",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-116",
           "field": "related_decisions"
         }
       ]
@@ -2696,6 +2716,18 @@
         {
           "from": "TASK-082",
           "field": "related"
+        },
+        {
+          "from": "TASK-115",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-116",
+          "field": "related_decisions"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related_decisions"
         }
       ]
     },
@@ -3740,6 +3772,7 @@
         "Structure",
         "Repository conventions",
         "Registry",
+        "Maturity, reconciled on 2026-12-07",
         "Visibility and licensing policy",
         "Package dependencies",
         "Milestones and waves",
@@ -4771,6 +4804,85 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-alerts",
+      "title": "Alerts: what fires, what to read first",
+      "summary": "What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "alerts",
+        "vmalert",
+        "alertmanager",
+        "inhibition",
+        "kube-state-metrics",
+        "etcd",
+        "memory"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/alerts.yml",
+        "ansible/roles/observability/templates/alertmanager.yml.j2",
+        "services/observability/kube-state-metrics.yaml",
+        "services/observability/infrastructure.alloy",
+        "ansible/roles/alloy_agent"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/alerts.md",
+      "tags": [
+        "guide",
+        "observability",
+        "alerting",
+        "kubernetes",
+        "etcd"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Alerts: what fires, what to read first",
+        "The outage of 2026-12-07 and what was missing",
+        "The new alerts",
+        "One cause, one alert",
+        "Kubernetes alerts with kube-state-metrics down",
+        "Other gaps read during the review",
+        "Collection and deployment",
+        "Safe delivery test",
+        "1. The rule is loaded.                                                       expected: 1",
+        "2. A counter at 0, then at 1 a minute later.                                 expected: 204, then 204",
+        "3. VictoriaMetrics sees the increase.                                        expected: 1",
+        "4. Within a minute vmalert fires it and Alertmanager holds it.               expected: firing, then: HostOomKill active",
+        "5. Discord, within 30 s (group_wait): \"[FIRING:1] HostOomKill warning\" with \"The kernel of alert-delivery-test killed 1 process(es) ...\"",
+        "6. Removal: the synthetic series and the ALERTS series vmalert wrote for it.  expected: 204",
+        "7. Within about 6 minutes (next evaluation, then group_interval): \"[RESOLVED] HostOomKill\" in Discord, and  expected: 0",
+        "1. Loaded.                                                                    expected: 1",
+        "2. Three samples a minute apart (the rule wants two evaluations in a row).    expected: 204 three times",
+        "3. vmalert fires it, Alertmanager holds it.                                   expected: firing, then: EtcdNoLeader critical active",
+        "4. Discord: \"[FIRING:1] EtcdNoLeader critical\", \"The etcd member on alert-delivery-test has no leader ...\"",
+        "5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0",
+        "Not verified until read live"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "GUIDE-name-resolution-on-guests"
+        ],
+        "source_paths": [
+          "services/observability/alerts.yml",
+          "ansible/roles/observability/templates/alertmanager.yml.j2",
+          "services/observability/kube-state-metrics.yaml",
+          "services/observability/infrastructure.alloy",
+          "ansible/roles/alloy_agent"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -6159,6 +6271,10 @@
       "backrefs": [
         {
           "from": "ADR-026",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-alerts",
           "field": "related"
         },
         {
@@ -8371,6 +8487,72 @@
       ],
       "relations": {},
       "backrefs": []
+    },
+    {
+      "id": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+      "title": "pve-core outage of 2026-12-07: resilience assessment",
+      "summary": "What the platform did while one Proxmox node was down for 2 h 25 min: PostgreSQL failover, k3s memory exhaustion and control-plane restarts, missing alerts, NetBox sync, restore drill; verified observations apart from suspected causes.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md",
+      "tags": [
+        "investigation",
+        "resilience",
+        "incident"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "pve-core outage of 2026-12-07: resilience assessment",
+        "Question",
+        "Method",
+        "Findings",
+        "The node",
+        "PostgreSQL (Patroni, three members, pgBackRest to Garage)",
+        "Name resolution, edge, applications",
+        "k3s (three servers, each control plane, etcd member and worker)",
+        "Monitoring",
+        "NetBox synchronisation",
+        "Restore drill",
+        "Inferences",
+        "What was and was not demonstrated",
+        "Corrections since the outage",
+        "Open questions"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-070",
+          "TASK-106",
+          "TASK-115",
+          "TASK-116",
+          "TASK-117"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-115",
+          "field": "related"
+        },
+        {
+          "from": "TASK-116",
+          "field": "related"
+        },
+        {
+          "from": "TASK-117",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-pve-management-bootstrap",
@@ -10889,6 +11071,18 @@
         {
           "from": "TASK-114",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-115",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-116",
+          "field": "milestone"
+        },
+        {
+          "from": "TASK-117",
+          "field": "milestone"
         }
       ]
     },
@@ -11505,7 +11699,8 @@
         "Response",
         "Usage example",
         "Known limitations",
-        "Verification"
+        "Verification",
+        "Native MCP endpoint (read without credentials on 2026-12-07)"
       ],
       "relations": {
         "related": [
@@ -12088,7 +12283,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-001-repository-reset-and-alignment.md",
       "tags": [
         "harness",
@@ -12152,7 +12347,7 @@
       "title": "Live read-only inventory of Proxmox hosts, guests and storage",
       "summary": "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory.",
       "importance": null,
-      "lifecycle": "archived",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
@@ -12191,6 +12386,9 @@
         "depends_on": [
           "TASK-001"
         ],
+        "superseded_by": [
+          "TASK-030"
+        ],
         "milestone": [
           "M000"
         ]
@@ -12203,10 +12401,6 @@
         {
           "from": "M000",
           "field": "related_tasks"
-        },
-        {
-          "from": "TASK-005",
-          "field": "depends_on"
         }
       ]
     },
@@ -12334,14 +12528,14 @@
       "title": "Migration order and bootstrap credential requirements",
       "summary": "Decide the service migration order and list every bootstrap credential and recovery prerequisite.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-005-migration-order-and-bootstrap-credentials.md",
       "tags": [
         "planning",
@@ -12372,7 +12566,6 @@
           "ADR-004"
         ],
         "depends_on": [
-          "TASK-002",
           "TASK-003",
           "TASK-004"
         ],
@@ -12399,7 +12592,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-006-target-layout-and-service-contract.md",
       "tags": [
         "layout",
@@ -13607,7 +13800,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-022-edge-migration-certificates-caddy-sites-on-traefik-adguard-a.md",
       "tags": [
         "ingress",
@@ -14375,6 +14568,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-002",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-031",
           "field": "related"
         }
@@ -14631,7 +14828,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md",
       "tags": [
         "documentation",
@@ -14710,7 +14907,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md",
       "tags": [
         "media",
@@ -14774,7 +14971,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md",
       "tags": [
         "truenas",
@@ -14891,7 +15088,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md",
       "tags": [
         "theme",
@@ -15292,7 +15489,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md",
       "tags": [
         "vaultwarden",
@@ -15364,7 +15561,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md",
       "tags": [
         "authentik",
@@ -15612,7 +15809,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md",
       "tags": [
         "agents",
@@ -15889,7 +16086,7 @@
       "title": "doku-netbox-sdk v0.1.0: inventory, IPAM and reconciliation as a package",
       "summary": "Extract the NetBox sync (plan before apply, never deletes, Proxmox observation, allocation checks) into the doku-netbox Python package with a CLI, offline tests, PR CI and a tag release.",
       "importance": null,
-      "lifecycle": "archived",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
@@ -15922,6 +16119,9 @@
           "ARCH-dokulab-program",
           "ADR-021"
         ],
+        "superseded_by": [
+          "TASK-061"
+        ],
         "milestone": [
           "M018"
         ]
@@ -15932,19 +16132,7 @@
           "field": "related_tasks"
         },
         {
-          "from": "TASK-053",
-          "field": "depends_on"
-        },
-        {
           "from": "TASK-058",
-          "field": "depends_on"
-        },
-        {
-          "from": "TASK-059",
-          "field": "depends_on"
-        },
-        {
-          "from": "TASK-061",
           "field": "depends_on"
         }
       ]
@@ -15961,7 +16149,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-053-homelab-iac-adopts-doku-netbox-netbox-sync-and-the-autosync.md",
       "tags": [
         "program"
@@ -15988,7 +16176,6 @@
           "ADR-021"
         ],
         "depends_on": [
-          "TASK-052",
           "TASK-049",
           "TASK-061"
         ],
@@ -16084,14 +16271,14 @@
       "title": "Plane Community Edition on k3s: deployment, data services, authentication and backups",
       "summary": "Plane CE in k3s via Argo CD: shared PostgreSQL if supported, cache, RabbitMQ and S3 placed and sized, Traefik route, CE sign-in, verified backup.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md",
       "tags": [
         "program"
@@ -16125,6 +16312,9 @@
           "ADR-015",
           "ADR-017",
           "ADR-020"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "related_implementations": [
           "services/plane",
@@ -16174,14 +16364,14 @@
       "title": "Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments",
       "summary": "A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md",
       "tags": [
         "program"
@@ -16214,6 +16404,9 @@
         "depends_on": [
           "TASK-055",
           "TASK-063"
+        ],
+        "superseded_by": [
+          "TASK-097"
         ],
         "milestone": [
           "M017"
@@ -16270,7 +16463,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md",
       "tags": [
         "program"
@@ -16445,7 +16638,6 @@
         ],
         "depends_on": [
           "TASK-050",
-          "TASK-052",
           "TASK-057",
           "TASK-061"
         ],
@@ -16563,9 +16755,6 @@
           "ADR-021",
           "TASK-058"
         ],
-        "depends_on": [
-          "TASK-052"
-        ],
         "milestone": [
           "M018"
         ]
@@ -16578,6 +16767,10 @@
         {
           "from": "M018",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-052",
+          "field": "superseded_by"
         },
         {
           "from": "TASK-053",
@@ -16605,7 +16798,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md",
       "tags": [
         "program",
@@ -16658,14 +16851,14 @@
       "title": "doku-plane 0.2.0: orchestration capabilities of the Plane SDK",
       "summary": "Ready-work queries, assignment labels, comments, guarded state and priority transitions, modules and cycles, field ownership and conflict detection; reviewed release.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-063-doku-plane-0-2-0-orchestration-capabilities-of-the-plane-sdk.md",
       "tags": [],
       "component": null,
@@ -16689,6 +16882,9 @@
           "TASK-056",
           "ADR-022",
           "GUIDE-plane"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "milestone": [
           "M018"
@@ -17243,6 +17439,10 @@
           "field": "related"
         },
         {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -17269,14 +17469,14 @@
       "title": "Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage",
       "summary": "Per consumer: compatibility, backup, bucket and key, migration, integrity check, configuration, functional check, rollback; old storage retired only after verification.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md",
       "tags": [
         "program"
@@ -17306,6 +17506,9 @@
         "depends_on": [
           "TASK-068",
           "TASK-069"
+        ],
+        "superseded_by": [
+          "TASK-098"
         ],
         "related_tests": [
           "tests/plane-objects.py",
@@ -17731,7 +17934,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md",
       "tags": [
         "program"
@@ -18218,14 +18421,14 @@
       "title": "Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)",
       "summary": "Plane work items carry the full task content (goal, scope, acceptance, verification, evidence, decisions) with immutable source links; ADR-022 records who owns what; durable exports and Plane backup",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "cancelled",
       "path": "tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md",
       "tags": [],
       "component": null,
@@ -18252,6 +18455,9 @@
         ],
         "depends_on": [
           "TASK-056"
+        ],
+        "superseded_by": [
+          "TASK-095"
         ],
         "milestone": [
           "M017"
@@ -18376,14 +18582,14 @@
       "title": "doku-plane: description write policy (overwrite or unless-edited) and tables and task lists in the editor's form",
       "summary": "SyncOptions.description = overwrite | unless-edited with the body and metadata digest rule, and Markdown tables and task lists rendered as the Plane editor stores them, so the homelab-iac adapter no longer drops the description from an operation itself.",
       "importance": null,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "cancelled",
       "path": "tasks/TASK-089-doku-plane-description-write-policy-overwrite-or-unless-edit.md",
       "tags": [
         "plane",
@@ -18410,6 +18616,9 @@
           "ADR-022",
           "TASK-087",
           "GUIDE-plane"
+        ],
+        "superseded_by": [
+          "TASK-097"
         ],
         "milestone": [
           "M018"
@@ -18805,6 +19014,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-087",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-097",
           "field": "depends_on"
         }
@@ -18949,6 +19162,14 @@
           "field": "related_tasks"
         },
         {
+          "from": "TASK-056",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-089",
+          "field": "superseded_by"
+        },
+        {
           "from": "TASK-098",
           "field": "depends_on"
         }
@@ -19016,6 +19237,18 @@
         {
           "from": "M026",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-055",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-063",
+          "field": "superseded_by"
+        },
+        {
+          "from": "TASK-071",
+          "field": "superseded_by"
         }
       ]
     },
@@ -19415,7 +19648,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "blocked",
       "path": "tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md",
       "tags": [
         "proxmox",
@@ -19528,7 +19761,12 @@
           "M023"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
     },
     {
       "id": "TASK-107",
@@ -19542,7 +19780,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-107-engineering-audit-baseline-of-2026-12-repositories-sdk-adopt.md",
       "tags": [
         "audit",
@@ -20031,6 +20269,163 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-115",
+      "title": "k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory",
+      "summary": "Assess the three k3s servers and their hosts, set an N-1 memory target, then apply VM memory, kubelet reserved memory, requests and priorities one member at a time.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-011",
+          "ADR-020",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-116",
+      "title": "Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity",
+      "summary": "Rules and collection for node NotReady, API and etcd, memory pressure and OOM kills, stuck workloads, N-1 capacity and blind in-cluster sources; delivery verified through Discord.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-020",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-117",
+      "title": "doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release",
+      "summary": "The reconciliation never overwrites or retires what an unavailable provider could not describe; fix in doku-netbox-sdk with regression tests, release, then remove the interim filter in homelab-iac.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md",
+      "tags": [
+        "program"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": "high",
+      "milestone": "M027",
+      "source": null,
+      "version": null,
+      "headings": [
+        "doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "related": [
+          "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+        ],
+        "related_decisions": [
+          "ADR-016",
+          "ADR-021"
+        ],
+        "milestone": [
+          "M027"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -20094,6 +20489,7 @@
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
+      "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
@@ -20139,6 +20535,7 @@
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap"
     ],
     "known-issue": [
@@ -20300,7 +20697,10 @@
       "TASK-111",
       "TASK-112",
       "TASK-113",
-      "TASK-114"
+      "TASK-114",
+      "TASK-115",
+      "TASK-116",
+      "TASK-117"
     ]
   },
   "by_tag": {
@@ -20337,6 +20737,9 @@
       "M016",
       "TASK-047",
       "TASK-048"
+    ],
+    "alerting": [
+      "GUIDE-alerts"
     ],
     "alerts": [
       "TASK-104"
@@ -20612,6 +21015,7 @@
       "ADR-024"
     ],
     "etcd": [
+      "GUIDE-alerts",
       "TASK-018",
       "TASK-021"
     ],
@@ -20688,6 +21092,7 @@
     "guide": [
       "GUIDE-adding-a-service",
       "GUIDE-agent-worker-rules",
+      "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
@@ -20761,6 +21166,9 @@
     "identity": [
       "GUIDE-map-identity"
     ],
+    "incident": [
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+    ],
     "infisical": [
       "ADR-004",
       "TASK-019"
@@ -20797,6 +21205,7 @@
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap"
     ],
     "ipam": [
@@ -20833,7 +21242,8 @@
     ],
     "kubernetes": [
       "ADR-006",
-      "ADR-011"
+      "ADR-011",
+      "GUIDE-alerts"
     ],
     "layout": [
       "TASK-006"
@@ -20948,6 +21358,7 @@
     ],
     "observability": [
       "ADR-026",
+      "GUIDE-alerts",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-tracing-a-failed-request",
       "M026",
@@ -21146,7 +21557,10 @@
       "TASK-079",
       "TASK-080",
       "TASK-081",
-      "TASK-082"
+      "TASK-082",
+      "TASK-115",
+      "TASK-116",
+      "TASK-117"
     ],
     "prometheus": [
       "TASK-020"
@@ -21264,6 +21678,9 @@
     ],
     "repository": [
       "TASK-001"
+    ],
+    "resilience": [
+      "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
     ],
     "retirement": [
       "TASK-098"

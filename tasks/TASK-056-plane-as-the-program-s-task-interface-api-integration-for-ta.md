@@ -3,11 +3,12 @@ id: TASK-056
 title: 'Plane as the program''s task interface: API integration for tasks, dependencies, boards and agent assignments'
 summary: A client and sync path that mirror the program backlog into Plane (work items, states, relations, assignees, labels per repository and stage), validated before Plane becomes authoritative.
 type: task
-status: in-progress
+status: cancelled
+superseded_by: [TASK-097]
 priority: medium
 milestone: M017
 created: 2026-12-04
-updated: '2026-12-05'
+updated: 2026-12-07
 tags:
 - program
 depends_on:
@@ -29,12 +30,13 @@ evidence:
 - 2026-12-05 round e (TASK-087) merged to main through the merge gate; the migration and web cases run in the gate without a socket
 - '2026-12-05 live from main 2918df187e03: plane-sync-apply created the seven repository projects (ANSB, IAC, NSDK, PSDK, RENO, SSDK, TOFU; names as Plane 1.5.1 accepts) and applied 69 of 73 operations; 4 failed because Plane creates a project with modules off (400 Modules are not enabled for this project: two modules in IAC, two add_to_module); fixed in the adapter (projects created with modules and saved views on, an owned project with one off gets it switched on; fake and test)'
 - '2026-12-05: no further Plane-only work (Pages, Views, the repository-project migration of 47 items, the broker timer): the operator replaces Plane with OpenProject (M025). The adapter change that enables modules and views on our projects is merged as code and not applied. What exists stays as history and as the source for TASK-094 and TASK-096.'
+- '2026-12-07: superseded by TASK-097 (records pass, TASK-114). Delivered and kept while Plane runs: the automation identity, the state model, the reconciliation and the repository projects as recorded above. Stops here: the remaining Plane steps (the two IAC modules, the repository-project migration of 47 items, the Windmill queue check, the broker timer, the live demonstration), per this record''s 2026-12-05 line ''no further Plane-only work''; the task interface of the program moves to OpenProject with the cutover (TASK-097), where ADR-022 is superseded (TASK-114 criterion 5).'
 program:
   repo: doku-automation/doku-plane-sdk + Homelab/homelab-iac
   stage: operational-verification
-  agent: task-056c-orch (claude-worker, claude-opus-5-5, medium), stopped; lead for deployment
-  workspace: /srv/agent-work/task-056c-orch
-  branch: task/task-056c-orch
+  agent: none
+  workspace: ''
+  branch: ''
   pr: ''
   ci: none
   artifacts: []

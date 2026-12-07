@@ -7,7 +7,7 @@ status: in-progress
 priority: medium
 milestone: M019
 created: 2026-12-05
-updated: '2026-12-05'
+updated: 2026-12-07
 tags: []
 depends_on:
 - TASK-058
@@ -22,12 +22,13 @@ evidence:
 - 'baseline: up 16 min 44 s and 17 min 32 s, of which tofu apply 15 min 7 s and 15 min 47 s'
 - 2026-12-05 merged to main through the merge gate; module release v1.2.0 published earlier; end-to-end time after the change not measured yet
 - '2026-12-05 two live runs from main 2918df187e03 with module v1.2.0 and the image on the shared media storage: tofu apply 39 s (baseline 15 min 7 s: it no longer waits for a guest agent that Ansible installs), host key pinned 12 s later; both runs were then refused at the new ordering gate after 14 s and 21 s although cloud-init had finished: cloud-init 25.1.4 with --wait writes one dot per poll and the status on the same line (.....status: done; read in its cmd/status.py on the guest), which the check did not accept. Teardown clean both times (all six checks true; the second VM kept for the diagnosis and removed with disposable-vm-down). Fixed here: leading dots dropped, cloud-init status printed on refusal, test cases with dots. End-to-end time not measured yet'
+- '2026-12-07: records pass (TASK-114): the first measured up is recorded in TASK-058 (2026-12-07, from main 5157a574): make disposable-vm-up exit 0 in 200 s against the 16 min 44 s baseline; disposable-vm-down still to be run and timed. Worker fields cleared (stopped, merged)'
 program:
   repo: doku-tofu-modules
   stage: operational-verification
-  agent: task-083-agent-wait (claude-worker, claude-opus-5-5, medium), stopped; lead for the measurement
-  workspace: /srv/agent-work/task-083-agent-wait
-  branch: task/task-083-agent-wait
+  agent: none
+  workspace: ''
+  branch: ''
   pr: doku-tofu-modules#3
   ci: passed
   artifacts: []

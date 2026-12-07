@@ -7,7 +7,7 @@ status: blocked
 priority: medium
 milestone: M013
 created: 2026-11-20
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [netbox, inventory, hardware]
 depends_on: [TASK-023]
 related: [ARCH-platform, DOC-infrastructure-inventory, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll]
@@ -29,12 +29,12 @@ verification_commands:
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   ci: none
   blockers:
   - 'operator: rack positions, the Wi-Fi network names and what sits between switch port 3 and the access point'
-  authorization: none
+  authorization: 'needs the operator: rack positions, the Wi-Fi network names and what sits between switch port 3 and the access point'
   workstream: Infrastructure
 ---
 
@@ -122,6 +122,7 @@ scripts/secrets.py run /netbox -- make netbox-docs
 | Moved guests, tunnel, radios | `applied: 26 to create, 8 to update, nothing deleted`, second plan `0 to create, 0 to update`, no review line: the two Tailscale routers and two Windows VMs on doku-lab, tunnel `tailscale-lan` with both routers (port `tailscale0`, tailnet address, LAN address as the outside), radios `wlan0`/`wlan1` of the access point as access-point radios, uplink as PoE-powered; old router records removed (`removed … 'cluster': 'homelab'`) | `make netbox-discover-tailscale`, `make netbox-prune`, `make netbox-apply`, `make netbox-check` | 2026-11-21 |
 | Wi-Fi networks | not verified: the mechanism exists (`.local/netbox/private.yaml`, tested offline) but no network name is known yet | | |
 | Positions, remaining cables | not verified: nothing can read them | | |
+| Records pass (TASK-114) | stage planned → operational-verification: 9 of 10 criteria done; what remains is the operator's (rack positions, Wi-Fi network names, what sits between switch port 3 and the access point; completion summary) | completion summary | 2026-12-07 |
 
 ## Not done
 

@@ -10,6 +10,52 @@ route:
     - matchers: ['severity="critical"']
       receiver: discord
       repeat_interval: 1h
+# One cause, one alert (outage of 2026-12-07). Alerts of one name already go out as one message (group_by); these
+# rules keep the consequences of a cause that is already alerting out of the channel while it lasts. They stay
+# visible in Alertmanager (inhibited) and come back if they outlast the cause. docs/guides/alerts.md.
+inhibit_rules:
+  # A Proxmox host down: only the pure redundancy warnings are held, for as long as any Proxmox host is silent (no
+  # series says which guest runs on which host while that host is down, so the hold cannot be scoped to its
+  # guests). Each has a never-held critical for the second failure on another host: LanDnsDown, EdgeDown,
+  # KubernetesNodesLost, EtcdQuorumAtRisk. Never held: every alert that names a guest, a node, a pod or a member
+  # (HostSilent, KubernetesNodeNotReady, PostgresMemberMissing, the Cilium agents, the pods), and every critical.
+  - source_matchers: ['alertname="ProxmoxHostSilent"']
+    target_matchers: ['alertname=~"LanDnsNotRedundant|EdgeNotRedundant|CiliumNodeUnreachable|KubernetesControlPlaneDegraded|EtcdMembersMissing"']
+  # Without kube-state-metrics there are no Ready series, and the count reads 0 of 3: the source alert says why.
+  - source_matchers: ['alertname="KubernetesMetricsSourceMissing"', 'job="kube-state-metrics"']
+    target_matchers: ['alertname="KubernetesControlPlaneDegraded"']
+  # The same cause, one level down: a critical alert holds the warning of the same name family on the same host.
+  - source_matchers: ['alertname="MemoryAvailableCritical"']
+    target_matchers: ['alertname="MemoryAvailableLow"']
+    equal: [instance]
+  - source_matchers: ['alertname="MemoryThrashing"']
+    target_matchers: ['alertname="MemoryStalling"']
+    equal: [instance]
+  - source_matchers: ['alertname="EtcdWalFsyncVerySlow"']
+    target_matchers: ['alertname="EtcdWalFsyncSlow"']
+    equal: [node]
+  - source_matchers: ['alertname="EtcdQuorumAtRisk"']
+    target_matchers: ['alertname="EtcdMembersMissing"']
+  - source_matchers: ['alertname="KubernetesNodesLost"']
+    target_matchers: ['alertname="KubernetesControlPlaneDegraded"']
+  - source_matchers: ['alertname="PostgresSingleMember"']
+    target_matchers: ['alertname="PostgresMemberMissing"']
+  - source_matchers: ['alertname="EtcdNoLeader"']
+    target_matchers: ['alertname="EtcdLeaderChangesFrequent"']
+  # No answer through the address: the per-server probes add nothing.
+  - source_matchers: ['alertname="KubernetesApiDown"']
+    target_matchers: ['alertname="KubernetesApiServerNotAnswering"']
+  # A node not Ready: its Cilium agent is down with it.
+  - source_matchers: ['alertname="KubernetesNodeNotReady"']
+    target_matchers: ['alertname="CiliumAgentDown"']
+    equal: [node]
+  # A crash loop already says the container restarts.
+  - source_matchers: ['alertname="PodRestarting"']
+    target_matchers: ['alertname="PodContainerRestarted"']
+    equal: [namespace, pod]
+  - source_matchers: ['alertname="OpenProjectWorkerUnavailable"']
+    target_matchers: ['alertname="WorkloadReplicasUnavailable"']
+    equal: [namespace, deployment]
 receivers:
   - name: discord
     discord_configs:

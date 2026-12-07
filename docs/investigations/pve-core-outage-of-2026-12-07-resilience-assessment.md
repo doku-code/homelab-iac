@@ -1,0 +1,167 @@
+---
+id: INV-pve-core-outage-of-2026-12-07-resilience-assessment
+title: "pve-core outage of 2026-12-07: resilience assessment"
+summary: "What the platform did while one Proxmox node was down for 2 h 25 min: PostgreSQL failover, k3s memory exhaustion and control-plane restarts, missing alerts, NetBox sync, restore drill; verified observations apart from suspected causes."
+type: investigation
+status: current
+created: 2026-12-07
+updated: 2026-12-07
+tags: [investigation, resilience, incident]
+related_tasks: [TASK-070, TASK-106, TASK-115, TASK-116, TASK-117]
+related: []
+---
+
+# pve-core outage of 2026-12-07: resilience assessment
+
+Times are UTC. "Verified" means read by the lead session from the named source on the day; raw outputs are under
+`.local/reviews/hw-maintenance/` and `.local/reviews/rollout-070/` on the workstation (not in Git).
+
+## Question
+
+What did the platform do while the Proxmox node `pve-core` was down from 11:13 to 13:38 (2 h 25 min), which
+protections worked, which did not, and what does that say about the architecture?
+
+`pve-core` carries five guests: `k3s-server-02`, `pg-01` (the PostgreSQL primary at that moment), `dns-01`,
+`infra-edge-02` and `ts-router-01`.
+
+## Method
+
+Read-only: the journals of the hosts and guests, `pvecm status` and `pvesh get /cluster/resources` on another node,
+`make postgresql-status` and `make postgresql-backup-info`, `kubectl get`, VictoriaMetrics and Alertmanager queries,
+the NetBox synchronisation's own journal and a read-only `make netbox-plan`. Nothing was done to Proxmox, no pod was
+force-deleted, no service was restarted by the lead during the outage.
+
+## Findings
+
+Verified facts, each with how it was verified.
+
+### The node
+
+| Time | Observation | Source |
+|---|---|---|
+| 11:12:45 | Last line of `pve-core`'s journal (corosync retransmission lists); no shutdown line, no panic, no watchdog line | `journalctl -b -1` on the node after it came back |
+| ~11:13:10 | The four other nodes report the link to it down; the cluster stays quorate with 4 of 5 votes | their journals, `pvecm status` |
+| 13:38 | The node boots; by 13:42 its five guests run | `uptime`, `pvesh get /cluster/resources` |
+| after | No crash record (`/sys/fs/pstore` empty), no machine-check or NVMe error line in either boot, both NVMe disks report SMART health PASSED and 0 media errors | read on the node |
+
+The software watchdog and the panic settings added on 2026-12-07 (TASK-106) did not reset the node: it stayed down
+until 13:38. Who or what started it then is not known to the lead session.
+
+### PostgreSQL (Patroni, three members, pgBackRest to Garage)
+
+| Time | Observation | Source |
+|---|---|---|
+| 11:13:23 | `pg-03`: last "following a leader (pg-01)" | Patroni journal on `pg-03` |
+| 11:13:35 | `pg-03`: "promoted self to leader by acquiring session lock"; timeline 13 → 14 | same; `patroni_postgres_timeline` |
+| ~11:50, 13:01 | Virtual address on `pg-03`; `pg-02` quorum standby, streaming, lag 0 | `make postgresql-status` |
+| 11:19 → 13:50 | WAL archiving from `pg-03`: 0 failed archive pushes, stanza status 0 on every member that reported, the longest interval without a newly archived segment 1,523 s | `pgbackrest_archive_failed_count`, `pgbackrest_stanza_status_code`, `pgbackrest_archive_last_archived_timestamp_seconds` |
+| 13:26:39 → 13:31 | The consensus store Patroni uses (etcd on the PostgreSQL guests, two members left) loses its leader repeatedly; 366 slow-request lines on `pg-02` between 13:00 and 13:45 | etcd journals on `pg-02`, `pg-03` |
+| 13:26:44 → 13:30:58 | `pg-03` stays primary 16 times "because failsafe mode is enabled and all members are accessible" | Patroni journal |
+| 13:31:39 → 13:31:48 | `pg-03` demotes itself ("failed to update leader lock in DCS"), then promotes itself again 9 s later; timeline 14 → 15 | Patroni journal; `patroni_postgres_timeline` |
+| 13:43 | `pg-01` back as quorum standby, streaming, timeline 15, lag 0; three members | `make postgresql-status` |
+
+The alert `PostgresMemberMissing` fired during the outage and `PostgreSQLWALArchiveFailing`-class alerts did not
+(nothing failed). The failover alert had been verified to reach the Discord receiver earlier that morning (fired
+11:08:33, 0 failed notifications); the Discord message itself was not read.
+
+### Name resolution, edge, applications
+
+- `dns-02` answered on the service address throughout; `LanDnsNotRedundant` fired (Alertmanager).
+- `infra-edge-01` served alone; `EdgeNotRedundant` fired.
+- OpenProject and Plane web pods were rescheduled and their names answered (HTTP 200 or the sign-in redirect) at
+  the checks of ~11:50 and 13:01. Pods of the dead node stayed `Terminating` until it returned (Kubernetes does not
+  finalise them while the kubelet is unreachable); they cleared by themselves after 13:38.
+
+### k3s (three servers, each control plane, etcd member and worker)
+
+| Time | Observation | Source |
+|---|---|---|
+| 11:14 | `k3s-server-02` gone; two servers Ready | `up{job="etcd"}`, `kubectl get nodes` |
+| 11:07 → 11:27 | `k3s-server-03` (6,144 MB, no swap): available memory 26 % → 15 %, then 12 to 14 % until 13:17 | `node_memory_MemAvailable_bytes` |
+| ~13:17 → 13:35 | `k3s-server-03`: load average near 190, memory pressure (PSI some, 5 min) 56 %, I/O pressure 65 %; six kernel OOM lines within three hours, a global OOM kill of the log collector at 13:34:57 | `/proc/pressure`, `uptime`, kernel journal on the guest |
+| 13:18:11 | k3s exits on `k3s-server-01`: "no leader at term 27", "leaderelection lost" | k3s journal |
+| 13:33:17 | its restart fails once on the start timeout; started 13:35:39 | systemd lines |
+| 13:35:07 | k3s exits on `k3s-server-03`: "leaderelection lost for k3s-etcd"; restarted by systemd | k3s journal |
+| ~13:35 | The API address did not answer from the workstation ("no route to host"), then answered; NetBox answered HTTP 500 at times (its cache's Service name did not resolve) | `kubectl`, a read-only API probe |
+| 13:36 | `pve-lab` (host of `k3s-server-03` and `pg-02`): I/O pressure full, 5 min, 14 % | `/proc/pressure/io` on the host |
+| 13:42 | Three servers Ready | `kubectl get nodes` |
+
+### Monitoring
+
+- Fired as designed: `ProxmoxHostSilent`, `HostSilent`, `PostgresMemberMissing`, `EdgeNotRedundant`,
+  `LanDnsNotRedundant`, `CiliumNodeUnreachable`, `CiliumAgentDown`, `PodNotReady`, `AutomationJobStale`.
+- **Nothing fired for the k3s memory exhaustion, the OOM kills, the two k3s restarts, the etcd leader loss or the
+  API address not answering.** `MemoryPressure` needs under 8 % available for 15 minutes; no rule exists for the
+  others.
+- The metrics themselves did not show the leader loss: `etcd_server_has_leader` and `up{job="apiserver"}` read 1 at
+  every 30 s sample of the window. A rule on those series alone would not have fired.
+- kube-state-metrics runs in the cluster and was rescheduled; the alerts built on it went quiet while it was away.
+
+### NetBox synchronisation
+
+- With the node offline, discovery listed its five guests without name, state or size, and the plan proposed to
+  overwrite their NetBox records with those empty values. NetBox refused the first write (HTTP 400), so the
+  15-minute synchronisation failed from the outage on and applied nothing else. A plan at 12:55 still showed NetBox
+  holding the previous values: nothing was overwritten.
+- A correction was written and its read-only plan run against the live state: one review line for the node, no
+  write for its guests (TASK-117).
+
+### Restore drill
+
+- The restore drill started on a fresh disposable VM during the outage failed before restoring anything: its
+  playbook asked the first inventory member (`pg-01`) who the primary is. Corrected the same day: every member that
+  answers is asked (TASK-070). The drill has not yet succeeded on a fresh environment.
+
+## Inferences
+
+Conclusions that are plausible but not proven.
+
+- The node stopped as on 2026-12-06: a stall below the kernel that leaves no trace and that the software watchdog
+  cannot reset. No evidence names the component.
+- `k3s-server-03` ran out of memory because it took over pods of `k3s-server-02` with no memory requests, no
+  reserved memory for the system and no swap, so the kernel's OOM killer acted before the kubelet's eviction. The
+  capacity assessment (TASK-115) is to confirm this with the requests and the kubelet configuration.
+- The control plane lost its etcd leader because `k3s-server-03` stalled; with two members left, one stalled member
+  is enough.
+- The second PostgreSQL event (13:26 to 13:31) was caused by the same stall: `pg-02` shares `pve-lab`'s single NVMe
+  disk with `k3s-server-03`, and its etcd logged slow requests while that guest was thrashing. The times coincide;
+  the causal link is not demonstrated.
+- What started the collapse at about 13:17, after two hours at 12 to 14 % available memory, is not known.
+
+## What was and was not demonstrated
+
+| Capability | Status |
+|---|---|
+| PostgreSQL failover on the loss of the primary's host | Demonstrated once, unplanned: promotion about 12 s after the last normal cycle of the standby; no client-side measurement of the interruption |
+| Virtual address following the primary; standby keeps streaming | Demonstrated |
+| WAL archiving continues from the new primary | Demonstrated (no failed push) |
+| Patroni failsafe mode during a consensus-store outage | Held for 4 minutes, then a 9 s self-demotion: partly demonstrated |
+| Restore of a backup into a fresh environment | **Not demonstrated** |
+| Name resolution and edge on one member | Demonstrated |
+| k3s keeps its workloads and control plane on two servers | **Not demonstrated**: it worked for two hours, then failed |
+| Alerting on control-plane and node memory failure | **Absent** |
+| Inventory safe against an unavailable provider | **Not safe** before the correction (saved by a validation error) |
+| Automatic recovery of the frozen host | **Absent** (watchdog did not act) |
+
+## Corrections since the outage
+
+Remediation is kept apart from the findings above; each line names its task, where the evidence is.
+
+| Finding | Correction | State on 2026-12-07 |
+|---|---|---|
+| Two servers could not carry the workload of three | `k3s-server-02` 8 → 12 GiB, `k3s-server-03` 6 → 8 GiB, one member at a time through the OpenTofu root; any two servers now hold at least 16 GiB against a need of about 15.3 GiB ([TASK-115](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)) | applied and verified 14:12–14:19Z |
+| The kubelet reserved nothing and could not evict for memory; no priorities; requests below use | role and manifests in work (TASK-115) | not deployed |
+| No alert for the control-plane failure | rules and a delivery test in work ([TASK-116](../../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md)) | not deployed |
+| The NetBox synchronisation read an unreachable node as empty guests | interim filter in `scripts/netbox-sync.py`; the correction itself in `doku-netbox` 0.3.0, in review ([TASK-117](../../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md)) | scheduled runs succeed again since 13:47Z (the node is back); the filter is not on `main` yet |
+| The restore drill asked one member for the primary | every member that answers is asked; a review of the other tooling found one major and five minor member assumptions, in work ([TASK-070](../../tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)) | drill fix in the merge gate; the drill itself not rerun yet |
+| The node froze without a trace, for the second time | none: a reset from outside the host is the operator's decision ([TASK-106](../../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md)) | open |
+
+## Open questions
+
+- The cause of the freeze and a reset from outside the host: TASK-106.
+- The N-1 memory target and the changes that reach it: TASK-115.
+- The alerts, including what still detects a failure when in-cluster sources are away: TASK-116.
+- Observation states in the reconciliation, in the SDK: TASK-117.
+- Whether `pg-02` and a k3s server should share one disk on the holding node, or their I/O be bounded: to be
+  answered with TASK-115.
+- The fresh-environment restore: TASK-070.

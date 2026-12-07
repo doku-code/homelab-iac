@@ -434,6 +434,13 @@ def test_apply_and_idempotence():
     assert operators == {"%3D", "o", "%21%2A", "%2A", "%3Et-"}, operators
     task_field = next(cid for cid, f in fake.custom_fields.items() if f["name"] == "Task identifier")
     assert {"href": f"/api/v3/queries/columns/customField{task_field}"} in ready["_links"]["columns"]
+    # A grouped query does not show the hierarchy: 18.0.1 refuses both together (the fake too; the second live apply
+    # stopped at the first "Status by repository", 2026-12-07). An ungrouped one leaves the default alone.
+    grouped = [q for q in fake.queries.values() if q["name"] == "Status by repository"]
+    assert len(grouped) == len(fake.projects)
+    assert all(q["_links"]["groupBy"] == {"href": "/api/v3/queries/group_bys/status"} and q["showHierarchies"] is False
+               for q in grouped)
+    assert ready["_links"]["groupBy"] == {"href": None} and ready["showHierarchies"] is True
     assert "manual     board dokulab-program" in out
     # second apply: nothing to do, nothing written
     writes = sum(1 for m, *_ in fake.log if m != "GET")

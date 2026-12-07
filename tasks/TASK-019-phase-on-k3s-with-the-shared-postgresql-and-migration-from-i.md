@@ -25,7 +25,7 @@ program:
   blockers:
   - 'operator: open the recovery bundle once and keep a copy of it and of the Phase recovery kit outside the homelab'
   - 'lead: Phase redeployed from the recovery bundle, or the procedure exercised without a rebuild (live, needs the operator''s go)'
-  authorization: none
+  authorization: 'needs the operator: open the recovery bundle once and keep a copy outside the homelab; then a go for the redeploy exercise'
   workstream: Security and Recovery
 ---
 

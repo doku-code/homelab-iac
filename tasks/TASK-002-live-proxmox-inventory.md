@@ -4,10 +4,11 @@ title: "Live read-only inventory of Proxmox hosts, guests and storage"
 summary: "Verify hosts, cluster membership, VMs/LXCs, storage and capacity on every node; correct the legacy inventory."
 type: task
 status: cancelled
+superseded_by: [TASK-030]
 priority: critical
 milestone: M000
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-07
 tags: [inventory, proxmox]
 depends_on: [TASK-001]
 related: [ARCH-platform]
@@ -57,6 +58,7 @@ Replace the unverified legacy inventory with observed facts.
 |-------|--------|-----------------------------------|------|
 | | not verified | | |
 | Cancelled | the legacy estate no longer exists: its host was emptied and joined doku-lab as pve-compute on 2026-11-24; the inventory is NetBox with its autosync (TASK-023, TASK-030) | handoff | 2026-12-04 |
+| Superseded (records pass, TASK-114) | superseded_by TASK-030 recorded, as the Cancelled row above says (the inventory is NetBox with its autosync) | Cancelled row above | 2026-12-07 |
 
 ## Completion summary
 

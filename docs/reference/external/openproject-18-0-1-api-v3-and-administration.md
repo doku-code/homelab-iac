@@ -166,3 +166,22 @@ status and this identifier.
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-05 | read the v18.0.1 sources (specification, paths, models, seeders, permissions, docs) | as above; not yet verified against a live call |
+
+## Native MCP endpoint (read without credentials on 2026-12-07)
+
+Facts read from the deployed 18.0.1 (Community edition), before any token was used; what an authenticated session
+offers is not verified yet (TASK-096).
+
+| Read | Answer |
+|---|---|
+| `POST /mcp` with a JSON-RPC `initialize`, no token | `401`, body `unauthorized`, header `WWW-Authenticate: Bearer realm="OpenProject API", resource_metadata="…/.well-known/oauth-protected-resource", scope="mcp"` |
+| `GET /mcp` | `500` (the endpoint takes `POST` only) |
+| `GET /api/mcp`, `GET /mcp/sse` | `404` |
+| `GET /.well-known/oauth-protected-resource` | `scopes_supported`: `api_v3`, `scim_v2`, `mcp`, `bcf_v2_1`; `bearer_methods_supported`: `header`; the authorization server is the instance itself |
+| `GET /.well-known/oauth-authorization-server` | `authorization_endpoint` `/oauth/authorize`, `token_endpoint` `/oauth/token`, grant types `authorization_code`, `client_credentials`, `refresh_token`; no `registration_endpoint` (no dynamic client registration) |
+
+So the endpoint is a streamable-HTTP MCP server behind the instance's own OAuth server with a scope of its own.
+Open, to be read with the lead's service account once it has its credentials: whether the Community edition serves
+the tools or only the endpoint, whether an API token is accepted as the bearer or only an OAuth access token with
+the `mcp` scope, whether a client-credentials application can be bound to one service account (one application per
+identity: lead, worker, read-only), the tool list and what each tool may write.

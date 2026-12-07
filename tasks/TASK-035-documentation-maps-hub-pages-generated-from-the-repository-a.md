@@ -3,11 +3,11 @@ id: TASK-035
 title: "Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar"
 summary: "docs/hubs holds one map per question, with tables and diagrams generated from the repository's own files; the Forgejo wiki opens on docs/home.md and lists the maps in its sidebar."
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-25
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [documentation, wiki, maps]
 depends_on: []
 related: [GUIDE-home, GUIDE-handoff, TASK-029]
@@ -24,7 +24,7 @@ program:
   ci: none
   blockers:
   - 'operator: look at the published Forgejo wiki and the Wiki.js pages in a browser (diagrams, sidebar)'
-  authorization: none
+  authorization: 'needs the operator: a look at the published pages in a browser (diagrams, sidebar)'
   workstream: Engineering Platform
 ---
 
@@ -95,6 +95,7 @@ make docs-maps-check
 | `make wiki-check` | PASS | "documentation maps equal to the repository; Forgejo wiki reproducible with Home from docs/home.md, the maps in the sidebar and no dead link" | 2026-11-25 |
 | Local build | 96 pages | `make forgejo-wiki` | 2026-11-25 |
 | Publication on Forgejo | `scripts/forgejo-wiki.py --publish` from the workstation (runner host was off) | published 96 pages; the infrastructure map answers 200; diagrams not looked at in a browser | 2026-11-25 |
+| Records pass (TASK-114) | status blocked: the wiki was published (96 pages, 2026-11-25 row); what remains is the operator's look at the Forgejo wiki and the Wiki.js pages in a browser (program.blockers) | Publication row 2026-11-25 | 2026-12-07 |
 
 ## Completion summary
 

@@ -324,9 +324,81 @@ class SharedPlanner(Planner):
             self.cable(*cable)
 
 
+def unobserved_guests(snapshot):
+    """The guests Proxmox could not describe, by node: every guest of a node the snapshot lists offline (its config
+    cannot be read, and what the cluster's resource list still carries for it is partial or empty), and a guest
+    Proxmox itself reports in state `unknown` on any node. A guest absent from the snapshot is not among them: that
+    one is gone, and the package reports it as before. A snapshot without node states (an old one, or a token that
+    may not read them) only has the second condition."""
+    offline = {node["name"] for node in snapshot.get("nodes", []) if node.get("online") is False}
+    found = {}
+    for guest in snapshot["guests"]:
+        if guest["node"] in offline or guest["status"] == "unknown":
+            found.setdefault(guest["node"], []).append(guest)
+    return found, offline
+
+
+class HiddenGuests:
+    """NetBox as the package reads it while some guests are not observed: their virtual machine records are left out
+    of every list of virtual machines, so that the package neither compares nor retires them (it flags a record whose
+    guest is absent from the snapshot as gone). Reads only; everything else is passed through."""
+
+    def __init__(self, api, hidden, vmid_field):
+        self.api, self.hidden, self.vmid_field = api, hidden, vmid_field
+        self.url = getattr(api, "url", NETBOX_URL)
+
+    def list(self, path, query=None):
+        found = self.api.list(path, query)
+        if path != VMS:
+            return found
+        return [vm for vm in found if (norm(vm.get("cluster")), (vm.get("custom_fields") or {}).get(self.vmid_field)) not in self.hidden]
+
+
+def observed_only(seed, config, intended, snapshots, api):
+    """What the package plans with when a node is offline: its guests (and any guest Proxmox reports as `unknown`) are
+    not observed, so nothing is planned for them: they leave the snapshots, the roots' machines and the inventory's
+    addresses bound to those machines, and their records leave the package's view of NetBox. NetBox keeps what it
+    holds; one review line per node says so. The snapshot files are not changed: they keep saying the node is offline."""
+    vmid_field = config.custom_fields["vmid"]
+    hidden, names, lines, kept = set(), {}, [], {}
+    netbox_names = None
+    for source_name, snapshot in snapshots.items():
+        by_node, offline = unobserved_guests(snapshot)
+        if not by_node:
+            kept[source_name] = snapshot
+            continue
+        cluster_name = config.sources[source_name]["cluster"]
+        clusters = api.list("virtualization/clusters", {"name": cluster_name})
+        cluster_id = clusters[0]["id"] if len(clusters) == 1 else None
+        if netbox_names is None:
+            netbox_names = {(norm(vm.get("cluster")), (vm.get("custom_fields") or {}).get(vmid_field)): vm.get("name") for vm in api.list(VMS, {})}
+        skipped = set()
+        for node, guests in sorted(by_node.items()):
+            shown = []
+            for guest in sorted(guests, key=lambda g: g["vmid"]):
+                skipped.add(guest["vmid"])
+                if cluster_id is not None:
+                    hidden.add((cluster_id, guest["vmid"]))
+                git = next((m.name for m in intended if source_name == config.iac_source and m.vmid == guest["vmid"]), None)
+                name = git or netbox_names.get((cluster_id, guest["vmid"])) or guest["name"]
+                if git:
+                    names[guest["vmid"]] = git
+                shown.append(f"{guest['vmid']} {name}" if name else str(guest["vmid"]))
+            state = "is offline" if node in offline else f"reports {len(guests)} guest(s) in state unknown"
+            lines.append(f"{source_name}: Proxmox node {node} {state}: {len(guests)} guest(s) not observed ({', '.join(shown)}); "
+                         "NetBox keeps what it holds for them, they are compared again once Proxmox describes them")
+        kept[source_name] = {**snapshot, "guests": [g for g in snapshot["guests"] if g["vmid"] not in skipped]}
+    if not lines:
+        return seed, config, intended, snapshots, api, []
+    intended = [m for m in intended if m.vmid not in names]
+    seed = {**seed, "addresses": [entry for entry in seed.get("addresses", []) if entry.get("vm") not in set(names.values())]}
+    return seed, package_config(seed), intended, kept, HiddenGuests(api, hidden, vmid_field), lines
+
+
 def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     """The package's plan for what inventory.yaml, the roots and Proxmox say, completed with what only this script
-    reads (hardware facts, Wi-Fi, tunnel ends); with `apply`, that one plan is applied by the package."""
+    reads (hardware facts, Wi-Fi, tunnel ends); with `apply`, that one plan is applied by the package. Guests Proxmox
+    cannot describe (their node is offline) are left out of both (`observed_only`)."""
     netbox_url = getattr(api, "url", NETBOX_URL)
     if apply:
         for name, snapshot in snapshots.items():
@@ -335,8 +407,9 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     config = package_config(seed)
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
+        seed, config, intended, snapshots, reader, unobserved = observed_only(seed, config, intended, snapshots, api)
         made = []  # compute_plan does not return its planner: the factory keeps the one it builds
-        plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url,
+        plan = compute_plan(config, intended, snapshots, reader, netbox_url=netbox_url, notes=unobserved,
                             planner_factory=lambda reader: made.append(SharedPlanner(reader)) or made[-1])
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review

@@ -3,7 +3,7 @@ id: TASK-105
 title: "Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk"
 summary: pve-core and pve-compute boot from 256 GB NVMe disks and keep guests on core-vms and lab-vms; TrueNAS runs its apps and Garage from fast-pool and boots from the Intel SSD; repository reconciled
 type: task
-status: in-progress
+status: blocked
 priority: high
 milestone: M023
 created: 2026-12-07
@@ -17,6 +17,20 @@ related_tests: [terraform/stacks/k3s/tests/k3s.tftest.hcl, terraform/stacks/post
 tests_justification: ""
 verification_commands: []
 evidence: []
+program:
+  repo: homelab-iac
+  stage: operational-verification
+  agent: none
+  workspace: ''
+  branch: ''
+  pr: ''
+  ci: none
+  artifacts: []
+  blockers:
+  - 'operator: the final TrueNAS configuration export in the external recovery copy'
+  - 'operator: what becomes of the unused eUSB module'
+  authorization: 'needs the operator: the final TrueNAS configuration export in the external recovery copy, and what becomes of the eUSB module'
+  workstream: Infrastructure
 ---
 
 <!--
@@ -114,6 +128,7 @@ scripts/secrets.py run /truenas -- make truenas-storage-plan
 | CI on 3d1e123ce0 | Validate, Documentation validation, Wiki publication: success | Forgejo Actions | 2026-12-07 |
 | NetBox after the maintenance | apply: 9 created, 31 updated, nothing deleted; plan again: 0 to create, 0 to update; the timer's unit reinstalled with its success metric. Review line left: `pve-compute` reports `wlp8s0`, the inventory lists `wlp9s0` (the bus number moved with the new disk; TASK-114) | `make netbox-apply`, `make netbox-plan`, `make netbox-autosync-install`, main 8d659dde31 | 2026-12-07 |
 | Plans, k3s and postgresql on the previous `main` | proposed `datastore_id -> local-lvm` for four VMs: not applied, plan files deleted | the reason for this change | 2026-12-07 |
+| Records pass (TASK-114) | status blocked with a program block: every criterion but the operator's is checked; 'Everything the lead can do is done' (completion summary) | completion summary | 2026-12-07 |
 
 ## Completion summary
 

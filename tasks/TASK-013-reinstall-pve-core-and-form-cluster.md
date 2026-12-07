@@ -7,7 +7,7 @@ status: completed
 priority: critical
 milestone: M002
 created: 2026-11-14
-updated: 2026-11-16
+updated: 2026-12-07
 tags: [compute, proxmox, cluster, pve-core, m002]
 depends_on: [TASK-009]
 related: [GUIDE-handoff, ARCH-platform, INV-legacy-inventory, INV-pve-management-bootstrap, INV-new-proxmox-cluster-inventory]
@@ -54,7 +54,7 @@ ready to host the runner (M003) and k3s (M004).
 - [x] Proxmox VE installed cleanly; the cluster shares one root CA (trusted on the workstation) and the existing token sees all nodes
 - [x] Cluster created on `pve-management`, nodes joined; VM 100 kept running throughout
 - [x] Quorum: four voting nodes, quorum 3, one node may fail; no QDevice needed (recorded)
-- [ ] Repeatable install-and-join procedure: deferred to the next reclaimed host (`pve-compute`, M010/M011); the joins were manual
+- [ ] Repeatable install-and-join procedure: not written; the joins were manual, and `pve-compute` joined in place on 2026-11-24 without a reinstall (handoff), so no reclaimed host needed one
 
 ## Verification
 

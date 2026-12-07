@@ -3,11 +3,11 @@ id: TASK-036
 title: "Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each"
 summary: "One unprivileged container per media service on pve-infra, the NAS's qBittorrent as download client; shared PostgreSQL, NAS read-only, a test area."
 type: task
-status: in-progress
+status: blocked
 priority: medium
 milestone: M010
 created: 2026-11-26
-updated: 2026-12-04
+updated: 2026-12-07
 tags: [media, jellyfin, docker-compose]
 depends_on: []
 related: [GUIDE-media-stack]
@@ -25,7 +25,7 @@ program:
   blockers:
   - 'operator: indexer accounts in Prowlarr'
   - 'operator: playback on a real device (HEVC 10-bit, tone mapping)'
-  authorization: none
+  authorization: 'needs the operator: indexer accounts in Prowlarr and playback on a real device'
   workstream: Home Services
 ---
 
@@ -72,7 +72,7 @@ downloads and imports, and hardware transcoding on the host's graphics adapter. 
 - [x] Graphics adapter passed to the VM; a real Jellyfin session transcodes on it.
 - [x] One movie and one series through the whole chain with freely licensed media.
 - [x] Nightly archive of configuration and databases; restore procedure written.
-- [ ] NAS library mounted read-only in Jellyfin and seen: blocked, the NAS has no export yet (operator: guide, "NAS").
+- [x] NAS library mounted read-only in Jellyfin and seen: `make media-mounts`, library 5 entries read-only in Jellyfin (Evidence 2026-11-27).
 - [ ] Indexers in Prowlarr: the operator's accounts.
 - [ ] Playback on a real device, HEVC 10-bit and tone mapping: the operator's test.
 
@@ -112,6 +112,7 @@ scripts/secrets.py run /authentik -- .venv/bin/python scripts/sso-check.py media
 | Archive | `media-<date>.tar.zst` with seven dumps, Jellyfin's SQLite copy and the configuration; copied to the workstation | `make media-backup` | 2026-11-26 |
 | Restore from an archive | not verified | | |
 | NAS library | not verified: no export on the NAS | `showmount -e 192.168.0.13` empty | 2026-11-26 |
+| Records pass (TASK-114) | status blocked: the NAS library criterion checked on the 2026-11-27 `make media-mounts` row; what remains is the operator's (indexer accounts in Prowlarr, playback on a real device); the restore drill is not done on purpose (completion summary) | Evidence 2026-11-27; completion summary | 2026-12-07 |
 
 ## Rebuild as containers (2026-11-27)
 
