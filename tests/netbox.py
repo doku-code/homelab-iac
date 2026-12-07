@@ -1326,6 +1326,21 @@ def unapplied_roots():
     assert calls and calls[0][1:3] == [f"-chdir={ROOT}/terraform/stacks/ci-runner-pool", "show"], calls
 
 
+def test_descriptions_fit_netbox():
+    """NetBox refuses a description longer than 200 characters (HTTP 400 on 2026-12-07 for an address range: the
+    apply stopped at its first object). Every description of the seed file is checked, wherever it sits."""
+    def walk(node, path="inventory"):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "description" and isinstance(value, str):
+                    assert len(value) <= 200, f"{path}: description of {len(value)} characters (NetBox allows 200)"
+                walk(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{path}[{index}]")
+    walk(yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text()))
+
+
 def main():
     chart()
     access()
@@ -1344,6 +1359,7 @@ def main():
     export()
     documentation()
     seed_and_inventory()
+    test_descriptions_fit_netbox()
     print("PASS: chart pinned with single replicas, shared PostgreSQL, pinned Valkey, no secret in Git, LAN-only route; "
           "diagram plugins pinned by checksum and installed on a volume; reconciliation idempotent, never deletes, never overwrites what people entered, never prints serial numbers or "
           "hardware addresses; hosts report their hardware and switch port; Wi-Fi names stay out of Git; tunnel ends are what the members report; discovery read-only; "
