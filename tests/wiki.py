@@ -295,12 +295,13 @@ def fixture(directory):
     commit(root, {
         ".gitignore": ".local/\n",
         "README.md": "# Fixture\n\nSee [a](docs/a.md).\n",
-        "docs/a.md": doc.format(id="DOC-a", title="A", tags="network", related="DOC-b, TASK-001", body="To [b](b.md) and [the Makefile](../Makefile), [the task](../tasks/TASK-001-t.md)."),
+        "docs/a.md": doc.format(id="DOC-a", title="A", tags="network", related="DOC-b, TASK-001, TASK-002", body="To [b](b.md) and [the Makefile](../Makefile), [the task](../tasks/TASK-001-t.md)."),
         "docs/b.md": doc.format(id="DOC-b", title="B", tags="garage", related="", body="Back to [a](a.md)."),
         "docs/private.md": "---\ntitle: P\nvisibility: private\n---\n\n# P\n",
         "docs/knowledge-map.md": "# Knowledge map\n\nGenerated.\n",
         "AGENTS.md": "# Agents\n",
         "tasks/TASK-001-t.md": "---\nid: TASK-001\ntitle: T\ntype: task\nstatus: planned\n---\n\n# T\n",
+        "tasks/TASK-002-secret-plan.md": "---\nid: TASK-002\ntitle: Secret plan\ntype: task\nstatus: planned\nvisibility: private\n---\n\n# S\n",
         "milestones/M001-m.md": "---\nid: M001\ntitle: M\ntype: milestone\nstatus: active\n---\n\n# M\n",
         "history/2026/x.md": "# a history record\n",
         "Makefile": "all:\n",
@@ -325,6 +326,8 @@ def sensitive_and_private():
         assert "[b](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
         task = f"{export.SOURCE_URL}tasks/TASK-001-t.md"
         assert f"> **Related:** [B](/docs/b) · [TASK-001 — T]({task})" in a, "a related record is linked on Forgejo"
+        assert "TASK-002" not in a and "Secret plan" not in a, "a private record's id and title are not published"
+        assert "TASK-002" not in export.records(root) and "TASK-001" in export.records(root)
         assert f"[the task]({task})" in a, "a link to a record leads to Forgejo"
         # A tracked link (mode 120000) to a file outside, one to a file inside, a dangling one, a link to a folder
         # holding a document, an oversized and a binary document: none is read, none stops the export.

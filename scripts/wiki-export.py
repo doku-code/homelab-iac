@@ -316,7 +316,8 @@ def sources(root=ROOT):
 
 
 def records(root=ROOT):
-    """The records kept on Forgejo that a front matter can name: ID -> (Forgejo URL of the file, title)."""
+    """The records kept on Forgejo that a front matter can name: ID -> (Forgejo URL of the file, title). A record
+    marked `visibility: private` is left out: its id and title never reach a published Related line."""
     found = {}
     for source in tracked(root, [path for path, _ in RECORDS_ON_FORGEJO]):
         if not source.endswith(".md"):
@@ -326,6 +327,8 @@ def records(root=ROOT):
             meta = split(text)[0] if text else {}
         except yaml.YAMLError:
             meta = {}
+        if str(meta.get("visibility") or "").strip().lower() == "private":
+            continue
         if meta.get("id"):
             title = str(meta.get("title") or Path(source).stem)
             found.setdefault(str(meta["id"]), (SOURCE_URL + source, f"{meta['id']} — {title}" if not title.startswith(str(meta["id"])) else title))
