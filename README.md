@@ -76,7 +76,7 @@ request.
 ## Documentation
 
 Git is the source of every document: [`docs/`](docs/) in this repository, each SDK's own README and `docs/` in
-its repository ([ADR-028](docs/decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
+its repository ([ADR-029](docs/decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
 Every document here is readable on Forgejo as it stands.
 
 The Wiki.js portal <https://wiki.doku-lab.net> (LAN only, signed-in readers) shows the same documents with

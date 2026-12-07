@@ -10,13 +10,13 @@ updated: 2026-12-07
 tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
 source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
-related: [ADR-028, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
+related: [ADR-029, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
 ---
 
 # Wiki.js documentation portal
 
 `https://wiki.doku-lab.net` (Wiki.js 3.5.0 on k3s, [`services/wiki`](../../services/wiki/values.yaml)) is the
-human-readable portal of the DokuLab documentation, and the only one ([ADR-028](../decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
+human-readable portal of the DokuLab documentation, and the only one ([ADR-029](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
 Git is the only source: every page is generated, the wiki never writes to Git, and nothing is maintained in the wiki
 by hand. An editing workflow from the wiki would need its own reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
 

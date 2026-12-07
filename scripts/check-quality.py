@@ -95,7 +95,7 @@ def main():
     assert "-r requirements-agents.txt" in source
     token_steps = [s for s in job["steps"] if "forgejo.token" in str(s)]
     # One step pushes with the job's own token (the Wiki.js page tree; the Forgejo built-in wiki is no longer published,
-    # ADR-028): from the environment only.
+    # ADR-029): from the environment only.
     assert len(token_steps) == 1 and all("forgejo." not in s["run"] for s in token_steps)
     assert token_steps[0]["env"]["WIKI_EXPORT_TOKEN"] == "${{ forgejo.token }}"
     assert token_steps[0]["run"].endswith('scripts/wiki-export.py --publish "$WIKI_EXPORT_REMOTE"')

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes the DokuLab documentation as the tree the wiki pulls (TASK-029, TASK-088, TASK-111; ADR-028).
+"""Writes the DokuLab documentation as the tree the wiki pulls (TASK-029, TASK-088, TASK-111; ADR-029).
 
 The wiki (Wiki.js, services/wiki) takes its pages from the branch `wiki` of this repository through its Git
 storage, in pull-only mode: the repositories are the source, the wiki is a reader's view of them. This script is
-the one publication of the documentation (the Forgejo built-in wiki is no longer published, ADR-028). It builds
+the one publication of the documentation (the Forgejo built-in wiki is no longer published, ADR-029). It builds
 that branch's content:
 
 - from this repository: README.md and docs/, as far as Git tracks them (an untracked or ignored file, `.local/`
@@ -73,7 +73,7 @@ EXCLUDED = ("docs/archive/",)
 # Generated bulk of docs/: the harness's catalogue and dashboard (tens of kilobytes of tables each, rewritten by every
 # change of a document). They stay in Git and are linked on Forgejo.
 EXCLUDED_FILES = ("docs/knowledge-map.md", "docs/dashboard.md")
-# Records kept in Git and not published (audit A3-06, ADR-028): the work state of tasks and milestones is
+# Records kept in Git and not published (audit A3-06, ADR-029): the work state of tasks and milestones is
 # OpenProject's (ADR-027), their text is read on Forgejo. A page that links one, or names one in its front matter,
 # leads to the file on Forgejo; the portal home links each folder there.
 RECORDS_ON_FORGEJO = [("tasks", "Task records"), ("milestones", "Milestones"), ("history", "History records"),

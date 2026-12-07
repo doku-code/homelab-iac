@@ -57,7 +57,7 @@ use IPs**. The new nodes have no DNS records.
 - Repository: `~/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
   `github` = push mirror (used by `mgmt-configure` as an independent source). The documentation is published
   by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js (`scripts/wiki-export.py`,
-  [guide](guides/wiki.md), ADR-028); the Forgejo built-in wiki is no longer published (TASK-111), homelab-iac's
+  [guide](guides/wiki.md), ADR-029); the Forgejo built-in wiki is no longer published (TASK-111), homelab-iac's
   Wiki tab links to the portal and the SDK repositories have none for now (`make forgejo-external-wiki-plan`). The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
   changing what a map shows (an application, a Make target, a DNS answer, a task's status) or `make wiki-check`
   fails. Never edit wiki pages by hand.

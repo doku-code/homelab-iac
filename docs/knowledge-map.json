@@ -465,7 +465,7 @@
           "field": "related"
         },
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         },
         {
@@ -2746,7 +2746,7 @@
           "field": "related"
         },
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         },
         {
@@ -3303,7 +3303,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         },
         {
@@ -3349,7 +3349,7 @@
       ]
     },
     {
-      "id": "ADR-028",
+      "id": "ADR-029",
       "title": "Git and Forgejo hold the documentation; Wiki.js is its one portal",
       "summary": "Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal",
       "importance": 4,
@@ -3361,7 +3361,7 @@
       "review_after": null,
       "type": "decision",
       "status": "proposed",
-      "path": "docs/decisions/ADR-028-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md",
+      "path": "docs/decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md",
       "tags": [
         "documentation",
         "wiki",
@@ -3720,7 +3720,7 @@
           "field": "related"
         },
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         },
         {
@@ -7471,7 +7471,7 @@
       ],
       "relations": {
         "related": [
-          "ADR-028",
+          "ADR-029",
           "TASK-111",
           "TASK-088",
           "TASK-029",
@@ -7501,7 +7501,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         },
         {
@@ -7819,7 +7819,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related"
         }
       ]
@@ -10745,7 +10745,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related_milestones"
         },
         {
@@ -14097,7 +14097,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related_tasks"
         },
         {
@@ -14509,7 +14509,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related_tasks"
         },
         {
@@ -18182,7 +18182,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related_tasks"
         },
         {
@@ -19677,7 +19677,7 @@
       },
       "backrefs": [
         {
-          "from": "ADR-028",
+          "from": "ADR-029",
           "field": "related_tasks"
         },
         {
@@ -19911,7 +19911,7 @@
       "ADR-025",
       "ADR-026",
       "ADR-027",
-      "ADR-028"
+      "ADR-029"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -20407,7 +20407,7 @@
       "TASK-046"
     ],
     "documentation": [
-      "ADR-028",
+      "ADR-029",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-029",
@@ -20460,7 +20460,7 @@
     "forgejo": [
       "ADR-014",
       "ADR-021",
-      "ADR-028",
+      "ADR-029",
       "ARCH-dokulab-program",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
@@ -20988,7 +20988,7 @@
       "TASK-106"
     ],
     "publication": [
-      "ADR-028"
+      "ADR-029"
     ],
     "pve-core": [
       "ADR-010",
@@ -21250,7 +21250,7 @@
       "REF-truenas-25-10-7-virtual-machine-api"
     ],
     "wiki": [
-      "ADR-028",
+      "ADR-029",
       "ARCH-dokulab-program",
       "GUIDE-wiki",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
@@ -21261,7 +21261,7 @@
       "TASK-088"
     ],
     "wikijs": [
-      "ADR-028",
+      "ADR-029",
       "TASK-111"
     ],
     "windmill": [

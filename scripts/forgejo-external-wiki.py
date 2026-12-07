@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Wiki tab of each repository from services/forgejo/external-wiki.yaml, through Forgejo's API (TASK-111, ADR-028).
+"""The Wiki tab of each repository from services/forgejo/external-wiki.yaml, through Forgejo's API (TASK-111, ADR-029).
 
   plan    read each repository and print what would change; exit 2 when something would, 0 when every repository
           matches the file, 1 when one cannot be read or is refused

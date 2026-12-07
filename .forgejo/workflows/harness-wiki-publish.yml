@@ -1,5 +1,5 @@
 # Documentation publication (harness v0.1.0 template "Wiki publication", adapted for homelab-iac; operator decision
-# 2026-11-17; one exporter since TASK-111, ADR-028). Publishes the documentation as the page tree the Wiki.js portal
+# 2026-11-17; one exporter since TASK-111, ADR-029). Publishes the documentation as the page tree the Wiki.js portal
 # pulls (scripts/wiki-export.py, branch `wiki` of this repository). It no longer publishes the Forgejo built-in wiki
 # (Homelab/homelab-iac.wiki.git): Wiki.js is the one portal, the repository's Wiki tab links to it
 # (scripts/forgejo-external-wiki.py).

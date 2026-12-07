@@ -139,7 +139,7 @@ def exported_tree():
             assert (Path(first) / name).read_bytes() == (Path(second) / name).read_bytes(), f"{name}: not reproducible"
         assert {"README.md", "repositories/homelab-iac.md", "docs/handoff.md", "docs/decisions.md", "domains.md", export.MANIFEST} <= set(files)
         assert not [f for f in files if f.startswith("docs/archive")], "the archive is not published"
-        # Records and generated bulk stay in Git (audit A3-06, ADR-028): linked on Forgejo, never pages.
+        # Records and generated bulk stay in Git (audit A3-06, ADR-029): linked on Forgejo, never pages.
         assert not [f for f in files if f.split("/")[0] in ("tasks", "tasks.md", "milestones", "milestones.md", "history", "history.md", "agents.md")], "records stay on Forgejo"
         assert not {"docs/knowledge-map.md", "docs/dashboard.md"} & set(files), "generated bulk stays on Forgejo"
         assert (ROOT / "docs/knowledge-map.md").is_file() and (ROOT / "docs/dashboard.md").is_file(), "the exclusion names files that exist"
@@ -885,7 +885,7 @@ def documentation_maps():
 
 
 def forgejo_wiki_retired():
-    """One exporter (audit A3-03, A3-04; ADR-028): no workflow publishes the Forgejo built-in wiki, and the vendored
+    """One exporter (audit A3-03, A3-04; ADR-029): no workflow publishes the Forgejo built-in wiki, and the vendored
     harness's publication, were a step taken back from its template, would get no token: it could neither push nor
     switch the built-in wiki back on through the API (bootstrap_wiki), which would undo the external Wiki tab."""
     from harness import cli, wiki as harness_wiki

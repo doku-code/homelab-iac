@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Wiki tab of each repository (TASK-111, ADR-028): services/forgejo/external-wiki.yaml against the registry and the
+"""The Wiki tab of each repository (TASK-111, ADR-029): services/forgejo/external-wiki.yaml against the registry and the
 portal's pages, scripts/forgejo-external-wiki.py plan/apply against a fake Forgejo (no listener, no credential), and
 homelab-iac's README sufficient without the portal.
 """

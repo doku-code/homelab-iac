@@ -1,5 +1,5 @@
 ---
-id: ADR-028
+id: ADR-029
 title: Git and Forgejo hold the documentation; Wiki.js is its one portal
 summary: "Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal"
 type: decision

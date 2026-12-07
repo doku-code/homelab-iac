@@ -2567,7 +2567,7 @@ wiki-check:
 # application, a Make target, a DNS answer, a decision, a task) and commit the result; `make wiki-check` fails
 # when a map no longer says what the repository says. `make netbox-docs` runs it after the inventory page.
 # The maps reach readers through the Wiki.js export (scripts/wiki-export.py); the Forgejo built-in wiki is no longer
-# published (ADR-028).
+# published (ADR-029).
 .PHONY: docs-maps docs-maps-check
 docs-maps:
 	$(VENV)/bin/python scripts/docs-maps.py
@@ -2575,7 +2575,7 @@ docs-maps:
 docs-maps-check:
 	$(VENV)/bin/python scripts/docs-maps.py --check
 
-# The Wiki tab of each repository (TASK-111, ADR-028): services/forgejo/external-wiki.yaml through Forgejo's API.
+# The Wiki tab of each repository (TASK-111, ADR-029): services/forgejo/external-wiki.yaml through Forgejo's API.
 # plan reads (anonymously when no token is set) and prints the differences, exit 2 when something would change;
 # apply needs a token with administration of the repositories in FORGEJO_TOKEN (environment only, never printed),
 # never deletes, refuses a repository whose built-in wiki holds a page nobody generated, and reads each change back.

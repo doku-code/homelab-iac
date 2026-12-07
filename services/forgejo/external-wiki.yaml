@@ -1,4 +1,4 @@
-# The Wiki tab of each repository (TASK-111, ADR-028), applied by scripts/forgejo-external-wiki.py through
+# The Wiki tab of each repository (TASK-111, ADR-029), applied by scripts/forgejo-external-wiki.py through
 # Forgejo's API (PATCH /api/v1/repos/{owner}/{repo}: has_wiki, external_wiki.external_wiki_url).
 #
 # wiki: external  the tab opens `url` (has_wiki true with an external URL: Forgejo no longer serves the built-in wiki

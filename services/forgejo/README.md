@@ -45,7 +45,7 @@ installed version; refresh that list when Forgejo is upgraded).
 ## The Wiki tab of each repository
 
 [`external-wiki.yaml`](external-wiki.yaml) declares each repository's Wiki tab: homelab-iac's leads to the Wiki.js
-portal (TASK-111, ADR-028); the SDK repositories have none until their READMEs are sufficient and the operator has
+portal (TASK-111, ADR-029); the SDK repositories have none until their READMEs are sufficient and the operator has
 decided (the portal answers on the LAN only, they are public). `make forgejo-external-wiki-plan` shows the differences; `make forgejo-external-wiki-apply
 FORGEJO_EXTERNAL_WIKI_APPROVED=yes` with `FORGEJO_TOKEN` in the environment sets them through the API and reads each
 back. It never deletes a wiki page, and leaves alone a repository whose built-in wiki holds a page nobody generated.
