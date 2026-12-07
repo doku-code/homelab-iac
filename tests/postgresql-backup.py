@@ -917,11 +917,28 @@ def test_drill():
                         if t["name"] == "Restore the backup")["ansible.builtin.command"]["argv"]
     assert "'--set=' ~ drill_expected.label]" in restore_argv, "the drill's set, also with a time target"
     assert not any(k in t for t in read["tasks"] for k in ("ansible.builtin.copy", "ansible.builtin.template", "ansible.builtin.file", "ansible.builtin.apt"))
+    # A member that is down does not stop the drill (2026-12-07: pg-01's node was down and the first member alone was
+    # asked): every member is asked, an unreachable one is passed over, and the play does not end at it (Ansible ends
+    # a play with any_errors_fatal at an unreachable host even when the task ignores it). What stops the drill is
+    # asserted: one primary that answered, and at the start of the restore what it read.
+    find = read["tasks"][0]
+    assert "8008/cluster" in find["ansible.builtin.uri"]["url"] and find["ignore_unreachable"] is True and "run_once" not in find
+    assert "any_errors_fatal" not in read
+    one_primary = next(t for t in read["tasks"] if "ansible.builtin.assert" in t)["ansible.builtin.assert"]["that"]
+    assert "drill_leaders | length == 1" in one_primary and "hostvars[drill_leaders[0]].drill_cluster.json is defined" in one_primary
+    names = [t["name"] for t in read["tasks"]]
+    assert names.index(next(n for n in names if n.startswith("Require one primary"))) < names.index(
+        "Read the backup to restore and the marker row the restored copy must hold")
+    assert all(t["when"] == "inventory_hostname == drill_leader" for t in read["tasks"]
+               if "ansible.builtin.command" in t or t["name"] == "Keep what the drill compares")
+    answered = restore["pre_tasks"][0]["ansible.builtin.assert"]["that"]
+    assert answered == ["groups['postgresql'] | map('extract', hostvars) | selectattr('drill_expected', 'defined') | list | length == 1"]
+    assert restore["any_errors_fatal"] is True
     # On the disposable VM only: one of the four slots, the read-only key, archiving off, cleaned up in any case.
-    guard = restore["pre_tasks"][0]["ansible.builtin.assert"]["that"]
+    guard = restore["pre_tasks"][1]["ansible.builtin.assert"]["that"]
     assert "inventory_hostname is match('^lab-disp-0[1-4]$')" in guard and "groups['disposable'] | length == 1" in guard
     assert "DOKU_PG_BACKUP_READ_ACCESS_KEY_ID" in restore["vars"]["drill_s3_key"]
-    assert restore["pre_tasks"][1]["no_log"] is True
+    assert restore["pre_tasks"][2]["no_log"] is True
     block = next(t for t in restore["tasks"] if "block" in t)
     steps = {t["name"]: t for t in block["block"]}
     secrets_task = steps["Write the read-only key and the passphrase"]

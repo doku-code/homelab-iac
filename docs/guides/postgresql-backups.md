@@ -237,6 +237,9 @@ cluster:
    to pgBackRest as the backup's annotation (`--annotation=marker=<id>`, shown by `info --output=json`), so the drill
    finds the row by id; for a backup without one (taken by hand), the newest row written before the second after the
    backup's start (pgBackRest's start time has whole seconds, the row is written milliseconds before it).
+   Every member is asked who the primary is, and a member that does not answer is passed over: the drill runs with a
+   member down (it must: a restore is needed when something is broken). It stops, before anything is restored, when
+   the members that answer do not name one primary or the primary itself does not answer.
 2. On the VM: PostgreSQL 18 and pgBackRest of the members' versions, the repository with the **read-only key**
    (`doku-pg-backup-read`: the drill cannot write to or remove anything from the bucket), `restore --type=immediate
    --archive-mode=off` at the members' data path, started on a local socket only (no TCP listener, archiving off).
