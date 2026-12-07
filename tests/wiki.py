@@ -912,6 +912,24 @@ def forgejo_wiki_retired():
     assert "scripts/docs-maps.py" in recipe("netbox-docs") and "--check" in recipe("docs-maps-check")
 
 
+def live_order():
+    """The live checklists keep the order the change needs (review of TASK-111): the Plane descriptions written before
+    it change once, so plane-sync is planned and applied, then the final Plane export, then a plan with 0 operations,
+    before the OpenProject migration's plan reads its report."""
+    guide = (ROOT / "docs/guides/wiki.md").read_text().split("## Live checklist: one exporter and the Wiki tabs (TASK-111)", 1)[1]
+    guide = guide.split("\n## ", 1)[0]
+    steps = ["f/plane/reconcile_every_15min` is still disabled", "make plane-sync-plan", "make plane-sync-apply PLANE_SYNC_APPROVED=yes",
+             "the final `make plane-export`", "`0 operation(s)`", "Only then the OpenProject"]
+    places = [guide.find(step) for step in steps]
+    assert -1 not in places and places == sorted(places), list(zip(steps, places))
+    assert "PLANE_SYNC_LOCAL" not in guide, "the apply checks the schedule itself"
+    migration = (ROOT / "docs/guides/openproject-migration.md").read_text().split("## The real run", 1)[1]
+    steps = ["`f/plane/reconcile_every_15min` is still disabled", "`make plane-sync-plan`", "`make plane-sync-apply",
+             "Then run `make plane-export` once", "2. The order is"]
+    places = [migration.find(step) for step in steps]
+    assert -1 not in places and places[1] < places[2] < places[3] < places[4] and places[0] < places[3], list(zip(steps, places))
+
+
 def main():
     access_and_database(chart())
     exported_tree()
@@ -925,6 +943,7 @@ def main():
     configuration()
     documentation_maps()
     forgejo_wiki_retired()
+    live_order()
     print("PASS: Wiki.js chart pinned with one replica, no volume and no bundled database, encrypted connection to the shared "
           "PostgreSQL, LAN-only route, legacy route removed, reproducible export with wiki front matter, provenance on every "
           "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "

@@ -199,6 +199,9 @@ checks homelab-iac's).
 
 ## Live checklist: one exporter and the Wiki tabs (TASK-111)
 
+Before the merge: check in Windmill that the schedule `f/plane/reconcile_every_15min` is still disabled (it is
+committed disabled): a scheduled reconciliation would write the changed Plane descriptions of step 2 on its own.
+
 The lead, in this order, after the change is on `main`:
 
 1. **Export.** The push to `main` runs "Wiki publication" with the one export step. Expect in its log
@@ -207,24 +210,38 @@ The lead, in this order, after the change is on `main`:
    what later commits add) after the next pull (5 minutes); the removed pages (tasks, milestones, `agents`, the
    knowledge map, the dashboard) answer "page not found". Rollback: revert the commit; the next export brings the
    pages back (the wiki applies the diff).
-2. **Freshness check.** `scripts/secrets.py run /windmill -- make windmill-push`: expect
+2. **Plane descriptions.**
+   The task records' Wiki.js links leave every description plane-sync renders (task records are no longer pages), so every description plane-sync wrote before no longer equals Git's
+   rendering. Run, in this order, before anything reads plane-sync's report (the OpenProject migration's plan does):
+   `make plane-sync-plan`. Expect one description update per synced task and
+   nothing else: its last stderr line `plane-sync: dry-run (git): <N> operation(s), 0 drift, 0 conflict(s), 0 failed,
+   0 description(s) refused …` with N the number of synced tasks, and every operation of the report a description
+   update: `jq '[.operations[] | select(.op != "update_work_item" or (.changes | keys) != ["description"])] |
+   length' .local/plane-sync/report.json` prints 0 (doku-plane's `update_work_item` names its fields in `changes`).
+   Anything else (a create, a state, a drift line) is a change of the records, not
+   of this merge: stop and look. Then
+   `make plane-sync-apply PLANE_SYNC_APPROVED=yes` once (it reads `/plane` and `/windmill` itself and refuses while the schedule is enabled), then
+   the final `make plane-export`, then `make plane-sync-plan` again: `0 operation(s)`. Only then the OpenProject
+   migration's plan (docs/guides/openproject-migration.md, "The real run"); before this, it flags every one of these
+   descriptions as a conflict.
+3. **Freshness check.** `scripts/secrets.py run /windmill -- make windmill-push`: expect
    `f/wiki/freshness: updated (<hash>)`. Wait a minute, then
    `scripts/secrets.py run /windmill -- .venv/bin/python scripts/windmill-admin.py run f/wiki/freshness`: expect
    `"current": true` and `"pages": 147` (or the newer count). The schedule stays enabled. Rollback: push the previous
    version of `windmill/f/wiki/freshness.py` the same way.
-3. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines
+4. **Plan the Wiki tabs.** `make forgejo-external-wiki-plan`: expect seven lines
    `<repository>: built-in wiki -> external https://wiki.doku-lab.net/…`, homelab-iac's with
    `(built-in wiki: 236 page(s), 236 generated)` (more if the old publication ran again meanwhile, still all
    generated), and exit 2. Any line `left alone` names a page to reconcile first: move its content into `docs/` or
    record that it is not needed, then plan again.
-4. **Apply.** With a token of an account that administers the seven repositories (entered at the keyboard, never
+5. **Apply.** With a token of an account that administers the seven repositories (entered at the keyboard, never
    stored in the repository): `FORGEJO_TOKEN=… make forgejo-external-wiki-apply FORGEJO_EXTERNAL_WIKI_APPROVED=yes`.
    Expect seven lines ending `(read back)`, exit 0; `make forgejo-external-wiki-plan` then prints seven `unchanged`
    lines, exit 0. In a browser: each repository's Wiki tab opens its portal page; on homelab-iac,
    `https://git.doku-lab.net/Homelab/homelab-iac/wiki` no longer shows the generated pages.
    Rollback: set `wiki: builtin` for a repository in the file and apply again (the built-in wiki and its pages are
    still in `<repository>.wiki.git`), or Settings → Units → Wiki in Forgejo.
-5. **Record** in TASK-111: the export's page count from `make wiki-status`, the freshness run's JSON, the plan
+6. **Record** in TASK-111: the export's page count from `make wiki-status`, the freshness run's JSON, the plan
    before and after.
 
 ## Live steps after a change of this chain
