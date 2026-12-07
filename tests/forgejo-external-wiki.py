@@ -246,6 +246,11 @@ def command_line_and_token():
             contextlib.redirect_stdout(io.StringIO()):
         tool.main(["plan"])
     assert sent and not [r for r in sent if r.get_header("Authorization")], "plan without a token reads anonymously"
+    # The real opener (which Forgejo.call uses: the stub above stands in for it) installs SameOrigin in place of
+    # urllib's own redirect handler, which would follow a redirect to any origin.
+    handlers = tool.opener().handlers
+    assert any(isinstance(h, tool.SameOrigin) for h in handlers), "the opener follows redirects through SameOrigin"
+    assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in handlers), "and through no other handler"
     # A redirect is followed within the origin only, and the token header is not on the redirected request.
     handler = tool.SameOrigin()
     request = urllib.request.Request("https://git.doku-lab.net/api/v1/repos/o/r")
