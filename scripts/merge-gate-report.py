@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""The merge gate's run report (TASK-112): per step its name, workflow, result, seconds; per unit and in total the
+time; the commit, tree and tool versions; a Markdown summary with the slowest ten steps and a comparison with the
+previous passing run; one metric push.
+
+lead-integrate.sh runs main's copy of this file (and of job-success-metric.py beside it) as the lead when an
+integration ends, passing, failing or interrupted, with the units it ran:
+
+  merge-gate-report.py --units UNITS.tsv --stamps DIR --sha SHA --tree TREE --base BASE --result pass|fail
+                       --exit N --started US --finished US [--log PATH] [--no-push]
+
+UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end_us  output-file` (the output already
+stripped of control characters). Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
+prints the summary's warning lines, and pushes `homelab_merge_gate_*{job="merge-gate",instance,result}` (no commit,
+run or branch label) with job-success-metric.py's push (JOB_METRICS_URL=off: none).
+
+A hand run of the gate: `scripts/merge-gate.sh . HEAD | tee gate.out`, then
+  merge-gate-report.py --gate-output gate.out --out DIR [--no-push]
+
+The report never changes a result: lead-integrate.sh ignores its exit status. What it reads from a unit's output is
+evidence, not a trusted measurement (a step can print gate-shaped lines); its own timings of the units and the exit
+codes are the lead's.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+import re
+import socket
+import sys
+import time
+from pathlib import Path
+
+SCHEMA = 1
+# A slower step or run is reported when it is both this much slower in percent and in seconds than the previous
+# passing run.
+WARN_PERCENT, WARN_SECONDS = 20.0, 30.0
+MAX_STEPS, MAX_TEXT = 500, 300
+
+# ok and cancel: the label is everything up to the last " (" (labels have parentheses, the details none); skip: up
+# to the first (a skip reason has parentheses, the skipped steps' labels none).
+STEP = re.compile(r"^merge-gate: (ok  |cancel) +(\d+)/(\d+) (.*) \((.*)\)$")
+SKIP = re.compile(r"^merge-gate: (skip) +(\d+)/(\d+) (.*?) \((.*)\)$")
+FAIL = re.compile(r"^merge-gate: FAIL step (\d+)/(\d+) (.*) \(exit (\d+), ([0-9.]+)s\)$")
+SECONDS = re.compile(r"^([0-9]+(?:\.[0-9]+)?)s$")
+CANCEL = re.compile(r"^(?:stopped after ([0-9.]+)s|not started): step (\d+) failed$")
+CANDIDATE = re.compile(r"^merge-gate: candidate ([0-9a-f]{40,64}) tree ([0-9a-f]{40,64})")
+TOOLS = re.compile(r"^merge-gate-steps: tools verified: (.*)$")
+TIMING = re.compile(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=(\d+) concurrent=(\d+)$")
+SKIPPED_CASE = re.compile(r"^merge-gate: skipped-case (\d+) \| ")
+RESULT = re.compile(r"^merge-gate: (PASS|CHECKS-PASS|CHECKS-FAIL|MAPS-STALE) ")
+
+
+def text(value: str) -> str:
+    return value[:MAX_TEXT]
+
+
+def split_label(label: str) -> tuple[str, str]:
+    workflow, sep, name = label.partition(": ")
+    return (workflow, name) if sep else ("", label)
+
+
+def parse_output(lines) -> dict:
+    """Steps, tools, timing and the result word from one unit's (or one hand run's) output."""
+    out = {"steps": [], "tools": {}, "tools_verified": False, "timing": None, "result_line": None, "sha": None,
+           "tree": None}
+    by_index: dict[int, dict] = {}
+    cases: dict[int, int] = {}
+    for line in lines:
+        line = line.rstrip("\n")
+        if m := CANDIDATE.match(line):
+            out["sha"], out["tree"] = out["sha"] or m.group(1), out["tree"] or m.group(2)
+        elif m := TOOLS.match(line):
+            out["tools_verified"] = True
+            for item in m.group(1).split(", "):
+                name, _, version = item.partition(" ")
+                if name and version and len(out["tools"]) < 20:
+                    out["tools"][text(name)] = text(version)
+        elif m := TIMING.match(line):
+            out["timing"] = {"wall_seconds": float(m.group(1)), "summed_seconds": float(m.group(2)),
+                             "jobs": int(m.group(3)), "concurrent": int(m.group(4))}
+        elif m := SKIPPED_CASE.match(line):
+            cases[int(m.group(1))] = cases.get(int(m.group(1)), 0) + 1
+        elif m := RESULT.match(line):
+            out["result_line"] = out["result_line"] or m.group(1)
+        elif m := FAIL.match(line):
+            index = int(m.group(1))
+            workflow, name = split_label(m.group(3))
+            by_index.setdefault(index, {"index": index, "workflow": text(workflow), "name": text(name),
+                                        "result": "failed", "exit": int(m.group(4)), "seconds": float(m.group(5))})
+        elif m := STEP.match(line) or SKIP.match(line):
+            word, index, label, detail = m.group(1).strip(), int(m.group(2)), m.group(4), m.group(5)
+            workflow, name = split_label(label)
+            step = {"index": index, "workflow": text(workflow), "name": text(name)}
+            if word == "ok" and (s := SECONDS.match(detail)):
+                step.update(result="ok", seconds=float(s.group(1)))
+            elif word == "skip":
+                step.update(result="skipped", reason=text(detail), seconds=0.0)
+            elif word == "cancel" and (c := CANCEL.match(detail)):
+                step.update(result="cancelled", reason=text(detail), seconds=float(c.group(1) or 0))
+            else:
+                continue
+            by_index.setdefault(index, step)
+        if len(by_index) >= MAX_STEPS:
+            break
+    for index, n in cases.items():
+        if index in by_index:
+            by_index[index]["cases_skipped"] = n
+    out["steps"] = [by_index[i] for i in sorted(by_index)]
+    return out
+
+
+def unit_result(mode: str, exit_code: int) -> str:
+    if exit_code == 0:
+        return "pass"
+    if mode == "steps" and exit_code == 3:
+        return "maps-stale"
+    return "fail"
+
+
+def totals(units: list[dict]) -> dict:
+    counts = {"ok": 0, "failed": 0, "skipped": 0, "cancelled": 0}
+    for unit in units:
+        for step in unit["steps"]:
+            counts[step["result"]] = counts.get(step["result"], 0) + 1
+    return {"units": len(units), "unit_seconds": round(sum(u["seconds"] for u in units), 1),
+            "step_seconds_summed": round(sum(s["seconds"] for u in units for s in u["steps"]), 1),
+            **{f"steps_{k}": v for k, v in counts.items()}}
+
+
+def main_steps(report: dict) -> dict:
+    """(workflow, name) -> seconds of the last steps unit that ran main's gate (else any steps unit)."""
+    steps_units = [u for u in report.get("units", []) if u.get("mode") in ("steps", "local")]
+    preferred = [u for u in steps_units if u.get("label") in ("main", "local")] or steps_units
+    if not preferred:
+        return {}
+    return {(s["workflow"], s["name"]): s["seconds"] for s in preferred[-1]["steps"] if s["result"] == "ok"}
+
+
+def previous_pass(directory: Path, current_sha: str) -> dict | None:
+    """The newest report in directory (by finished time) of a passing run of another commit."""
+    best = None
+    for path in directory.glob("*.report.json"):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("result") != "pass":
+            continue
+        if data.get("sha") == current_sha or not isinstance(data.get("finished"), (int, float)):
+            continue
+        if best is None or data["finished"] > best["finished"]:
+            best = data
+    return best
+
+
+def slower(before: float, after: float) -> bool:
+    return after - before > WARN_SECONDS and before > 0 and (after - before) / before * 100 > WARN_PERCENT
+
+
+def compare(report: dict, previous: dict | None) -> dict | None:
+    if previous is None:
+        return None
+    rows, warnings = [], []
+    before, after = previous["gate_seconds"], report["gate_seconds"]
+    delta = after - before
+    total = {"before": before, "after": after, "delta": round(delta, 1),
+             "percent": round(delta / before * 100, 1) if before else None}
+    if slower(before, after):
+        warnings.append(f"the gate took {after:.0f}s, {delta:.0f}s ({total['percent']:.0f} %) more than "
+                        f"{previous['sha'][:12]}")
+    old, new = main_steps(previous), main_steps(report)
+    for key in new:
+        if key in old:
+            d = new[key] - old[key]
+            rows.append({"workflow": key[0], "name": key[1], "before": old[key], "after": new[key], "delta": round(d, 1),
+                         "percent": round(d / old[key] * 100, 1) if old[key] else None})
+            if slower(old[key], new[key]):
+                warnings.append(f"step '{key[0]}: {key[1]}' took {new[key]:.0f}s, {d:.0f}s "
+                                f"({d / old[key] * 100:.0f} %) more than {previous['sha'][:12]}")
+    return {"previous_sha": previous["sha"], "previous_finished": previous["finished"], "total": total,
+            "steps": rows, "warnings": warnings,
+            "note": "" if previous.get("jobs") == report.get("jobs") else "the previous run used another number of jobs"}
+
+
+def markdown(report: dict) -> str:
+    def cell(value) -> str:
+        return str(value).replace("|", "\\|").replace("`", "'")
+
+    lines = [f"# Merge gate {report['result'].upper()} {report['sha'][:12]}", "",
+             f"- commit `{report['sha']}`, tree `{report['tree']}`, base `{report['base']}`",
+             f"- {report['finished_iso']}; gate {report['gate_seconds']:.0f}s in {len(report['units'])} unit(s); "
+             f"integration {report['integration_seconds']:.0f}s; exit {report['exit_status']}",
+             f"- tools: {', '.join(f'{k} {v}' for k, v in report['tools'].items()) or 'not verified'}",
+             f"- steps: {report['totals']['steps_ok']} ok, {report['totals']['steps_failed']} failed, "
+             f"{report['totals']['steps_skipped']} skipped, {report['totals']['steps_cancelled']} cancelled; "
+             f"{report['totals']['step_seconds_summed']:.0f}s summed", ""]
+    comparison = report.get("comparison")
+    for warning in (comparison or {}).get("warnings", []):
+        lines.insert(2, f"**WARNING** {cell(warning)}")
+    lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs |", "|---|---|---|---|---|---|---|"]
+    for unit in report["units"]:
+        timing = unit.get("timing") or {}
+        lines.append(f"| {cell(unit['label'])} | {unit['mode']} | {unit['attempt']} | {unit['result']} | "
+                     f"{unit['seconds']:.0f} | {timing.get('wall_seconds', '-')} / {timing.get('summed_seconds', '-')} | "
+                     f"{timing.get('jobs', '-')} |")
+    steps = sorted(((s, u["label"]) for u in report["units"] for s in u["steps"] if s["result"] != "skipped"),
+                   key=lambda pair: -pair[0]["seconds"])[:10]
+    lines += ["", "## Slowest ten steps", "", "| Seconds | Result | Unit | Step |", "|---|---|---|---|"]
+    lines += [f"| {s['seconds']:.1f} | {s['result']} | {cell(label)} | {cell(s['workflow'])}: {cell(s['name'])} |"
+              for s, label in steps]
+    failed = [s for u in report["units"] for s in u["steps"] if s["result"] in ("failed", "cancelled")]
+    if failed:
+        lines += ["", "## Failed and cancelled", ""]
+        lines += [f"- {s['result']} {s['index']}: {cell(s['workflow'])}: {cell(s['name'])}"
+                  + (f" (exit {s['exit']})" if "exit" in s else f" ({cell(s.get('reason', ''))})") for s in failed]
+    lines += ["", "## Against the previous passing run", ""]
+    if not comparison:
+        lines.append("No earlier passing report in this directory.")
+    else:
+        t = comparison["total"]
+        lines.append(f"Previous: `{comparison['previous_sha']}`. Gate {t['before']:.0f}s to {t['after']:.0f}s "
+                     f"({t['delta']:+.0f}s" + (f", {t['percent']:+.0f} %" if t["percent"] is not None else "") + ")."
+                     + (f" Note: {comparison['note']}." if comparison["note"] else ""))
+        changed = sorted(comparison["steps"], key=lambda r: -abs(r["delta"]))[:10]
+        if changed:
+            lines += ["", "| Step | Before | After | Change |", "|---|---|---|---|"]
+            lines += [f"| {cell(r['workflow'])}: {cell(r['name'])} | {r['before']:.1f} | {r['after']:.1f} | "
+                      f"{r['delta']:+.1f}s" + (f" ({r['percent']:+.0f} %)" if r["percent"] is not None else "") + " |"
+                      for r in changed]
+    return "\n".join(lines) + "\n"
+
+
+def metrics(report: dict, instance: str) -> str:
+    """One push: bounded labels only (job, instance, result), never a commit, run or branch."""
+    labels = f'job="merge-gate",instance="{instance}",result="{report["result"]}"'
+    return (f"homelab_merge_gate_duration_seconds{{{labels}}} {report['gate_seconds']:.1f}\n"
+            f"homelab_merge_gate_steps{{{labels}}} {report['totals']['steps_ok']}\n"
+            f"homelab_merge_gate_last_run_timestamp_seconds{{{labels}}} {report['finished']:.0f}\n")
+
+
+def load_pusher():
+    path = Path(__file__).resolve().parent / "job-success-metric.py"
+    spec = importlib.util.spec_from_file_location("job_success_metric", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_units(path: Path) -> list[dict]:
+    units = []
+    for line in path.read_text().splitlines():
+        fields = line.split("\t")
+        if len(fields) != 7:
+            continue
+        label, mode, attempt, exit_code, start, end, output = fields
+        try:
+            lines = Path(output).read_text(errors="replace").splitlines()
+        except OSError:
+            lines = []
+        parsed = parse_output(lines)
+        units.append({"label": text(label), "mode": text(mode), "attempt": int(attempt), "exit": int(exit_code),
+                      "result": unit_result(mode, int(exit_code)), "seconds": round((int(end) - int(start)) / 1e6, 1),
+                      "start": int(start) / 1e6, "end": int(end) / 1e6, "steps": parsed["steps"],
+                      "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
+                      "result_line": parsed["result_line"]})
+    return units
+
+
+def build(units, sha, tree, base, result, exit_status, started, finished, log) -> dict:
+    tools = {}
+    for unit in units:
+        tools.update(unit.pop("tools"))
+    gate_seconds = round(max((u["end"] for u in units), default=finished) - min((u["start"] for u in units),
+                                                                                    default=finished), 1)
+    return {"schema": SCHEMA, "kind": "merge-gate", "sha": sha, "tree": tree, "base": base, "result": result,
+            "exit_status": exit_status, "started": started, "finished": finished,
+            "finished_iso": datetime.datetime.fromtimestamp(finished, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "gate_seconds": gate_seconds, "integration_seconds": round(finished - started, 1),
+            "jobs": [u["timing"]["jobs"] for u in units if u.get("timing")], "tools": tools,
+            "tools_verified": any(u["tools_verified"] for u in units), "log": log, "units": units,
+            "totals": totals(units),
+            "trust": "steps, tools and timing lines come from the units' output (evidence); unit times and exit codes "
+                     "are the lead's"}
+
+
+def write(report: dict, directory: Path, push: bool) -> int:
+    report["comparison"] = compare(report, previous_pass(directory, report["sha"]))
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = directory / f"{report['sha']}.report"
+    for suffix, content in ((".json", json.dumps(report, indent=1, sort_keys=True) + "\n"), (".md", markdown(report))):
+        tmp = stem.with_name(stem.name + suffix + ".tmp")
+        tmp.write_text(content)
+        os.replace(tmp, stem.with_name(stem.name + suffix))
+    print(f"merge-gate-report: {stem}.json and .md: {report['result']}, gate {report['gate_seconds']:.0f}s, "
+          f"{report['totals']['steps_ok']} steps ok")
+    for warning in (report["comparison"] or {}).get("warnings", []):
+        print(f"merge-gate-report: WARNING {warning}")
+    if push:
+        try:
+            pusher = load_pusher()
+            url = pusher.push(metrics(report, socket.gethostname().split(".")[0]))
+            if url:
+                print(f"merge-gate-report: pushed the run's metrics to {url}")
+        except (OSError, ValueError) as error:
+            print(f"merge-gate-report: metric push failed ({error}); the report stands", file=sys.stderr)
+            return 1
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--units", type=Path)
+    parser.add_argument("--stamps", type=Path)
+    parser.add_argument("--sha", default="")
+    parser.add_argument("--tree", default="")
+    parser.add_argument("--base", default="none")
+    parser.add_argument("--result", choices=("pass", "fail"))
+    parser.add_argument("--exit", type=int, default=0)
+    parser.add_argument("--started", type=int, help="microseconds since the epoch")
+    parser.add_argument("--finished", type=int)
+    parser.add_argument("--log", default="")
+    parser.add_argument("--gate-output", type=Path, help="a hand run's output (scripts/merge-gate.sh . HEAD)")
+    parser.add_argument("--out", type=Path, help="with --gate-output: the directory for the report")
+    parser.add_argument("--no-push", action="store_true")
+    args = parser.parse_args(argv)
+    if args.gate_output:
+        if not args.out:
+            parser.error("--gate-output needs --out")
+        lines = args.gate_output.read_text(errors="replace").splitlines()
+        parsed = parse_output(lines)
+        result = "pass" if parsed["result_line"] == "PASS" else "fail"
+        now = time.time()
+        wall = (parsed["timing"] or {}).get("wall_seconds", 0.0)
+        unit = {"label": "local", "mode": "local", "attempt": 1, "exit": 0 if result == "pass" else 1,
+                "result": result, "seconds": wall, "start": now - wall, "end": now, "steps": parsed["steps"],
+                "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
+                "result_line": parsed["result_line"]}
+        report = build([unit], parsed["sha"] or "unknown", parsed["tree"] or "unknown", "none", result,
+                       unit["exit"], now - wall, now, str(args.gate_output))
+        return write(report, args.out, not args.no_push)
+    for name in ("units", "stamps", "result", "started", "finished"):
+        if getattr(args, name) is None:
+            parser.error(f"--{name} is required")
+    if not re.fullmatch(r"[0-9a-f]{40,64}", args.sha):
+        parser.error("--sha must be a commit id")
+    units = read_units(args.units)
+    report = build(units, args.sha, args.tree, args.base, args.result, args.exit, args.started / 1e6,
+                   args.finished / 1e6, args.log)
+    return write(report, args.stamps, not args.no_push)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

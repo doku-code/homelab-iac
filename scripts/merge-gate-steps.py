@@ -270,6 +270,37 @@ SUBSTITUTIONS = {
 # the controller environment exists. Stale generated files end the gate with exit 3 and a patch that
 # lead-integrate.sh applies only to the generated files.
 MAPS_AFTER = ("validate.yml", "Rebuild controller environment")
+# Concurrency (TASK-112). The gate runs the plan in order; a step may overlap with its neighbours only when main's
+# parser marks it concurrent, and every other step is a barrier: it starts when everything before it has ended and
+# nothing after it starts before it ends. So whatever builds state later steps read (the controller environment, the
+# collections, the harness venv, the generated docs, an install a step adds) stays in order, and a workflow edit that
+# adds an unknown kind of step only makes it serial. A step is concurrent when each of its lines (blank lines,
+# comments and `set -euo pipefail` aside) matches CONCURRENT_LINES: an offline check that writes only below its own
+# temporary directory or its own `.local/tofu-check/<root>` (each Make target names its own roots), or when its exact
+# text was reviewed for that (CONCURRENT_REVIEWED, keyed like SKIPS: an edited step is a barrier again until it is
+# reviewed). Concurrent steps share the checkout, the controller venv (written only by barriers before them) and
+# TMPDIR (each takes its own mktemp).
+CONCURRENT_LINES = re.compile(
+    r"(?:[A-Z][A-Z0-9_]*=[A-Za-z0-9_./-]* )*"
+    r"(?:make [a-z0-9][a-z0-9-]*-check"
+    r"|\.venv/bin/python tests/[a-z0-9][a-z0-9_-]*\.py"
+    r"|docker-compose -f [A-Za-z0-9_./-]+ config --quiet"
+    r"|git show --format= --check HEAD)")
+CONCURRENT_REVIEWED = {
+    ("validate.yml", "Validate Terraform formatting and configuration", "063787f21cf1da7a0be3cf216db893800371f3ae25f042f7586baf3513b12bf5"):
+        "terraform fmt and validate of the legacy roots, each with its own TF_DATA_DIR, the plugin cache in the step's "
+        "own mktemp",
+    ("validate.yml", "Validate Ansible playbooks", "8ba038edb9946dba24a5a98f16d1e8cd1990ce13735cc9e0204b65cd8e255b56"):
+        "ansible-playbook --syntax-check of each playbook against the collections installed before it",
+    ("validate.yml", "Validate OpenTofu root terraform/stacks/disposable-vm offline", "6c640ef37598b33f6a00e62b325549624b156c99fb3232b124ca3d27daf6f7f5"):
+        "tofu fmt, init, validate and test with TF_DATA_DIR in its own mktemp",
+    ("validate.yml", "Check the hash-pinned DokuLab packages", "1b6ec2656a8e9b6306ff5f0bd27ee08492a5b734e7864bcf7cba357cdb0a685e"):
+        "reads the installed versions of the controller venv",
+    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "0155a6bc8081d4a3d5005b4f3f3b6c82e6bd2ba6186a94a320bed54bba5f2776"):
+        "tests/wiki.py and an export into its own mktemp",
+    ("validate.yml", "Parse configuration and check script syntax", "f0c1159de75d551f60821aae8dc1ec8c48dbb28809305a27cabb9ffdc944e8fd"):
+        "scripts/check-quality.py parses files and writes nothing",
+}
 STEP_KEYS = {"name", "run", "uses", "with", "env", "working-directory", "shell", "id"}
 JOB_KEYS = {"if", "runs-on", "steps", "env", "name", "timeout-minutes", "permissions", "needs"}
 
@@ -533,6 +564,22 @@ def plan(root: Path) -> list[dict]:
     return steps
 
 
+def concurrency(entry: dict) -> str | None:
+    """Why a run step may overlap with its concurrent neighbours, or None: a barrier (see CONCURRENT_LINES)."""
+    if entry["action"] != "run":
+        return None
+    reviewed = CONCURRENT_REVIEWED.get((entry["workflow"], entry["name"], entry["digest"]))
+    if reviewed:
+        return "reviewed: " + reviewed
+    if entry.get("workdir"):
+        return None
+    lines = [line.strip() for line in entry["script"].splitlines()]
+    lines = [line for line in lines if line and not line.startswith("#") and line != "set -euo pipefail"]
+    if lines and all(CONCURRENT_LINES.fullmatch(line) for line in lines):
+        return "offline checks only"
+    return None
+
+
 def _keyed(steps: list[dict]) -> dict:
     """Run steps by (workflow, name, occurrence): two steps of the same name stay two steps."""
     seen: dict = {}
@@ -698,20 +745,26 @@ def render(entry: dict) -> str:
 
 
 def emit(steps: list[dict], out: Path) -> None:
+    """plan.tsv (index, action, label, script or reason; a require row per tool of a skip) and concurrent.tsv (index and
+    reason of each run step that may overlap with its concurrent neighbours; every other step is a barrier)."""
     out.mkdir(parents=True, exist_ok=True)
-    rows = []
+    rows, concurrent = [], []
     for index, entry in enumerate(steps, 1):
         label = re.sub(r"[\x00-\x1f\x7f]", " ", f"{entry['workflow']}: {entry['name']}")  # one TSV row, no escapes
         if entry["action"] == "run":
             script = out / f"{index:03d}.sh"
             script.write_text(render(entry))
             rows.append(f"{index}\trun\t{label}\t{script}")
+            why = concurrency(entry)
+            if why:
+                concurrent.append(f"{index}\t{why}")
         elif entry["action"] == "maps":
             rows.append(f"{index}\tmaps\t{label}\tthe generated files of main's harness and docs-maps")
         else:
             rows.append(f"{index}\tskip\t{label}\t{entry['reason']}")
             rows += [f"{index}\trequire\t{label}\t{tool}" for tool in entry["requires"]]
     (out / "plan.tsv").write_text("\n".join(rows) + "\n")
+    (out / "concurrent.tsv").write_text("".join(line + "\n" for line in concurrent))
 
 
 def _sha256(data: bytes) -> str:
@@ -913,6 +966,7 @@ def main() -> int:
     else:
         for index, entry in enumerate(steps, 1):
             note = f"  ({entry['reason']})" if entry["action"] == "skip" else ""
+            note += "  [concurrent]" if concurrency(entry) else ""
             print(f"{index:3d} {entry['action']:4s} {entry['workflow']}: {entry['name']}{note}")
     return 0
 
