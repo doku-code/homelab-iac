@@ -424,7 +424,21 @@ stop_running() {  # after a failure: TERM to every running step's process group,
   proc_start "$watchdog"
   watchdog_started=${REPLY#* }
 }
-groups_alive() { local g; for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && return 0; done; return 1; }
+# Alive: a process of the group that is not a zombie. Where the first process of the PID namespace reaps nothing (a CI
+# job container), a killed orphan stays a zombie for good and kill -0 still finds its group: the gate would wait out
+# the whole grace period for processes that are already dead.
+group_alive() {
+  local f rest state pgrp
+  kill -0 -- "-$1" 2>/dev/null || return 1
+  for f in /proc/[0-9]*/stat; do
+    { rest=$(<"$f"); } 2>/dev/null || continue  # gone since the glob
+    rest=${rest##*) }                           # after the command name (it may hold spaces): state ppid pgrp ...
+    read -r state _ pgrp _ <<<"$rest" || continue
+    if [[ $pgrp == "$1" && $state != Z ]]; then return 0; fi
+  done
+  return 1
+}
+groups_alive() { local g; for g in "${stop_groups[@]}"; do group_alive "$g" && return 0; done; return 1; }
 kill_stopped() {  # the rest of the grace period for the stopped groups, then KILL to every one still alive
   local g deadline=$(( stop_at + stop_grace * 1000000 ))
   (( ${#stop_groups[@]} > 0 )) || return 0
