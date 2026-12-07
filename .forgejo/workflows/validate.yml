@@ -385,6 +385,11 @@ jobs:
       - name: Test the OpenProject structure, its API client and plan/apply offline
         run: .venv/bin/python tests/openproject-structure.py
 
+      # The administration checklist as a tool (TASK-094): plan/apply, resume, DIFFERENT classes, guards and secrets
+      # against a fake of the 18.0.1 pages and API v3 (no listener, no credential).
+      - name: Test the OpenProject administration tool offline
+        run: .venv/bin/python tests/openproject-admin.py
+
       # The migration of the task records (TASK-095): renderer on the real records, plan/apply/verify against the fake.
       - name: Test the OpenProject migration offline
         run: .venv/bin/python tests/openproject-migrate.py

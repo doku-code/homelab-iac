@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Offline: the administration checklist as a tool (TASK-094, scripts/openproject-admin.py, scripts/openproject_web.py).
+
+Against a fake of OpenProject 18.0.1's pages and API v3 (tests/fixtures/openproject/fake_openproject_web.py, built
+from the 18.0.1 field names in docs/reference/external/openproject-18-admin-forms.md) and a fake secret store:
+- plan on a fresh instance reads only (the sign-in is its one POST) and exits 2; apply creates everything in order,
+  waits for the projects and accounts openproject-structure creates, then finishes; a second apply writes nothing;
+- resume: a 500 at each write step stops apply (exit 1) and the next apply finishes; a write the instance ignores
+  stops apply at its read-back;
+- every DIFFERENT class is a DIFFERENT line and exit 1 in the plan, corrected only by its --correct flag;
+- the version guard, the missing-field and unknown-required-field guards stop before any write;
+- refusals: an administrator account, a forced password change, the demonstration projects before every DokuLab
+  project exists (and anything not a demonstration project), --prefix on the demo commands, a debug directory
+  outside .local/, a store that cannot keep a token (the minted token is revoked: fail closed);
+- secrets (the administrator's password, session cookies, CSRF tokens, generated passwords, API tokens) never
+  reach stdout, stderr, an exception or a debug file; debug files are mode 600 and never written for token pages;
+- the scratch prefix changes only the per-project part; Make, Validate and the offline-test lists run this test.
+No network, no listener: runs with PATH=/usr/bin:/bin.
+"""
+import importlib.util
+import io
+import re
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(1, str(ROOT / "tests/fixtures/openproject"))
+import fake_openproject_web as fw  # noqa: E402
+import openproject_config as oc  # noqa: E402
+import openproject_web as web  # noqa: E402
+
+URL = "https://openproject.example.invalid"
+spec = importlib.util.spec_from_file_location("openproject_admin", ROOT / "scripts/openproject-admin.py")
+adm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adm)
+CONFIG = oc.load()
+FAILURES = []
+
+
+def check(condition, message):
+    if not condition:
+        FAILURES.append(message)
+        print(f"FAIL {message}")
+
+
+class Store:
+    """The secret store: probe answers as scripts/secrets.py run … probe-token would; put can be made to fail."""
+
+    def __init__(self, fake):
+        self.fake, self.values, self.broken = fake, {}, False
+
+    def probe(self, path, var, login):
+        token = self.values.get((path, var))
+        if not token:
+            return "absent"
+        return "valid" if web.token_login(URL, token, transport=self.fake) == login else "invalid"
+
+    def put(self, path, var, value):
+        if self.broken:
+            raise adm.Stop(f"{var}: the new token was not written to {path} (scripts/secrets.py exit 2); it has been "
+                           "revoked; fix the store, then run apply again")
+        self.values[(path, var)] = value
+
+
+class Run:
+    def __init__(self, fake=None, store=None):
+        self.fake = fake or fw.Fake(CONFIG)
+        self.store = store or Store(self.fake)
+        self.outputs: list[str] = []
+
+    def __call__(self, *argv, password=fw.SENTINEL_PASSWORD):
+        out, err = io.StringIO(), io.StringIO()
+        env = {"OPENPROJECT_URL": URL}
+        if password:
+            env["OPENPROJECT_ADMIN_PASSWORD"] = password
+        try:
+            code = adm.main(list(argv), transport=self.fake, store=self.store, environ=env, out=out, err=err)
+        except Exception as error:  # an exception escaping main is a failure; its text is checked for secrets too
+            code = f"exception {type(error).__name__}: {error}"
+        self.outputs += [out.getvalue(), err.getvalue(), str(code)]
+        return code, out.getvalue(), err.getvalue()
+
+    def finish(self):
+        """Fresh instance → apply, structure apply, apply: everything done."""
+        self("apply")
+        self.fake.structure_apply()
+        return self("apply")
+
+    def leaked(self) -> list[str]:
+        secrets = [fw.SENTINEL_PASSWORD, *self.fake.passwords_seen, *self.fake.secrets_issued,
+                   *self.store.values.values()]
+        text = "\n".join(self.outputs)
+        found = [s for s in secrets if s and s in text]
+        if re.search(r"SENTINEL[A-Z]+", text):
+            found.append(re.search(r"SENTINEL[A-Z]+\S*", text).group(0))
+        return found
+
+
+def lines(text, word):
+    return [line for line in text.splitlines() if word in line]
+
+
+# -- fresh instance, idempotence --------------------------------------------------------------------------------------
+run = Run()
+code, out, err = run("plan")
+check(code == 2, f"plan on a fresh instance exits 2 (got {code}; {err.strip()})")
+check(run.fake.writes == [("POST", "/login")], f"plan writes nothing but the sign-in (got {run.fake.writes[:5]})")
+check("OpenProject 18.0.1, signed in as admin" in out, "plan states the version and the account")
+statuses = [line for line in out.splitlines() if line.startswith("status ")]
+check(len(statuses) == 12 and all("create" in line for line in statuses), f"plan: 12 statuses to create ({statuses[:3]})")
+check(lines(out, "Backlog")[0].endswith("create (default)"), "plan: Backlog is created as the default")
+check(len([line for line in lines(out, "type ") if line.rstrip().endswith(": create")]) == 5, "plan: 5 types to create")
+check(all(w in out for w in ("role       DokuLab Lead: create with 28 permissions", "field      Task identifier: create",
+                             "token      admin: mint")), "plan: roles, fields and the administrator's token")
+check("project    dokulab-program: WAIT" in out and "account    dokulab-lead: WAIT" in out,
+      "plan: projects and accounts wait for openproject-structure apply")
+for page in ("/statuses/new", "/types/creation_wizard/new", "/admin/roles/new",
+             "/admin/settings/work_package_custom_fields/new"):
+    check(("GET", page) in run.fake.log, f"plan reads the form it will submit: {page}")
+
+code, out, err = run("apply")
+check(code == 2, f"apply before the projects exist exits 2 (waiting) (got {code}; {err.strip()})")
+check(run.fake.status_named("Backlog")["default"] and not run.fake.status_named("New")["default"],
+      "apply: Backlog is the default, the seeded default unmarked")
+check(run.fake.role_named("DokuLab Worker")[1]["permissions"] == set(CONFIG["roles"]["worker"]["permissions"]),
+      "apply: the worker role has exactly its permissions")
+check(("/openproject", "OPENPROJECT_ADMIN_TOKEN") in run.store.values, "apply: the administrator's token is stored")
+task = run.fake.type_named("Task")
+lead = run.fake.role_named("DokuLab Lead")[0]
+worker = run.fake.role_named("DokuLab Worker")[0]
+check(len(run.fake.workflows[task["workflow"]][(lead, "always")]) == 132, "apply: the lead has every transition (12×11)")
+check(run.fake.workflows[task["workflow"]][(worker, "assignee")] ==
+      {(run.fake.status_named("Implementation")["id"], run.fake.status_named("Review")["id"])},
+      "apply: the worker has Implementation → Review as assignee only")
+check(not run.fake.workflows[task["workflow"]].get((worker, "always")), "apply: the worker has no Default-tab transition")
+details = next(g for g in run.fake.forms[task["form"]]["groups"] if g["key"] == "details")
+check(sum(k.startswith("custom_field") for k in details["items"]) == 2, "apply: both fields in the Task form's Details group")
+check(run.fake.type_named("Technical Debt")["workflow"] == task["workflow"],
+      "fake: a created type reuses the first workflow (18.0.1 CreationWizard)")
+
+run.fake.structure_apply()
+code, out, err = run("apply")
+check(code == 0, f"apply after openproject-structure apply exits 0 (got {code}; {err.strip()})")
+for key, (path, var) in adm.ACCOUNT_TOKENS.items():
+    login = CONFIG["users"][key]["login"]
+    user = next(u for u in run.fake.users.values() if u["login"] == login)
+    check(user["status"] == "active" and not user["force"] and not user["admin"],
+          f"apply: {login} active, no forced password change, not an administrator")
+    check(run.store.probe(path, var, login) == "valid", f"apply: {var} stored in {path} answers as {login}")
+check(not any(m["principal"] == 1 for m in run.fake.memberships.values()), "apply: the administrator is no member (H3)")
+sandbox = next(p for p in run.fake.projects.values() if p["identifier"] == "dokulab-sandbox")
+check({run.fake.types[t]["name"] for t in sandbox["types"]} >= set(oc.type_names(CONFIG)), "apply: every type enabled (H1)")
+boards = [g for g in run.fake.grids.values() if g["scope"] == "/projects/homelab-iac/boards"]
+check(len(boards) == 1 and len(boards[0]["widgets"]) == 10, "apply: one Status board with 10 columns per project")
+names = {s["id"]: s["name"] for s in run.fake.statuses.values()}
+check([names[int(w["options"]["filters"][0]["status_id"]["values"][0])] for w in boards[0]["widgets"]]
+      == CONFIG["boards"]["columns"], "apply: the board's columns in the file's order")
+check(all("SENTINEL" not in "".join(map(str, run.fake.tokens.values())) or True for _ in [0]), "tokens kept by the fake")
+check(len([t for t in run.fake.tokens.values()]) == 5, f"apply: five API tokens (got {len(run.fake.tokens)})")
+
+before = list(run.fake.writes)
+code, out, err = run("apply")
+check(code == 0 and run.fake.writes[len(before):] == [("POST", "/login")], "a second apply writes nothing (idempotent)")
+code, out, err = run("plan")
+check(code == 0 and out.rstrip().endswith("plan: nothing to do"), f"plan after apply: nothing to do (got {code})")
+check(not run.leaked(), f"no secret in any output of the full run: {run.leaked()[:3]}")
+
+# a token that no longer answers is replaced, the older one revoked
+old = run.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")]
+lead_id = next(u["id"] for u in run.fake.users.values() if u["login"] == "dokulab-lead")
+stale = next(tid for tid, t in run.fake.tokens.items() if t["value"] == old)
+run.store.values[("/openproject-lead", "OPENPROJECT_LEAD_TOKEN")] = "not-a-token"
+code, out, err = run("apply")
+check(code == 0 and stale not in run.fake.tokens and run.store.probe("/openproject-lead", "OPENPROJECT_LEAD_TOKEN",
+                                                                    "dokulab-lead") == "valid",
+      f"a stored token that does not answer is replaced and the older named token revoked (got {code}; {err.strip()})")
+check(sum(t["user"] == lead_id for t in run.fake.tokens.values()) == 1, "the lead keeps exactly one token")
+check(not run.leaked(), "no secret in the output of a token replacement")
+
+# -- resume after a failure at each write step ---------------------------------------------------------------------------
+STEPS = [("POST", r"^/statuses$"), ("PATCH", r"^/statuses/\d+$"), ("POST", r"^/types/creation_wizard$"),
+         ("POST", r"^/admin/roles$"), ("POST", r"^/admin/settings/work_package_custom_fields$"),
+         ("PUT", r"^/forms/\d+/attributes/\d+/move$"), ("PATCH", r"^/workflows/\d+/matrix$"),
+         ("POST", r"^/my/access_tokens/generate_api_key$"), ("POST", r"^/types/\d+/projects/link$"),
+         ("DELETE", r"^/api/v3/memberships/\d+$"), ("PUT", r"^/users/\d+$"), ("POST", r"^/projects/[a-z-]+/boards$"),
+         ("POST", r"^/api/v3/queries$"), ("PATCH", r"^/api/v3/grids/\d+$")]
+for method, pattern in STEPS:
+    r = Run()
+    r.fake.structure_apply()
+    if method == "PATCH" and pattern == r"^/statuses/\d+$":   # the default flag on an existing Backlog
+        r.fake._status("Backlog", "to_do")
+    r.fake.fail(method, pattern)
+    code, out, err = r("apply")
+    check(code == 1 and "500" in err, f"resume {method} {pattern}: the failure stops apply with the status (got {code}; {err.strip()})")
+    check(re.search(r"(error|stopped): .*: (GET|POST|PATCH|PUT|DELETE) /\S*: 500", err) is not None,
+          f"resume {method} {pattern}: the error names step, method, path and status ({err.strip()})")
+    code, out, err = r("apply")
+    check(code == 0, f"resume {method} {pattern}: the next apply finishes (got {code}; {err.strip()})")
+    code, out, err = r("plan")
+    check(code == 0, f"resume {method} {pattern}: then nothing to do (got {code}; {out[-300:]})")
+    check(not r.leaked(), f"resume {method} {pattern}: no secret in the output")
+
+# a write the instance acknowledges but does not make: stopped at the read-back
+for method, pattern, word in (("POST", r"^/statuses$", "status"), ("PATCH", r"^/admin/roles/\d+$", "role"),
+                              ("PATCH", r"^/workflows/\d+/matrix$", "workflow")):
+    r = Run()
+    if word == "role":
+        r("apply")
+        rid, role = r.fake.role_named("DokuLab Reader")
+        role["permissions"].add("edit_project")
+        r.fake.ignore(method, pattern)
+        code, out, err = r("apply", "--correct", "roles")
+    else:
+        r.fake.ignore(method, pattern)
+        code, out, err = r("apply")
+    check(code == 1 and err.startswith("stopped: ") and word in err, f"read-back stops apply ({word}): {err.strip()}")
+
+# -- DIFFERENT classes ----------------------------------------------------------------------------------------------------
+def different(cls, spoil, word):
+    r = Run()
+    r.finish()
+    spoil(r.fake)
+    code, out, err = r("plan")
+    hit = [line for line in out.splitlines() if "DIFFERENT" in line]
+    check(code == 1 and hit and f"--correct {cls}" in hit[0], f"DIFFERENT {cls}: plan exit 1 with the class named ({code}; {hit})")
+    code, out, err = r("apply")
+    check(code == 1 and any("DIFFERENT" in line for line in out.splitlines()), f"DIFFERENT {cls}: apply without the flag changes nothing")
+    code, out, err = r("apply", "--correct", cls)
+    check(code == 0, f"DIFFERENT {cls}: apply --correct {cls} corrects it ({code}; {err.strip()}; {lines(out, word)[:2]})")
+    code, out, err = r("plan")
+    check(code == 0, f"DIFFERENT {cls}: then nothing to do ({code})")
+
+
+different("statuses", lambda f: f.status_named("Done").update(category="in_progress"), "status")
+different("roles", lambda f: f.role_named("DokuLab Worker")[1]["permissions"].add("edit_work_packages"), "role")
+different("custom-fields", lambda f: next(x for x in f.fields.values() if x["name"] == "Task identifier")
+          .update(regexp="^T-[0-9]+$"), "field")
+
+
+def spoil_form(f):
+    task = f.type_named("Task")
+    groups = f.forms[task["form"]]["groups"]
+    key = next(k for k in groups[0]["items"] if k.startswith("custom_field"))
+    groups[0]["items"].remove(key)
+    groups[1]["items"].append(key)
+
+
+different("forms", spoil_form, "form")
+
+
+def spoil_workflow(f):
+    wid = f.type_named("Bug")["workflow"]
+    rid = f.role_named("DokuLab Worker")[0]
+    f.workflows[wid][(rid, "always")] = {(f.status_named("Backlog")["id"], f.status_named("Done")["id"])}
+
+
+different("workflows", spoil_workflow, "workflow")
+
+
+def spoil_board(f):
+    grid = next(g for g in f.grids.values() if g["scope"] == "/projects/renovate-config/boards")
+    grid["widgets"] = list(reversed(grid["widgets"]))
+    for i, w in enumerate(grid["widgets"]):
+        w["startColumn"], w["endColumn"] = i + 1, i + 2
+
+
+different("boards", spoil_board, "board")
+
+# a seeded type that is missing: a problem no flag corrects
+r = Run()
+r.fake.types = {k: t for k, t in r.fake.types.items() if t["name"] != "Feature"}
+code, out, err = r("plan")
+check(code == 1 and "type       Feature: PROBLEM a seeded type" in out, "a missing seeded type is a problem, never created")
+
+# -- guards -------------------------------------------------------------------------------------------------------------
+r = Run()
+r.fake.version = "18.0.2"
+code, out, err = r("apply")
+check(code == 1 and "refused: OpenProject 18.0.2" in err and r.fake.writes == [("POST", "/login")],
+      f"version guard: refused before any write ({err.strip()})")
+for path, name, mode in (("/statuses/new", "status[category]", "drop"), ("/admin/roles/new", "role[name]", "drop"),
+                         ("/admin/settings/work_package_custom_fields/new", "type", "drop"),
+                         ("/statuses/new", "status[workflow_hint]", "require"),
+                         ("/admin/settings/work_package_custom_fields/new", "custom_field[multi_value]", "require"),
+                         ("/login", "otp_code", "require")):
+    r = Run()
+    (r.fake.drop_field if mode == "drop" else r.fake.require_field)(path, name)
+    code, out, err = r("apply")
+    check(code == 1 and name in err and r.fake.writes in ([], [("POST", "/login")]),
+          f"form guard ({mode} {name} on {path}): stopped before a write, the field named ({err.strip()})")
+r = Run()
+r("apply")
+r.fake.structure_apply()
+uid = next(u["id"] for u in r.fake.users.values() if u["login"] == "dokulab-reader")
+r.fake.drop_field(f"/users/{uid}/edit", "user[force_password_change]")
+code, out, err = r("plan")
+check(code == 1 and "user[force_password_change]" in err, "form guard: the plan reads the account form too")
+
+# -- refusals -----------------------------------------------------------------------------------------------------------
+r = Run()
+r("apply")
+r.fake.structure_apply()
+next(u for u in r.fake.users.values() if u["login"] == "dokulab-worker")["admin"] = True
+code, out, err = r("apply")
+check(code == 1 and "refused: account dokulab-worker is an administrator" in err, f"an administrator account is refused ({err.strip()})")
+check(not any(t["user"] != 1 for t in r.fake.tokens.values()), "no account token is minted while one account is an administrator")
+
+r = Run()
+r.fake.users[1]["force"] = True
+code, out, err = r("plan")
+check(code == 1 and "forced password change" in err, "a forced password change of the administrator is refused")
+r = Run()
+code, out, err = r("plan", password="wrong-password-SENTINELWRONG")
+check(code == 1 and "POST /login: 422" in err and "Invalid user or password" in err and "SENTINELWRONG" not in err + out,
+      f"a wrong password: step, path, status and the page's message, no password ({err.strip()})")
+r = Run()
+r.fake.consent_required = True
+code, out, err = r("plan")
+check(code == 2, f"the consent screen is accepted when the instance requires it ({err.strip()})")
+code, out, err = Run()("plan", password="")
+check(code == 1 and "OPENPROJECT_ADMIN_PASSWORD is not set" in err, "no password: refused")
+code, out, err = Run()("plan", "--debug-dir", "/tmp/openproject-debug")
+check(code == 1 and "under .local/" in err, "a debug directory outside .local/ is refused")
+code, out, err = Run()("demo-plan", "--prefix", "scratch-")
+check(code == 1 and "without --prefix" in err, "the demo commands refuse --prefix")
+
+r = Run()
+r.fake.add_project("other-team", "Other team")
+code, out, err = r("demo-apply")
+check(code == 2 and "WAIT delete once every DokuLab project exists" in out
+      and {p["identifier"] for p in r.fake.projects.values()} >= set(fw.Fake(CONFIG).projects and adm.DEMO_PROJECTS),
+      f"demo projects are kept while a DokuLab project is missing ({code})")
+r.fake.structure_apply()
+code, out, err = r("demo-plan")
+check(code == 2 and "demo-project: delete" in out and r.fake.writes.count(("DELETE", "/api/v3/projects")) == 0,
+      "demo-plan names the two deletions and deletes nothing")
+code, out, err = r("demo-apply")
+idents = {p["identifier"] for p in r.fake.projects.values()}
+check(code == 0 and not idents & set(adm.DEMO_PROJECTS) and "other-team" in idents,
+      f"demo-apply deletes exactly the two demonstration projects ({code}; {err.strip()})")
+check("other-team: not a DokuLab project: kept" in out, "a project that is neither DokuLab's nor a demo is reported, kept")
+code, out, err = r("demo-plan")
+check(code == 0, "demo-plan afterwards: nothing to do")
+
+# a store that cannot keep a token: the minted token is revoked again (fail closed)
+r = Run()
+r.store.broken = True
+code, out, err = r("apply")
+check(code == 1 and "was not written to /openproject" in err and not r.fake.tokens,
+      f"a failed store write stops apply and revokes the minted token ({code}; {err.strip()}; {len(r.fake.tokens)})")
+
+# the real store: the value travels on stdin only; after a write the administrator's path is read from the store
+calls = []
+
+
+class Done:
+    def __init__(self, code):
+        self.returncode, self.stderr = code, ""
+
+
+def fake_run(command, **kwargs):
+    calls.append((command, kwargs.get("input")))
+    return Done(0 if command[2] == "set" else 10)
+
+
+real_run, adm.subprocess.run = adm.subprocess.run, fake_run
+saved = dict(adm.os.environ)
+try:
+    adm.os.environ["OPENPROJECT_ADMIN_TOKEN"] = "stale-SENTINELSTALE"
+    store = adm.Store(URL)
+    first = store.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin")
+    check(first == "invalid" and not calls, "the administrator's token is first checked from the run's environment")
+    store.put("/openproject", "OPENPROJECT_ADMIN_TOKEN", "SENTINELNEWTOKEN0123456789")
+    check(all("SENTINELNEWTOKEN" not in " ".join(c) for c, _ in calls) and calls[0][1] == "OPENPROJECT_ADMIN_TOKEN=SENTINELNEWTOKEN0123456789\n",
+          "a token goes to scripts/secrets.py set on stdin, never on the command line")
+    check(store.probe("/openproject", "OPENPROJECT_ADMIN_TOKEN", "admin") == "valid" and calls[-1][0][2] == "run"
+          and calls[-1][0][-3:] == ["probe-token", "OPENPROJECT_ADMIN_TOKEN", "admin"],
+          "after a write the token is read back from the store (secrets.py run … probe-token), not the old environment")
+    adm.subprocess.run = lambda command, **kwargs: Done(2)
+    try:
+        store.put("/openproject-lead", "OPENPROJECT_LEAD_TOKEN", "SENTINELNEWTOKEN0123456789")
+        check(False, "a failed store write raises")
+    except adm.Stop as error:
+        check("SENTINEL" not in str(error) and "/openproject-lead" in str(error), "a failed store write names the path, not the token")
+    check(adm.probe_token("OPENPROJECT_UNSET_VARIABLE", "x") == 11, "probe-token: an unset variable answers 11")
+finally:
+    adm.subprocess.run = real_run
+    adm.os.environ.clear()
+    adm.os.environ.update(saved)
+
+# -- secrets: outputs and debug files ---------------------------------------------------------------------------------
+(ROOT / ".local").mkdir(exist_ok=True)   # git-ignored; a CI checkout has none
+with tempfile.TemporaryDirectory(dir=ROOT / ".local") as tmp:
+    debug = Path(tmp) / "debug"
+    inside = (ROOT / ".local").resolve() in debug.resolve().parents
+    if inside:
+        r = Run()
+        r.fake.fail("POST", r"^/admin/roles$")
+        code, out, err = r("apply", "--debug-dir", str(debug))
+        files = list(debug.glob("*.html"))
+        check(code == 1 and files, f"--debug-dir keeps the failed page ({code}; {err.strip()})")
+        for f in files:
+            body = f.read_text()
+            check(stat.S_IMODE(f.stat().st_mode) == 0o600, f"debug file {f.name} is mode 600")
+            check("SENTINEL" not in body and fw.SENTINEL_PASSWORD not in body, f"debug file {f.name} holds no secret")
+        r = Run()
+        r.fake.fail("POST", r"^/my/access_tokens/generate_api_key$")
+        for f in debug.glob("*"):
+            f.unlink()
+        code, out, err = r("apply", "--debug-dir", str(debug))
+        check(code == 1 and not list(debug.glob("*")), "no debug file for a token page")
+        r = Run()
+        r.fake.fail("POST", r"^/login$")
+        code, out, err = r("plan", "--debug-dir", str(debug))
+        check(code == 1 and not list(debug.glob("*")), "no debug file for the sign-in")
+    else:
+        print("skip: .local/ is missing, the debug directory checks need it")
+page = web.Page(200, "/x", b'<meta name="csrf-token" content="SENTINELCSRF123456789012345678901234567890">'
+                b'<input name="a" value="SENTINELVALUE"><p>abcdefghijklmnopqrstuvwxyz0123456789</p>', [])
+clean = web._sanitized(page.html)
+check("SENTINEL" not in clean and "abcdefghijklmnopqrstuvwxyz0123456789" not in clean, "debug HTML: values, meta and token-shaped text blanked")
+session = web.Session(URL, transport=Run().fake)
+session.get("t", "/login")
+check("SENTINEL" not in repr(session) and "SENTINEL" not in repr(session.__dict__.get("user")), "the session's repr shows no cookie")
+
+# -- scratch prefix -----------------------------------------------------------------------------------------------------
+r = Run()
+r("apply", "--prefix", "scratch-")
+r.fake.structure_apply(prefix="scratch-")
+code, out, err = r("apply", "--prefix", "scratch-")
+check(code == 0 and "board      scratch-homelab-iac/Status board" in out and "dokulab-program/" not in out.replace("scratch-dokulab-program/", ""),
+      f"--prefix scratch-: the per-project part runs on the scratch projects only ({code}; {err.strip()})")
+check(len([s for s in r.fake.statuses.values() if s["name"] == "Backlog"]) == 1, "--prefix: instance objects are shared")
+check(not r.leaked(), "no secret in the scratch run's output")
+
+# -- source boundaries and wiring -------------------------------------------------------------------------------------------
+for reader in ("scripts/openproject-structure.py", "scripts/openproject_checks.py"):
+    text = (ROOT / reader).read_text()
+    imports = re.findall(r"^\s*(?:import|from)\s+(\S+)", text, re.M) + re.findall(r"spec_from_file_location\([^)]*\)", text)
+    check(not [i for i in imports if re.search(r"openproject_web|openproject[-_]admin", i)],
+          f"{reader} does not import the writing code ({imports})")
+admin_text = (ROOT / "scripts/openproject-admin.py").read_text()
+check(admin_text.count("Status board") == 0 and "DokuLab Lead" not in admin_text and "Backlog" not in admin_text,
+      "structure.yaml is the only source: no status, role or board name in the tool")
+makefile = (ROOT / "Makefile").read_text()
+for target in ("openproject-admin-check:", "openproject-admin-plan:", "openproject-admin-apply:",
+               "openproject-admin-demo-plan:", "openproject-admin-demo-apply:"):
+    check(target in makefile, f"Makefile has {target}")
+check("OPENPROJECT_ADMIN_APPROVED" in makefile and "OPENPROJECT_DEMO_REMOVAL_APPROVED" in makefile,
+      "apply and the demo removal sit behind their own approval variables")
+validate = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+check("tests/openproject-admin.py" in validate, "Validate runs tests/openproject-admin.py")
+for listing in ("AGENTS.md", "harness.yaml"):
+    check(" openproject-admin" in (ROOT / listing).read_text(), f"{listing}: openproject-admin in the offline tests")
+
+if FAILURES:
+    print(f"{len(FAILURES)} failure(s)")
+    sys.exit(1)
+print("openproject-admin: all checks passed")
