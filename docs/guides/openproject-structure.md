@@ -60,11 +60,12 @@ empty.
 A record's project comes from `program.repo` through `repository_spellings`. That table lists every spelling found
 in `tasks/` explicitly (`Homelab/homelab-iac` and `homelab-iac`, for example). A spelling that names several
 repositories, or something that is not a repository of the registry, maps to `parent`. A spelling the table does
-not list is refused by the tests, the plan and the migration. The 27 records without a program block are this
+not list is refused by the tests, the plan and the migration. The records without a program block are this
 repository's history and go to `homelab-iac`.
 
-On 2026-12-05 the 91 records map to: homelab-iac 78, parent 4, doku-tofu-modules 3, doku-netbox-sdk 2, and one
-each for doku-secrets-sdk, doku-plane-sdk, doku-ansible-collection and dokulab-sandbox. **renovate-config receives
+At commit 27996dfd7 (2026-12-07) the 106 records (77 with a program block, 29 older) map to: homelab-iac 93,
+parent 4, doku-tofu-modules 3, doku-netbox-sdk 2, and one each for doku-secrets-sdk, doku-plane-sdk,
+doku-ansible-collection and dokulab-sandbox; the counts grow with the task records (the migration plan prints them). **renovate-config receives
 none**: its only task (TASK-054) also concerns homelab-iac, so it goes to the parent. The project still exists, for
 the repository's future work, as Plane had it.
 

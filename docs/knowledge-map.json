@@ -5900,7 +5900,7 @@
     {
       "id": "GUIDE-openproject-migration",
       "title": "Migrating the task records into OpenProject",
-      "summary": "scripts/openproject-migrate.py plan|apply|verify: the 91 task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
+      "summary": "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [

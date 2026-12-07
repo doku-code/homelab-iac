@@ -1,7 +1,7 @@
 ---
 id: GUIDE-openproject-migration
 title: Migrating the task records into OpenProject
-summary: "scripts/openproject-migrate.py plan|apply|verify: the 91 task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze."
+summary: "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze."
 type: guide
 status: current
 importance: 3
@@ -16,8 +16,8 @@ related: [GUIDE-openproject-structure, REF-openproject-api-v3, GUIDE-plane, ADR-
 # Migrating the task records into OpenProject
 
 `scripts/openproject-migrate.py` writes the program's work into the OpenProject structure that
-[openproject-structure](openproject-structure.md) creates. **Git is the source**: every record in `tasks/` (64 with a
-`program` block, 27 older ones) becomes one work package in the project its repository or domain maps to, with the
+[openproject-structure](openproject-structure.md) creates. **Git is the source**: every record in `tasks/` (with a
+`program` block or older) becomes one work package in the project its repository or domain maps to, with the
 status its evidence supports (`status_mapping` in `services/openproject/structure.yaml`, never a blanket Backlog).
 The newest Plane export (`make plane-export`, format `homelab-iac-plane-export/2`) adds the comments and is the
 cross-check. The cutover itself (freezing Plane, switching the agents) belongs to TASK-097.
@@ -27,7 +27,7 @@ cross-check. The cutover itself (freezing Plane, switching the agents) belongs t
 | Step | From | To | Idempotent by |
 |---|---|---|---|
 | 1. Work packages | each `tasks/TASK-*.md` | subject, description (Markdown), type, status, priority, project; custom fields "Task identifier" (`TASK-NNN`) and "Source reference" (`homelab-iac:<path>@<commit>`) | the identifier, looked up before creating; two work packages with one identifier stop the run |
-| 2. Relations | `depends_on` (all 88 pairs; the export's `blocked_by` is the cross-check of the 53 program pairs) | `blocked` relation from the dependent work package | `GET /relations?filters=[involved]`, either direction |
+| 2. Relations | `depends_on` (every pair; the export's `blocked_by` is the cross-check of the pairs between program records) | `blocked` relation from the dependent work package | `GET /relations?filters=[involved]`, either direction |
 | 3. Versions | `milestone` | the parent project's version `M0xx <title>` | a version a person set is kept and reported |
 | 4. Labels | workstream, operator approval | `Workstream: …`, `Approval: operator` | added to the labels present, none removed |
 | 5. Comments | the export's `comments` | a **quoted note** posted by the migration's account: "Imported comment from Plane item HOMEL-68, written by <name> (Plane user <id>) on <time>", the text as a quote, a key line `plane-comment:<ref>:<hash>` last | the key line, counted only as the last line of a note whose author is `dokulab-migration` |
@@ -145,8 +145,8 @@ or `duplicate`, exists only in Plane). Each difference is a `CONFLICT` line. The
 - a `depends_on` cycle (`TASK-A blocked by TASK-B blocked by … TASK-A`): OpenProject refuses circular relations. No
   choice closes the line itself: correct the records in Git, or skip one relation of the cycle (`skip_relation`).
 
-The plan explains every `depends_on` entry: `relations  88 depends_on entries in Git - 0 duplicate - 0
-self-reference - 0 unknown id - 0 skipped by decision = 88 kept` (today's records), with one `relation` line per
+The plan explains every `depends_on` entry: `relations  <D> depends_on entries in Git - 0 duplicate - 0
+self-reference - 0 unknown id - 0 skipped by decision = <D> kept` (D: the entries of today's records), with one `relation` line per
 dropped duplicate or self-reference. If OpenProject refuses a relation anyway (422), apply stops with a line naming
 it and the exact decision entry that would skip it.
 - once per run, every class of Plane fact the export in use cannot carry (`PLANE_FACTS` in the script, each with
@@ -241,17 +241,21 @@ fields, labels and users are the instance's, shared with the real run; versions 
    links: record what it emits and extend `ATTRIBUTES` in `scripts/openproject_text_check.py` only after reading the
    HTML. Any other FAIL: stop, gfm() and OpenProject disagree; no real plan until rule A is changed.
 2. `make openproject-migrate-plan OPENPROJECT_PREFIX=scratch-` (with the export; `OPENPROJECT_NO_PLANE_EXPORT=yes`
-   only to try the tool before an export exists). Expected: `plan: 91 record(s) (64 with a program
-   block, 27 older), 88 blocked-by relation(s) (88 depends_on entries in Git), <n> comment(s), 0 attachment(s)`, the project lines
-   (`relations  88 depends_on entries in Git - … = 88 kept`; homelab-iac 78, dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for the other four), the
-   status lines, the blocking lines (at least the five losses of every run), `plan: 91 to create, 0 already in
-   OpenProject`. Decide them (section Decisions; a scratch run may use a decisions file of its own: pass
+   only to try the tool before an export exists). The counts follow the task records of the checkout and grow with
+   them: N records (`ls tasks/*.md | wc -l`), P of them with a program block, D `depends_on` entries. At commit
+   27996dfd7 (2026-12-07) the tool printed N 106, P 77, D 102 and the project lines homelab-iac 93,
+   dokulab-program 4, doku-tofu-modules 3, doku-netbox-sdk 2, one each for doku-ansible-collection, doku-plane-sdk,
+   doku-secrets-sdk and dokulab-sandbox. Expected: `plan: <N> record(s) (<P> with a program block, <N−P> older),
+   <D> blocked-by relation(s) (<D> depends_on entries in Git), <n> comment(s), 0 attachment(s)`, one `project`
+   line per project whose counts add up to N, `relations  <D> depends_on entries in Git - … = <D> kept`, the status
+   lines, the blocking lines (at least the five losses of every run), `plan: <N> to create, 0 already in
+   OpenProject`. Write N down: the next steps refer to it. Decide them (section Decisions; a scratch run may use a decisions file of its own: pass
    `OPENPROJECT_DECISIONS=<file>`) and plan again until it reports `0 undecided, 0 problem(s)`.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes OPENPROJECT_PREFIX=scratch- OPENPROJECT_MIGRATE_FLAGS="--limit 5"`.
    Expected: five `created` lines, `checkpoint: stopped after 5 creation(s); run again to resume`, exit 3.
-4. The same without the limit. Expected: `created` for the other 86, `relation`, `comment`, `closed version` lines,
-   `applied: 86 work package(s) created; 91 in OpenProject`.
-5. The same again. Expected: `applied: 0 work package(s) created; 91 in OpenProject` and no other line.
+4. The same without the limit. Expected: `created` for the other N−5, `relation`, `comment`, `closed version` lines,
+   `applied: <N−5> work package(s) created; <N> in OpenProject`.
+5. The same again. Expected: `applied: 0 work package(s) created; <N> in OpenProject` and no other line.
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
    one with a closed milestone. Check the source link opens the file at the commit and the wiki link the page.
@@ -295,7 +299,8 @@ ADR-022 is only proposed; if it is accepted before the migration, that constant 
    connection, OpenProject may have committed it, so the tool looks the object up again: present once, it is
    adopted (`adopted …`); absent, it is created once more; still uncertain, or present twice, the run stops. The
    tests commit a POST and then lose or replace its answer for every object class.
-4. Run it once more: `applied: 0 work package(s) created; 91 in OpenProject`.
+4. Run it once more: `applied: 0 work package(s) created; <N> in OpenProject` (N: the record count of the real
+   plan's first line).
 5. `make openproject-migrate-verify`: `verify: export <n> item(s), <m> comment(s): …` then `verify: equal`. Exit 2
    lists `DIFF` lines: a work package missing or extra; project, type, status or priority; the title and the
    description against the SHA-256 the plan recorded (line ends and trailing white space aside); the version (one
