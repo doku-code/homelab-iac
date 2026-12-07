@@ -34,6 +34,7 @@ evidence:
 - '2026-12-05 run 4, up and down in one unattended unit: up 00:22:48Z to 00:39:32Z exit 0 with the same seven checks true (tofu apply 00:23:01Z to 00:38:08Z: 15 min 7 s waiting for the guest agent), down 00:39:33Z to 00:39:41Z exit 0, vmid_absent and volumes_absent true'
 - 'not exercised live: two concurrent requests for the same slot (covered by tests/disposable-vm.py test_lock and the SDK lease tests); sizes other than small'
 - '2026-12-07 first measured live run of the workflow (audit A4-04), from main 5157a574: make disposable-vm-up with owner lead, size medium, TTL 24h: exit 0 in 200 s; slot lab-disp-01 (VM 901, 192.168.0.241) on pve-lab from media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2; preflight (node online, free memory, media storage, image, slot free) and verification (VM running, guest agent address, SSH hostname, cloud-init done, services active, node_load1 in VictoriaMetrics, lease active in NetBox) all true; the plan''s SHA-256 recorded in the run''s JSON. Used by TASK-070''s restore drill; make disposable-vm-down still to be run and timed.'
+- '2026-12-07 measured live on pve-lab: disposable-vm-down of lab-disp-01 in 128 s, the next disposable-vm-up (medium, 24h) in 123 s, both exit 0 (logs .local/reviews/rollout-070/15a, 15b).'
 program:
   repo: Homelab/homelab-iac
   stage: done
