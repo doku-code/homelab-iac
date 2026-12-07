@@ -340,17 +340,24 @@ step_ended() {  # step_ended <pid>: 0 when the recorded step has ended
   proc_start "$1"
   [[ -z $REPLY || ${REPLY%% *} == Z || ${REPLY#* } != "${started[$1]-}" ]]
 }
+# wait's own complaints go to a file that is opened and unlinked before any step runs: no step can plant it as a
+# link, and whatever reaches the FAIL line is cleaned like the steps' other text.
+wait_err=$(mktemp "$work/wait-err.XXXXXX")
+exec {wait_err_w}>"$wait_err" {wait_err_r}<"$wait_err"
 nap_fifo=$work/nap.$$
 mkfifo -m 0600 "$nap_fifo"
 exec {nap_fd}<>"$nap_fifo"
-rm -f -- "$nap_fifo"
+rm -f -- "$wait_err" "$nap_fifo"
 collect() {  # record every step that has ended; 0 when there was one. Failures act after the whole batch.
-  local pid i rc batch=() first=""
+  local pid i rc line batch=() first=""
   for pid in "${!pid_index[@]}"; do step_ended "$pid" && batch+=("$pid"); done
   (( ${#batch[@]} > 0 )) || return 1
   for pid in "${batch[@]}"; do
     i=${pid_index[$pid]} rc=0
-    wait "$pid" || rc=$?
+    wait "$pid" 2>&"$wait_err_w" || rc=$?
+    if IFS= read -r line <&"$wait_err_r" || [[ -n $line ]]; then
+      fail "lost the exit status of step $i: wait says '$(printf '%s' "$line" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)'"
+    fi
     unset 'pid_index[$pid]' 'started[$pid]'
     running=$((running - 1))
     secs[$i]=$(( $(us_now) - ${t0[$i]} ))
@@ -385,13 +392,13 @@ launch() {  # launch <row>: start the step in the background, its own process gr
   bang_before=${!:-} launching=$i
   if [[ ${r_action[p]} == run ]]; then
     # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
-    # The gate's own descriptor (the nap FIFO) is closed first.
-    (exec {nap_fd}<&-; cd "$co"
+    # The gate's own descriptors (wait's complaints, the nap FIFO) are closed first.
+    (exec {wait_err_w}>&- {wait_err_r}<&- {nap_fd}<&-; cd "$co"
      exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail "${r_detail[p]}"
     ) >"$log" 2>&1 </dev/null &
   else
     # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
-    (exec {nap_fd}<&-; cd "$co"; "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
+    (exec {wait_err_w}>&- {wait_err_r}<&- {nap_fd}<&-; cd "$co"; "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
 sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null &
   fi
   pid_index[$!]=$i launching=""

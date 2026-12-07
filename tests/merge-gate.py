@@ -1325,6 +1325,14 @@ def check_gate_signals(tmp: Path):
             assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
 
 
+# A seam for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
+# before it. No switch of the gate's is involved: what the gate does with `wait` is what it does with bash's own.
+# A `wait <pid>` that collects the child and then complains as bash does for a pid it does not know (control
+# characters in it): the gate must fail with the step's number and the text cleaned.
+WAIT_NOT_A_CHILD = ('if [ "${1-}" = -n ]; then return 127; fi; '
+                    'if [ $# = 1 ] && [ -e "$WAIT_BREAK" ]; then builtin wait "$1"; '
+                    'printf "bash: wait: pid %s is not a child of this shell\\033[2J\\a\\n" "$1" >&2; return 127; fi; '
+                    'builtin wait "$@"')
 TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
 # Steps that end in the same instant (SYNC_AT, nanoseconds since the epoch); "oom" kills its own process group as the
 # kernel's OOM killer would (exit 137, never sent by the gate).
@@ -1338,7 +1346,8 @@ TOGETHER_STEPS = "\n".join(f"      - name: together-{n}\n        run: make toget
 def check_gate_collect(tmp: Path):
     """TASK-112, bash 5.2: the gate never depends on which child `wait -n` hands out. Steps that end in the same instant
     are each recorded with their own exit status; a step that failed on its own (137, not sent by the gate) is a FAIL
-    and the first failure, never "cancelled" by a later one; fail-fast still holds."""
+    and the first failure, never "cancelled" by a later one; fail-fast still holds; a `wait` that loses a status fails
+    the gate with the step's number and clean text."""
     env = toy_env(tmp)
     marks = tmp / "marks"
     marks.mkdir()
@@ -1365,6 +1374,24 @@ def check_gate_collect(tmp: Path):
         assert "cancel  5/" not in out and "lost" not in out, (name, out)
         for kept in tmp.glob("merge-gate.*"):
             shutil.rmtree(kept)
+
+    # A `wait <pid>` that says the step is not its child: the gate fails, naming the step, the text without control
+    # characters.
+    (tmp / "break").write_text("")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", SYNC_AT="0", WAIT_BREAK=str(tmp / "break"),
+                                                               **{"BASH_FUNC_wait%%": f"() {{ {WAIT_NOT_A_CHILD}; }}"}), check=False)
+    out = result.stdout + result.stderr
+    found = re.search(r"^merge-gate: FAIL: lost the exit status of step (\d+): wait says '(.*)'$", out, re.M)
+    assert result.returncode == 1 and found, out
+    assert found.group(2) == f"bash: wait: pid {found.group(2).split()[3]} is not a child of this shell[2J", found.group(2)
+    assert "PASS" not in out and "\x1b" not in out and "\a" not in out, out
+    # The descriptor for wait's complaints (and the nap FIFO) has no name left in the work directory, which the steps
+    # can write: nothing there for a step to replace by a link.
+    kept = list(tmp.glob("merge-gate.*"))
+    assert len(kept) == 1 and not [e for e in kept[0].iterdir() if e.name.startswith(("wait", "nap"))], \
+        sorted(e.name for e in kept[0].iterdir())
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
 
     # The oldest bash the gate supports: the header names it and anything older is refused with one line (the check
     # as the script writes it, run with older version numbers).
