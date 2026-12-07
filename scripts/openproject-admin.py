@@ -684,8 +684,7 @@ class Admin:
         TOKEN_NAME. The token stays in this function's locals. Fail closed: from the generate call to the store's read
         back, any failure revokes the new token (the one id the tokens page gained) and says whether that was read
         back; the token's value is never part of the message."""
-        before = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
-        before_rows = token_rows(before)
+        before_rows = self.token_list(s, login)
         old = [tid for tid, name in before_rows if name == TOKEN_NAME]
         dialog = s.get(f"token {login}: new token dialog", "/my/access_tokens/dialog?token_type=api",
                        headers={"Accept": web.TURBO}, secret=True)
@@ -700,8 +699,7 @@ class Admin:
             shown = [a.get("value", "") for a in page.with_attr("name", r"^openproject_api_access_token$")]
             token = (shown or [""])[0]
             del shown, page
-            after = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
-            after_rows = token_rows(after)
+            after_rows = self.token_list(s, login, known)
             new_ids = sorted({tid for tid, _ in after_rows} - known)
             if len(new_ids) != 1:
                 raise Stop(f"token {login}: the tokens page gained {len(new_ids)} tokens, not exactly one")
@@ -729,8 +727,7 @@ class Admin:
     def revoke_new(self, s, login, known: set[str]) -> str:
         """After a failed mint: revoke the one token the tokens page gained since `known`, and read the page back."""
         try:
-            created = sorted({tid for tid, _ in token_rows(s.get(f"token {login}: tokens page", "/my/access_tokens",
-                                                                  secret=True))} - known)
+            created = sorted({tid for tid, _ in self.token_list(s, login, known)} - known)
         except Exception:
             return (f"NOT revoked: the tokens page could not be read; revoke the {TOKEN_NAME!r} token of {login} "
                     "created now by hand (My account, Access tokens)")
@@ -742,15 +739,33 @@ class Admin:
         tid = created[0]
         try:
             self.revoke(s, login, tid)
-            gone = tid not in {t for t, _ in token_rows(s.get(f"token {login}: tokens page", "/my/access_tokens",
-                                                              secret=True))}
+            gone = tid not in {t for t, _ in self.token_list(s, login, known)}
         except Exception:
             gone = False
         return f"revoked #{tid} (read back)" if gone else f"NOT revoked: revoke token #{tid} of {login} by hand"
 
+    def token_list(self, s, login, known: set[str] = frozenset()) -> list[tuple[str, str | None]]:
+        """The rows of /my/access_tokens, only from the list itself: a read that ends anywhere else after the
+        redirects (the login page of an expired session answers 200 too) or that lacks a token known to exist is a
+        WebError, never an empty list."""
+        step = f"token {login}: tokens page"
+        page = s.get(step, "/my/access_tokens", secret=True)
+        if page.path != "/my/access_tokens":
+            raise web.WebError(step, "GET", "/my/access_tokens", page.status,
+                               detail=f"answered from {page.path}, not the token list (signed out?)")
+        rows = token_rows(page)
+        missing = sorted(set(known) - {tid for tid, _ in rows})
+        if missing:
+            raise web.WebError(step, "GET", "/my/access_tokens", page.status,
+                               detail=f"tokens {', '.join('#' + t for t in missing)} known to exist are not listed")
+        return rows
+
     def revoke(self, s, login, tid):
-        s.action(f"token {login}: revoke #{tid}", "DELETE", f"/my/access_tokens/{tid}/revoke_api_key", [],
-                 turbo=False, secret=True)
+        step = f"token {login}: revoke #{tid}"
+        page = s.action(step, "DELETE", f"/my/access_tokens/{tid}/revoke_api_key", [], turbo=False, secret=True)
+        if page.path != "/my/access_tokens":   # access_tokens_controller redirects to the list after a revocation
+            raise web.WebError(step, "DELETE", f"/my/access_tokens/{tid}/revoke_api_key", page.status,
+                               detail=f"answered from {page.path}, not the token list (signed out?)")
 
     def admin_token(self):
         path, var = ADMIN_TOKEN

@@ -454,6 +454,13 @@ check("does not answer users/me" in err and re.search(r"revoked #\d+ \(read back
 r, err = mint_failure(lambda f: f.fail("GET", r"^/my/access_tokens$", skip=1), "second page read fails", broken=False)
 check("GET /my/access_tokens: 500" in err and re.search(r"revoked #\d+ \(read back\)", err) and not r.fake.tokens,
       f"fail closed (the page read after generate fails): revoked ({err.strip()})")
+r, err = mint_failure(lambda f: setattr(f, "expire_after_generate", True), "signed out after generate", broken=False)
+check("not the token list" in err and "NOT revoked" in err and len(r.fake.tokens) == 1,
+      f"fail closed (the tokens page lands on the login page): never read as an empty list ({err.strip()})")
+r, err = mint_failure(lambda f: setattr(f, "expire_on_revoke", True), "revoke lands on the login page")
+tid = next(iter(r.fake.tokens), None)
+check(tid is not None and f"NOT revoked: revoke token #{tid} of admin by hand" in err and "revoked #" not in err.replace("NOT revoked", ""),
+      f"fail closed (the revoke redirects to the login page): NOT revoked ({err.strip()})")
 r, err = mint_failure(lambda f: f.fail("POST", r"^/my/access_tokens/generate_api_key$"), "generate fails", broken=False)
 check("no new token exists" in err and not r.fake.tokens, f"fail closed (generate fails): nothing to revoke ({err.strip()})")
 

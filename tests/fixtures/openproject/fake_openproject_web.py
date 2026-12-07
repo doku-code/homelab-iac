@@ -50,6 +50,8 @@ class Fake:
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.consent_required = False
+        self.expire_after_generate = False           # a fault: the session ends right after a token is generated
+        self.expire_on_revoke = False                # a fault: a revocation lands on the login page, nothing revoked
         self.echo_passwords = False                  # a fault: validation messages quote the submitted password
         self.membership_filters_ignored = False      # /api/v3/memberships answers every membership (a fault)
         self.tokens_unauthorized = False             # every API token answers 401 (a verification that fails)
@@ -328,6 +330,8 @@ class Fake:
             value = f"SENTINELAPITOKEN{tid:06d}0123456789abcdef0123456789abcdef0123456789"
             self.secrets_issued.append(value)
             self.tokens[tid] = {"user": self.user["id"], "value": value, "name": form["token_api[token_name]"][0]}
+            if self.expire_after_generate:   # a fault: the session ends right after the token is made
+                self.sessions.pop(session["id"], None)
             return ok(f'<turbo-stream action="dialog"><template><input type="text" name="openproject_api_access_token" '
                       f'value="{value}" readonly></template></turbo-stream>', full=False)
         m = re.fullmatch(r"/my/access_tokens/(\d+)/revoke_api_key", path)
@@ -335,6 +339,9 @@ class Fake:
             token = self.tokens.get(int(m.group(1)))
             if not token or token["user"] != self.user["id"]:
                 return self.page(404, "not found", session)
+            if self.expire_on_revoke:   # a fault: the session ended; the revocation is not made
+                self.sessions.pop(session["id"], None)
+                return self.redirect("/login", None, 303)
             del self.tokens[int(m.group(1))]
             return self.redirect("/my/access_tokens", session, 303)
         if not admin:
