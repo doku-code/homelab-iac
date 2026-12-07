@@ -141,13 +141,24 @@ def totals(units: list[dict]) -> dict:
             **{f"steps_{k}": v for k, v in counts.items()}}
 
 
-def main_steps(report: dict) -> dict:
-    """(workflow, name) -> seconds of the last steps unit that ran main's gate (else any steps unit)."""
+def main_unit(report: dict) -> dict | None:
+    """The last steps unit that ran main's gate (else any steps unit), or None."""
     steps_units = [u for u in report.get("units", []) if u.get("mode") in ("steps", "local")]
     preferred = [u for u in steps_units if u.get("label") in ("main", "local")] or steps_units
-    if not preferred:
-        return {}
-    return {(s["workflow"], s["name"]): s["seconds"] for s in preferred[-1]["steps"] if s["result"] == "ok"}
+    return preferred[-1] if preferred else None
+
+
+def main_steps(report: dict) -> dict:
+    """(workflow, name) -> seconds of the main steps unit's steps that passed."""
+    unit = main_unit(report)
+    return {(s["workflow"], s["name"]): s["seconds"] for s in (unit or {}).get("steps", []) if s["result"] == "ok"}
+
+
+def main_cases(report: dict) -> dict:
+    """(workflow, name) -> test cases that skipped themselves in that step of the main steps unit (only steps with any)."""
+    unit = main_unit(report)
+    return {(s["workflow"], s["name"]): s["cases_skipped"] for s in (unit or {}).get("steps", [])
+            if s.get("cases_skipped")}
 
 
 def previous_pass(directory: Path, current_sha: str) -> dict | None:
@@ -191,8 +202,18 @@ def compare(report: dict, previous: dict | None) -> dict | None:
             if slower(old[key], new[key]):
                 warnings.append(f"step '{key[0]}: {key[1]}' took {new[key]:.0f}s, {d:.0f}s "
                                 f"({d / old[key] * 100:.0f} %) more than {previous['sha'][:12]}")
+    # Self-skipped test cases (a download that timed out under load prints SKIPPED): more than last time is a warning,
+    # with the steps that grew.
+    old_cases, new_cases = main_cases(previous), main_cases(report)
+    cases = {"before": sum(old_cases.values()), "after": sum(new_cases.values()),
+             "grew": [{"workflow": k[0], "name": k[1], "before": old_cases.get(k, 0), "after": n}
+                      for k, n in new_cases.items() if n > old_cases.get(k, 0)]}
+    if cases["after"] > cases["before"]:
+        warnings.append(f"{cases['after']} test case(s) skipped themselves, {cases['after'] - cases['before']} more than "
+                        f"{previous['sha'][:12]}: " + "; ".join(f"step '{g['workflow']}: {g['name']}' {g['before']} to "
+                                                               f"{g['after']}" for g in cases["grew"]))
     return {"previous_sha": previous["sha"], "previous_finished": previous["finished"], "total": total,
-            "steps": rows, "warnings": warnings,
+            "steps": rows, "cases_skipped": cases, "warnings": warnings,
             "note": "" if previous.get("jobs") == report.get("jobs") else "the previous run used another number of jobs"}
 
 

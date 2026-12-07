@@ -492,7 +492,8 @@ write that line; without one the report says "not reported"); per step its index
 seconds and self-skipped cases; totals; the commit, tree and base; the verified tool versions; the jobs. The Markdown
 lists the slowest ten steps and compares the run with the previous passing report in that directory: the gate's total
 and every step, absolute and in percent, with a `WARNING` line (also printed by `lead-integrate.sh`) for each that grew by
-more than 20 % **and** 30 s. One metric push per run, through `scripts/job-success-metric.py`'s `push()` (one endpoint,
+more than 20 % **and** 30 s, and one when more test cases skipped themselves than in that run (naming the steps whose
+count grew: a download that times out under parallel load prints `SKIPPED`). One metric push per run, through `scripts/job-success-metric.py`'s `push()` (one endpoint,
 `JOB_METRICS_URL`, `off` disables; `LEAD_INTEGRATE_REPORT_PUSH=0` skips it):
 `homelab_merge_gate_duration_seconds`, `homelab_merge_gate_steps` and `homelab_merge_gate_last_run_timestamp_seconds`,
 labelled `job="merge-gate"`, `instance` and `result` only (never a commit, run or branch). The report never changes a

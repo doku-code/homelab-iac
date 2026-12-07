@@ -1329,11 +1329,25 @@ def check_report(tmp: Path):
     assert "step 'validate.yml: Test the gate (offline)' took 90s, 40s (80 %) more" in warnings[1], warnings
     assert "merge-gate-report: WARNING the gate took 205s" in result.stdout, result.stdout
     assert "**WARNING** the gate took 205s" in (stamps / f"{sha_c}.report.md").read_text()
+    assert comparison["cases_skipped"] == {"before": 1, "after": 1, "grew": []}, "as many self-skipped cases: no warning"
     step = next(r for r in comparison["steps"] if r["name"] == "Slow check")
     assert step == {"workflow": "validate.yml", "name": "Slow check", "before": 10.0, "after": 12.0, "delta": 2.0, "percent": 20.0}
     assert R.slower(100, 131) and not R.slower(100, 119) and not R.slower(10, 39) and not R.slower(0, 100)
     assert [R.peak_bytes(v) for v in ("512B", "16.0K", "1.5G", "2T", "", "1.5X", "x")] == \
         [512, 16384, 3 * 2 ** 29, 2 * 2 ** 40, None, None, None]
+    # More self-skipped cases than the previous passing run: a warning naming the step that grew.
+    sha_d = "f" * 40
+    more = gate_output(sha_d, (100.0, 50.0, 10.0)).replace(
+        "merge-gate: ok    3/5 validate.yml: Test the gate (offline) (50.0s)\n",
+        "merge-gate: ok    3/5 validate.yml: Test the gate (offline) (50.0s)\n"
+        "merge-gate: skipped-case 3 | SKIPPED case_y: download timed out\nmerge-gate: skipped-case 3 | SKIPPED case_z: same\n")
+    assert more.count("skipped-case 3 ") == 2
+    result = integration(sha_d, more, "pass", 0, 160)
+    cases = json.loads((stamps / f"{sha_d}.report.json").read_text())["comparison"]["cases_skipped"]
+    assert cases == {"before": 1, "after": 3, "grew": [{"workflow": "validate.yml", "name": "Test the gate (offline)",
+                                                        "before": 0, "after": 2}]}, cases
+    assert ("merge-gate-report: WARNING 3 test case(s) skipped themselves, 2 more than eeeeeeeeeeee: step "
+            "'validate.yml: Test the gate (offline)' 0 to 2") in result.stdout, result.stdout
     # The metric text: one sample per measure, labels job, instance and result only (no commit, run or branch).
     text = R.metrics(third, "mgmt-control-01")
     assert text.count("\n") == 3 and SHA_A not in text and sha_c not in text, text
