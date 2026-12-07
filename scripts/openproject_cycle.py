@@ -199,6 +199,9 @@ class Actors:
         for uid, keys in held.items():
             for key in keys:
                 holders.setdefault(key, set()).add(uid)
+        # the holders of DokuLab Operator (TASK-097) are the operator, as the ids typed in operator_user_ids: a label
+        # for what the cycle prints, never an authorization (a line counts only when the lead's account wrote it)
+        self.operators |= holders.get("operator", set())
         self.role = {uid: next(iter(keys)) for uid, keys in held.items()
                      if len(keys) == 1 and len(holders[next(iter(keys))]) == 1}
 
