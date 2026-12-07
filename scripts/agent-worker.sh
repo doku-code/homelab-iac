@@ -30,7 +30,7 @@
 # execution budget, its CPU quota, weights and memory from the agent_worker role): `sudo -n systemd-run --scope
 # --slice=...`, then `sudo -u` to the worker. Without the slice installed, every command that acts as the worker refuses
 # with one line naming the role (no silent run outside the budget); probe also checks that a worker command's cgroup is
-# inside the slice.
+# inside the slice, and so is every running process of the worker's (its sessions).
 set -euo pipefail
 # Nothing this script starts needs the Plane key or an event spec (plane_event fetches the key itself).
 unset PLANE_API_KEY PLANE_TASK_SPEC PLANE_TASK_CHILD
@@ -67,6 +67,26 @@ need_slice() {  # the slice must be installed: refuse otherwise (one line, namin
   [[ $state == loaded ]] || die "the workers' slice $SLICE is not installed (LoadState '${state:-unknown}'): apply the agent_worker role (make agent-worker-configure); no worker command runs outside the budget"
 }
 as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1"; }
+# A cgroup path is a scope directly in the workers' slice (compared as text: the slice's dots are no pattern).
+in_workers_slice() {
+  [[ $1 == "$SLICE_CGROUP"/* && ${1#"$SLICE_CGROUP"/} =~ ^[^/]+\.scope$ ]]
+}
+# The running sessions (claude --bg) and everything else of the worker's: each running process's cgroup, read from
+# /proc as the lead (read-only; nothing runs as the worker for it). A session supervisor that was started outside the
+# slice (before the budget, or by another path) shows here; with no process running there is nothing to check.
+check_sessions() {
+  local pid cg count=0 outside=""
+  while read -r pid; do
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    cg=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null) || cg=""
+    [[ -n $cg ]] || continue  # ended meanwhile, or not readable
+    count=$((count + 1))
+    in_workers_slice "$cg" || outside+="${outside:+, }$pid ($cg)"
+  done < <(pgrep -u "$WORKER" 2>/dev/null || true)
+  if [[ -n $outside ]]; then echo "FAIL running processes of $WORKER outside $SLICE: $outside"; return 1; fi
+  if [[ $count == 0 ]]; then echo "ok   no running process of $WORKER: no session to check"
+  else echo "ok   the $count running processes of $WORKER (its sessions) run in $SLICE"; fi
+}
 # A clone's .git/config is the worker's to write. The lead's git never reads a clone once the worker can write it:
 # prepare finishes every lead-side git call before the clone is shared, fetch takes a bundle the worker writes (as
 # itself) to the lead's own file. `configs` reports clones whose config sets an executable option at all.
@@ -339,8 +359,9 @@ PY"
     rm -f -- "$sticky" "$sticky.moved"
     # The budget (TASK-118): a worker command's cgroup is a scope below the workers' slice.
     cgroup=$(as_worker "sed -n 's/^0:://p' /proc/self/cgroup" 2>/dev/null || true)
-    if [[ $cgroup =~ ^$SLICE_CGROUP/[^/]+\.scope$ ]]; then echo "ok   a worker command runs in $SLICE ($cgroup)"
+    if in_workers_slice "$cgroup"; then echo "ok   a worker command runs in $SLICE ($cgroup)"
     else echo "FAIL a worker command runs outside $SLICE (cgroup '${cgroup:-unread}', expected below $SLICE_CGROUP)"; fails=$((fails + 1)); fi
+    check_sessions || fails=$((fails + 1))
     # The worker must still be able to work in the shared area.
     if as_worker "t=\$(mktemp -d '$ROOT/.probe.XXXX') || exit 1; git -C \"\$t\" init -q; rc=\$?; rm -rf \"\$t\"; exit \$rc"; then
       echo "ok   work area writable by the worker"
