@@ -12,12 +12,21 @@ gfm()'s rule (rule A, TASK-095 round 5): it protects only (i) a fenced block who
 (closed by a fence of 0 to 3 spaces); (ii) a code span on one line, in a paragraph without `](`, `]:` or an
 unescaped `|`, whose per-paragraph pairing (CommonMark) equals the per-line pairing on every line; (iii) nothing
 else. A bare URL is rewritten as an explicit `<url>` autolink only when it is a strict URL (http or https, none of
-`*_~,<>` backtick, quote, backslash or whitespace, not ending in punctuation); a link `[text](dest "title")` keeps
+`*_~,<>` backtick, quote, backslash or whitespace, not ending in punctuation) whose text holds no link form, mention or
+macro as neutral() finds them in text (OpenProject's link matcher reads an autolink's text: on 18.0.1 `<https://x-#12>`
+became a link to `https://x-` and a work package link `#12`; an explicit `<url>` is judged the same); a link
+`[text](dest "title")` keeps
 its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` not starting
 with `//` or with `/` and a backslash, has no backtick and the document defines no reference (`]:`); text and title
 are escaped, and any other construct is escaped as text. A kept URL or destination holds no character reference: an
 `&` only as a query separator followed by `name=` ([A-Za-z0-9_.-]+). An image is never kept: its `[` is escaped and
 it stays text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
+
+What stays text must not become a link by another way (TASK-095, OpenProject 18.0.1 on 2026-12-07): every `](` and
+`]:` that does not open a kept link is escaped (a backslash before the `]`), so no inline link, reference definition or reference link forms
+from a construct the link pattern does not recognise (a pointy destination, a backtick in a destination or title); and
+every `http:`, `https:`, `ftp:` scheme and `www.` left as text gets a WORD JOINER before its `:` or `.` (OpenProject
+autolinks bare URLs in text, as GitHub does), in gfm() and in neutral().
 
 The forms escaped (docs/reference/external/openproject-18-0-1-api-v3-and-administration.md, from the 18.0.1 user
 guide "Links to OpenProject resources" and "Macros"): `#12`, `##12`, `###12`, `version#3`, `version:"…"`,
@@ -42,6 +51,8 @@ _PREFIXES = ("version|project|attachment|meeting|document|user|message|commit|so
 _RAW_FORM = re.compile(r"(?<![\w!])((?:#{1,3}\d)|(?:(?:" + _PREFIXES + r")(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
 _MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+\b", re.IGNORECASE)
 _JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?=\w))")
+# a scheme or `www.` OpenProject would autolink in text (an escaped `\:` or `\.` renders as the character alone)
+_AUTOLINKED = re.compile(r"(?:https?|ftp)(?=\\?:)|www(?=\\?\.)", re.IGNORECASE)
 _PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|~:\"'=^$%/?,])")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _ASCII_PUNCTUATION = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
@@ -77,10 +88,27 @@ def _joined(value: str) -> str:
     return _JOINED.sub(lambda m: m.group(1)[0] + WORD_JOINER + m.group(1)[1:], value)
 
 
+def _not_autolinked(value: str) -> str:
+    """A WORD JOINER after each scheme or `www` in text: the URL reads the same and is no autolink."""
+    return _AUTOLINKED.sub(lambda m: m.group(0) + WORD_JOINER, value)
+
+
+def _inert_url(url: str) -> bool:
+    """A URL whose text, rendered as a link's text, holds nothing OpenProject's matchers would turn into a link,
+    mention or macro (the test neutral() applies to text: a form not after a letter, digit, `_` or `!`)."""
+    return not _RAW_FORM.search(url) and not _JOINED.search(url)
+
+
+def _closed_brackets(value: str) -> str:
+    """Every `]` directly before `(` or `:` escaped: no inline link or reference definition can form from text."""
+    return "".join("\\]" if char == "]" and value[i + 1:i + 2] in ("(", ":") and value[i + 1:i + 2]
+                   and _backslashes_before(value, i) % 2 == 0 else char for i, char in enumerate(value))
+
+
 def neutral(text) -> Text:
     """Untrusted text as inline Markdown that renders as the text: no element, mention, macro or link."""
     value = str(text if text is not None else "").replace("\r\n", "\n").replace("\r", "\n")
-    value = _RAW_FORM.sub(lambda m: "!" + m.group(1), _joined(value))
+    value = _RAW_FORM.sub(lambda m: "!" + m.group(1), _not_autolinked(_joined(value)))
     value = _PUNCTUATION.sub(r"\\\1", value)
     return _mark(value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), "neutral")
 
@@ -107,7 +135,7 @@ def _md_forms(segment: str) -> str:
 def _inline(segment: str) -> str:
     # `&` first: an entity (`&#35;12` renders as #12, `user&#35;4` as user#4) becomes its literal text; the four
     # that can only render `&`, `<`, `>` and `"` (what neutral() writes) are kept, so gfm(neutral(x)) == neutral(x)
-    return _md_forms(_joined(_AMPERSAND.sub("&amp;", segment))).replace("<", "&lt;")
+    return _closed_brackets(_not_autolinked(_md_forms(_joined(_AMPERSAND.sub("&amp;", segment))))).replace("<", "&lt;")
 
 
 def _backslashes_before(text: str, pos: int) -> int:
@@ -266,7 +294,7 @@ def _text(segment: str, references: bool, regions: list | None = None, offset: i
                 continue
         if char == "<" and _backslashes_before(segment, i) % 2 == 0:
             auto = _AUTOLINK.match(segment, i)
-            if auto and _strict_url(auto.group("url")) == auto.group("url"):
+            if auto and _strict_url(auto.group("url")) == auto.group("url") and _inert_url(auto.group("url")):
                 out += [_inline(segment[last:i]), auto.group(0)]
                 if regions is not None:
                     regions.append((offset + i, offset + auto.end()))
@@ -274,7 +302,7 @@ def _text(segment: str, references: bool, regions: list | None = None, offset: i
                 continue
         if char == "h" and (i == 0 or not segment[i - 1].isalnum()):
             url = _strict_url(segment[i:])
-            if url:
+            if url and _inert_url(url):
                 out += [_inline(segment[last:i]), f"<{url}>"]
                 if regions is not None:
                     regions.append((offset + i, offset + i + len(url)))

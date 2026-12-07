@@ -3,8 +3,9 @@
 # entry (adversarial: no unescaped form outside what rule A protects; benign: exactly `expected`, so the cosmetic
 # cost is visible here); live, `make openproject-text-check` writes gfm(source) of each entry to a work package in
 # the scratch project and judges what OpenProject rendered (docs/guides/openproject-migration.md).
-# Fields: id, kind (adversarial|benign), source, expected (benign, and a-1 to a-3), note. Entries plane-*: Plane text, also the
-# corpus of neutral() (HOSTILE).
+# Fields: id, kind (adversarial|plane|benign), source, expected (benign, a-*, t-*), note. Entries plane-*: Plane text, also the
+# corpus of neutral() (HOSTILE); kind plane is sent as neutral(source) and may render no link at all. Entries t-*:
+# neighbours of what OpenProject 18.0.1 rendered as more than plain Markdown on 2026-12-07 (TASK-095).
 entries:
 - id: plane-01
   kind: adversarial
@@ -198,18 +199,75 @@ entries:
 - id: a-1
   kind: adversarial
   source: '![i](https://img.example/p.png) ![j](x.png)'
-  expected: '!\[i](https://img.example/p.png) !\[j](x.png)'
+  expected: "!\\[i\\](https\u2060://img.example/p.png) !\\[j\\](x.png)"
   note: 'round 5 decision (1): an image is never kept; its [ is escaped, the construct is text'
 - id: a-2
   kind: adversarial
   source: '[a](//other.example/x) #12'
-  expected: '\[a](//other.example/x) !#12'
+  expected: "\\[a\\](//other.example/x) !#12"
   note: 'round 5 decision (2): a destination starting with // (or / and a backslash) is escaped as text'
 - id: a-3
   kind: adversarial
   source: 'https://x.example/&#35;12 [b](https://x.example/?q=&#35;12)'
-  expected: 'https://x.example/&amp;!#35;12 \[b](https://x.example/?q=&amp;!#35;12)'
+  expected: "https\u2060://x.example/&amp;!#35;12 \\[b\\](https\u2060://x.example/?q=&amp;!#35;12)"
   note: 'round 5 decision (3): a URL or destination holding a character reference is escaped as text'
+- id: t-url-1
+  kind: adversarial
+  source: "https://x.example/a-#12 <https://x.example/(#3)> https://x.example/a,user#4 https://x.example/{{toc}}"
+  expected: "https\u2060://x.example/a-!#12 &lt;https\u2060://x.example/(!#3)> <https://x.example/a>,!user#4 https\u2060://x.example/{\u2060{toc}\u2060}"
+  note: "r5-11 class: a URL whose text holds a form is text, no autolink (18.0.1 linked #12 inside <https://x-#12>)"
+- id: t-url-2
+  kind: adversarial
+  source: "<https://x.example/-#12> and [a](https://x.example/(#3)) and [b](/p#12)"
+  expected: "&lt;https\u2060://x.example/-!#12> and [a\\](https\u2060://x.example/(!#3)) and [b](/p#12)"
+  note: "r5-11 class: an explicit autolink or a destination holding a form after punctuation"
+- id: t-auto-1
+  kind: adversarial
+  source: "www.x.example/#12 ftp://x.example/a HTTPS://x.example/&#35;4 http://x.example/a b mail a@x.example"
+  expected: "www\u2060.x.example/!#12 ftp\u2060://x.example/a HTTPS\u2060://x.example/&amp;!#35;4 <http://x.example/a> b mail a@\u2060x.example"
+  note: "a-3 class: what stays text is no autolink of OpenProject's (a WORD JOINER after the scheme or www)"
+- id: t-auto-2
+  kind: adversarial
+  source: "| a | https://x.example/&#35;1 |\n|---|---|\n| www.x.example | `https://x.example/#2` |"
+  expected: "| a | https\u2060://x.example/&amp;!#35;1 |\n|---|---|\n| www\u2060.x.example | `https\u2060://x.example/!#2` |"
+  note: "a-3 class in a table: its cells are text, its code spans are not protected"
+- id: t-auto-3
+  kind: adversarial
+  source: "![i](https://img.example/p.png#12) ![j](www.x.example/p.png) [k](https://x.example/a.#3)"
+  expected: "!\\[i\\](https\u2060://img.example/p.png#12) !\\[j\\](www\u2060.x.example/p.png) [k](https://x.example/a.#3)"
+  note: "a-1 class: an image or a link gfm() does not keep holds a URL that must not autolink"
+- id: t-link-1
+  kind: adversarial
+  source: "[a](<x>) [b](</u v> \"#3\") [c]( /u ) [d](/u 'q') #12"
+  expected: "[a\\](&lt;x>) [b\\](&lt;/u v> \"!#3\") [c\\]( /u ) [d\\](/u 'q') !#12"
+  note: "r4-2 class: link forms the link pattern does not take (pointy, spaced, single-quoted title) stay text"
+- id: t-link-2
+  kind: adversarial
+  source: "[x](/u`a) [y](/v \"a`b\") [z](/w 'c`') [w](/u \"`\") #12 ` `"
+  expected: "[x\\](/u`a) [y\\](/v \"a`b\") [z\\](/w 'c`') [w\\](/u \"`\") !#12 ` `"
+  note: "r5-1 and r5-2 class: a backtick in a destination or title, with a code span after"
+- id: t-link-3
+  kind: adversarial
+  source: "[r]: <x> \"#12\"\n[r] [s]\n\n[s]: /u '#3'"
+  expected: "[r\\]: &lt;x> \"!#12\"\n[r] [s]\n\n[s\\]: /u '!#3'"
+  note: "reference definitions and the reference links they would make stay text"
+- id: t-link-4
+  kind: adversarial
+  source: "[a [b]](/u) [c\\]](/u) \\\\[d](</x>) #12"
+  expected: "[a [b]\u2060\\](/u) [c\\]\u2060\\](/u) \\\\[d\\](&lt;/x>) !#12"
+  note: "nested and escaped brackets around a link form"
+- id: plane-15
+  kind: plane
+  source: "https://x-#12 www.x.example [a](<x>) [r]: /u"
+  note: "Plane text with the r5-11, a-3 and r4-2 forms, sent as neutral()"
+- id: plane-16
+  kind: plane
+  source: "see ftp://x.example/&#35;1 and HTTP://x.example/a.#3 or mail a@x.example"
+  note: "Plane text: schemes in any case and a character reference, no autolink"
+- id: plane-17
+  kind: plane
+  source: "[x](/u`) [y](/v \"a`\") <https://x.example/a> ` `"
+  note: "Plane text with the r5-1 and r5-2 forms and an explicit autolink, sent as neutral()"
 - id: benign-fence
   kind: benign
   source: |-

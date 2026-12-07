@@ -689,13 +689,13 @@ def test_text_check():
     out = io.StringIO()
     code = ops.main(["text-check", "--prefix", "scratch-"], out=out, role_clients=role_clients(fake))
     text = out.getvalue()
-    adversarial = sum(e["kind"] == "adversarial" for e in entries)
-    assert code == 0 and f"text-check: {len(entries)} entr(ies), {adversarial} adversarial, 0 rendered" in text, text
+    judged = sum(e["kind"] != "benign" for e in entries)
+    assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial or plane, 0 rendered" in text, text
     created = [wp for wp in fake.work_packages.values() if wp["subject"] == tc.SUBJECT]
     assert len(created) == 1, "one work package per run"
     project = next(p for p in fake.projects.values() if op.href_id(created[0]["_links"]["project"]) == str(p["id"]))
     assert project["identifier"] == "scratch-dokulab-sandbox", project["identifier"]
-    assert created[0]["description"]["raw"] == opt.gfm(entries[-1]["source"]), "the last entry's gfm() stays"
+    assert created[0]["description"]["raw"] == tc.sent(entries[-1]), "the last entry's text stays"
     methods = [m for m, url, _ in fake.log if "/api/v3/" in url]
     assert "DELETE" not in methods and methods.count("POST") == 1 and methods.count("PATCH") == len(entries), methods
     assert all(re.search(r"/api/v3/(users/me|projects/scratch-|types|projects/\d+/work_packages|work_packages/\d+)", url)

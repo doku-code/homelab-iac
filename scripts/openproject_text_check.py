@@ -50,6 +50,7 @@ QUIET = {"notify": "false"}   # as the migration writes: the corpus spells menti
 ALLOWED = {"p", "a", "code", "pre", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "em", "strong",
            "h1", "h2", "h3", "h4", "h5", "h6", "br", "blockquote", "del", "s", "hr", "input", "figure", "div", "span"}
 HEADINGS = {f"h{n}" for n in range(1, 7)}
+KINDS = ("adversarial", "plane", "benign")
 ATTRIBUTES = {"a": {"href", "rel", "target", "title"}, "input": {"type", "disabled", "checked"},
               "th": {"align", "style"}, "td": {"align", "style"}, "ol": {"start"}, "pre": {"lang"},
               **{h: {"id"} for h in HEADINGS}}
@@ -77,8 +78,8 @@ def load(path: Path = CORPUS) -> list[dict]:
 
     entries = yaml.safe_load(path.read_text(encoding="utf-8"))["entries"]
     for entry in entries:
-        if entry.get("kind") not in ("adversarial", "benign") or not entry.get("id") or "source" not in entry:
-            raise ValueError(f"{path.name}: every entry needs id, kind (adversarial|benign) and source")
+        if entry.get("kind") not in KINDS or not entry.get("id") or "source" not in entry:
+            raise ValueError(f"{path.name}: every entry needs id, kind ({'|'.join(KINDS)}) and source")
     return entries
 
 
@@ -214,7 +215,7 @@ def scratch_project(config: dict, prefix: str | None) -> str:
 
 
 def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[dict] | None = None) -> int:
-    """0 when no adversarial entry renders anything but plain Markdown, 2 when one does, 1 on an error."""
+    """0 when no adversarial or plane entry renders anything but plain Markdown, 2 when one does, 1 on an error."""
     identifier = scratch_project(config, prefix)
     op.identity(client, admin=False)
     entries = entries if entries is not None else load()
@@ -229,16 +230,16 @@ def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[
     print(f"work package #{wp} in {identifier} (left there; nothing is deleted)", file=out)
     failures = 0
     for entry in entries:
-        client.update(f"work_packages/{wp}", {"description": {"format": "markdown", "raw": opt.gfm(entry["source"])}},
-                      params=QUIET)
+        text = sent(entry)
+        client.update(f"work_packages/{wp}", {"description": {"format": "markdown", "raw": text}}, params=QUIET)
         rendered = ((client.get(f"work_packages/{wp}") or {}).get("description") or {}).get("html") or ""
+        problems = [] if entry["kind"] == "benign" else verdict(entry["source"], rendered, entry["kind"])
         if entry["kind"] == "benign":
             print(f"info {entry['id']}: {json.dumps(rendered, ensure_ascii=False)}", file=out)
             continue
-        problems = verdict(entry["source"], rendered)
         failures += bool(problems)
         print(f"{'FAIL' if problems else 'ok  '} {entry['id']}" + (f": {'; '.join(problems)}" if problems else ""), file=out)
-    adversarial = sum(entry["kind"] == "adversarial" for entry in entries)
-    print(f"text-check: {len(entries)} entr(ies), {adversarial} adversarial, {failures} rendered more than plain Markdown",
-          file=out)
+    judged = sum(entry["kind"] != "benign" for entry in entries)
+    print(f"text-check: {len(entries)} entr(ies), {judged} adversarial or plane, {failures} rendered more than plain "
+          "Markdown", file=out)
     return 2 if failures else 0
