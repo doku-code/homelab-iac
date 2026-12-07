@@ -126,8 +126,9 @@ are the right ones. Repeat it after every bundle export and at least quarterly.
 
 `pgbackrest-run metrics` (timer every 10 minutes, on every member) writes `/var/lib/pgbackrest-metrics/pgbackrest.prom`;
 Alloy's textfile collector on the members (`alloy_agent_textfile_directory`, `make observability-agents`) sends it with
-the host's series (`job="node"`). Rules in `services/observability/alerts.yml`, group `postgresql-backups`, all over the
-newest value of the three members (a failover changes nothing):
+the host's series (`job="integrations/unix"` live; the rules select by name). Rules in
+`services/observability/alerts.yml`, group `postgresql-backups`, all over the newest value of the three members (a
+failover changes nothing):
 
 | Alert | Fires when |
 |---|---|
