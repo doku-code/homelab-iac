@@ -3,7 +3,7 @@ id: TASK-096
 title: 'Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages'
 summary: The MCP endpoint verified and configured for Claude Code, separate lead, worker and read-only identities with negative-access tests, and the acknowledgement and reconciliation mechanism adapted
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -32,10 +32,10 @@ evidence:
 - '2026-12-07 18:50Z, read with the three role accounts'' API tokens (read-only: initialize, the lists and five read-only tool calls each; nothing written; logs .local/reviews/openproject-mcp/): the Community edition''s native MCP endpoint serves 25 tools (openproject_mcp 1.0.0, protocol 2025-06-18) and accepts the account''s ordinary API token as bearer: no OAuth application, no new identity. current_user returns the token''s own account for lead, worker and reader. All three read 18 projects and 126 work packages; search_users lists 4 users for each role (login and e-mail only in the lead''s view) although API v3''s user list answers 403 for the lead. Nine tools write (create and update work package, comment, relations, time entries); none deletes a work package or administers. Not verified: any writing tool per role, whether creation through MCP applies the workflow, an OAuth client. Next: the permission rows through MCP after the worker-role correction is applied live; the Claude Code configuration (claude mcp add, token from the environment, never in a committed file). Reference: the ''Native MCP endpoint'' section'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: implementation
+  agent: "worker sessions task-092-openproject (MCP permission rows) and task-070-backups (ready-work selection), claude-opus-5-5, medium; reviewer review-096-ready-work (opus, medium), retired"
+  workspace: "/srv/agent-work/task-092-openproject, /srv/agent-work/task-070-backups"
+  branch: "task/task-096-mcp-checks, task/task-096-ready-work"
   pr: ''
   ci: none
   artifacts: []

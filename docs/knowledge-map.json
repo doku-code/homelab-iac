@@ -19122,7 +19122,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md",
       "tags": [
         "openproject",
@@ -20081,7 +20081,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md",
       "tags": [
         "toolkit",

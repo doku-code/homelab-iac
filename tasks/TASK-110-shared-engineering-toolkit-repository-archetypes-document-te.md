@@ -3,7 +3,7 @@ id: TASK-110
 title: "Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted"
 summary: "The smallest versioned toolkit that initializes and checks repositories, renders templates and assembles release notes, adopted by homelab-iac and the SDK repositories"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
@@ -30,10 +30,10 @@ evidence:
 - '2026-12-07 (homelab-iac''s adoption of doku-engineering, review round 3): no blocker and no major on e9dc7a17; it lands after doku-engineering 0.1.0 is published and the registry''s hashes equal the pin (blocked on the operator''s write:package token in Phase /forgejo-packages). The toolkit''s repository has the protected tag pattern v* (creation by the lead''s account only), read back.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: publication
+  agent: "worker sessions task-110-toolkit and task-113-publish-trust (claude-opus-5-5, medium), idle; reviewer review-110-adoption (opus, high), retired"
+  workspace: /srv/agent-work/task-110-toolkit
+  branch: task/task-110-homelab-adoption-r2
   pr: ''
   ci: none
   artifacts: []

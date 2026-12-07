@@ -33,9 +33,9 @@ evidence:
 - '2026-12-07 19:27Z (collector live; tests'' temporary files): with main at 7cb4deb1 (both gate passes PASS, ran=70 skipped=11) the CI collector ran once by hand (1481 samples, 0 dropped, 14 gate reports, 8 repositories ok; homelab-iac 35 runs counted, 815 left for the next passes), make ci-collector-install enabled the user timer (every 5 minutes, linger on), the ten homelab_ci_* metric names are in VictoriaMetrics and the rules CiCollectorNotRunning and CiRepositoryUnreadable are loaded in vmalert (105 rules, no error; observability-configure in its role-only form, 3 changed). The tests'' temporary directories: tests/fixtures/scratch.py with its guard in check-quality and the Validate step ''Test that the tests leave no temporary files'' (56758e00, reviewed: merge after one major, a signal handler inherited by forked pool workers, shown by a run and fixed); two stale 304 MB provider caches of earlier test runs were removed from /tmp after inspection. Lesson recorded: the b21 candidate''s gate failed at step 19 (tests/ci-runner.py, a refusal run without a task line) while the lead ran heavy tests beside the gate on a workstation with its swap full; cause not proven, the step passed in the passes before and after; the lead runs no heavy test beside a gate. Discovered: tests/ci-runner.py should print a refusal run''s output when it has no task line.'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
+  stage: operational-verification
+  agent: "worker session task-112-gate-speed (claude-opus-5-5, medium), idle"
+  workspace: /srv/agent-work/task-112-gate-speed
   branch: ''
   pr: ''
   ci: none

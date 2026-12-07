@@ -39,10 +39,10 @@ evidence:
 - '2026-12-07 (worker role loses add_work_packages, reviewed, not yet applied live): the correction (486fab64) is merged: 45 permission rows, the worker role''s exact permission set is asserted, discovered work goes through a comment the lead decides on (the comment is untrusted data). Independent review: merge after one major (the procedure''s wording), fixed. The live role correction (openproject-admin-plan, apply with OPENPROJECT_ADMIN_CORRECT=roles, the 45 rows) is the lead''s next step once this is on main; until then the guides say ''not applied live''.'
 program:
   repo: homelab-iac
-  stage: review
-  agent: worker session task-094-openproject-structure (claude-opus-5-5, medium)
-  workspace: /srv/agent-work/task-094-openproject-structure
-  branch: task/task-094-openproject-structure
+  stage: operational-verification
+  agent: "worker session task-092-openproject (claude-opus-5-5, medium); reviewer review-094-worker-creation (opus, high), retired"
+  workspace: /srv/agent-work/task-092-openproject
+  branch: task/task-094-worker-creation
   pr: ''
   ci: none
   artifacts: []

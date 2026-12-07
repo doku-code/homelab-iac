@@ -102,6 +102,7 @@ gantt
 | TASK-093 | high | M025 | [Migration source inventory, manifest and a verified pre-migration backup of Plane](../tasks/TASK-093-migration-source-inventory-manifest-and-a-verified-pre-migra.md) |
 | TASK-094 | high | M025 | [OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards](../tasks/TASK-094-openproject-engineering-structure-as-code-project-hierarchy.md) |
 | TASK-095 | high | M025 | [Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping](../tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md) |
+| TASK-096 | high | M025 | [Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](../tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) |
 | TASK-099 | high | M026 | [Platform service inventory and remediation matrix: every deployed service against Homepage, DNS, routes, Authentik, NetBox and monitoring](../tasks/TASK-099-platform-service-inventory-and-remediation-matrix-every-depl.md) |
 | TASK-100 | high | M026 | [Homepage audit and corrections: every card a usable destination (Hubble, Garage, Plane as legacy, OpenProject) and a test that keeps it so](../tasks/TASK-100-homepage-audit-and-corrections-every-card-a-usable-destinati.md) |
 | TASK-101 | high | M026 | [Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](../tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) |
@@ -109,6 +110,7 @@ gantt
 | TASK-103 | high | M026 | [Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](../tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) |
 | TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
 | TASK-109 | high | M027 | [SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](../tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) |
+| TASK-110 | high | M027 | [Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted](../tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md) |
 | TASK-111 | high | M027 | [Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](../tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) |
 | TASK-112 | high | M027 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) |
 | TASK-115 | high | M027 | [k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) |
@@ -139,11 +141,9 @@ gantt
 |----|----------|-----------|-------|
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-079 | high | M024 | [CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](../tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md) |
-| TASK-096 | high | M025 | [Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](../tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) |
 | TASK-097 | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) |
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
 | TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
-| TASK-110 | high | M027 | [Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted](../tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md) |
 | TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
