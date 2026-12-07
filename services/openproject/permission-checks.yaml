@@ -7,8 +7,10 @@
 #
 # Placeholders: {project} the project below, {wp} {other} … ids saved by an earlier row (`save`), {lv} the
 # lockVersion of the row's work package read just before, {status:Name} {priority:Name} {type:Name} {role:Name}
-# {user:login} hrefs, {version} an open version visible in the project. `status` checks the created work package's
-# status. Nothing is deleted: the lead may not delete; the administrator removes the scratch work packages by hand.
+# {user:login} hrefs, {user_id:login} that account's id, {version} an open version visible in the project. `status`
+# checks the created work package's status. `upload: <file name>` sends a small text file as a multipart attachment
+# instead of a body. Nothing is deleted: the lead may not delete; the administrator removes the scratch work
+# packages by hand (and every work package a failed creation row made: its FAIL line names it).
 format: homelab-iac-openproject-permission-checks/1
 project: homelab-iac
 rows:
@@ -17,6 +19,9 @@ rows:
      body: '{"subject": "permission check", "_links": {"type": {"href": "{type:Task}"}}}'}
   - {role: lead, method: POST, path: "projects/{project}/work_packages", save: other, expect: [201],
      body: '{"subject": "permission check (not the worker''s)", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: assigned, expect: [201], status: Backlog,
+     why: assigned to the worker at creation,
+     body: '{"subject": "permission check (assigned to the worker)", "_links": {"type": {"href": "{type:Task}"}, "assignee": {"href": "{user:dokulab-worker}"}}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: edit,
      body: '{"lockVersion": {lv}, "subject": "permission check (edited)"}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: assign,
@@ -27,10 +32,15 @@ rows:
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
   - {role: lead, method: PATCH, path: "work_packages/{other}", expect: [200], why: Backlog → Implementation,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
-  - {role: lead, method: POST, path: "work_packages/{wp}/activities", expect: [201], why: comment,
+  - {role: lead, method: POST, path: "work_packages/{wp}/activities", expect: [201], why: comment, save: comment,
      body: '{"comment": {"raw": "lead check"}}'}
   - {role: lead, method: POST, path: "work_packages/{wp}/relations", expect: [201], why: relate,
      body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{other}"}}}'}
+  - {role: lead, method: POST, path: "work_packages/{wp}/attachments", expect: [201], why: attach a file,
+     save: attachment, upload: permission-check-lead.txt}
+  # the specification answers 200 or 201 to a watcher added (the lead may watch; it is watched by default as author)
+  - {role: lead, method: POST, path: "work_packages/{other}/watchers", expect: [200, 201], why: watch,
+     body: '{"user": {"href": "{user:dokulab-lead}"}}'}
   - {role: lead, method: PATCH, path: "work_packages/{wp}", expect: [200], why: set target version,
      body: '{"lockVersion": {lv}, "_links": {"targetVersions": [{"href": "{version}"}]}}'}
   # the lead cannot administer
@@ -43,20 +53,48 @@ rows:
   # the reader: read only
   - {role: reader, method: GET, path: "projects/{project}", expect: [200]}
   - {role: reader, method: GET, path: "work_packages/{wp}", expect: [200]}
-  - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403], body: '{"comment": {"raw": "x"}}'}
+  # a comment refused as 404, not 403, on 18.0.1 (live, 2026-12-07): a refusal either way
+  - {role: reader, method: POST, path: "work_packages/{wp}/activities", expect: [403, 404], body: '{"comment": {"raw": "x"}}'}
   - {role: reader, method: POST, path: "projects/{project}/work_packages", expect: [403, 422],
      body: '{"subject": "x", "_links": {"type": {"href": "{type:Task}"}}}'}
-  # the worker: comment, create (in Backlog only), move its own work Implementation → Review, nothing else
+  # the worker: comment, move its own work Implementation → Review, nothing else. It creates nothing: 18.0.1 takes
+  # any status at creation (the worker created a Task in Done, live 2026-12-07), so add_work_packages left the role.
+  # A refusal of creation is 403 (MissingPermission); 422 is accepted as the reader's row does, since the API may
+  # refuse the project link instead (no project the user may add to); never a 2xx.
   - {role: worker, method: GET, path: "work_packages/{wp}", expect: [200]}
   - {role: worker, method: POST, path: "work_packages/{wp}/activities", expect: [201], body: '{"comment": {"raw": "check"}}'}
-  - {role: worker, method: POST, path: "projects/{project}/work_packages", save: mine, expect: [201], status: Backlog,
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create,
      body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}}}'}
-  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [422], why: created in Done,
+  - {role: worker, method: POST, path: "projects/{project}/work_packages", expect: [403, 422], why: create in Done,
      body: '{"subject": "worker check", "_links": {"type": {"href": "{type:Task}"}, "status": {"href": "{status:Done}"}}}'}
+  # type and status apart, so each refusal is its own row: the type needs edit_work_packages (the worker reaches the
+  # update through change_work_package_status and is refused per attribute, 422, or as a whole, 403); Ready is not
+  # in the worker's workflow from Backlog (422, as the form answered on 18.0.1)
+  - {role: worker, method: PATCH, path: "work_packages/{assigned}", expect: [403, 422], why: type (its own),
+     body: '{"lockVersion": {lv}, "_links": {"type": {"href": "{type:Bug}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{assigned}", expect: [422], why: Backlog → Ready (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: priority,
      body: '{"lockVersion": {lv}, "_links": {"priority": {"href": "{priority:High}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [403, 422], why: subject,
      body: '{"lockVersion": {lv}, "subject": "x"}'}
+  # no relation, watcher or other's comment: the links and notifications the lead relies on
+  - {role: worker, method: POST, path: "work_packages/{other}/relations", expect: [403], why: relate (not its own),
+     body: '{"type": "relates", "_links": {"to": {"href": "/api/v3/work_packages/{wp}"}}}'}
+  - {role: worker, method: POST, path: "work_packages/{other}/watchers", expect: [403], why: add the lead as watcher,
+     body: '{"user": {"href": "{user:dokulab-lead}"}}'}
+  - {role: worker, method: DELETE, path: "work_packages/{other}/watchers/{user_id:dokulab-lead}", expect: [403],
+     why: remove the lead as watcher}
+  - {role: worker, method: PATCH, path: "activities/{comment}", expect: [403], why: edit the lead's comment,
+     body: '{"comment": {"raw": "edited by the worker"}}'}
+  # attachments: the worker holds add_work_package_attachments, project-wide, so 201 on any work package it sees
+  # (Community Edition cannot scope it); the specification's refusal text names edit or add work package instead,
+  # so 403 is accepted too until the first live run reads the answer
+  - {role: worker, method: POST, path: "work_packages/{other}/attachments", expect: [201, 403], why: attach a file (not its own),
+     upload: permission-check-worker.txt}
+  # not read on 18.0.1: the specification requires edit permission on the container (403 for the worker); whether
+  # add_work_package_attachments also deletes is unknown. Narrow to the observed code after the lead's first live run.
+  - {role: worker, method: DELETE, path: "attachments/{attachment}", expect: [403, 204], why: delete the lead's attachment}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [200], why: Implementation → Review (its own),
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}'}
   - {role: worker, method: PATCH, path: "work_packages/{wp}", expect: [422], why: Review → Done,
@@ -76,5 +114,5 @@ rows:
   - {role: lead, method: DELETE, path: "work_packages/{wp}", expect: [403], why: the role leaves out delete_work_packages}
   - {role: lead, method: PATCH, path: "work_packages/{other}", expect: [200], why: Implementation → Cancelled,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}
-  - {role: lead, method: PATCH, path: "work_packages/{mine}", expect: [200], why: Backlog → Cancelled,
+  - {role: lead, method: PATCH, path: "work_packages/{assigned}", expect: [200], why: Backlog → Cancelled,
      body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}

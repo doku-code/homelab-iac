@@ -47,8 +47,8 @@ def checklist(config: dict) -> str:  # noqa: C901
     item("Log in as the instance administrator. Keep everything OpenProject seeded as it is: its statuses, types, "
          "priorities and roles (" + ", ".join(oc.BUILTIN_ROLES) + "). Unmark, rename or delete nothing.")
     item("The seeded roles are given to nobody in DokuLab's projects (openproject-structure apply assigns only the "
-         "DokuLab roles). Their workflows do not know the DokuLab statuses: a work package created under a seeded "
-         f"role would start in {next(s['name'] for s in statuses if s.get('default'))} with no way out. A person who "
+         "DokuLab roles). Their workflows do not know the DokuLab statuses: a work package under a seeded role "
+         "could not change its status (18.0.1 applies a role's workflow to changes, not at creation). A person who "
          "needs access gets a DokuLab role.")
 
     section("B", "Statuses (Administration → Work packages → Status → + Status), in this order")

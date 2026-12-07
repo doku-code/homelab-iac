@@ -901,8 +901,8 @@ def test_ignored_field_stops():
 
 
 def test_fake_is_strict():
-    """The fake refuses what OpenProject refuses, and each refusal is exercised: required fields, a status the
-    role's workflow does not reach from the default, the custom field's pattern and length, createdAt without an
+    """The fake refuses what OpenProject refuses, and each refusal is exercised: required fields, a status change
+    the role's workflow does not allow (creation takes any status, as observed on 18.0.1), the custom field's pattern and length, createdAt without an
     administrator and the setting, a closed version (test_rerun_after_closing); relations read back canonically;
     the work package collection's default filter (open statuses only) hides a closed work package from a query
     without `status *`, so a tool that dropped that filter would create done work again."""
@@ -945,20 +945,29 @@ def test_fake_is_strict():
     assert refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_api), "nor without the setting"
     w.fake.write_readonly_attributes = True
     assert not refused({**base, "createdAt": "2026-01-01T00:00:00Z"}, admin_api)
-    # the status at creation: reachable from the default (Backlog) for the migration role only through its workflow
+    # the status at creation: 18.0.1 takes any status of the type, the role's workflow not applied (live permission
+    # checks, 2026-12-07: the worker created a Task in Done); the workflow holds a change of an existing one only
     done_status = {"href": f"/api/v3/statuses/{next(i for i, s in w.fake.statuses.items() if s['name'] == 'Done')}"}
     assert not refused({**base, "_links": {**base["_links"], "status": done_status}})
     entered = {k: set(v) for k, v in w.fake.workflows.items()}
     for key in list(w.fake.workflows):
         w.fake.workflows[key] = set()
-    assert refused({**base, "_links": {**base["_links"], "status": done_status}}), "no transition, no Done at creation"
-    # a fresh run without the migration role's transitions: the first record not in Backlog is refused, named
+    assert not refused({**base, "_links": {**base["_links"], "status": done_status}}), "no transition: Done at creation all the same"
+    backlog = w.wp(next(r for r in RECORDS if r["status"] == "Backlog")["id"])
+    try:
+        api.request("PATCH", f"work_packages/{backlog['id']}", {"lockVersion": backlog["lockVersion"], "_links": {"status": done_status}})
+        raise AssertionError("a status change without a transition was accepted")
+    except op.OpenProjectError as error:
+        assert error.status == 422, error
+    # a fresh run without the migration role's transitions: every record lands in its status all the same (the
+    # migration creates with the status and never changes it)
     v = World()
     v.fake.workflows = {k: set() for k in v.fake.workflows}
     v.plan()
     code, out = v.run("apply")
-    first = next(r for r in RECORDS if r["status"] != "Backlog")
-    assert code == 1 and f"error: {first['id']} work package" in out.strip().splitlines()[-1], out[-400:]
+    assert code == 0, out[-400:]
+    names = {str(i): st["name"] for i, st in v.fake.statuses.items()}
+    assert all(names[op.href_id(v.wp(r["id"])["_links"]["status"])] == r["status"] for r in RECORDS)
     # the default filter: without `status *` the done work is invisible, and a rerun would create it again
     assert all(t != done["id"] for t in (wp.get(task_field) for wp in api.collection("work_packages")))
 

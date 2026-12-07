@@ -3,12 +3,14 @@ worker's and the reader's tokens (`openproject-structure.py checks`, the tests a
 the structure guide. Every account must be a non-administrator: an administrator passes every permission check and
 every workflow, so its answers prove nothing.
 
-Output: one line per row (`ok`/`FAIL`, role, call, observed and expected status); never a token or a body.
+Output: one line per row (`ok`/`FAIL`, role, call, observed and expected status; for a row that created something
+it should not have, the created object's href, for the administrator to delete); never a token or a body.
 """
 from __future__ import annotations
 
 import json
 import re
+import uuid
 from pathlib import Path
 
 import openproject_api as op
@@ -20,6 +22,8 @@ FORMAT = "homelab-iac-openproject-permission-checks/1"
 ROLES = ("lead", "worker", "reader")
 TOKEN_ENV = {"lead": "OPENPROJECT_LEAD_TOKEN", "worker": "OPENPROJECT_WORKER_TOKEN", "reader": "OPENPROJECT_READER_TOKEN"}
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([^}]+))?\}")
+UPLOAD_CONTENT = b"permission check: a scratch attachment, delete with the scratch work packages\n"
+_FILE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 def load(path: Path = CHECKS) -> dict:
@@ -32,6 +36,8 @@ def load(path: Path = CHECKS) -> dict:
         if row.get("role") not in ROLES or row.get("method") not in ("GET", "POST", "PATCH", "DELETE") \
                 or not row.get("path") or not row.get("expect"):
             raise ValueError(f"{path.name}: row {n} needs role ({'/'.join(ROLES)}), method, path and expect")
+        if "upload" in row and (row["method"] != "POST" or "body" in row or not _FILE_NAME.fullmatch(str(row["upload"]))):
+            raise ValueError(f"{path.name}: row {n}: an upload is a POST without a body, its file name [A-Za-z0-9._-]")
     return data
 
 
@@ -70,8 +76,8 @@ class Context:
             raise ValueError(f"{kind} {name!r} does not exist")
         return f"{op.API}/{store}/{self.names[store][name]}"
 
-    def user(self, login: str) -> str:
-        """The account of one of the roles, from its own `users/me`: a role without the global permission to
+    def user_id(self, login: str) -> str:
+        """The id of one of the roles' accounts, from its own `users/me`: a role without the global permission to
         manage users may not list them (18.0.1: GET users answers 403 to the lead, seen live 2026-12-07)."""
         if not self.accounts:
             for client in self.clients.values():
@@ -79,7 +85,10 @@ class Context:
                 self.accounts[str(me.get("login"))] = str(me.get("id"))
         if login not in self.accounts:
             raise ValueError(f"user {login} is none of the accounts the checks run as ({', '.join(sorted(self.accounts))})")
-        return f"{op.API}/users/{self.accounts[login]}"
+        return self.accounts[login]
+
+    def user(self, login: str) -> str:
+        return f"{op.API}/users/{self.user_id(login)}"
 
     def fill(self, text: str, lv) -> str:
         def one(match):
@@ -92,12 +101,33 @@ class Context:
                 return self.version
             if key == "user":
                 return self.user(arg)
+            if key == "user_id":
+                return self.user_id(arg)
             if key in ("status", "priority", "type", "role"):
                 return self.href(key, arg)
             if key in self.saved:
                 return self.saved[key]
             raise ValueError(f"placeholder {match.group(0)} is not known yet")
         return _PLACEHOLDER.sub(one, text)
+
+
+def upload(file_name: str) -> tuple[opt.Body, str]:
+    """A small text file as the multipart body of an attachment upload (metadata, then the file)."""
+    name = opt.plain(file_name)
+    boundary = uuid.uuid4().hex
+    data = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n"
+            ).encode() + json.dumps({"fileName": name}).encode() + \
+        (f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+         "Content-Type: text/plain\r\n\r\n").encode() + UPLOAD_CONTENT + f"\r\n--{boundary}--\r\n".encode()
+    return opt.body(data, name), f"multipart/form-data; boundary={boundary}"
+
+
+def created(answer) -> str:
+    """The href (or id) of what a write created, for a FAIL line: the administrator deletes it."""
+    if not isinstance(answer, dict):
+        return ""
+    href = ((answer.get("_links") or {}).get("self") or {}).get("href")
+    return f", created {href}" if href else (f", created id {answer['id']}" if answer.get("id") is not None else "")
 
 
 def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
@@ -120,7 +150,11 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
             print(f"error: row {n}: {error}", file=out)
             return 1
         try:
-            answer = clients[row["role"]].request(row["method"], path, body)
+            if row.get("upload"):
+                raw, content_type = upload(row["upload"])
+                answer = clients[row["role"]].request(row["method"], path, raw=raw, content_type=content_type)
+            else:
+                answer = clients[row["role"]].request(row["method"], path, body)
             status = clients[row["role"]].last_status
         except op.OpenProjectError as error:
             answer, status = None, error.status
@@ -140,6 +174,9 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None) -> int:
             if names.get(held) != row["status"]:
                 good = False
                 status = f"{status}, status {names.get(held)}"
+        code = re.match(r"\d{3}", str(status))
+        if not good and row["method"] == "POST" and code and 200 <= int(code.group()) < 300:
+            status = f"{status}{created(answer)}"   # a creation that should have been refused: name what it left
         failures += not good
         expected = " or ".join(str(c) for c in row["expect"])
         print(f"{'ok  ' if good else 'FAIL'} {label}: {status} (expected {expected})", file=out)
