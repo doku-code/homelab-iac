@@ -958,7 +958,9 @@ def test_agent_worker_prepare():
                         "--allow-empty", "-m", "init"], check=True)
         (stand_ins / "sudo").write_text(SUDO_IN_PLACE)
         (stand_ins / "claude").write_text('#!/bin/sh\n[ "$1" = agents ] && echo "[]"\nexit 0\n')
-        for path in (stand_ins / "sudo", stand_ins / "claude"):
+        # The workers' slice is installed (TASK-118: agent-worker.sh refuses a worker command without it).
+        (stand_ins / "systemctl").write_text('#!/bin/sh\necho loaded\n')
+        for path in (stand_ins / "sudo", stand_ins / "claude", stand_ins / "systemctl"):
             path.chmod(0o755)
         group = subprocess.run(["id", "-gn"], capture_output=True, text=True).stdout.strip()
         # The relay as the agent_worker role makes it (the root's owner is the test's uid: a copy of the script with

@@ -901,6 +901,64 @@ def _check_tree(archive: Path, target: Path, top: str, owner_uid: int) -> list[s
     return problems
 
 
+# ── the execution budget's bound (TASK-118) ──────────────────────────────────────────────────────────────────────
+# One number for the parallelism nested inside a gate: the steps that overlap (jobs) times the workers each step's own
+# pool starts (TEST_JOBS, read by every test that pools) stays within the CPUs the unit may use. scripts/merge-gate.sh
+# exports TEST_JOBS to every step; scripts/lead-integrate.sh computes the same for the report from the unit's cgroup;
+# tests/fixtures/budget.py gives a test run outside the gate (a worker, a CI job) the same CPU count.
+DEFAULT_JOBS = 4  # concurrent steps at most by default (TASK-112: the memory of 6 at once filled a 9 GB machine)
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def own_cgroup(proc: Path = Path("/proc/self/cgroup")) -> str | None:
+    """This process's cgroup v2 path ("0::<path>"), or None where there is none (cgroup v1 only, no /proc)."""
+    try:
+        for line in proc.read_text().splitlines():
+            if line.startswith("0::"):
+                return line[3:] or "/"
+    except OSError:
+        pass
+    return None
+
+
+def granted_cpus(cgroup: str | None = None, root: Path = CGROUP_ROOT, cap: int | None = None) -> tuple[int, str]:
+    """The CPUs this process may use and where the number comes from: the processors it may run on (affinity),
+    lowered by the tightest cpu.max quota of its cgroup and of every parent visible to it (a unit's CPUQuota=, its
+    slice's, a container's own limit at the root of its cgroup namespace), whole CPUs (rounded down), never below 1.
+    cap: an upper bound handed down (an inherited TEST_JOBS: a gate run inside a step of another gate)."""
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    source = "processors"
+    path = own_cgroup() if cgroup is None else cgroup
+    if path is not None:
+        directory = root / path.strip("/")
+        while True:
+            try:
+                quota, period = (directory / "cpu.max").read_text().split()[:2]
+                if quota != "max" and int(period) > 0:
+                    limit = max(1, int(quota) // int(period))
+                    if limit < cpus:
+                        cpus, source = limit, "cpu.max of /" + str(directory.relative_to(root)).strip(".")
+            except (OSError, ValueError):
+                pass
+            if directory == root or root not in directory.parents:
+                break
+            directory = directory.parent
+    if cap is not None and 0 < cap < cpus:
+        cpus, source = cap, "TEST_JOBS handed down"
+    return max(1, cpus), source
+
+
+def budget(cpus: int, jobs: int | None = None) -> tuple[int, int]:
+    """(concurrent steps, workers per step) for `cpus` granted CPUs: jobs given by hand stand (MERGE_GATE_JOBS), else
+    at most DEFAULT_JOBS and never more than the CPUs; per step the CPUs shared out, never below 1. So
+    jobs x test_jobs <= cpus whenever jobs <= cpus (always by default; by hand above the CPUs, test_jobs is 1)."""
+    jobs = jobs or max(1, min(DEFAULT_JOBS, cpus))
+    return jobs, max(1, cpus // jobs)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -920,9 +978,23 @@ def main() -> int:
     group.add_argument("--workflow-changes", nargs=2, type=Path, metavar=("BASE_ROOT", "CANDIDATE_ROOT"))
     group.add_argument("--generated-files", nargs=2, type=Path, metavar=("HARNESS_DIR", "ROOT"))
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
+    group.add_argument("--cpu-budget", action="store_true",
+                       help="print `cpus=N jobs=N test_jobs=N source=...`: the bound for the steps (TASK-118)")
+    parser.add_argument("--cgroup", help="--cpu-budget: this cgroup path (default: this process's own)")
+    parser.add_argument("--cgroup-root", type=Path, default=CGROUP_ROOT)
+    parser.add_argument("--jobs", type=int, help="--cpu-budget: concurrent steps set by hand (MERGE_GATE_JOBS)")
+    parser.add_argument("--cap", type=int, help="--cpu-budget: an upper bound handed down (an inherited TEST_JOBS)")
     parser.add_argument("--base-root", type=Path, help="plan this tree too and refuse removed run steps")
     parser.add_argument("--accept-removed", action="store_true")
     args = parser.parse_args()
+    if args.cpu_budget:
+        if (args.jobs is not None and not 1 <= args.jobs <= 99) or (args.cap is not None and args.cap < 1):
+            print("merge-gate-steps: --jobs must be 1 to 99 and --cap at least 1", file=sys.stderr)
+            return 2
+        cpus, source = granted_cpus(args.cgroup, args.cgroup_root, args.cap)
+        jobs, test_jobs = budget(cpus, args.jobs)
+        print(f"cpus={cpus} jobs={jobs} test_jobs={test_jobs} source={source.replace(' ', '_')}")
+        return 0
     if args.harness_config_diff:
         for key in harness_config_diff(*args.harness_config_diff):
             print(key)

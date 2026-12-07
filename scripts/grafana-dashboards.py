@@ -270,6 +270,28 @@ def ci():
             description="From the gate's reports in .local/merge-gate; job is the step's name.")
     b.table("Gate steps: each step's latest duration within 7 days, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
             steps=[("text", None), ("yellow", 120), ("red", 300)])
+    # TASK-118: each gate unit's resources as the lead read them (the manager's CPU time and memory peak, the kernel's
+    # throttling and process peak) and the budget the gate inside derived; one sample per unit at its end, so each
+    # graph shows the last value of a day.
+    b.row("The merge gate's budget: each unit as the lead read it")
+    b.graph("CPU time per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_cpu_seconds[1d])", "{{job}}")], "s", w=8,
+            description="The service manager's CPU time of the unit (systemd-run's summary). Above the unit's wall time times its CPUs: "
+                        "not possible; close to it: the quota was the limit.")
+    b.graph("Periods throttled by the CPU quota (last of a day)", [("100 * last_over_time(homelab_ci_gate_unit_throttled_ratio[1d])", "{{job}}")],
+            "percent", w=8, maximum=100,
+            description="cpu.stat nr_throttled / nr_periods of the unit's cgroup, read by the lead while it ran. Above 25 % the report "
+                        "warns: the budget (CPUQuota of the merge-gate-* drop-in), not the candidate, set the pace.")
+    b.graph("Process peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_pids_peak[1d])", "{{job}} processes")],
+            "short", w=8, description="pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).")
+    b.graph("Memory peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_memory_peak_bytes[1d])", "{{job}}")], "bytes", w=8,
+            description="The service manager's memory peak of the unit (MemoryHigh 6G and MemoryMax 8G for the steps unit).")
+    b.graph("The bound in force: CPUs granted, concurrent steps, workers per step", [
+        ("last_over_time(homelab_ci_gate_unit_cpus[1d])", "{{job}} CPUs"), ("last_over_time(homelab_ci_gate_unit_jobs[1d])", "{{job}} jobs"),
+        ("last_over_time(homelab_ci_gate_unit_test_jobs[1d])", "{{job}} TEST_JOBS")], "short", w=8,
+        description="scripts/merge-gate-steps.py --cpu-budget on the unit's cgroup: CPUs from its cpu.max (else the processors), "
+                    "jobs at most 4 (MERGE_GATE_JOBS by hand), TEST_JOBS = CPUs / jobs, at least 1.")
+    b.graph("Throttled CPU-seconds per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_throttled_seconds[1d])", "{{job}}")], "s", w=8,
+            description="cpu.stat throttled_usec: summed over the CPUs the unit's processes waited on, so it can exceed the wall time.")
     # The windows of the regression warnings in services/observability/alerts.yml (CiGateStepSlower, CiWorkflowSlower,
     # CiQueueSlower): the median of the last day against the median of the 14 days before it.
     b.row("Regressions: the last day against the 14 days before")

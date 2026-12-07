@@ -13,12 +13,15 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
 ROLE = ROOT / "ansible/roles/internal_resolvers"
 PLAYBOOKS = ROOT / "ansible/playbooks"
 ANSIBLE = str(ROOT / ".venv/bin/ansible-playbook")
@@ -260,7 +263,7 @@ def end_to_end():
     cases += [functools.partial(failure_after_the_reload, *item) for item in failures]
     cases += [functools.partial(dhcp_refused, *item) for item in dhcp_links]
     cases += [functools.partial(never_on_a_dns_guest, item) for item in dns_guests]
-    jobs = int(os.environ.get("TEST_JOBS") or max(1, min(len(cases), (os.cpu_count() or 2) // 2)))
+    jobs = budget.jobs(len(cases))
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for future in [pool.submit(case) for case in cases]:
             future.result()

@@ -540,6 +540,28 @@ def check_gate_reports():
         assert series[1][0]["conclusion"] == "failure" and "a" * 40 not in samples.text()
         samples = C.Samples()
         assert C.collect_gate(samples, directory, newest) == (0, newest) and not samples.lines, "read once"
+        # TASK-118: each unit's resource figures, the lead's, at the unit's end; a report without them (before TASK-118)
+        # gives none, a figure the report lacks (no cgroup reading) is skipped, never written as 0.
+        figures = {"label": "main", "mode": "steps", "end": T0 + 190, "steps": [], "cpu_seconds": 62.5,
+                   "throttled_seconds": 45.0, "throttled_percent": 40.0, "pids_peak": 157, "memory_peak_bytes": 1610612736,
+                   "budget": {"cpus": 5, "jobs": 4, "test_jobs": 1, "source": "cpu.max_of_/system.slice/x.service"}}
+        bare = {"label": "trusted", "mode": "checks", "end": T0 + 120, "steps": [], "cpu_seconds": 3.0, "pids_peak": None,
+                "budget": None, "throttled_percent": None}
+        (directory / f"{'b' * 40}.report.json").write_text(json.dumps(
+            {"kind": "merge-gate", "finished": T0 + 200, "sha": "b" * 40, "units": [bare, figures, "junk", {"label": 3}]}))
+        samples = C.Samples()
+        assert C.collect_gate(samples, directory, newest) == (1, T0 + 200)
+        parsed = parse(samples.text())
+        main = {"repository": REPO, "job": "main steps"}
+        expected = {"homelab_ci_gate_unit_cpu_seconds": 62.5, "homelab_ci_gate_unit_throttled_seconds": 45.0,
+                    "homelab_ci_gate_unit_throttled_ratio": 0.4, "homelab_ci_gate_unit_pids_peak": 157,
+                    "homelab_ci_gate_unit_memory_peak_bytes": 1610612736, "homelab_ci_gate_unit_cpus": 5,
+                    "homelab_ci_gate_unit_jobs": 4, "homelab_ci_gate_unit_test_jobs": 1}
+        for name, value in expected.items():
+            assert (main, value, (T0 + 190) * 1000) in parsed[name], (name, parsed.get(name))
+        assert parsed["homelab_ci_gate_unit_cpu_seconds"][0] == ({"repository": REPO, "job": "trusted checks"}, 3.0, (T0 + 120) * 1000)
+        assert all(len(parsed[name]) == 1 for name in expected if name != "homelab_ci_gate_unit_cpu_seconds"), parsed
+        assert set(expected) <= set(C.METRICS) and all(C.METRICS[n][0] == ("repository", "job") for n in expected)
 
 
 def check_baseline():

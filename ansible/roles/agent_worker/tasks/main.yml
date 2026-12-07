@@ -255,3 +255,6 @@
 
 - name: Set up the merge gate's account, directories and pinned tools (TASK-064)
   ansible.builtin.import_tasks: merge_gate.yml
+
+- name: Install the workstation's execution budget for the gate units and the workers (TASK-118)
+  ansible.builtin.import_tasks: budget.yml

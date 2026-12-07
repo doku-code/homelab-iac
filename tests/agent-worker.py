@@ -5,7 +5,9 @@ Checks the agent_worker role, its playbooks and the lead-side helper without tou
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 
 import yaml
@@ -32,6 +34,256 @@ exec "$@"
 """
 
 
+# Stub systemctl: the workers' slice is installed (LoadState loaded) unless $SLICE_MISSING exists (TASK-118).
+SYSTEMCTL_STUB = """\
+#!/usr/bin/env bash
+[ "$*" = "show -p LoadState --value -- ${AGENT_WORKER_SLICE:-dokulab-workers.slice}" ] || { echo "systemctl stub: $*" >&2; exit 64; }
+if [ -e "${SLICE_MISSING:-/nonexistent}" ]; then echo not-found; else echo loaded; fi
+"""
+# Stub systemd-run --scope: records its arguments in the sudo log, then runs what follows `--` in place.
+SYSTEMD_RUN_STUB = """\
+#!/usr/bin/env bash
+echo "systemd-run $*" >> "$SUDO_LOG"
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+"""
+
+
+def install_stubs(stubs: Path):
+    for name, text in (("sudo", SUDO_STUB), ("systemctl", SYSTEMCTL_STUB), ("systemd-run", SYSTEMD_RUN_STUB)):
+        (stubs / name).write_text(text)
+        (stubs / name).chmod(0o755)
+
+
+def check_slice():
+    """TASK-118: every command that acts as the worker runs in a scope of the workers' slice, through the lead's sudo,
+    then sudo -u to the worker; without the slice installed it refuses with one line naming the role and runs nothing
+    as the worker. prepare and configs need no worker command and run either way."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        stubs, area = tmp / "stubs", tmp / "area"
+        stubs.mkdir()
+        area.mkdir()
+        install_stubs(stubs)
+        (stubs / "claude").write_text('#!/usr/bin/env bash\n[ "$1" = agents ] && echo "[]"\nexit 0\n')
+        (stubs / "claude").chmod(0o755)
+        log = tmp / "sudo.log"
+        env = {**os.environ, "HOME": str(tmp), "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_REEXEC": "1",
+               "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(log), "SLICE_MISSING": str(tmp / "missing")}
+        helper = lambda *a, **e: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], env={**env, **e},  # noqa: E731
+                                                capture_output=True, text=True)
+        result = helper("list")
+        assert result.returncode == 0 and result.stdout.strip() == "[]", result
+        assert log.read_text().splitlines() == [
+            "-n systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
+        (tmp / "missing").touch()
+        log.write_text("")
+        for args in (("list",), ("wait", "one", "1"), ("logs", "one"), ("start", "one", "brief"), ("send", "one", "m"),
+                     ("fetch", "one"), ("stop", "one"), ("remove", "one"), ("probe",)):
+            result = helper(*args)
+            assert result.returncode == 2 and result.stdout == "", (args, result)
+            assert result.stderr == ("agent-worker: the workers' slice dokulab-workers.slice is not installed (LoadState "
+                                     "'not-found'): apply the agent_worker role (make agent-worker-configure); no worker "
+                                     "command runs outside the budget\n"), (args, result.stderr)
+        assert log.read_text() == "", "nothing ran as the worker"
+        assert helper("configs").returncode == 0, "configs acts as no worker"
+        # Another slice by name (as the role's agent_worker_slice): its own cgroup path; a malformed name is refused.
+        result = helper("list", AGENT_WORKER_SLICE="ci-agents.slice", SLICE_MISSING="")
+        assert result.returncode == 0 and "--slice=ci-agents.slice" in log.read_text(), result
+        result = helper("list", AGENT_WORKER_SLICE="../x.slice")
+        assert result.returncode == 2 and "invalid slice name" in result.stderr, result
+    helper = (ROOT / "scripts/agent-worker.sh").read_text()
+    # The slice's cgroup as systemd nests it (a dash is a level), and the probe's check against it.
+    assert 'SLICE_CGROUP+="/$_part.slice"' in helper
+    probe = helper[helper.index("  probe)"):helper.index("  configs)")]
+    assert 'if in_workers_slice "$cgroup"; then' in probe and "a worker command runs outside $SLICE" in probe
+    assert "check_sessions || fails=$((fails + 1))" in probe
+    assert helper.count('"${in_slice[@]}" sudo -n -u "$WORKER" -H') == 2, "as_worker and worker_git, nothing else"
+    assert len(re.findall(r"(?<![\w-])sudo -n -u \"\$WORKER\"", helper)) == 2, "no other way to act as the worker"
+
+
+def slice_functions(*names: str) -> str:
+    """The slice's cgroup computation and the named functions, as agent-worker.sh has them (run here, not read)."""
+    text = (ROOT / "scripts/agent-worker.sh").read_text()
+    parts = [text[text.index("SLICE=${AGENT_WORKER_SLICE"):text.index("unset _part _word")]]
+    for name in names:
+        start = text.index(f"\n{name}() {{\n") + 1
+        parts.append(text[start:text.index("\n}\n", start) + 3])
+    return "\n".join(parts)
+
+
+def check_probe_cgroups():
+    """TASK-118 review, minor 7 and nit 9: the probe's checks run, not read. in_workers_slice: a scope directly in the
+    slice's cgroup as systemd nests it (a dash is a level; the dots are text, not a pattern). check_sessions: every
+    running process of the worker read from /proc (the test's own processes stand in for its sessions); one outside
+    the slice fails, none running is said so."""
+    functions = slice_functions("in_workers_slice")
+    def inside(cgroup, slice_name="dokulab-workers.slice"):
+        return subprocess.run(["bash", "-c", functions + '\nin_workers_slice "$1"', "x", cgroup],
+                              env={**os.environ, "AGENT_WORKER_SLICE": slice_name}).returncode == 0
+    assert inside("/dokulab.slice/dokulab-workers.slice/run-r0123.scope")
+    assert inside("/ci.slice/ci-agents.slice/run-r1.scope", "ci-agents.slice")
+    assert inside("/a.slice/a-b.slice/a-b-c.slice/run-r1.scope", "a-b-c.slice")
+    for outside in ("/dokulab-workers.slice/run-r1.scope",                      # not nested as systemd nests it
+                    "/dokulab.slice/run-r1.scope",                              # the parent slice
+                    "/dokulabXslice/dokulab-workersXslice/run-r1.scope",        # dots are no wildcard
+                    "/dokulab.slice/dokulab-workers.slice/sub/run-r1.scope",    # deeper
+                    "/dokulab.slice/dokulab-workers.slice/run-r1.service",      # not a scope
+                    "/dokulab.slice/dokulab-workers.slice/",
+                    "/dokulab.slice/dokulab-workers.slice-x/run-r1.scope",
+                    "/user.slice/user-1001.slice/session-3.scope", ""):
+        assert not inside(outside), outside
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "pgrep").write_text('#!/usr/bin/env bash\n[ "$1 $2" = "-u claude-worker" ] || exit 64\ncat "$PIDS"\n'
+                                   'exit "${PGREP_RC:-0}"\n')
+        (tmp / "pgrep").chmod(0o755)
+        sessions = slice_functions("in_workers_slice", "check_sessions")
+        def check(slice_name, pids, proc=None, pgrep_rc=None):
+            (tmp / "pids").write_text("".join(f"{p}\n" for p in pids))
+            # proc: a fake /proc tree in place of the real one (the function's /proc paths moved there, nothing else).
+            text = sessions if proc is None else sessions.replace('"/proc/', f'"{proc}/').replace(" /proc/", f" {proc}/")
+            assert proc is None or "/proc/" not in text.replace(str(proc), ""), "every /proc path moved"
+            return subprocess.run(["bash", "-c", "WORKER=claude-worker\n" + text + "\ncheck_sessions"],
+                                  env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "PIDS": str(tmp / "pids"),
+                                       "AGENT_WORKER_SLICE": slice_name, **({"PGREP_RC": str(pgrep_rc)} if pgrep_rc else {})},
+                                  capture_output=True, text=True)
+        # Fail closed (review round 2, minor 2 and nit 3): pgrep's error is no "no process"; a /proc that hides other
+        # accounts' processes, or a running process whose cgroup cannot be read, fails; a cgroup name is printed
+        # without control characters.
+        result = check("dokulab-workers.slice", [], pgrep_rc=1)
+        assert result.returncode == 0 and "ok   no running process" in result.stdout, result
+        for rc in (2, 3):
+            result = check("dokulab-workers.slice", [], pgrep_rc=rc)
+            assert result.returncode == 1 and result.stdout == f"FAIL could not list the processes of claude-worker (pgrep exit {rc})\n", result
+        proc = tmp / "proc"
+        workers = "/dokulab.slice/dokulab-workers.slice"
+        for pid, cgroup in ((1, "/init.scope"), (4100, f"{workers}/run-r1.scope"), (4101, "/user.slice/x\x1b[2J\x07.scope")):
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / "cgroup").write_text(f"0::{cgroup}\n")
+        result = check("dokulab-workers.slice", [4100], proc)
+        assert result.returncode == 0 and "the 1 running processes of claude-worker" in result.stdout, result
+        result = check("dokulab-workers.slice", [4100, 4101], proc)
+        assert result.returncode == 1 and result.stdout == (
+            "FAIL running processes of claude-worker outside dokulab-workers.slice: 4101 (/user.slice/x[2J.scope)\n"), result
+        if os.geteuid() != 0:  # root reads a mode-000 file
+            (proc / "4100/cgroup").chmod(0)
+            result = check("dokulab-workers.slice", [4100], proc)
+            assert result.returncode == 1 and result.stdout == "FAIL the cgroup of running processes of claude-worker is not readable: 4100\n", result
+            (proc / "4100/cgroup").chmod(0o644)
+        (proc / "1/cgroup").unlink()  # hidepid: PID 1 (root's) not shown
+        result = check("dokulab-workers.slice", [4100], proc)
+        assert result.returncode == 1 and "FAIL /proc does not show other accounts' processes" in result.stdout, result
+        result = check("dokulab-workers.slice", [])
+        assert result.returncode == 0 and result.stdout == "ok   no running process of claude-worker: no session to check\n", result
+        result = check("dokulab-workers.slice", [2 ** 22 + 1, "junk"])  # ended (no such pid) and not a pid: skipped
+        assert result.returncode == 0 and "no running process" in result.stdout, result
+        session = subprocess.Popen(["sleep", "60"])
+        try:
+            own = Path(f"/proc/{session.pid}/cgroup").read_text().split("0::", 1)[1].strip()
+            result = check("probe-test-nowhere.slice", [session.pid])
+            assert result.returncode == 1 and result.stdout == (
+                f"FAIL running processes of claude-worker outside probe-test-nowhere.slice: {session.pid} ({own})\n"), result
+            # Where this test runs in a scope of a slice (as a worker's run does: dokulab-workers.slice), the same
+            # process counts as inside that slice.
+            match = re.fullmatch(r"(/[^/]+\.slice)*/([^/]+\.slice)/[^/]+\.scope", own)
+            if match:
+                result = check(match.group(2), [session.pid])
+                if result.returncode == 0:
+                    assert result.stdout == f"ok   the 1 running processes of claude-worker (its sessions) run in {match.group(2)}\n", result
+                else:  # a slice whose name is not its path (systemd nests by the dashes): not this host's layout
+                    assert "outside" in result.stdout, result
+        finally:
+            session.kill()
+            session.wait()
+
+
+def check_budget_proofs():
+    """TASK-118 review, minor 7: the role's two proofs run here as far as an offline test can: each proof's shell
+    command against a fake cgroup tree (its paths below /sys/fs/cgroup and /proc/self moved there, nothing else of it
+    changed), and its failed_when judged by Ansible's own templating with the role's defaults. Right readings pass;
+    a wrong quota, weight, nice value, memory limit, exit code or a scope outside the slice fails the play. What only
+    the live play proves: that systemd applies the drop-in to a merge-gate-* unit and puts the scope in the slice."""
+    # tests/secrets.py would shadow the standard library's secrets, which Ansible's templating imports.
+    here = Path(__file__).resolve().parent
+    saved = sys.path[:]
+    sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != here]
+    try:
+        from ansible.parsing.dataloader import DataLoader
+        from ansible.template import Templar, trust_as_template
+    finally:
+        sys.path[:] = saved
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    proof = next(t for t in yaml.safe_load((ROLE / "tasks/budget.yml").read_text()) if t["name"] == "Prove the budget applies")
+    probe, scope = proof["block"]
+
+    def resolved(base):
+        values = dict(base)
+        templar = Templar(loader=DataLoader(), variables=values)
+        for key, value in proof["vars"].items():
+            values[key] = templar.template(trust_as_template(value))
+            templar = Templar(loader=DataLoader(), variables=values)
+        return values
+
+    def failed(task, values, register, rc, stdout):
+        variables = dict(values, **{register: {"rc": rc, "stdout_lines": stdout.splitlines()}})
+        return Templar(loader=DataLoader(), variables=variables).evaluate_conditional(trust_as_template(task["failed_when"]))
+
+    def run_proof(task, tmp, own_cgroup, files, stat_nice="10"):
+        script = task["ansible.builtin.command"]["argv"][-1]
+        assert script.count("/sys/fs/cgroup") >= 1 and "/proc/self/cgroup" in script
+        root = tmp / "sys-fs-cgroup"
+        shutil.rmtree(root, ignore_errors=True)
+        for path, text in files.items():
+            (root / path.strip("/")).parent.mkdir(parents=True, exist_ok=True)
+            (root / path.strip("/")).write_text(text + "\n")
+        (tmp / "self-cgroup").write_text(f"0::{own_cgroup}\n")
+        fields = ["4242", "(sh)", "S"] + ["0"] * 15 + [stat_nice] + ["0"] * 30  # $19: the nice value
+        (tmp / "self-stat").write_text(" ".join(fields) + "\n")
+        script = (script.replace("/sys/fs/cgroup", str(root)).replace("/proc/self/cgroup", str(tmp / "self-cgroup"))
+                  .replace("/proc/self/stat", str(tmp / "self-stat")))
+        result = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True)
+        return result.returncode, result.stdout
+
+    values = resolved(defaults)
+    assert values["agent_budget_slice_cgroup"].strip() == "/dokulab.slice/dokulab-workers.slice", values
+    assert values["agent_budget_gate_cpu_max"] == "500000 100000" and values["agent_budget_slice_cpu_max"] == "400000 100000"
+    assert resolved(dict(defaults, agent_worker_slice="ci-agents.slice"))["agent_budget_slice_cgroup"].strip() == "/ci.slice/ci-agents.slice"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        unit = "/system.slice/merge-gate-budget-probe.service"
+        good = {f"{unit}/cpu.max": "500000 100000", f"{unit}/cpu.weight": "30"}
+        rc, out = run_proof(probe, tmp, unit, good)
+        assert (rc, out) == (0, "500000 100000\n30\n10\n"), (rc, out)
+        assert not failed(probe, values, "agent_budget_gate_probe", rc, out)
+        for files, nice in ((dict(good, **{f"{unit}/cpu.max": "max 100000"}), "10"),     # no quota: the drop-in missed
+                            (dict(good, **{f"{unit}/cpu.max": "400000 100000"}), "10"),
+                            (dict(good, **{f"{unit}/cpu.weight": "100"}), "10"),
+                            (good, "0")):
+            rc, out = run_proof(probe, tmp, unit, files, nice)
+            assert failed(probe, values, "agent_budget_gate_probe", rc, out), (files, nice, out)
+        assert failed(probe, values, "agent_budget_gate_probe", 1, "500000 100000\n30\n10\n"), "a failed unit"
+        # The scope: its cgroup, then its slice's cpu.max and memory.high (the parent directory's).
+        workers = "/dokulab.slice/dokulab-workers.slice"
+        good = {f"{workers}/cpu.max": "400000 100000", f"{workers}/memory.high": "6442450944"}
+        rc, out = run_proof(scope, tmp, f"{workers}/run-r0123.scope", good)
+        assert (rc, out) == (0, f"{workers}/run-r0123.scope\n400000 100000\n6442450944\n"), (rc, out)
+        assert not failed(scope, values, "agent_budget_slice_probe", rc, out)
+        for own, files in ((f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/memory.high": "max"})),
+                           (f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/cpu.max": "max 100000"})),
+                           ("/system.slice/run-r0123.scope", {"/system.slice/cpu.max": "400000 100000",
+                                                              "/system.slice/memory.high": "6442450944"}),
+                           ("/dokulabXslice/dokulab-workersXslice/run-r1.scope",
+                            {"/dokulabXslice/dokulab-workersXslice/cpu.max": "400000 100000",
+                             "/dokulabXslice/dokulab-workersXslice/memory.high": "6442450944"})):
+            rc, out = run_proof(scope, tmp, own, files)
+            assert failed(scope, values, "agent_budget_slice_probe", rc, out), (own, files, out)
+        assert failed(scope, values, "agent_budget_slice_probe", 1, f"{workers}/run-r1.scope\n400000 100000\n6442450944\n")
+
+
 def check_fetch():
     """fetch: the worker (sudo -u) bundles its branch into the lead's file; the lead fetches only from that file."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -41,8 +293,7 @@ def check_fetch():
         (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
         stubs = tmp / "stubs"
         stubs.mkdir()
-        (stubs / "sudo").write_text(SUDO_STUB)
-        (stubs / "sudo").chmod(0o755)
+        install_stubs(stubs)
         area = tmp / "area"
         area.mkdir()
         # prepare needs the Plane relay as the role makes it: a copy of the helper with its two fixed relay lines
@@ -227,9 +478,10 @@ def check_role_check_mode():
                 if key in task:
                     yield from walk(task[key], own)
     acting = {"Install the worker's missing tools", "Start a sandboxed unit as the gate",
-              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced"}
+              "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced",
+              "Start a probe unit named like a gate unit", "Start a scope in the workers' slice"}
     seen = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
             module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
@@ -255,6 +507,71 @@ def check_role_check_mode():
         assert "when" not in tasks[name] and "check_mode" not in tasks[name], name
     # The gate's tasks come after the relay: their getent lookups replace getent_passwd, which the relay consumes.
     assert names.index(relay_uid) < names.index("Set up the merge gate's account, directories and pinned tools (TASK-064)")
+
+
+def check_budget():
+    """TASK-118: the role owns the execution budget, exactly two files of /etc/systemd, from its defaults (the values
+    the lead installed by hand after the saturation of 2026-12-07); a change reloads the manager before the proofs,
+    which read back what the kernel enforces and fail the play otherwise."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert (defaults["agent_gate_cpu_quota"], defaults["agent_gate_cpu_weight"], defaults["agent_gate_io_weight"],
+            defaults["agent_gate_nice"]) == (500, 30, 30, 10), defaults
+    assert defaults["agent_worker_slice"] == "dokulab-workers.slice"
+    assert (defaults["agent_worker_slice_cpu_quota"], defaults["agent_worker_slice_cpu_weight"],
+            defaults["agent_worker_slice_io_weight"], defaults["agent_worker_slice_memory_high"]) == (400, 50, 50, "6G")
+    main_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    assert main_tasks[-1].get("ansible.builtin.import_tasks") == "budget.yml", "after the gate's account (the probe runs as it)"
+    tasks = yaml.safe_load((ROLE / "tasks/budget.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    # Only these paths of /etc/systemd, in the whole role: every file, copy, template or lineinfile target there.
+    def targets(entries):
+        for task in entries:
+            for key in ("block", "always", "rescue"):
+                yield from targets(task.get(key, []))
+            for module, args in task.items():
+                if module.startswith("ansible.builtin.") and isinstance(args, dict):
+                    yield from (args[k] for k in ("path", "dest") if isinstance(args.get(k), str))
+    paths = set()
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+        paths |= {t for t in targets(yaml.safe_load((ROLE / "tasks" / name).read_text())) if "/etc/systemd" in t}
+    assert paths == {"/etc/systemd/system/merge-gate-.service.d", "/etc/systemd/system/merge-gate-.service.d/10-budget.conf",
+                     "/etc/systemd/system/{{ agent_worker_slice }}"}, paths
+    gate = by_name["Install the gate units' budget (CPU quota, weights, priority)"]["ansible.builtin.copy"]
+    assert gate["dest"] == "/etc/systemd/system/merge-gate-.service.d/10-budget.conf" and gate["mode"] == "0644"
+    assert gate["content"].splitlines()[1:] == ["[Service]", "CPUQuota={{ agent_gate_cpu_quota }}%",
+                                                "CPUWeight={{ agent_gate_cpu_weight }}", "IOWeight={{ agent_gate_io_weight }}",
+                                                "Nice={{ agent_gate_nice }}"], gate["content"]
+    slice_unit = by_name["Install the workers' slice"]["ansible.builtin.copy"]
+    assert slice_unit["dest"] == "/etc/systemd/system/{{ agent_worker_slice }}"
+    for line in ("[Slice]", "CPUQuota={{ agent_worker_slice_cpu_quota }}%", "CPUWeight={{ agent_worker_slice_cpu_weight }}",
+                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}"):
+        assert line in slice_unit["content"].splitlines(), line
+    # The reload before the proofs, when either file changed (a task, not a handler: handlers run after the proofs).
+    names = [t["name"] for t in tasks]
+    reload = by_name["Reload the service manager when the budget changed"]
+    assert reload["ansible.builtin.systemd_service"] == {"daemon_reload": True}
+    assert "agent_budget_gate.changed" in reload["when"] and "agent_budget_slice.changed" in reload["when"]
+    assert names.index("Reload the service manager when the budget changed") < names.index("Prove the budget applies")
+    proof = by_name["Prove the budget applies"]
+    assert proof["when"] == "not ansible_check_mode"
+    probe, scope = proof["block"]
+    argv = probe["ansible.builtin.command"]["argv"]
+    # Named like a gate unit (the drop-in applies), never like one of lead-integrate.sh's (which it would stop).
+    unit = next(a for a in argv if a.startswith("--unit="))[len("--unit="):]
+    assert unit.startswith("merge-gate-") and not re.fullmatch(
+        r"merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+", unit), unit
+    integrate = (ROOT / "scripts/lead-integrate.sh").read_text()
+    assert "^merge-gate-[0-9a-f]{12}-(trusted|main|candidate)-(checks|steps)-[0-9]+-[0-9]+\\.service$" in integrate
+    assert "cpu.max" in argv[-1] and "cpu.weight" in argv[-1] and "$19" in argv[-1]
+    for needle in ("agent_budget_gate_cpu_max", "agent_gate_cpu_weight", "agent_gate_nice", ".rc != 0"):
+        assert needle in probe["failed_when"], needle
+    argv = scope["ansible.builtin.command"]["argv"]
+    assert argv[:5] == ["sudo", "-n", "systemd-run", "--scope", "--quiet"] and "--slice={{ agent_worker_slice }}" in argv
+    for needle in ("agent_budget_slice_cgroup", "agent_budget_slice_cpu_max", "human_to_bytes", ".rc != 0"):
+        assert needle in scope["failed_when"], needle
+    # The expected cpu.max of a quota in percent, and the slice's cgroup path, as the proof computes them.
+    assert proof["vars"]["agent_budget_gate_cpu_max"] == "{{ agent_gate_cpu_quota * 1000 }} 100000"
+    assert "split('-')" in proof["vars"]["agent_budget_slice_cgroup"]
 
 
 def main():
@@ -364,6 +681,10 @@ def main():
 
     check_fetch()
     check_role_check_mode()
+    check_budget()
+    check_budget_proofs()
+    check_slice()
+    check_probe_cgroups()
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()

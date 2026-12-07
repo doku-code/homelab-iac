@@ -26,6 +26,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import budget  # noqa: E402 - TEST_JOBS or the granted CPUs (TASK-118)
 import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
 
 scratch.install(Path(__file__).stem)
@@ -39,8 +40,8 @@ SYNTHETIC = {"PG_SUPERUSER_PASSWORD": "s" * 40, "PG_REPLICATION_PASSWORD": "r" *
 
 
 def parallel_jobs():
-    """Side by side at most: TEST_JOBS, or half the processors (at most 8)."""
-    return int(os.environ.get("TEST_JOBS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
+    """Side by side at most: TEST_JOBS, or half the CPUs granted (at most 8)."""
+    return budget.jobs(1 << 16, most=8)
 
 
 def load_yaml(path):

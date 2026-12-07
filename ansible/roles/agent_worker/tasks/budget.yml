@@ -1,0 +1,102 @@
+---
+# The workstation's execution budget (TASK-118, docs/guides/engineering-orchestration.md "The execution budget"): the
+# role owns exactly two files of /etc/systemd and nothing else there. The values are the defaults' measured hypotheses.
+#   /etc/systemd/system/merge-gate-.service.d/10-budget.conf  every unit named merge-gate-* (scripts/lead-integrate.sh's
+#                                                             gate units, which a candidate cannot change)
+#   /etc/systemd/system/<agent_worker_slice>                  the slice scripts/agent-worker.sh runs every worker command in
+# A change reloads the service manager before the proofs below, which fail the play when the budget does not apply.
+
+- name: Create the drop-in directory for every merge-gate-* unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/merge-gate-.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the gate units' budget (CPU quota, weights, priority)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/merge-gate-.service.d/10-budget.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_worker, TASK-118): edit the role defaults instead.
+      [Service]
+      CPUQuota={{ agent_gate_cpu_quota }}%
+      CPUWeight={{ agent_gate_cpu_weight }}
+      IOWeight={{ agent_gate_io_weight }}
+      Nice={{ agent_gate_nice }}
+  register: agent_budget_gate
+
+- name: Install the workers' slice
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ agent_worker_slice }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_worker, TASK-118): edit the role defaults instead.
+      [Unit]
+      Description=DokuLab worker sessions and their commands (scripts/agent-worker.sh)
+
+      [Slice]
+      CPUQuota={{ agent_worker_slice_cpu_quota }}%
+      CPUWeight={{ agent_worker_slice_cpu_weight }}
+      IOWeight={{ agent_worker_slice_io_weight }}
+      MemoryHigh={{ agent_worker_slice_memory_high }}
+  register: agent_budget_slice
+
+# Not a handler: the proofs below must see the new values, and handlers run at the end of the play.
+- name: Reload the service manager when the budget changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode and (agent_budget_gate.changed or agent_budget_slice.changed)
+
+# What the kernel enforces, read back by a process inside each: never the unit files themselves.
+- name: Prove the budget applies
+  when: not ansible_check_mode
+  vars:
+    # cpu.max for a quota of N %: N * 1000 microseconds per period of 100 ms (systemd's default CPUQuotaPeriodSec=).
+    agent_budget_gate_cpu_max: "{{ agent_gate_cpu_quota * 1000 }} 100000"
+    agent_budget_slice_cpu_max: "{{ agent_worker_slice_cpu_quota * 1000 }} 100000"
+    # The slice's cgroup: a-b.slice lies below a.slice (systemd.slice: a dash is a level).
+    agent_budget_slice_cgroup: >-
+      {% set parts = agent_worker_slice | regex_replace('\.slice$', '') | split('-') %}{% for i in range(parts | length)
+      %}/{{ parts[:i + 1] | join('-') }}.slice{% endfor %}
+  block:
+    # Named like a gate unit (merge-gate-*, so the drop-in applies), but not as lead-integrate.sh names its own (it
+    # stops a leftover merge-gate-<sha12>-<label>-<mode>-<pid>-<attempt> only). It prints its cgroup's cpu.max and
+    # cpu.weight and its own nice value. Transient (collected), so not a change.
+    - name: Start a probe unit named like a gate unit
+      become: true
+      become_user: "{{ agent_worker_lead }}"
+      ansible.builtin.command:
+        argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --unit=merge-gate-budget-probe,
+               -p, "User={{ agent_gate_user }}", -p, "Group={{ agent_gate_user }}", -p, RuntimeMaxSec=30,
+               -p, NoNewPrivileges=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes, -p, PrivateTmp=yes,
+               /bin/sh, -c,
+               'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); cat "/sys/fs/cgroup$cg/cpu.max" "/sys/fs/cgroup$cg/cpu.weight"; awk "{ print \$19 }" /proc/self/stat']
+        stdin: ""
+      register: agent_budget_gate_probe
+      changed_when: false
+      failed_when: >-
+        agent_budget_gate_probe.rc != 0
+        or agent_budget_gate_probe.stdout_lines != [agent_budget_gate_cpu_max, agent_gate_cpu_weight | string, agent_gate_nice | string]
+
+    # A scope in the slice, started as scripts/agent-worker.sh starts every worker command: it prints its cgroup and its
+    # slice's cpu.max and memory.high (bytes).
+    - name: Start a scope in the workers' slice
+      become: true
+      become_user: "{{ agent_worker_lead }}"
+      ansible.builtin.command:
+        argv: [sudo, -n, systemd-run, --scope, --quiet, "--slice={{ agent_worker_slice }}", --, /bin/sh, -c,
+               'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup${cg%/*}/cpu.max" "/sys/fs/cgroup${cg%/*}/memory.high"']
+        stdin: ""
+      register: agent_budget_slice_probe
+      changed_when: false
+      failed_when: >-
+        agent_budget_slice_probe.rc != 0
+        or (agent_budget_slice_probe.stdout_lines | length) != 3
+        or not (agent_budget_slice_probe.stdout_lines[0] | regex_search('^' ~ (agent_budget_slice_cgroup | trim | regex_escape) ~ '/[^/]+\.scope$'))
+        or agent_budget_slice_probe.stdout_lines[1:] != [agent_budget_slice_cpu_max, agent_worker_slice_memory_high | human_to_bytes | string]

@@ -36,6 +36,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
 GATE = ROOT / "scripts/merge-gate.sh"
 STEPS = ROOT / "scripts/merge-gate-steps.py"
 INTEGRATE = ROOT / "scripts/lead-integrate.sh"
@@ -1425,6 +1427,114 @@ def check_gate_signals(tmp: Path):
             assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
 
 
+def check_gate_budget(tmp: Path):
+    """TASK-118: one bound for the parallelism nested inside the gate. The gate derives the CPUs it may use (its
+    processors, lowered by the tightest cpu.max of its cgroup and the parents it sees; an inherited TEST_JOBS caps them),
+    the concurrent steps (MERGE_GATE_JOBS by hand, else at most 4 and never more than the CPUs) and exports TEST_JOBS =
+    CPUs / jobs (at least 1) to every step: jobs x TEST_JOBS <= CPUs whenever the jobs are not set above the CPUs."""
+    env = {k: v for k, v in toy_env(tmp).items() if k != "TEST_JOBS"}  # this test may itself run inside a gate
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-budget"
+    write_files(repo, toy_gate_files(marks, body='echo "$TEST_JOBS" >> "$MARKS/test_jobs"'))
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: a step that reports the bound it was given")
+    cgroup = (Path("/proc/self/cgroup").read_text().split("0::", 1) + [""])[1].strip().strip("/")
+    processors = len(os.sched_getaffinity(0))
+
+    def gate(root: Path, **extra) -> tuple[str, str]:
+        with contextlib.suppress(FileNotFoundError):
+            (marks / "test_jobs").unlink()
+        result = run(["bash", str(repo / "scripts/merge-gate.sh"), ".", "HEAD"], repo,
+                     dict(env, MERGE_GATE_CGROUP_ROOT=str(root), **extra), check=False)
+        out = result.stdout + result.stderr
+        assert result.returncode == 0, out
+        line = re.search(r"^merge-gate: budget (cpus=\d+ jobs=\d+ test_jobs=\d+) source=(\S+)$", out, re.M)
+        assert line, out
+        # What the step saw is what the gate printed.
+        assert f"test_jobs={(marks / 'test_jobs').read_text().split()[0]} " in line.group(1) + " ", (line.group(1), out)
+        return line.group(1), line.group(2)
+
+    # Without a CPU limit: the processors (affinity), at most 4 jobs, the rest shared out.
+    jobs = min(4, processors)
+    assert gate(tmp / "no-cgroup") == (f"cpus={processors} jobs={jobs} test_jobs={max(1, processors // jobs)}", "processors")
+    # A unit's CPUQuota=500% (cpu.max of the gate's own cgroup): 5 CPUs, 4 jobs of 1 worker each.
+    limited = tmp / "cgroup-root"
+    (limited / cgroup).mkdir(parents=True)
+    (limited / cgroup / "cpu.max").write_text("500000 100000\n")
+    if processors >= 5:
+        assert gate(limited) == ("cpus=5 jobs=4 test_jobs=1", f"cpu.max_of_/{cgroup}")
+        # MERGE_GATE_JOBS by hand: it stands; the workers per step follow it (5 / 2), and above the CPUs they are 1.
+        assert gate(limited, MERGE_GATE_JOBS="2")[0] == "cpus=5 jobs=2 test_jobs=2"
+        assert gate(limited, MERGE_GATE_JOBS="8")[0] == "cpus=5 jobs=8 test_jobs=1"
+    # A parent's limit counts too (a slice's, a container's at the root of its namespace), the tightest wins, and a
+    # fraction of a CPU rounds down, never below 1.
+    (limited / cgroup / "cpu.max").write_text("max 100000\n")
+    (limited / "cpu.max").write_text("250000 100000\n")
+    expected = min(2, processors)
+    assert gate(limited) == (f"cpus={expected} jobs={expected} test_jobs=1",
+                             "cpu.max_of_/" if expected == 2 else "processors")
+    (limited / "cpu.max").write_text("50000 100000\n")
+    assert gate(limited)[0] == "cpus=1 jobs=1 test_jobs=1"
+    # An inherited TEST_JOBS (this gate runs inside a step of another one) caps the CPUs.
+    (limited / "cpu.max").unlink()
+    assert gate(limited, TEST_JOBS="1") == ("cpus=1 jobs=1 test_jobs=1", "TEST_JOBS_handed_down")
+    for bad in ("0", "x", "-1"):
+        result = run(["bash", str(repo / "scripts/merge-gate.sh"), ".", "HEAD"], repo, dict(env, TEST_JOBS=bad), check=False)
+        assert result.returncode == 2 and "TEST_JOBS must be a number" in result.stderr, (bad, result.stderr)
+    # The parser's arithmetic on its own (the formula of the report and of tests/fixtures/budget.py).
+    steps = load_steps_module()
+    for cpus, by_hand, expected in ((12, None, (4, 3)), (5, None, (4, 1)), (2, None, (2, 1)), (1, None, (1, 1)),
+                                    (5, 2, (2, 2)), (5, 8, (8, 1)), (12, 1, (1, 12))):
+        assert steps.budget(cpus, by_hand) == expected, (cpus, by_hand)
+        jobs, per_step = expected
+        assert jobs * per_step <= cpus or per_step == 1
+    # granted_cpus itself on a 2-CPU machine (CI's runner) and a 12-CPU one, whatever this host has (review, minor 6):
+    # the processors faked, the cgroups a fake tree. The unit's own cpu.max, a parent's, the tightest, a fraction, a cap.
+    fake = tmp / "fake-cgroup-root"
+    unit = "/dokulab.slice/merge-gate-x.service"
+    (fake / unit.strip("/")).mkdir(parents=True)
+
+    def granted(processors, own, parent, cap=None):
+        (fake / unit.strip("/") / "cpu.max").write_text(own + "\n")
+        (fake / "dokulab.slice/cpu.max").write_text(parent + "\n")
+        with mock.patch.object(steps.os, "sched_getaffinity", lambda _pid: set(range(processors))):
+            return steps.granted_cpus(cgroup=unit, root=fake, cap=cap)
+
+    own_source, parent_source = f"cpu.max of {unit}", "cpu.max of /dokulab.slice"
+    assert granted(2, "100000 100000", "max 100000") == (1, own_source)
+    assert granted(2, "150000 100000", "max 100000") == (1, own_source), "a fraction rounds down"
+    assert granted(2, "500000 100000", "max 100000") == (2, "processors"), "a quota above the processors does not count"
+    assert granted(12, "500000 100000", "max 100000") == (5, own_source)
+    assert granted(12, "max 100000", "400000 100000") == (4, parent_source)
+    assert granted(12, "300000 100000", "400000 100000") == (3, own_source), "the tightest wins"
+    assert granted(12, "500000 100000", "200000 100000") == (2, parent_source)
+    assert granted(12, "50000 100000", "max 100000") == (1, own_source), "never below 1"
+    assert granted(12, "500000 100000", "max 100000", cap=2) == (2, "TEST_JOBS handed down")
+    assert granted(2, "max 100000", "max 100000", cap=8) == (2, "processors"), "a cap above the CPUs does not raise them"
+
+
+def check_budget_fixture(tmp: Path):
+    """tests/fixtures/budget.py on its own (review, minor 6): TEST_JOBS when set (most does not lower it), else half the
+    granted CPUs at most `most`; never more than the cases, never below 1; its CPUs are the gate parser's."""
+    spec = importlib.util.spec_from_file_location("budget_fixture_under_test", ROOT / "tests/fixtures/budget.py")
+    budget = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(budget)
+    steps = load_steps_module()
+    with mock.patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("TEST_JOBS", None)
+        assert budget.granted_cpus() == steps.granted_cpus()[0]
+        for granted, cases, most, expected in ((12, 100, None, 6), (12, 100, 4, 4), (12, 3, None, 3), (12, 0, None, 1),
+                                               (2, 100, None, 1), (1, 100, None, 1), (5, 100, None, 2), (12, 100, 1, 1)):
+            with mock.patch.object(budget, "granted_cpus", lambda: granted):
+                assert budget.jobs(cases, most) == expected, (granted, cases, most)
+        with mock.patch.object(budget, "granted_cpus", lambda: 12):
+            for given, cases, most, expected in (("1", 100, None, 1), ("3", 100, None, 3), ("3", 2, None, 2),
+                                                 ("3", 100, 1, 3), ("0", 100, None, 1), ("-2", 100, None, 1)):
+                os.environ["TEST_JOBS"] = given
+                assert budget.jobs(cases, most) == expected, (given, cases, most)
+
+
 # Seams for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
 # before it. No switch of the gate's is involved: what the gate does with `wait` is what it does with bash's own.
 # Every seam answers `wait -n` with 127, as bash 5.2 at its worst (it hands out no child that ended while the shell
@@ -1793,6 +1903,58 @@ def check_report(tmp: Path):
     assert R.slower(100, 131) and not R.slower(100, 119) and not R.slower(10, 39) and not R.slower(0, 100)
     assert [R.peak_bytes(v) for v in ("512B", "16.0K", "1.5G", "2T", "", "1.5X", "x")] == \
         [512, 16384, 3 * 2 ** 29, 2 * 2 ** 40, None, None, None]
+    # TASK-118: the manager's CPU time (systemd's format_timespan) and the lead's cgroup reading.
+    assert [R.timespan_seconds(v) for v in ("1min 2.500s", "345ms", "1h 2min", "12us", "", "1x", "s", "2.5s junk")] == \
+        [62.5, 0.345, 3720.0, 0.000012, None, None, None, None]
+    figures = R.usage_figures("usage_usec=5000000 throttled_usec=9000000 nr_periods=200 nr_throttled=51 pids_peak=12 "
+                              "memory_peak=1024 cpu_max=500000_100000 cpus=5 jobs=4 test_jobs=1 source=processors "
+                              "bogus=7 pids_peak2=x nr_periods=-1")
+    assert figures == {"cpu_seconds_sampled": 5.0, "throttled_seconds": 9.0, "throttled_periods": 51, "periods": 200,
+                       "throttled_percent": 25.5, "pids_peak": 12, "memory_peak_sampled_bytes": 1024,
+                       "cpu_max": "500000_100000", "budget": {"cpus": 5, "jobs": 4, "test_jobs": 1, "source": "processors"}}
+    # Above THROTTLE_WARN_PERCENT of the periods a warning; at it or without a reading none.
+    assert len(R.budget_warnings([{"label": "main", "mode": "steps", **figures}])) == 1
+    assert R.budget_warnings([{"label": "main", "mode": "steps", **R.usage_figures("nr_periods=4 nr_throttled=1")}]) == []
+    assert R.budget_warnings([{"label": "main", "mode": "steps", **R.usage_figures("")}]) == []
+    # The gate's printed budget against the lead's recomputation (review, nit 8): a difference in cpus, jobs or
+    # test_jobs warns, a different source alone or a missing side does not.
+    lead_budget = R.usage_figures("cpus=5 jobs=4 test_jobs=1 source=cpu.max_of_/x")
+    for printed, count in (({"cpus": 5, "jobs": 4, "test_jobs": 1, "source": "processors"}, 0), (None, 0),
+                           ({"cpus": 12, "jobs": 4, "test_jobs": 3, "source": "processors"}, 1),
+                           ({"cpus": 5, "jobs": 2, "test_jobs": 1, "source": "cpu.max_of_/x"}, 1),
+                           ({"cpus": 5, "jobs": 4, "test_jobs": 2, "source": "cpu.max_of_/x"}, 1)):
+        warnings = R.budget_warnings([{"label": "main", "mode": "steps", **lead_budget, "budget_printed": printed}])
+        assert len(warnings) == count, (printed, warnings)
+    assert R.budget_warnings([{"label": "main", "mode": "steps", **R.usage_figures(""),
+                               "budget_printed": {"cpus": 12, "jobs": 4, "test_jobs": 3, "source": "processors"}}]) == []
+    assert R.budget_warnings([{"label": "main", "mode": "steps", **lead_budget,
+                               "budget_printed": {"cpus": 12, "jobs": 4, "test_jobs": 3, "source": "processors"}}]) == [
+        "unit main (steps): the gate printed the budget cpus=12 jobs=4 test_jobs=3, the lead's recomputation gives "
+        "cpus=5 jobs=4 test_jobs=1: the gate ran with what it printed"]
+    # systemd 259's summary as the lead's run printed it (TASK-118 fixes, point 8): hours and minutes, the runtime line
+    # beside it, the memory peak with its swap.
+    assert R.timespan_seconds("1h 31min 54.746s") == 5514.746 and R.timespan_seconds("24min 41.019s") == 1481.019
+    assert R.peak_bytes("2.3G") == int(2.3 * 2 ** 30)
+    # A units.tsv of the earlier shapes (7 and 8 fields) still reads, with no resource figure; a report written
+    # before TASK-118 (no figure at all) still renders and compares.
+    old_output = tmp / "old.out"
+    old_output.write_text(gate_output(SHA_A, (1.0, 1.0, 1.0)))
+    (tmp / "old-units.tsv").write_text(f"trusted\tchecks\t1\t0\t1\t2\t{old_output}\n"
+                                       f"main\tsteps\t1\t0\t3\t4\t{old_output}\t1.5G\n")
+    old_units = R.read_units(tmp / "old-units.tsv")
+    assert [(u["memory_peak"], u["cpu_seconds"], u["pids_peak"], u["budget"]) for u in old_units] == \
+        [(None, None, None, None), ("1.5G", None, None, None)], old_units
+    assert old_units[1]["budget_printed"] is None, "the gate_output fixture prints no budget line"
+    old_report = R.build(old_units, SHA_A, TREE, SHA_B, "pass", 0, 1.0, 5.0, "")
+    assert old_report["cpu_seconds"] is None and old_report["warnings"] == [], old_report
+    assert "- resources of the steps units (the lead's): not reported" in R.markdown(old_report | {"comparison": None})
+    legacy = {k: v for k, v in old_report.items() if k not in ("cpu_seconds", "pids_peak", "warnings")}
+    for unit in legacy["units"]:
+        for key in ("cpu_seconds", "throttled_seconds", "throttled_percent", "pids_peak", "budget", "cpu_max"):
+            unit.pop(key, None)
+    assert "| 6 | 1.5G | - | - (-) | - | - |" in R.markdown(legacy | {"comparison": None}), R.markdown(legacy)
+    assert R.parse_output(["merge-gate: budget cpus=5 jobs=4 test_jobs=1 source=cpu.max_of_/x"])["budget"] == \
+        {"cpus": 5, "jobs": 4, "test_jobs": 1, "source": "cpu.max_of_/x"}
     # More self-skipped cases than the previous passing run: a warning naming the step that grew.
     sha_d = "f" * 40
     more = gate_output(sha_d, (100.0, 50.0, 10.0)).replace(
@@ -1899,6 +2061,24 @@ def check_integration_report(tmp: Path):
     assert report["memory_peak_bytes"] == int(1.5 * 2 ** 30), report["memory_peak_bytes"]
     assert "lead-integrate: systemd-run | Memory peak: 1.5G (swap: 0B)" in out, out
     assert "- memory peak of the steps unit: 1.50 GiB (systemd)" in (stamps / f"{sha}.report.md").read_text()
+    # TASK-118: the CPU time is the manager's (systemd-run's summary: 1min 2.500s), the throttling, the process peak and
+    # the budget the lead's readings of the unit's cgroup (the fake tree: CPUQuota=500%, 40 of 100 periods throttled).
+    steps_unit = report["units"][-1]
+    assert steps_unit["cpu_seconds"] == 62.5 and steps_unit["throttled_seconds"] == 45.0, steps_unit
+    assert (steps_unit["throttled_periods"], steps_unit["periods"], steps_unit["throttled_percent"]) == (40, 100, 40.0)
+    assert steps_unit["pids_peak"] == 157 and steps_unit["cpu_max"] == "500000_100000", steps_unit
+    cpus = min(5, len(os.sched_getaffinity(0)))
+    assert steps_unit["budget"] == {"cpus": cpus, "jobs": min(4, cpus), "test_jobs": cpus // min(4, cpus),
+                                    "source": "cpu.max_of_/system.slice/stub.service" if cpus == 5 else "processors"}
+    assert report["cpu_seconds"] == 62.5 and report["pids_peak"] == 157, report
+    assert len(report["warnings"]) == 2 and "held back by its CPU quota in 40 % of its periods" in report["warnings"][-1]
+    summary = (stamps / f"{sha}.report.md").read_text()
+    assert ("- resources of the steps units (the lead's): CPU 62s, throttled 45 CPU-s, at most 40 % of the periods, "
+            f"process peak 157, budget cpus={cpus} jobs={min(4, cpus)} test_jobs={cpus // min(4, cpus)}") in summary, summary
+    assert "| main | steps | 1 | pass |" in summary and f"| 62 | 45 (40 %) | 157 | {cpus}/{min(4, cpus)}/" in summary, summary
+    assert "**WARNING** unit main (steps) was held back by its CPU quota" in summary, summary
+    assert "merge-gate-report: WARNING unit main (steps) was held back by its CPU quota" in out, out
+    # MERGE_GATE_JOBS by hand: the lead's budget follows it (5 CPUs, 2 jobs: 2 workers per step).
     # A failing gate: the same refusal and exit status, and a report of the failure beside the passing one.
     worker_branch(lead, env, "task/report-fail", {"feature-2.txt": "two\n"})
     mode.write_text("fail")
@@ -1913,12 +2093,27 @@ def check_integration_report(tmp: Path):
     # A systemd-run that prints no peak (older than 256), and a unit that prints a forged one: none is recorded.
     worker_branch(lead, env, "task/no-peak", {"feature-4.txt": "four\n"})
     mode.write_text("forgepeak")
-    rc, out = integrate(lead, dict(env, STUB_MEMORY_PEAK=""), "task/no-peak")
+    rc, out = integrate(lead, dict(env, STUB_MEMORY_PEAK="", STUB_CPU_TIME="", STUB_CGROUP=""), "task/no-peak")
     assert rc == 0 and "systemd-run reported no memory peak for merge-gate-" in out, out
     peakless = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
     assert peakless["memory_peak_bytes"] is None and {u["memory_peak"] for u in peakless["units"]} == {None}, peakless
+    # No summary line and no cgroup found: no figure, a NOTE, and no warning; the summary says so.
+    assert {(u["cpu_seconds"], u["pids_peak"], u["budget"]) for u in peakless["units"]} == {(None, None, None)}, peakless
+    assert "no cgroup reading of merge-gate-" in out and peakless["warnings"] == [], out
+    assert "- resources of the steps units (the lead's): not reported" in \
+        (stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
     assert "not reported (systemd-run prints it from systemd 256 on)" in \
         (stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
+    # systemd 259's summary in the forms the lead's run printed (hours and minutes; the runtime line between): the
+    # lead's parsers take the CPU time and the memory peak whole.
+    worker_branch(lead, env, "task/systemd-259", {"feature-6.txt": "six\n"})
+    mode.write_text("pass")
+    rc, out = integrate(lead, dict(env, STUB_CPU_TIME="1h 31min 54.746s", STUB_RUNTIME="24min 41.019s",
+                                   STUB_MEMORY_PEAK="2.3G"), "task/systemd-259")
+    assert rc == 0 and "lead-integrate: systemd-run | Service runtime: 24min 41.019s" in out, out
+    long_run = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert {(u["cpu_seconds"], u["memory_peak"], u["memory_peak_bytes"]) for u in long_run["units"]} == \
+        {(5514.746, "2.3G", int(2.3 * 2 ** 30))}, long_run["units"]
     # MERGE_GATE_JOBS reaches the steps unit as one more Environment= (and is an override the stamp names); a
     # malformed value stops the run before anything.
     worker_branch(lead, env, "task/jobs", {"feature-3.txt": "three\n"})
@@ -1934,6 +2129,9 @@ def check_integration_report(tmp: Path):
     assert rc == 0, out
     argv = (tmp / "systemd-run.argv").read_text()
     assert "Environment=MERGE_GATE_JOBS=3" in argv, argv
+    jobs_report = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert jobs_report["units"][-1]["budget"]["jobs"] == 3
+    assert jobs_report["units"][-1]["budget"]["test_jobs"] == max(1, cpus // 3)
     assert "env_override=MERGE_GATE_JOBS" in (stamps / f"{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
     # The report and the push helper run as the lead: a candidate changing either touches the gate.
     for path in ("scripts/merge-gate-report.py", "scripts/job_metrics.py"):
@@ -1986,6 +2184,204 @@ def check_integration_report(tmp: Path):
     worker_branch(lead, env, "task/broken-report-2", {"feature-2.txt": "two\n"})
     rc, out = integrate(lead, env, "task/broken-report-2")
     assert rc == 1 and "the main merge gate failed" in out, out
+
+
+def marked_parser(who: str) -> str:
+    """The parser with one line that records who ran it, with which option, on the lead's side (PARSER_MARK is the
+    test's; a unit gets only its Environment= assignments, so nothing records there)."""
+    text = STEPS.read_text()
+    anchor = "\nimport yaml\n"
+    assert text.count(anchor) == 1
+    return text.replace(anchor, anchor + f'open(os.environ.get("PARSER_MARK", "/dev/null"), "a").write("{who} " + '
+                                         '" ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n")\n', 1)
+
+
+def alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return state != "Z"
+
+
+def check_integration_killed(tmp: Path):
+    """TASK-118 review, major 2 and minor 3: the lead's script killed while a steps unit runs.
+    TERM: bash runs the trap when the unit's pipeline returns; cleanup() ends the cgroup sampler before the script exits.
+    KILL: no cleanup; the sampler ends by itself (it is no longer the lead's child), the unit's output pipeline lives on
+    without the locks' descriptors, so the next run takes both locks, stops the unit the killed run recorded (the
+    stub's stop ends it) and removes the killed run's code copies and private directory."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    gate_root = Path(env["MERGE_GATE_ROOT"])
+    stamps = lead / ".local/merge-gate"
+    started, release = tmp / "unit.started", tmp / "unit.release"
+    env["STUB_RELEASE"] = str(release)
+    mode = tmp / "fake-gate.mode"
+
+    def start(branch, extra):
+        worker_branch(lead, env, branch, {f"{branch.split('/')[1]}.txt": "x\n"})
+        for path in (started, release):
+            path.unlink(missing_ok=True)
+        mode.write_text("hang")
+        log = open(tmp / f"{branch.split('/')[1]}.out", "w")
+        proc = subprocess.Popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.time() + 120
+        samplers = []
+        while time.time() < deadline and not (started.exists() and samplers):
+            assert proc.poll() is None, (tmp / f"{branch.split('/')[1]}.out").read_text()
+            time.sleep(0.2)
+            samplers = list(stamps.glob(".private.*/main.steps.*.usage.sampler"))
+        assert started.exists() and samplers, (tmp / f"{branch.split('/')[1]}.out").read_text()
+        return proc, int(samplers[0].read_text())
+
+    # TERM, with a sampling interval far longer than the cleanup: only cleanup() can have ended the sampler.
+    proc, sampler = start("task/term", {"LEAD_INTEGRATE_SAMPLE_SECONDS": "30"})
+    assert alive(sampler)
+    proc.send_signal(signal.SIGTERM)
+    time.sleep(0.5)
+    release.write_text("")
+    assert proc.wait(timeout=120) != 0
+    assert not alive(sampler), "cleanup() ends the sampler before the lead exits"
+
+    # KILL: nothing of the lead runs its cleanup.
+    proc, sampler = start("task/kill", {})
+    proc.kill()
+    proc.wait(timeout=30)
+    deadline = time.time() + 15
+    while alive(sampler) and time.time() < deadline:
+        time.sleep(0.2)
+    assert not alive(sampler), "the sampler ends by itself once the lead is gone"
+    assert not release.exists(), "the unit still runs"
+    killed_unit = (gate_root / ".units").read_text().split()[-1]
+    assert re.fullmatch(r"merge-gate-[0-9a-f]{12}-main-steps-%d-1\.service" % proc.pid, killed_unit), killed_unit
+    (tmp / "units.loaded").write_text(f"{killed_unit} loaded active running x\n")
+    left_copies = sorted(gate_root.glob("code.*"))
+    left_private = sorted(stamps.glob(".private.*"))
+    assert left_copies and left_private
+    mode.write_text("pass")
+    worker_branch(lead, env, "task/after-kill", {"after-kill.txt": "x\n"})
+    rc, out = integrate(lead, env, "task/after-kill")
+    assert rc == 0 and "main fast-forwarded" in out, out
+    assert f"lead-integrate: stopped the leftover unit {killed_unit}" in out and release.exists(), out
+    for path in left_copies + left_private:
+        assert f"lead-integrate: removed the leftover {path}" in out and not path.exists(), out
+
+
+def check_integration_main_parser(tmp: Path):
+    """TASK-118 review, major 1: outside bootstrap every lead-side call of the parser runs main's, also after copy_gate
+    has copied an accepted candidate's gate (its parser differs) and while the candidate's unit runs: --emit,
+    --unit-network, --cpu-budget (the budget read during the unit) and --check-maps-patch (the candidate's unit returned
+    a stale-maps patch). The candidate's parser runs only inside its unit, as the gate account."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | {"scripts/merge-gate-steps.py": marked_parser("main")})
+    mark = tmp / "parser.mark"
+    env["PARSER_MARK"] = str(mark)
+    worker_branch(lead, env, "task/parser", {"feature-2.txt": "two\n",
+                                             "scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate"),
+                                             "scripts/merge-gate-steps.py": marked_parser("candidate")})
+    (tmp / "fake-gate.mode").write_text("maps-candidate")
+    rc, out = integrate(lead, env, "task/parser", "--accept-gate-change")
+    assert rc == 0 and "(attempt 2)" in out, out
+    assert [c[0] for c in gate_calls(tmp)] == ["main", "candidate", "main", "candidate"], gate_calls(tmp)
+    calls = mark.read_text().splitlines()
+    assert {line.split()[0] for line in calls} == {"main"}, [c for c in calls if not c.startswith("main ")]
+    options = {word for line in calls for word in line.split()[1:]}
+    assert {"--emit", "--unit-network", "--cpu-budget", "--check-maps-patch"} <= options, options
+    # The candidate's unit got its own code copy: its gate and its parser, beside main's harness.
+    assert any(c[0] == "candidate" for c in gate_calls(tmp))
+
+
+def check_integration_leftovers(tmp: Path):
+    """TASK-118: an interrupted integration (the lead's script killed, the machine rebooted) never reached its cleanup.
+    The next one removes what such a run left of its own kind, and nothing else: the gate units it started (only names
+    of the form lead-integrate.sh gives them), the code copies (code.XXXXXX, the lead's own directories, read-only as
+    copy_gate leaves them) and its private directory beside the stamps (.private.XXXXXX). A second integration of
+    another checkout on the same gate tree is refused while one runs (the gate tree's own lock)."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    gate_root = Path(env["MERGE_GATE_ROOT"])
+    stamps = lead / ".local/merge-gate"
+    stamps.mkdir(parents=True)
+    # What an interrupted run leaves: a code copy as copy_gate makes it (2550 directories, 0440 files), its private
+    # directory, a unit still running. Beside them what is not its kind: another name, a link, another unit.
+    copy = gate_root / "code.Ab12Cd"
+    (copy / "plan").mkdir(parents=True)
+    for path in (copy / "merge-gate.sh", copy / "plan/plan.tsv"):
+        path.write_text("left\n")
+        path.chmod(0o440)
+    for path in (copy / "plan", copy):
+        path.chmod(0o2550)
+    (gate_root / "code.notes").write_text("not a copy\n")
+    (gate_root / "code.keep").mkdir()  # a directory, but not a name mktemp gives (code.XXXXXX)
+    (gate_root / "code.Zz99Yy").symlink_to(tmp / "stray")
+    private = stamps / ".private.Qq11Ww"
+    private.mkdir()
+    (private / "units.tsv").write_text("left\n")
+    (stamps / ".private.keep").mkdir()
+    # Units: one this gate root started (in its record), one another gate root started (a relocated install, in that
+    # root's record), one run by hand (a gate name in no record), the role's probe, a name of another form, and a
+    # recorded name whose label lead-integrate.sh never gives.
+    left_unit = "merge-gate-0123456789ab-main-steps-4242-1.service"
+    other_unit = "merge-gate-0123456789ab-candidate-steps-5151-2.service"
+    hand_unit = "merge-gate-0123456789ab-trusted-checks-6262-1.service"
+    odd_label = "merge-gate-0123456789ab-other-steps-7373-1.service"
+    (tmp / "units.loaded").write_text("".join(f"{u} loaded active running x\n" for u in (
+        left_unit, other_unit, hand_unit, odd_label, "merge-gate-budget-probe.service",
+        "merge-gate-0123456789ab-main-steps-x-1.service")))
+    (gate_root / ".units").write_text(f"{left_unit}\n{odd_label}\n")
+    (gate_root / ".units").chmod(0o640)
+    other_root = tmp / "merge-gate-relocated"
+    other_root.mkdir()
+    other_root.chmod(0o2750)
+    (other_root / ".units").write_text(f"{other_unit}\n")
+    (other_root / ".units").chmod(0o640)
+    worker_branch(lead, env, "task/after-interruption", {"feature-1.txt": "one\n"})
+    # The record and the lock are checked like the gate root's other entries: writable by the gate's group, refused.
+    (gate_root / ".units").chmod(0o660)
+    rc, out = integrate(lead, env, "task/after-interruption")
+    assert rc != 0 and f"{gate_root}/.units is " in out and "refusing to run the gate" in out, out
+    (gate_root / ".units").chmod(0o640)
+    # A failed listing of the units (the manager busy) stops the run before anything is stopped or the record emptied
+    # (review round 2, minor 1): the next run can still stop the unit.
+    (tmp / "list.fail").touch()
+    rc, out = integrate(lead, dict(env, STUB_LIST_FAIL=str(tmp / "list.fail")), "task/after-interruption")
+    assert rc != 0 and "could not list the merge-gate units (systemctl list-units failed): nothing stopped" in out, out
+    assert (gate_root / ".units").read_text() == f"{left_unit}\n{odd_label}\n" and not (tmp / "units.stopped").exists()
+    assert "lead-integrate: running" not in out
+    rc, out = integrate(lead, env, "task/after-interruption")
+    assert rc == 0 and "main fast-forwarded" in out, out
+    assert f"lead-integrate: stopped the leftover unit {left_unit}" in out, out
+    assert (tmp / "units.stopped").read_text().splitlines() == [left_unit], (tmp / "units.stopped").read_text()
+    # Stopped as root with root's systemctl, never through the test's override (MERGE_GATE_SYSTEMCTL).
+    sudo_lines = (tmp / "sudo.log").read_text().splitlines()
+    assert f"-n systemctl stop -- {left_unit}" in sudo_lines, [l for l in sudo_lines if "stop" in l]
+    assert not any("stubs/systemctl" in line for line in sudo_lines), sudo_lines
+    # The record now holds only this run's units (the leftover is gone from it).
+    assert left_unit not in (gate_root / ".units").read_text().splitlines()
+    assert all(re.fullmatch(r"merge-gate-[0-9a-f]{12}-(trusted|main)-(checks|steps)-\d+-1\.service", u)
+               for u in (gate_root / ".units").read_text().splitlines()), (gate_root / ".units").read_text()
+    # The other gate root's integration stops its own unit, and still not the hand-run one.
+    worker_branch(lead, env, "task/relocated", {"feature-3.txt": "three\n"})
+    rc2, out2 = integrate(lead, dict(env, MERGE_GATE_ROOT=str(other_root)), "task/relocated")
+    assert rc2 == 0 and f"lead-integrate: stopped the leftover unit {other_unit}" in out2, out2
+    assert (tmp / "units.stopped").read_text().splitlines() == [left_unit, other_unit], (tmp / "units.stopped").read_text()
+    assert f"lead-integrate: removed the leftover {copy}" in out and not copy.exists(), out
+    assert f"lead-integrate: removed the leftover {private}" in out and not private.exists(), out
+    assert (gate_root / "code.notes").is_file() and (gate_root / "code.Zz99Yy").is_symlink() and (tmp / "stray").is_dir()
+    assert (gate_root / "code.keep").is_dir(), "a directory named otherwise than mktemp names it is not this script's"
+    assert (stamps / ".private.keep").is_dir(), "a name mktemp does not make is not this script's"
+    # Only the lead's own leftovers (-O): no test can make an entry of another owner here, so the source pins it.
+    script = INTEGRATE.read_text()
+    assert script.count("&& -d $leftover && ! -L $leftover && -O $leftover ]] || continue") == 2, "both leftover loops test -O"
+    # This run left nothing of its own: no code copy, no private directory.
+    assert sorted(p.name for p in gate_root.glob("code.*")) == ["code.Zz99Yy", "code.keep", "code.notes"], list(gate_root.iterdir())
+    assert sorted(p.name for p in stamps.glob(".private.*")) == [".private.keep"], list(stamps.iterdir())
+    # One integration per gate tree: its lock held (as by another checkout's run), the run is refused before anything.
+    worker_branch(lead, env, "task/locked", {"feature-2.txt": "two\n"})
+    with open(gate_root / ".integrate.lock", "a") as handle:
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        rc, out = integrate(lead, env, "task/locked")
+    assert rc == 1 and f"another integration is using {gate_root}" in out, out
+    assert "lead-integrate: running" not in out
 
 
 def check_gate(tmp: Path):
@@ -2359,6 +2755,9 @@ case $mode in
   maps-other) echo changed > "$w/shared.txt"; patch ;;
   maps-extra) patch ;;
   maps-smuggle) index; patch ;;
+  hang) : > "$T/unit.started"; while [ ! -e "$T/unit.release" ]; do sleep 0.2; done; pass "$sha" "$tree" ;;
+  maps-candidate) if [ "$GATE_ID" = candidate ]; then index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch
+                  else pass "$sha" "$tree"; fi ;;
   *) pass "$sha" "$tree" ;;
 esac
 """
@@ -2416,6 +2815,8 @@ env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"; rc=$?
 if [ $quiet = 0 ]; then
   echo "Finished with result: $([ $rc = 0 ] && echo success || echo exit-code)" >&2
   [ -z "${STUB_MEMORY_PEAK-1.5G}" ] || echo "Memory peak: ${STUB_MEMORY_PEAK-1.5G} (swap: 0B)" >&2
+  [ -z "${STUB_RUNTIME-}" ] || echo "Service runtime: $STUB_RUNTIME" >&2
+  [ -z "${STUB_CPU_TIME-1min 2.500s}" ] || echo "CPU time consumed: ${STUB_CPU_TIME-1min 2.500s}" >&2
 fi
 exit $rc
 """
@@ -2486,10 +2887,23 @@ exec /usr/bin/id "$@"
 """
 SYSTEMCTL_STUB = """\
 #!/usr/bin/env bash
-# Stub systemctl: the service manager's version (the workstation's 259 unless the test says; "unreadable": an error).
-[ "$*" = "show -p Version --value" ] || { echo "systemctl stub: unexpected arguments: $*" >&2; exit 64; }
-[ "${SYSTEMD_VERSION:-259}" = unreadable ] && exit 1
-echo "${SYSTEMD_VERSION:-259}.9-1ubuntu1"
+# Stub systemctl: the service manager's version (the workstation's 259 unless the test says; "unreadable": an error);
+# a unit's cgroup (STUB_CGROUP, in the fake tree LEAD_INTEGRATE_CGROUP_ROOT); the merge-gate-* units loaded now (the
+# lines of STUB_UNITS) and their stop (recorded in STUB_STOPPED, the unit then no longer listed). TASK-118.
+case "$*" in
+  "show -p Version --value")
+    [ "${SYSTEMD_VERSION:-259}" = unreadable ] && exit 1
+    echo "${SYSTEMD_VERSION:-259}.9-1ubuntu1" ;;
+  "show -p ControlGroup --value -- merge-gate-"*) [ -z "${STUB_CGROUP:-}" ] || echo "$STUB_CGROUP" ;;
+  "list-units --all --plain --no-legend --type=service merge-gate-*")
+    [ ! -e "${STUB_LIST_FAIL:-/nonexistent}" ] || { echo "Failed to list units: Connection timed out" >&2; exit 1; }
+    [ ! -e "${STUB_UNITS:-/nonexistent}" ] || cat "$STUB_UNITS" ;;
+  "stop -- merge-gate-"*)
+    echo "$3" >> "${STUB_STOPPED:-/dev/null}"
+    [ -z "${STUB_RELEASE:-}" ] || : > "$STUB_RELEASE"
+    [ ! -e "${STUB_UNITS:-/nonexistent}" ] || { grep -v "^$3 " "$STUB_UNITS" > "$STUB_UNITS.new"; mv "$STUB_UNITS.new" "$STUB_UNITS"; } ;;
+  *) echo "systemctl stub: unexpected arguments: $*" >&2; exit 64 ;;
+esac
 """
 PGREP_STUB = """\
 #!/usr/bin/env bash
@@ -2497,6 +2911,12 @@ PGREP_STUB = """\
 [ -e "$PGREP_BUSY" ] && { echo 4242; exit 0; }
 exit 1
 """
+
+
+# A steps unit under CPUQuota=500% that its quota held back in 40 of 100 periods, 157 processes at its peak.
+FAKE_UNIT_CGROUP = {"cpu.stat": "usage_usec 62500000\nuser_usec 50000000\nsystem_usec 12500000\nnr_periods 100\n"
+                                "nr_throttled 40\nthrottled_usec 45000000\nnr_bursts 0\nburst_usec 0\n",
+                    "pids.peak": "157\n", "memory.peak": "1610612736\n", "cpu.max": "500000 100000\n"}
 
 
 def fake_gate_files(gate_id):
@@ -2526,8 +2946,12 @@ def setup_integration(tmp: Path, files: dict):
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
                MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
-               MERGE_GATE_IF_INET6=str(tmp / "if_inet6"))
+               MERGE_GATE_IF_INET6=str(tmp / "if_inet6"),
+               # The units' cgroup as the lead reads it while they run (TASK-118): a fake tree, read every second.
+               STUB_CGROUP="/system.slice/stub.service", LEAD_INTEGRATE_CGROUP_ROOT=str(tmp / "cgroup"),
+               LEAD_INTEGRATE_SAMPLE_SECONDS="1", STUB_UNITS=str(tmp / "units.loaded"), STUB_STOPPED=str(tmp / "units.stopped"))
     (tmp / "if_inet6").write_text(IF_INET6)
+    write_files(tmp / "cgroup/system.slice/stub.service", FAKE_UNIT_CGROUP)
     # The gate account's home in the password database: a plain directory of the test's (the real one is the role's).
     (tmp / "gate-home").mkdir()
     (tmp / "getent.home").write_text(str(tmp / "gate-home"))
@@ -3971,15 +4395,16 @@ def run_isolated(check) -> tuple[str, float, str]:
 
 # Independent checks: each builds its own toy repositories, stubs and environment in its own temporary directory and
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
-# check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
-# this process, as before.
+# check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 (or TEST_JOBS=1, which the
+# gate exports when its CPUs allow one worker per step) runs them in order in this process, as before.
 CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
           "check_integration_bootstrap", "check_integration_worktree_config", "check_integration_self_rewrite",
           "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools",
-          "check_clean_nested_c1", "check_gate_concurrency", "check_report", "check_integration_report")
+          "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
+          "check_integration_main_parser", "check_integration_killed", "check_budget_fixture")
 
 
 def main():
@@ -3987,7 +4412,9 @@ def main():
     check_real_workflows()
     check_role()
     checks = [globals()[name] for name in CHECKS]
-    jobs = int(os.environ.get("MERGE_GATE_TEST_JOBS") or max(1, min(len(checks), (os.cpu_count() or 2) // 2)))
+    # MERGE_GATE_TEST_JOBS by hand, else TEST_JOBS (the gate's bound when it runs this as a step), else half the CPUs
+    # granted (tests/fixtures/budget.py).
+    jobs = int(os.environ.get("MERGE_GATE_TEST_JOBS") or budget.jobs(len(checks)))
     if jobs == 1:
         results = [run_isolated(check) for check in checks]
     else:

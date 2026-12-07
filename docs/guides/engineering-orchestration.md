@@ -668,7 +668,7 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer cores: the steps unit's `MemoryMax=8G`
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=8G`
 holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
 7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
 anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
@@ -706,6 +706,122 @@ result (its exit status is ignored; a crash of it is tested; it runs after an in
 the skipped cases above: a step can print gate-shaped lines, so only the unit times and exit codes are the lead's own.
 A hand run gets the same files with `scripts/merge-gate.sh . HEAD | tee gate.out` and
 `scripts/merge-gate-report.py --gate-output gate.out --out <dir> --no-push`.
+
+**Which parser runs where.** `lead-integrate.sh` runs `merge-gate-steps.py` on the lead's side, as the lead, from
+one file of its private directory: main's parser outside bootstrap, the candidate's only in bootstrap (main has no gate
+yet, and the lead accepted the candidate's with `--accept-gate-change`). Every lead-side call goes to that file:
+`--check-workflow-tree`, `--harness-config-diff`, `--workflow-changes`, `--list` (the plan's check), `--gate-network`,
+`--emit` (the plan),
+`--unit-network`, `--cpu-budget` (the figures read during a unit) and `--check-maps-patch` (a stale-maps patch, also when
+the candidate's unit returned it). `copy_gate` stages a commit's gate files in a directory of their own, so copying an
+accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
+gate account, from that unit's read-only code copy (`tests/merge-gate.py` `check_integration_main_parser`).
+
+**The execution budget** ([TASK-118](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
+After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
+workers' tests), the gate and the workers run under a budget that systemd enforces. The values are **measured
+hypotheses, not fixed configuration**: they live in the `agent_worker` role's defaults
+(`ansible/roles/agent_worker/defaults/main.yml`, `agent_gate_*` and `agent_worker_slice*`), are changed only there and
+applied with `make agent-worker-configure`, then compared in the gate reports (throttling, process and memory peaks)
+and at the desktop. The role owns exactly two files of `/etc/systemd`:
+
+- `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
+  name starts with `merge-gate-`: the units `lead-integrate.sh` starts, the role's probe unit, and any other unit
+  given such a name (so no other unit is). Each gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
+- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
+  `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
+  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
+  is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
+  depends on Claude Code: if it handed sessions to a supervisor that was already running outside the slice, they
+  would run there. `probe` therefore checks two things: a fresh worker command's cgroup is a scope directly in the
+  slice, and so is every running process of the worker, read from `/proc` (read-only). A process outside the slice
+  fails the probe, naming its pid and cgroup (control characters removed). With no process running, the probe says
+no session was checked. It fails closed when `pgrep` errs (an exit status other than 0 or 1), when `/proc` hides
+other accounts' processes (hidepid), or when a running process's cgroup cannot be read. Only a
+  probe run while sessions run proves where they run; that has not been verified live yet.
+
+A change reloads the service manager, and the play fails unless a probe unit named like a gate unit
+(`merge-gate-budget-probe`) reads back its `cpu.max`, `cpu.weight` and nice value, and a scope in the slice reads
+back its cgroup and the slice's `cpu.max` and `memory.high`. The four-agent limit above counts sessions and stays
+independent of this budget.
+
+**One bound for nested parallelism.** `merge-gate.sh` asks the parser (`merge-gate-steps.py --cpu-budget`, the one
+definition) for:
+
+- the CPUs granted: the processors, lowered by the tightest `cpu.max` of its cgroup and every parent it sees
+  (whole CPUs, at least 1; an inherited `TEST_JOBS` caps them, for a gate run inside another gate's step);
+- the concurrent steps: `MERGE_GATE_JOBS` by hand, else `min(4, CPUs)`;
+- `TEST_JOBS = max(1, CPUs / jobs)`, exported to every step and printed as `merge-gate: budget cpus=… jobs=…
+  test_jobs=… source=…`.
+
+So jobs × TEST_JOBS ≤ CPUs, except when the jobs are set by hand above the CPUs (TEST_JOBS is then 1). Every test that
+pools reads it through `tests/fixtures/budget.py` (TEST_JOBS, else half the granted CPUs). Examples:
+
+| Where | CPUs granted | jobs | TEST_JOBS |
+|---|---|---|---|
+| 12 CPUs, no limit | 12 | 4 | 3 |
+| `CPUQuota=500%` | 5 | 4 | 1 |
+| a CI container with `cpu.max` 200000 100000 | 2 | 2 | 1 |
+
+A worker's own run in the slice counts 4 CPUs and pools 2. In CI the steps run one after another without the gate: each
+pooling test used half of the host's processors (`os.cpu_count()`, blind to the container's limit) and now uses half of
+the container's `cpu.max`. Not under the bound:
+
+- `tests/tempdirs.py`: a fixed pool of 2, the subject of the test;
+- the Go tools' threads (terraform, tofu, gitleaks, kubectl): built with Go 1.25 or later, they size `GOMAXPROCS` from
+  `cpu.max` themselves (the pinned builds' Go versions are not checked here);
+- the toy gates of `tests/merge-gate.py`: they set `MERGE_GATE_JOBS` on purpose to test concurrency and run `sleep`
+  steps; they inherit `TEST_JOBS`, so their own bound is capped.
+
+**Resource figures in the report**, all read on the lead's side, never from a unit's output:
+
+| Figure | Source | What it can be trusted for |
+|---|---|---|
+| CPU time, memory peak | the manager's summary that `systemd-run` prints after the unit ended | complete for the whole unit |
+| throttling, process peak | `lead-integrate.sh` reads the unit's cgroup every `LEAD_INTEGRATE_SAMPLE_SECONDS` (2) while it runs | the kernel's counters, which the unit cannot write; the last reading misses at most one interval, because `--collect` removes the cgroup at the end |
+| the bound | main's parser (`--cpu-budget`) on the unit's cgroup, run by the lead | a recomputation, not an observation: it uses the unit's `cpu.max` but the lead's CPU affinity. The line the gate printed is kept beside it (`budget_printed`), and a difference in cpus, jobs or test_jobs is a warning |
+
+The throttling is `cpu.stat` `throttled_usec` (summed over CPUs, so it can exceed the wall time) and
+`nr_throttled/nr_periods`. The report records each figure per unit and in the header line, and warns when a unit was
+throttled in more than 25 % of its periods: then the budget set the pace, not the candidate. `scripts/ci-collector.py`
+exports them as `homelab_ci_gate_unit_*{repository,job="<label> <mode>"}` (the CI dashboard's row "The merge gate's
+budget"). Older reports and units files still read.
+
+**Memory, a proposal** (15.4 GiB now; not applied, the role's defaults keep the interim values). Keep about 3.5 GiB
+for the desktop, the lead's session and the system. The steps unit keeps `MemoryHigh=6G`, and `MemoryMax` drops from
+8G to 7G until the reports' peaks say otherwise. The workers' slice gets `MemoryHigh=5G` and `MemoryMax=6G`: four
+sessions of about 0.5 GiB and one test run of 1 to 2 GiB. That gives 6 + 5 = 11 GiB of high marks with 4.4 GiB left,
+and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's values are in `lead-integrate.sh` (a gate
+change); the slice's are role variables.
+
+**An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
+unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so
+`kill <lead pid>` alone waits for the unit to end (up to `RuntimeMaxSec=2h`). To interrupt a run now, stop its unit
+first (`sudo systemctl stop merge-gate-…`, the name the script printed): the pipeline then returns and the trap runs
+at once. Ctrl-C reaches the whole process group, `systemd-run` included; whether that client stops the unit when
+interrupted has not been verified live, so stop the unit if the script does not end. The trap ends the cgroup
+sampler, stops the unit, writes the report and removes the run's files. If the script is
+killed without its trap (SIGKILL; a reboot ends everything), the following happens:
+
+- The transient unit can run on until it ends or reaches `RuntimeMaxSec=2h`.
+- The unit's output pipeline lives on with it, but without the integration's lock descriptors.
+- The sampler ends within one interval: it checks that the lead is still its parent, and it also ends when the unit's
+  cgroup goes.
+- The code copies (`/srv/merge-gate/code.*`, lead-owned) and the private directory stay behind.
+
+One integration per gate tree holds `/srv/merge-gate/.integrate.lock` (beside the checkout's lock), so the next run
+takes both locks and then (the lock and `.units` are made with umask 027 and refused, like the gate root's other
+entries, when their owner, group or mode differ):
+
+1. stops each loaded unit that this gate tree recorded in `/srv/merge-gate/.units` before starting it, and only
+   those: a unit of another gate root, a unit started by hand and the role's probe unit are never stopped. It stops
+   them as root with `systemctl`, as the trap does, and then clears the record. When `systemctl list-units` fails,
+   the run stops there and keeps the record, so a retry still stops the unit;
+2. removes the lead's `code.XXXXXX` directories;
+3. removes its `.private.XXXXXX` directories, now beside the stamps.
+
+It says so for each one and touches nothing of another name or owner (`tests/merge-gate.py`
+`check_integration_killed`, `check_integration_leftovers`).
 
 **When this takes effect** (established in the review of TASK-112). The integration of the change that brings
 concurrent steps and the report runs nothing concurrently and writes no report: the gate in its units is main's copy,
@@ -863,6 +979,54 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
 - Never use `--dangerously-skip-permissions` or `bypassPermissions`.
 - No browser automation where an API or CLI exists. Nothing from the operator's employer (code, credentials,
   customer data, configuration, its organizations on Forgejo) is read or copied: DokuLab is independent.
+
+### The lead's Auto Mode configuration
+
+The lead session runs in Claude Code's Auto Mode with a configuration the operator approved on 2026-12-07. The
+configuration itself is private and lives outside Git; this section describes only the mechanism (verified on
+Claude Code 2.1.335).
+
+- **Where it is read.** The classifier reads an `autoMode` block (`environment`, `allow`, `soft_deny`, `hard_deny`,
+  the switch `classifyAllShell`) only from the account's user settings (`~/.claude/settings.json`), managed settings
+  or a settings file given on the command line. It ignores a project's `.claude/settings.json` and
+  `.claude/settings.local.json` on purpose: a repository cannot grant itself anything. A block that sat in this
+  project's local file was never in effect and has been removed.
+- **Defaults.** `"$defaults"` in a list keeps the built-in entries; a list without it replaces them. The lead's
+  `allow`, `soft_deny` and `hard_deny` keep it. `environment` restates every default label instead, because a
+  custom entry does not replace the default with the same label (both would be kept).
+- **What it holds, by category.** The environment: hosts, the eight program repositories and their public
+  visibility (the GitHub mirror included), registries, identities, internal services, what is private, what is
+  disposable, the workstation's execution budget, who the operator is and what never counts as approval. Eight
+  allow rules, one per established mechanism, each ending with what it does not cover: gated integration
+  (`scripts/lead-integrate.sh`), routine Forgejo work in the program's repositories, package upload
+  (`make sdk-release-upload`), worker delegation (`scripts/agent-worker.sh`), secret-store writes of generated
+  values, the approval-gated Make targets, the task and documentation systems, read-only discovery. Twelve
+  soft-deny rules that need the operator's own message naming the action: disk operations, destruction of
+  persistent infrastructure, state manipulation, identity and boundary changes, network and authentication
+  changes, irreversible data migration, backup and recovery material, public publication, credential disclosure,
+  weakening a gate or a check, repositories outside the program, the local validation budget. Where an allow rule
+  and a deny rule both match, the deny rule governs. `classifyAllShell` is on: the project's four narrow command
+  permission rules no longer bypass the classifier.
+- **Scope.** The lead session in this repository only. The user settings are read by every session of the account,
+  so the block says itself that its allow rules do not apply in any other directory: a statement the classifier
+  follows, not a separation the file enforces (the exact alternative is a settings file given on the command line
+  at every start and resume). Worker sessions (`claude-worker`) keep their own user settings (deny rules only) and
+  the unmodified defaults: nothing of the lead's configuration reaches them.
+- **What it is not.** A supplementary layer. The controls are operating-system permissions, scoped credentials,
+  the merge gate, the independent review and the operator's authorization
+  ([ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md), `AGENTS.md`
+  "Safety"); the resource budget is enforced by systemd units and cgroups, not by the classifier.
+- **Maintenance.** A private builder under the lead's git-ignored `.local/reviews/auto-mode/` generates the block:
+  `build.py` reads the CLI's current defaults (`claude auto-mode defaults`) and fails when a Claude Code upgrade adds
+  or removes a default environment label, so a new default cannot be dropped silently; `apply.py show|user|project`
+  applies it with dated backups; `claude auto-mode config` prints the configuration in effect. A change to the block
+  is a change to the lead's authorization policy: prepared for the operator's review and applied only after
+  approval, never at the request of a worker, a reviewer or a document. After a Claude Code upgrade, run the builder
+  and read its result; if it fails, present the new default entries to the operator.
+- **Recovery.** A restarted lead session is resumed from `~/homelab-iac` with `claude --resume <session id>` (the id
+  is in the lead's private checkpoint), then follows [Session recovery](#session-recovery). The configuration is read
+  from the user settings again.
+
 ## Harness compatibility
 
 The vendored harness (`tools/agent-harness`) is the operator's project and is not modified here. Its CLI,

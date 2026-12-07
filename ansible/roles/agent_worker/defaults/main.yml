@@ -71,3 +71,20 @@ agent_gate_tools:
     archive: cpython-3.14.0+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
     sha256: 493c477b4a88bb1ea2f6c6f57fa0e88ffbe55d9e7b1405c4699f2d41c04eb154
     tree: python
+
+# The workstation's execution budget (TASK-118, tasks/budget.yml, docs/guides/engineering-orchestration.md "The execution
+# budget"). Measured hypotheses, not fixed configuration: the values installed by hand after the saturation of
+# 2026-12-07 (12 logical CPUs, 15.4 GiB); change them here, apply the role (make agent-worker-configure) and compare the
+# merge gate's reports (throttling, process and memory peaks) and the desktop's responsiveness before and after.
+# Every merge-gate-* unit (the units scripts/lead-integrate.sh starts) through one drop-in; a candidate cannot change it.
+agent_gate_cpu_quota: 500   # percent of one CPU: 5 of 12 for one gate unit (CPUQuota=)
+agent_gate_cpu_weight: 30   # against 100 for everything else: the desktop and the lead win when the CPUs are contended
+agent_gate_io_weight: 30
+agent_gate_nice: 10
+# Every worker command (scripts/agent-worker.sh runs each in a scope of this slice), the workers' sessions included.
+# The orchestration's limit of four agents is a count of sessions and stays independent of this budget.
+agent_worker_slice: dokulab-workers.slice
+agent_worker_slice_cpu_quota: 400   # percent of one CPU: 4 of 12 for all workers together
+agent_worker_slice_cpu_weight: 50
+agent_worker_slice_io_weight: 50
+agent_worker_slice_memory_high: 6G  # reclaimed above it (slowed, not killed); no MemoryMax yet: see the guide's arithmetic
