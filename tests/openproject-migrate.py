@@ -652,7 +652,7 @@ CORPUS = yaml.safe_load(CORPUS_FILE.read_text())["entries"]   # round 5 decision
 HOSTILE = [entry["source"] for entry in CORPUS if entry["id"].startswith("plane-")]
 # a form at the start of a word: `_` is no letter (an unescaped `_` may vanish as emphasis: `_#12_` linked on 18.0.1)
 LINK_FORMS = re.compile(r"(?<![A-Za-z0-9!#])(#{1,3}\d|(?:version|project|attachment|meeting|document|user|message|commit|source|wp|"
-                        r"view)(?:#|:)|r\d+\b)", re.I)
+                        r"view)(?:#|:)|r\d+(?![A-Za-z0-9]))", re.I)
 
 
 def rendered(markdown: str) -> str:
@@ -1012,8 +1012,13 @@ def test_gfm_rule():
     # TASK-095 review round 1: a destination holding a link form is never kept (it is text whenever CommonMark reads
     # no link: `[x](#12 "a\\")` linked #12 on 18.0.1), nor a link whose title ends in an escaped quote
     assert opt.gfm("[a](#12)") == "\\[a\\](!#12)" and opt.gfm('[a](#12 "t")') == '\\[a\\](!#12 "t")'
-    assert opt.gfm('[a](/u "t\\")') == '\\[a\\](/u "t\\")' and opt.gfm('[a](/u "t\\\\")') == '[a](/u "t\\\\")'
+    assert opt.gfm('[a](/u "t\\")') == '\\[a\\](/u "t\\")'
     assert opt.gfm("| [a](/u) |") == "| \\[a\\](/u) |", "no link kept on a line with an unescaped |"
+    # review round 2: any backslash before a title's closing quote (comrak takes the longest title), a relative www.
+    # destination in any case (it would autolink as text), and a revision form before `_`
+    assert opt.gfm('[a](/u "t\\\\")') == '\\[a\\](/u "t\\\\")' and opt.gfm('[a](/u "t\\\\\\\\")').startswith("\\[a")
+    assert opt.gfm("[a](www.x.example) [b](WWW.x.example/p)").count("\\[") == 2 and opt.gfm("[a](wwwx)") == "[a](wwwx)"
+    assert opt.gfm("r12_ (r13_) r14. r15a") == "!r12_ (!r13_) !r14. r15a" and mig.neutral("r12_").startswith("\\!r12")
     # (b) a code span crosses a line break: it closes at "b`", the middle is text
     assert opt.gfm("see `a\nb` #12 <macro class=toc></macro> `c`") == \
         "see `a\nb` !#12 &lt;macro class=toc>&lt;/macro> `c`"
@@ -1126,6 +1131,8 @@ def test_text_corpus():
         # the forms: kept destinations and URLs visible (they must be inert even as text)
         shown = rendered(exposed(out, links=True).replace("\u2060", "\0"))
         assert not LINK_FORMS.search(shown.replace("workPackageValue", "wpv")), (entry["id"], out)
+        # review round 2: a kept destination may render as text; a relative `www.` one would autolink then
+        assert not re.search(r"(?i)(?<![/\w.])www\.", shown), (entry["id"], out)
         assert not re.search(r"(?<!!)(?:workPackageValue|projectLabel):|\{\{|\[\[|@[^\0]", shown), (entry["id"], out)
 
 

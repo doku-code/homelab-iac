@@ -29,8 +29,8 @@ all. An entry with `also: plane` is sent a second time as Plane text, under the 
 
 The dump (`--dump`, a new file under `.local/` only) keeps no text of the instance: the text and title of a link
 OpenProject made (a work package, user, version or project link, a mention, a macro) and every `aria-label`,
-`title` and `data-*` value are replaced. Its `openproject` field is the version the caller states
-(`--openproject-version`, the Make target passes the pinned image tag): API v3 shows `coreVersion` to administrators
+`title` and `data-*` value are replaced. Its `openproject_pinned` field is the version the caller
+states (`--openproject-version`, the Make target passes the image tag pinned in Git, not what the instance runs): API v3 shows `coreVersion` to administrators
 only, and the check refuses an administrator. A run that stops writes what it has, with `complete: false`.
 
 Output: one line per entry; never a token, and a request body only as the corpus entry's id.
@@ -297,12 +297,18 @@ def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[
         return code
     finally:
         if dump is not None:
-            data = {**({"openproject": version} if version else {}), "work_package": state["work_package"],
+            # `openproject_pinned`: the image tag pinned in Git, as the caller states it, never read from the instance
+            data = {**({"openproject_pinned": version} if version else {}), "work_package": state["work_package"],
                     "complete": state["complete"], "entries": records}
-            with dump.open("x", encoding="utf-8") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=1)
-                handle.write("\n")
-            print(f"dump: {dump}" + ("" if state["complete"] else " (incomplete: the run stopped)"), file=out)
+            try:
+                with dump.open("x", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=1)
+                    handle.write("\n")
+                print(f"dump: {dump}" + ("" if state["complete"] else " (incomplete: the run stopped)"), file=out)
+            except OSError as error:
+                print(f"dump not written: {error}", file=out)
+                if state["complete"]:
+                    raise   # a stopped run's own error is the one that propagates
 
 
 def _run(client: op.Client, identifier: str, out, entries: list[dict], records: list[dict], state: dict) -> int:
@@ -325,7 +331,7 @@ def _run(client: op.Client, identifier: str, out, entries: list[dict], records: 
                         "html": redacted(rendered),
                         "problems": problems})
         if entry["kind"] == "benign":
-            print(f"info {entry['id']}: {json.dumps(rendered, ensure_ascii=False)}", file=out)
+            print(f"info {entry['id']}: {json.dumps(redacted(rendered), ensure_ascii=False)}", file=out)
             continue
         failures += bool(problems)
         print(f"{'FAIL' if problems else 'ok  '} {entry['id']}" + (f": {'; '.join(problems)}" if problems else ""), file=out)

@@ -825,6 +825,11 @@ def test_text_check():
     assert tc.run(Canned(), config_scratch(), "scratch-", out, one) == 2
     assert "FAIL r5-1: <a> with class" in out.getvalue() and "macro" not in out.getvalue(), out.getvalue()
     assert ("POST", "projects/7/work_packages") in lines and ("PATCH", "work_packages/99") in lines
+    # review round 2, finding 3: a benign entry's `info` line prints the HTML redacted, like the dump
+    out = io.StringIO()
+    tc.run(Canned(), config_scratch(), "scratch-", out, [e for e in entries if e["kind"] == "benign"][:1])
+    info = [line for line in out.getvalue().splitlines() if line.startswith("info ")]
+    assert info and all(tc.REMOVED in line and ">#12<" not in line for line in info), out.getvalue()
 
     # minor 8: a run that stops still writes what it has (complete false); the dump keeps no text of the instance
     class Stopping(Canned):
@@ -844,8 +849,23 @@ def test_text_check():
             pass
         data = json.loads(dump.read_text(encoding="utf-8"))
         assert data["complete"] is False and data["work_package"] == 99 and len(data["entries"]) == 2, data
-        assert "openproject" not in data, "no version unless the caller states one"
+        assert "openproject_pinned" not in data, "no version unless the caller states one"
         assert "subject" not in dump.read_text()
+
+        # review round 2, nit 7: a dump that cannot be written does not mask the run's own error
+        class Occupied(Stopping):
+            def update(self, path, change, params=None):
+                blocked.touch()
+                return super().update(path, change, params)
+
+        lines.clear()
+        blocked = scratch / "blocked.json"
+        answer = io.StringIO()
+        try:
+            tc.run(Occupied(), config_scratch(), "scratch-", answer, corpus[:5], dump=blocked)
+            raise AssertionError("the run should stop")
+        except op.OpenProjectError as error:
+            assert error.status == 503 and "dump not written" in answer.getvalue(), (error, answer.getvalue())
     finally:
         shutil.rmtree(scratch)
     made = ('<p><a class="issue work_package op-uc-link" data-hover-card-url="/work_packages/12/hover_card" '
@@ -869,8 +889,8 @@ def _text_check_dump(tc, fake, entries, out, scratch):
     judged = sum(e["kind"] != "benign" for e in entries)
     assert code == 0 and f"text-check: {len(entries)} entr(ies), {judged} adversarial, plane or quoted, 0 rendered" in text, text
     data = json.loads(dump.read_text(encoding="utf-8"))
-    assert data["openproject"] == "18.0.1" and data["work_package"] == created_id(fake) and data["complete"] is True
-    assert set(data) == {"openproject", "work_package", "complete", "entries"}
+    assert data["openproject_pinned"] == "18.0.1" and data["work_package"] == created_id(fake) and data["complete"] is True
+    assert set(data) == {"openproject_pinned", "work_package", "complete", "entries"}
     assert [r["id"] for r in data["entries"]] == [e["id"] for e in entries]
     assert all(set(r) == {"id", "kind", "source", "gfm", "html", "problems"} for r in data["entries"])
     assert all(r["gfm"] == tc.sent(e) for r, e in zip(data["entries"], entries))
@@ -887,7 +907,7 @@ def _text_check_dump(tc, fake, entries, out, scratch):
     second = scratch / "second.json"
     assert ops.main(["text-check", "--prefix", "scratch-", "--dump", str(second)], out=io.StringIO(),
                     role_clients=role_clients(fake)) == 0
-    assert "openproject" not in json.loads(second.read_text(encoding="utf-8"))
+    assert "openproject_pinned" not in json.loads(second.read_text(encoding="utf-8"))
     assert "coreVersion" not in role_clients(seeded_fake())["lead"].get(op.API)
     # the Make target passes the pinned image tag, quoted
     makefile = (ROOT / "Makefile").read_text()
@@ -922,6 +942,14 @@ RENDERED_DISAGREEMENTS = {
 }
 
 
+# entries whose corpus source changed after 18.0.1 rendered them: the source the fixture keeps
+RENDERED_SUPERSEDED = {
+    # review round 2, finding 4: two header columns dropped the second link's cell; the corpus entry has four now
+    "t-dest-2": '| h | h |\n|---|---|\n| [a|b](#12) | [c](#3 "x|y") |',
+}
+PROBE_ENTRIES = ("t-dest-1", "t-dest-2", "t-em-1", "t-auto-4", "plane-18")
+
+
 def test_rendered_fixture():
     """TASK-095: the check over what OpenProject 18.0.1 rendered on 2026-12-07 (the lead's dump of the scratch run,
     one aria-label replaced): the decoration on every entry passes, and exactly the disagreements fail, each for its
@@ -932,7 +960,10 @@ def test_rendered_fixture():
     corpus = {entry["id"]: entry for entry in tc.load()}
     failing = {}
     for entry in data["entries"]:
-        assert corpus[entry["id"]]["source"] == entry["source"], f"{entry['id']}: the corpus entry is the one rendered"
+        if entry["id"] in RENDERED_SUPERSEDED:   # the corpus entry changed since; the fixture keeps what rendered
+            assert corpus[entry["id"]]["source"] != entry["source"] and entry["source"] == RENDERED_SUPERSEDED[entry["id"]]
+        else:
+            assert corpus[entry["id"]]["source"] == entry["source"], f"{entry['id']}: the corpus entry is the one rendered"
         problems = tc.verdict(entry["source"], entry["html"], kind=entry["kind"])
         if problems:
             failing[entry["id"]] = problems
@@ -942,6 +973,11 @@ def test_rendered_fixture():
             assert any(needle in problem for problem in failing[entry_id]), (entry_id, needle, failing[entry_id])
     assert "(subject of work package 12 on the instance, removed by the lead)" in RENDERED.read_text(), \
         "no text of the instance in the fixture"
+    # the probe entries of review round 1 went through redacted(): no hover-card URL, no work package link's text
+    probes = [e for e in data["entries"] if e["id"] in PROBE_ENTRIES]
+    assert len(probes) == len(PROBE_ENTRIES) and all(tc.redacted(e["html"]) == e["html"] for e in probes)
+    assert all("hover_card" not in e["html"] and 'aria-label="#' not in e["html"] for e in probes)
+    assert sum(tc.REMOVED in e["html"] for e in probes) == 3, "t-dest-1, t-dest-2 and t-em-1 held work package links"
 
 
 def test_wiring():

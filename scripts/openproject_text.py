@@ -19,9 +19,11 @@ became a link to `https://x-` and a work package link `#12`; an explicit `<url>`
 its destination only if that is a strict URL or a relative path or `#anchor` of `[A-Za-z0-9._~/#?=&%-]` not starting
 with `//` or with `/` and a backslash, has no backtick and the document defines no reference (`]:`), and only if the
 destination is inert like a kept URL (no link form, `@`, `{{` or `[[`: a relative `#12` or `user#4` is never kept),
-its title does not end in an escaped quote (`"a\\"`) and its line holds no unescaped `|` (a table row splits there
-first): whenever CommonMark may read no link, the destination is text, so it must be harmless as text (TASK-095
-review round 1: `[x](#12 "a\\")` and `| [a|b](#12) |` linked #12 on 18.0.1). Text and title are escaped, and any
+its title has no backslash before its closing quote and its line holds no unescaped `|` (a table row splits there
+first): whenever CommonMark may read no link, the destination is text, so it must be harmless as text. 18.0.1's
+renderer (comrak) takes the longest title it can: `[x](#12 "a\\") … "` stretched the title and linked `(#12`,
+`[a](/u "t\\\\") x "y"` may stretch it whatever the count of backslashes (TASK-095 review rounds 1 and 2). A relative
+destination starting with `www.` (any case) is never kept: as text it autolinks. Text and title are escaped, and any
 other construct is escaped as text. A kept URL or destination holds no character reference: an
 `&` only as a query separator followed by `name=` ([A-Za-z0-9_.-]+). An image is never kept: its `[` is escaped and
 it stays text. Everything else is escaped. Cost, accepted: a visible `!` or `&lt;` in some code and odd links.
@@ -65,8 +67,8 @@ _PREFIXES = ("version|project|attachment|meeting|document|user|message|commit|so
 # In raw text (neutral) the rendered text is the raw text. In Markdown source (gfm) a backslash escape renders as the
 # character alone (`\#12` is `#12`, `user\#4` is `user#4`): the forms are matched with their escapes, and the
 # character before an escaping backslash is the one that counts.
-_RAW_FORM = re.compile(r"(?<![A-Za-z0-9!])((?:#{1,3}\d)|(?:(?:" + _PREFIXES + r")(?:#|:))|(?:r\d+\b))", re.IGNORECASE)
-_MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+\b", re.IGNORECASE)
+_RAW_FORM = re.compile(r"(?<![A-Za-z0-9!])((?:#{1,3}\d)|(?:(?:" + _PREFIXES + r")(?:#|:))|(?:r\d+(?![A-Za-z0-9])))", re.IGNORECASE)
+_MD_FORM = re.compile(r"(?:\\?#){1,3}\d|(?:" + _PREFIXES + r")\\?(?:#|:)|r\d+(?![A-Za-z0-9])", re.IGNORECASE)
 _JOINED = re.compile(r"(\{\{|\}\}|\[\[|\]\]|@(?!\u2060))")
 # a scheme or `www.` OpenProject would autolink in text (an escaped `\:` or `\.` renders as the character alone)
 _AUTOLINKED = re.compile(r"(?:https?|ftp)(?=\\?:)|www(?=\\?\.)", re.IGNORECASE)
@@ -285,15 +287,19 @@ def _kept_destination(dest: str) -> bool:
         return False
     if dest.startswith(("http://", "https://")):
         return _strict_url(dest) == dest
+    # a relative `www.…` would autolink as text (18.0.1, 2026-12-07: `[a](www.x.example "t\\") "y"` linked
+    # http://www.x.example): never kept, in any case
     return bool(dest) and bool(_RELATIVE.fullmatch(dest)) and ":" not in dest.split("/")[0] \
-        and not dest.startswith(("//", "/\\")) and _no_reference(dest)
+        and not dest.startswith(("//", "/\\")) and not dest.lower().startswith("www.") and _no_reference(dest)
 
 
 def _same_link(link: re.Match) -> bool:
-    """Whether CommonMark surely reads _LINK's match as that link: a title whose closing quote follows an odd number
-    of backslashes does not close there (`"a\"` is an escaped quote: no link at all), so the link is not kept."""
+    """Whether CommonMark surely reads _LINK's match as that link. A backslash before the title's closing quote makes
+    it unsure: 18.0.1's renderer (comrak) takes the longest title it can, so `[a](/u "t\\") x "y"` closes the
+    title at the later quote or makes no link at all, and `[y](user#4 "b\")` did link (TASK-095 review round 2).
+    Not kept, whatever the count of backslashes: the destination is then text, and inert."""
     title = link.group("title")
-    return not title or _backslashes_before(title, len(title) - 1) % 2 == 0
+    return not title or not title[:-1].endswith("\\")
 
 
 def _text(segment: str, references: bool, regions: list | None = None, offset: int = 0, piped=lambda pos: False) -> str:
