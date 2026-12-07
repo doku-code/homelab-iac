@@ -719,6 +719,15 @@ gate_idle() {  # gate_idle full|write-set|none <when>: nothing may run as the ga
   [[ $kind != none ]] || return 0
   scan_start=$(us_now)
   if [[ $kind == full ]]; then read -r -a roots <<<"$stray_roots"; else read -r -a roots <<<"$write_set"; fi
+  # Each root a plain absolute path (as the prune list: find takes a leading dash as an expression) and an existing
+  # directory (a typo would be skipped by find with exit 1, which is also its exit status for a vanished file).
+  local root
+  [[ ${#roots[@]} -gt 0 ]] || die "no root to search for files of $gate_user ($kind)"
+  for root in "${roots[@]}"; do
+    [[ $root == / || ( $root =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $root != *..* && $root != *//* && $root != */. && $root != */./* ) ]] \
+      || die "a root of the search for files of $gate_user is not a plain absolute path: $(clean <<<"$root")"
+    [[ -d $root && ! -L $root ]] || die "a root of the search for files of $gate_user is not an existing directory: $(clean <<<"$root")"
+  done
   # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
   # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
   # real directory of root:root that no other account can enter (700 or 710, so the gate account cannot have put
@@ -735,9 +744,22 @@ gate_idle() {  # gate_idle full|write-set|none <when>: nothing may run as the ga
   rc=0
   sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" "${prune[@]}" \) -prune -o -user "$gate_user" -print \
     > "$private/strays" 2> "$private/strays.err" || rc=$?
-  if grep -q '^sudo:' "$private/strays.err" || [[ $rc -gt 1 ]]; then
-    cat "$private/strays.err" >&2
-    die "cannot search for files of $gate_user (find exit $rc)"
+  # find's error output: a file that vanished below a root during the walk (a live host's /tmp and /run) is no
+  # failure; any other line is (a root's own error, a directory it could not read, sudo's refusal).
+  local line others=""
+  while IFS= read -r line; do
+    if [[ $line =~ ^find:\ (\'|‘)(/.+)(\'|’):\ No\ such\ file\ or\ directory$ ]]; then
+      local path=${BASH_REMATCH[2]} below=0
+      for root in "${roots[@]}"; do
+        [[ $path == "${root%/}"/* && $path != "$root" ]] && below=1
+      done
+      [[ $below == 1 ]] && continue
+    fi
+    others+=$line$'\n'
+  done < "$private/strays.err"
+  if [[ -n $others || $rc -gt 1 ]]; then
+    head -n 20 <<<"$others" | clean >&2
+    die "cannot search for files of $gate_user (find exit $rc; its errors above)"
   fi
   local seconds
   seconds=$(awk -v us=$(( $(us_now) - scan_start )) 'BEGIN { printf "%.1f", us / 1e6 }')

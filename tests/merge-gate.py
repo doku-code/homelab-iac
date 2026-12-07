@@ -2369,6 +2369,34 @@ def check_integration_scans(tmp: Path):
     rc, out = integrate(lead, env, "task/plant")
     assert rc != 0 and str(tmp / "shm/planted") in out and "(write-set, after the main steps unit)" in out, out
     assert "after the last unit" not in out and git(lead, env, "rev-parse", "main") == before, out
+    drop_worktrees(lead, env)
+    (tmp / "shm/planted").unlink()
+    # A root that is not a plain absolute path (find would take a leading dash as an expression) or not an existing
+    # directory (find would skip a typo with the exit status of a vanished file): refused, nothing moves (review
+    # of part 2, minor). Any error of find but a file vanished below a root stops the run too.
+    mode.write_text("pass")
+    for extra, needle in (({"MERGE_GATE_WRITE_SET": str(tmp / "shmm")}, f"not an existing directory: {tmp / 'shmm'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": str(tmp / "strayy")}, f"not an existing directory: {tmp / 'strayy'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": "-delete"}, "is not a plain absolute path: -delete"),
+                          ({"MERGE_GATE_WRITE_SET": f"{tmp / 'shm'} -fprint"}, "is not a plain absolute path: -fprint")):
+        rc, out = integrate(lead, dict(env, **extra), "task/plant")
+        assert rc != 0 and needle in out and git(lead, env, "rev-parse", "main") == before, (extra, out)
+        assert "main fast-forwarded" not in out
+        drop_worktrees(lead, env)
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_ROOTS="-delete"), "task/plant")
+    assert "lead-integrate: running" not in out, "a bad full-search root stops the run before any unit"
+    drop_worktrees(lead, env)
+    if os.geteuid() != 0:  # root reads a mode-000 directory
+        closed = tmp / "stray/closed"
+        closed.mkdir(mode=0)
+        try:
+            rc, out = integrate(lead, env, "task/plant")
+            assert rc != 0 and "Permission denied" in out and "cannot search for files of" in out, out
+            assert git(lead, env, "rev-parse", "main") == before
+        finally:
+            closed.chmod(0o700)
+            closed.rmdir()
+        drop_worktrees(lead, env)
 
 
 def check_integration_main_parser(tmp: Path):
