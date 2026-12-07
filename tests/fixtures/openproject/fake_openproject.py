@@ -468,7 +468,9 @@ class Fake:
 
     def known_links(self, method: str, path: str, links: dict) -> dict:
         """The links of a work package payload the server keeps: a writable name of the schema. Another name is
-        dropped without an error, as 18.0.1 does (`version`), and recorded in self.ignored."""
+        dropped without an error, as 18.0.1 does (`version`), and recorded in self.ignored. The fake checks
+        permissions (denied) on the raw payload first, so a role without edit_work_packages that sends an unknown
+        link gets 403; the real order of those two checks is not read."""
         kept = {}
         for name, link in (links or {}).items():
             spec = WP_LINKS.get(name)

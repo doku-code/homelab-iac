@@ -1039,15 +1039,23 @@ def multipart(file_name: opt.Text, content: bytes) -> tuple[bytes, str]:
 
 def apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export) -> int:
     """Apply, every error line naming the record and the step it stopped at."""
-    where = {"now": "start"}
+    where = {"now": "start", "reopened": set()}
     try:
         return _apply(client, config, records, by_task, attachments, mapping, args, out, lines, export, where)
     except (op.OpenProjectError, Refused) as error:
-        text = str(error)
+        text = str(error) + left_open(where["reopened"])
         subject = where["now"].split()[0]
-        if text.startswith(subject):
-            raise
+        if str(error).startswith(subject):
+            raise Refused(text) from None
         raise Refused(f"{where['now']}: {text}") from None
+
+
+def left_open(reopened) -> str:
+    """A run that stops between reopening a version and step 7 leaves it open: named in the stop line (and in the
+    mapping's run record, `reopened`). The next run closes it in step 7 (closing comes from the milestone records)."""
+    if not reopened:
+        return ""
+    return f"; versions reopened by this run stay open until the next run closes them: {', '.join(sorted(reopened))}"
 
 
 def _apply(client, config, records, by_task, attachments, mapping: Mapping, args, out, lines, export,  # noqa: C901
@@ -1058,13 +1066,16 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
     mapping.data["runs"].append(run)
     say = lambda line: print(line, file=out)  # noqa: E731
 
-    # Every write is compared with its answer: OpenProject 18.0.1 drops a link name it does not know without an error
-    # (`version`, 2026-12-07). A dropped field is an error line naming the record and the field; the run stops after
-    # that record (the next point it can resume from) and never reports "applied".
+    # Every link a write sends, and on a create the subject and the identifier fields (the task identifier is the key a
+    # rerun finds a record by), is compared with the answer: OpenProject 18.0.1 drops a link name it does not know
+    # without an error (`version`, 2026-12-07). A dropped field is an error line naming the record and the field; the
+    # run stops after that record (the next point it can resume from) and never reports "applied". A rerun does not
+    # compare an existing work package's links again (a person may have changed its status or priority since):
+    # `verify` reports what a stopped run left different.
     ignored = []
 
-    def check_answer(record, answer, sent):
-        for name in op.dropped_links(sent, answer):
+    def check_answer(record, answer, sent, values=()):
+        for name in op.dropped_links(sent, answer) + op.dropped_values(sent, answer, values):
             ignored.append((record["id"], name))
             say(f"error: {record['id']} {name}: sent, not in OpenProject's answer (the server ignored the field)")
 
@@ -1074,7 +1085,7 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
         run["stopped"] = f"at {where_now}: {len(ignored)} field(s) ignored by OpenProject"
         mapping.save()
         say(f"stopped: at {where_now}, {len(ignored)} field(s) OpenProject ignored (error lines above); nothing more "
-            "is written: the tool and this server disagree on a field's name")
+            "is written: the tool and this server disagree on a field's name" + left_open(where["reopened"]))
         return 1
 
     def remember(record, wp, **extra):
@@ -1107,7 +1118,7 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
         run["created"] = created
         remember(record, wp)
         say(f"created    {record['id']} #{wp['id']} {record['title'][:80]}")
-        check_answer(record, wp, payload)
+        check_answer(record, wp, payload, ["subject"] + [k for k in payload if re.fullmatch(r"customField\d+", k)])
         if checkpoint(where["now"]) is not None:
             return 1
     # 2. relations
@@ -1139,7 +1150,7 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
     # record: a work package without a target version gets the milestone's; one that holds other target versions
     # (set by a person) is kept as it is and reported, and verify shows the difference. A closed version takes no
     # new target: one closed by an earlier run is reopened here and closed again in step 7.
-    reopened = set()
+    reopened = where["reopened"]
     for record in records:
         where["now"] = f"{record['id']} target version and labels"
         wp_id = dest.work_packages[record["id"]]["id"]
@@ -1151,6 +1162,8 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
             version.update(client.request("PATCH", f"versions/{version['id']}", {"status": "open"}) or {"status": "open"})
             version["status"] = "open"
             reopened.add(record["milestone"])
+            run["reopened"] = sorted(reopened)
+            mapping.save()
             say(f"reopened   version {version['name']} (closed by an earlier run; closed again at the end)")
         sent: dict = {}
 
@@ -1180,9 +1193,9 @@ def _apply(client, config, records, by_task, attachments, mapping: Mapping, args
             check_answer(record, answer, sent)
             if op.TARGET_VERSIONS in sent["_links"] and (record["id"], op.TARGET_VERSIONS) not in ignored:
                 say(f"version    {record['id']} {record['milestone']}")
-        mapping.entry(record["id"])["fields"] = run["at"]
         if checkpoint(where["now"]) is not None:
             return 1
+        mapping.entry(record["id"])["fields"] = run["at"]   # only once every write of the record is held
     mapping.save()
     # 5. comments
     for record in records:

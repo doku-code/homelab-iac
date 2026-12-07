@@ -141,8 +141,14 @@ def sync_report(**counts):
             **{k: [{"kind": "x"}] * counts.get(k, 0) for k in ("operations", "drift", "conflicts", "failed")}}
 
 
+WORLDS: list = []   # every World of the running test: main() requires each fake's `ignored` empty afterwards
+# The tests that provoke a dropped field on purpose and assert it themselves.
+EXPECTS_DROPS = {"test_ignored_field_stops", "test_fake_is_strict"}
+
+
 class World:
     def __init__(self, prefix=None):
+        WORLDS.append(self)
         self.fake = structured(prefix)
         self.tmp = Path(tempfile.mkdtemp())
         self.local = self.tmp / "local"
@@ -822,6 +828,24 @@ def test_target_versions_rerun():
     assert diffs == [f"DIFF       {person['id']}: target versions {other['name'].split()[0]} (expected {person['milestone']} only)"], diffs
     writes = len(w.writes())
     assert w.run("apply")[0] == 0 and len(w.writes()) == writes, w.writes()[writes:]
+    # a run that stops after reopening a version (here: the work package's write fails) names the versions it leaves
+    # open and records them in the run; the next run closes them
+    v = World()
+    v.plan()
+    assert v.run("apply")[0] == 0
+    target = next(r for r in with_milestone if r["milestone"] in closed)
+    v.wp(target["id"])["_links"]["targetVersions"] = []
+    v.fake.fail("PATCH", rf"/work_packages/{v.wp(target['id'])['id']}$", 422)
+    code, out = v.run("apply")
+    last = out.strip().splitlines()[-1]
+    assert code == 1 and last.startswith(f"error: {target['id']} target version and labels: ") and \
+        last.endswith(f"; versions reopened by this run stay open until the next run closes them: {target['milestone']}"), last
+    mapping = json.loads((v.local / "real/mapping.json").read_text())
+    assert mapping["runs"][-1]["reopened"] == [target["milestone"]] and not mapping["runs"][-1].get("finished")
+    version = next(x for x in v.fake.versions.values() if x["name"].split()[0] == target["milestone"])
+    assert version["status"] == "open"
+    code, out = v.run("apply")
+    assert code == 0 and version["status"] == "closed" and f"version    {target['id']} {target['milestone']}" in out, out[-800:]
 
 
 def test_ignored_field_stops():
@@ -843,6 +867,8 @@ def test_ignored_field_stops():
     assert [name for _, _, name in w.fake.ignored] == ["version"]
     mapping = json.loads((w.local / "real/mapping.json").read_text())
     assert "stopped" in mapping["runs"][-1] and not mapping["runs"][-1].get("finished")
+    assert "fields" not in mapping["tasks"][first["id"]], "a record whose write was dropped is not recorded as written"
+    assert all("fields" in mapping["tasks"][r["id"]] for r in RECORDS[:RECORDS.index(first)])
     # a server that drops the priority of a new work package: the first create stops the run
     v = World()
     v.plan()
@@ -854,6 +880,24 @@ def test_ignored_field_stops():
     assert code == 1 and len(v.fake.work_packages) == 1, out[-800:]
     assert f"error: {RECORDS[0]['id']} priority: sent, not in OpenProject's answer" in out, out[-800:]
     assert out.strip().splitlines()[-1].startswith(f"stopped: at {RECORDS[0]['id']} work package"), out[-300:]
+    # a server that does not store the task identifier (the key a rerun finds records by): the create stops the run
+    u = World()
+    u.plan()
+    task_field = u.field("Task identifier")
+    dispatch = u.fake.dispatch
+
+    def forgetful(method, path, query, body, headers):
+        status, head, data = dispatch(method, path, query, body, headers)
+        if method == "POST" and path.endswith("/work_packages") and status == 201:
+            answer = json.loads(data)
+            u.fake.work_packages[answer["id"]].pop(task_field, None)
+            answer.pop(task_field, None)
+            data = json.dumps(answer).encode()
+        return status, head, data
+    u.fake.dispatch = forgetful
+    code, out = u.run("apply")
+    assert code == 1 and len(u.fake.work_packages) == 1, out[-800:]
+    assert f"error: {RECORDS[0]['id']} {task_field}: sent, not in OpenProject's answer" in out, out[-800:]
 
 
 def test_fake_is_strict():
@@ -1586,7 +1630,11 @@ def main():
              test_scratch_and_history, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            WORLDS.clear()
             test()
+            if test.__name__ not in EXPECTS_DROPS:
+                dropped = [x for w in WORLDS for x in w.fake.ignored]
+                assert not dropped, f"{test.__name__}: OpenProject would have ignored {dropped[:3]}"
     print("PASS: openproject-migrate (renderer on the real task records, the wiki export's publication filter; dry run "
           "and manifest; apply: work packages, relations, versions, labels, quoted comments, attachments with SHA-256, "
           "closed milestones; idempotence; resume from a checkpoint; duplicate, conflicts, Plane-only item, checksum "

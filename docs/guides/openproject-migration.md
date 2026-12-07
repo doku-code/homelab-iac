@@ -34,11 +34,14 @@ cross-check. The cutover itself (freezing Plane, switching the agents) belongs t
 | 6. Attachments | an attachments manifest (below) | uploaded to the work package, then SHA-256 compared | file name (refused with a quote, backslash, control character or edge space: it goes into the upload's part header); a mismatch stops the run |
 | 7. Closed milestones | `milestones/` with `completed` or `cancelled` | the version's status `closed` | the status |
 
-Every create and update is compared with OpenProject's answer: a link sent that the answer does not hold is an
-`error: <TASK> <field>: sent, not in OpenProject's answer (the server ignored the field)` line, and the run stops
-after that record (`stopped: at …`, exit 1), never `applied`. 18.0.1 answers 200 to a work package link it does not
-know and drops it: the first scratch run (2026-12-07) sent `_links.version` that way, reported `applied` with exit
-0 and assigned nothing.
+Every link a create or update sends, and on a create the subject and the two identifier fields (the task
+identifier is the key a rerun finds a record by), is compared with OpenProject's answer: one the answer does not
+hold is an `error: <TASK> <field>: sent, not in OpenProject's answer (the server ignored the field)` line, and the
+run stops after that record (`stopped: at …`, exit 1), never `applied`; the record's `fields` time in the mapping is
+written only when all its writes were held. 18.0.1 answers 200 to a work package link it does not know and drops
+it: the first scratch run (2026-12-07) sent `_links.version` that way, reported `applied` with exit 0 and assigned
+nothing. A rerun does not compare an existing work package's links again (a person may have changed its status or
+priority since): `verify` is what reports a field a stopped run left different.
 
 The fields the tool writes, against the 18.0.1 schema of a Task (read live 2026-12-07):
 
@@ -347,7 +350,10 @@ change the work package by hand, or (before the cutover) delete it and rerun.
 
 A closed version takes no new target (18.0.1 offers only open versions for `targetVersions`). Step 7 closes the
 versions of finished milestones, so a rerun that has to assign one (a work package created again, or one without a
-target version) reopens it first (`reopened   version …`) and step 7 closes it again. Every error line names the
+target version) reopens it first (`reopened   version …`) and step 7 closes it again. A run that stops between
+the two (an error or an ignored field) leaves those versions open to new targets until the next run closes them in
+step 7: the stop line ends with `versions reopened by this run stay open until the next run closes them: M0xx …`
+and the mapping's run record lists them (`reopened`). Every error line names the
 record and the step it stopped at (`error: TASK-068 target version and labels: …`). A rerun
 after new decisions needs no flag, only a new plan. A scratch prefix may not be `real-`: the real run's local state
 is `.local/openproject/real`.

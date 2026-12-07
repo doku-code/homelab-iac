@@ -89,8 +89,14 @@ def config():
     return oc.load()
 
 
+FAKES: list = []   # every fake of the running test: main() requires each one's `ignored` empty afterwards
+# The tests that provoke a dropped link or column on purpose and assert it themselves.
+EXPECTS_DROPS = {"test_apply_and_idempotence", "test_permission_table"}
+
+
 def seeded_fake():
     fake = fake_openproject.Fake(token=TOKEN)
+    FAKES.append(fake)
     fake.seed_standard()
     fake.seed_structure(config())
     return fake
@@ -224,6 +230,19 @@ def test_worker_role_limits():
 
 
 # -- the client ----------------------------------------------------------------------------------------------------
+def test_dropped_links():
+    """The answer check: a list link is held as a set of ids; a sent null href is held when the answer's key is
+    absent or null (18.0.1 answers a global query's project as {"href": null})."""
+    null = {"_links": {"project": {"href": None}}}
+    assert op.dropped_links(null, {"_links": {}}) == [] and op.dropped_links(null, null) == []
+    assert op.dropped_links(null, {"_links": {"project": {"href": "/api/v3/projects/3"}}}) == ["project"]
+    sent = {"_links": {"columns": [{"href": "/api/v3/queries/columns/id"}, {"href": "/api/v3/queries/columns/subject"}]}}
+    assert op.dropped_links(sent, {"_links": {"columns": list(reversed(sent["_links"]["columns"]))}}) == []
+    assert op.dropped_links(sent, {"_links": {"columns": sent["_links"]["columns"][:1]}}) == ["columns"]
+    assert op.dropped_links({"_links": {"type": {"href": "/api/v3/types/1"}}}, {"_links": {"type": {"href": "/api/v3/types/1/"}}}) == []
+    assert op.dropped_values({"subject": "a", "customField1": "TASK-001"}, {"subject": "a"}, ["subject", "customField1"]) == ["customField1"]
+
+
 def test_client():
     fake = fake_openproject.Fake(token=TOKEN)
     for i in range(7):
@@ -829,13 +848,17 @@ def test_wiring():
 
 
 def main():
-    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_client, test_redirects_and_urls,
+    tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
              test_checklist, test_permission_table, test_text_check, test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
+            FAKES.clear()
             test()
+            if test.__name__ not in EXPECTS_DROPS:
+                dropped = [x for f in FAKES for x in f.ignored]
+                assert not dropped, f"{test.__name__}: OpenProject would have ignored {dropped[:3]}"
     print("PASS: openproject-structure (structure file against the registry and every task record; status, priority and "
           "role mapping; the API client: pagination, bounded retries, lock conflicts, one-line errors, no token; plan "
           "and apply against the fake: administration gate, creation, idempotence, foreign objects, 5xx refused, "
