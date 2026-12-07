@@ -186,6 +186,16 @@ dependency the morning did not: with a node lost, any pod-template change of a R
 that had a pod on it stops that service until the node returns, and Argo CD applies such a change by itself. Until
 three servers are Ready no change of that kind is merged ([TASK-115](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md)).
 
+**Three hours in (18:25Z): Renovate paused, three pod-template pins held.** Read at 18:25Z: `k3s-server-03` at 81 %
+of its memory (6,497 MiB used; `openproject-web` alone 2,298 MiB), `k3s-server-01` at 74 %, no memory pressure
+condition, kubelet still without a memory eviction threshold (the reservation work waits for three servers). The
+Renovate run of 17:17Z completed in 55 s on that server; the next one is due at 21:17Z. Because a Renovate run on
+a tight server preceded the first stall, the CronJob is suspended in Git (`services/renovate/cronjob.yaml`, Argo CD
+self-heals a manual patch) until the three servers are Ready. For the same reason the digest pins of three
+Recreate Deployments (Homepage, NetBox's access proxy cache, the TrueNAS graphite exporter) and the
+kube-state-metrics chart update are held back from the dependency housekeeping: Argo CD would roll them by
+itself. Not verified: that a Renovate run would stall the server again; the pause is a precaution.
+
 ## Corrections since the outage
 
 Remediation is kept apart from the findings above; each line names its task, where the evidence is.

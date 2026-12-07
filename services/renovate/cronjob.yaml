@@ -13,6 +13,11 @@ metadata:
     app.kubernetes.io/name: renovate
 spec:
   schedule: "17 */4 * * *"
+  # Paused on 2026-12-07 while the cluster runs on two servers: the run of 13:17Z was scheduled onto a server with
+  # 750 MiB available, and that server then stalled until etcd lost its quorum (the outage assessment). Remove
+  # this line once the three servers are Ready again; in between a run can be started by hand
+  # (kubectl create job --from=cronjob/renovate) when the servers have room.
+  suspend: true
   timeZone: America/Toronto
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
