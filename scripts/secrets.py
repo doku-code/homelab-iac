@@ -43,8 +43,12 @@ except ModuleNotFoundError:
           file=sys.stderr)
     sys.exit(2)
 try:
-    from doku_secrets.config import PATH_RE, check_paths
-    from doku_secrets.stores import dotenv_line, write_bundle  # exact pinned version; Infisical paths only
+    # Paths are checked with the exported check_path. dotenv_line and write_bundle (Infisical paths only) are exported
+    # from doku-secrets 0.1.1; 0.1.0 has them only in its stores module. Drop the fallback when the pin moves.
+    try:
+        from doku_secrets import dotenv_line, write_bundle
+    except ImportError:
+        from doku_secrets.stores import dotenv_line, write_bundle
 except ImportError:
     print(f"secrets: doku-secrets {getattr(doku_secrets, '__version__', '?')} is not the pinned version: run "
           "`make setup-controller` (requirements-doku.txt)", file=sys.stderr)
@@ -101,11 +105,24 @@ def require_identity():
         die("set AGE_IDENTITY_FILE to the operator's age identity to open the recovery bundle")
 
 
+def valid_path(path):
+    try:
+        doku_secrets.check_path(path)
+    except doku_secrets.InvalidPathError:
+        return False
+    return True
+
+
+def check_paths(paths):
+    """The paths, each checked by doku-secrets (InvalidPathError, exit 2, names the path)."""
+    return [doku_secrets.check_path(path) for path in paths]
+
+
 def infisical_paths():
     """Every Infisical folder that holds secrets; refused as a whole, before anything is read from Phase or written,
     when one is not a valid Phase path (the old script copied such folders as they were)."""
     paths = [p for p in ["/"] + infisical_folders() if infisical_read(p)]
-    invalid = [p for p in paths if not PATH_RE.match(p)]
+    invalid = [p for p in paths if not valid_path(p)]
     if invalid:
         die("Infisical folders that are not valid Phase paths (lower-case, digits, '-'): " + ", ".join(invalid)
             + "; rename them in Infisical first, nothing was written")
