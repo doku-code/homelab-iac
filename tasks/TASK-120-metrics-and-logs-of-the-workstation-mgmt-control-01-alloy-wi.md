@@ -141,7 +141,7 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/workstation-agent.py | other hosts' configuration byte-identical to 245e6377a; the journal allow-list on 28 entries; systemd lines rebuilt from fields and guarded; no process collection; direct write path; play and Make target | `.venv/bin/python tests/workstation-agent.py` | PASS; ten mutations of the role each caught |
+| tests/workstation-agent.py | other hosts' configuration byte-identical to 245e6377a; the journal allow-list on 35 entries (user space through `/dev/kmsg` included); the rendered `loki.process` stages run on 15 entries with the line each ships; Alloy's level pinned; FUSE and account-chosen mount paths excluded; the alloy account without `adm`; no history at the first start; no process collection; direct write path; play and Make target | `.venv/bin/python tests/workstation-agent.py` | PASS; ten mutations of the role each caught; each review fix's test fails without it |
 | tests/observability.py (`workstation_rules`, PromQL `rate`) | CPU pressure and swap rules fire on the modelled 2026-12-07, stay silent on a budgeted day and without swap; disk rule silent at 76 %, firing at 90 %; inhibitions; guide rows | `.venv/bin/python tests/observability.py` | PASS |
 | tests/homepage.py, tests/service-integration.py | the Workstation card with its status line | as named | PASS |
 
@@ -150,6 +150,7 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
 | offline tests above | PASS | branch task/task-120-workstation-agent | 2026-12-07 |
+| review 120 (privacy): blocker (kernel transport through `/dev/kmsg`) and findings 2, 3, 7, 8 fixed, the first start without history; findings 4, 6 stated in the guide; 5 a note in the defaults | PASS offline, one commit and one failing-without-it test each | the lead's review brief; alerts guide, "The workstation's agent" | 2026-12-07 |
 | agent on the workstation, its lines in Loki, the dashboard row, the alerts loaded | not verified (live, the lead) | alerts guide, "The workstation's agent" | |
 | Alloy reads only the system journal files; systemd's field names | not verified (live) | alerts guide, "Not verified until read live" | |
 | root PSI includes the gate unit's throttling | not verified (read during the next gate) | | |

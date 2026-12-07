@@ -56,6 +56,10 @@ alloy_agent_workstation: "{{ 'mgmt_control' in group_names }}"
 #     dropped, not shipped as text. So the merge gate's units, the workers' scopes and the runners appear as start, stop
 #     and result lines; their own output never does (870 lines of gate output in 2000: test logs, which quote paths and
 #     command lines; the gate's figures already reach VictoriaMetrics through its report).
+# apt's error lines quote the repositories' URLs: the redaction masks a password in user:pass@, not a token in a URL
+# path, and the shared redaction has no rule for it (one would change every host's pipeline). The workstation's
+# sources carry neither (the lead counted them on 2026-12-07, review 120, finding 5): a source with a path token
+# would need that rule first.
 alloy_agent_journal_units:
   - ssh.service
   - apt-daily.service
