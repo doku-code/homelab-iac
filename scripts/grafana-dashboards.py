@@ -270,6 +270,31 @@ def ci():
             description="From the gate's reports in .local/merge-gate; job is the step's name.")
     b.table("Gate steps: each step's latest duration within 7 days, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
             steps=[("text", None), ("yellow", 120), ("red", 300)])
+    # The windows of the regression warnings in services/observability/alerts.yml (CiGateStepSlower, CiWorkflowSlower,
+    # CiQueueSlower): the median of the last day against the median of the 14 days before it.
+    b.row("Regressions: the last day against the 14 days before")
+
+    def windows(series):
+        return f"quantile_over_time(0.5, {series}[1d])", f"quantile_over_time(0.5, {series}[14d] offset 1d)"
+
+    gate_recent, gate_base = windows('homelab_ci_gate_step_seconds{conclusion="success"}')
+    b.graph("Gate steps: median of the last day against the 14 days before (the eight slowest)",
+            [(f"{gate_recent} and topk(8, {gate_base})", "{{job}}: last day"), (f"topk(8, {gate_base})", "{{job}}: 14 days before")], "s", w=24, h=9,
+            description="CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 "
+                        "and 10 successful runs, for 6 hours. One slow run moves neither median.")
+    run_recent, run_base = windows(f'homelab_ci_run_duration_seconds{{conclusion="success",{r}}}')
+    b.graph("Successful runs: median of the last day against the 14 days before",
+            [(f"{run_recent} and topk(8, {run_base})", "{{repository}} {{workflow}}: last day"),
+             (f"topk(8, {run_base})", "{{repository}} {{workflow}}: 14 days before")], "s",
+            description="CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.")
+    queue_recent, queue_base = windows(f"homelab_ci_run_queue_seconds{{{r}}}")
+    b.graph("Queue time: median of the last day against the 14 days before",
+            [(queue_recent, "{{repository}} {{workflow}}: last day"), (queue_base, "{{repository}} {{workflow}}: 14 days before")], "s",
+            description="CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.")
+    b.table("Gate steps now: the last day's median divided by the 14 days before's (enough runs in both)",
+            f'sort_desc({gate_recent} / {gate_base} and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[1d]) >= 5 '
+            f'and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[14d] offset 1d) >= 10)', "none", h=8,
+            steps=[("text", None), ("yellow", 1.5)], description="1.5 is the warning's ratio; it also needs 60 s more and 6 hours.")
     return b
 
 

@@ -675,6 +675,62 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The CI collector has not read {{ $labels.repository }} for an hour (deleted, renamed, private without a token, or Forgejo failing): .local/ci-collector/report.json on the workstation"}
+      # Regression warnings (TASK-112), never a gate: per gate step, workflow and queue, the median of the last day
+      # against the median of the 14 days before it (offset 1d keeps the two windows apart). One sample per run at its
+      # end, at irregular times: only *_over_time over a window sees them (an instant selector finds a sample only
+      # within 5 minutes of a run, -search.maxStalenessInterval, and nothing between runs). Numbers, one line each:
+      # - median, not mean or max: one slow run (a gate beside heavy tests, swap full) moves neither median;
+      # - recent 1d with >= 5 runs: about a third of the gate's daily runs; a median of 5 needs 3 slow runs to move;
+      # - baseline 14d offset 1d with >= 10 runs: two weeks of weekdays and weekends, within the 90 days kept; a deliberate
+      #   change (a new test) becomes the baseline within two weeks and the warning resolves;
+      # - both relative and absolute: 1.5x (2x for the queue, near zero and bursty) and 60 s for a gate step (a minute on
+      #   the gate is felt; a 2 s step tripling is not), 120 s for a run and for the queue;
+      # - for 6h: the medians move only when runs land; a loaded afternoon whose runs then return to normal resolves.
+      # conclusion="success" only (failed and cancelled runs stop early); the queue has no conclusion (first attempts).
+      # A new or renamed step or workflow has fewer than 10 baseline runs and no alert: its baseline starts one day after
+      # its first run, once 10 successful runs lie in the 14-day window before the last day.
+      - alert: CiGateStepSlower
+        expr: >-
+          quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion="success"}[1d]) > 1.5 * quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion="success"}[14d] offset 1d)
+          and quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion="success"}[1d]) - quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion="success"}[14d] offset 1d) > 60
+          and count_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[1d]) >= 5
+          and count_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[14d] offset 1d) >= 10
+        for: 6h
+        labels: {severity: warning}
+        annotations:
+          summary: >-
+            Merge gate step {{ $labels.job }} ({{ $labels.workflow }}) has a median of {{ $value | humanizeDuration }} over the last day against
+            {{ with printf `quantile_over_time(0.5, homelab_ci_gate_step_seconds{conclusion="success",repository=%q,workflow=%q,job=%q}[14d] offset 1d)` $labels.repository $labels.workflow $labels.job | query }}{{ . | first | value | humanizeDuration }}{{ end }}
+            in the 14 days before (1.5x and 60 s are the thresholds): CI dashboard, row Regressions. A warning, never a
+            gate: still firing after 3 days, the lead opens one work package (docs/guides/ci-runners.md).
+      - alert: CiWorkflowSlower
+        expr: >-
+          quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion="success"}[1d]) > 1.5 * quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion="success"}[14d] offset 1d)
+          and quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion="success"}[1d]) - quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion="success"}[14d] offset 1d) > 120
+          and count_over_time(homelab_ci_run_duration_seconds{conclusion="success"}[1d]) >= 5
+          and count_over_time(homelab_ci_run_duration_seconds{conclusion="success"}[14d] offset 1d) >= 10
+        for: 6h
+        labels: {severity: warning}
+        annotations:
+          summary: >-
+            {{ $labels.repository }} {{ $labels.workflow }}: a successful run has a median of {{ $value | humanizeDuration }} over the last day against
+            {{ with printf `quantile_over_time(0.5, homelab_ci_run_duration_seconds{conclusion="success",repository=%q,workflow=%q}[14d] offset 1d)` $labels.repository $labels.workflow | query }}{{ . | first | value | humanizeDuration }}{{ end }}
+            in the 14 days before (1.5x and 120 s are the thresholds): CI dashboard, row Regressions. A warning, never a
+            gate: still firing after 3 days, the lead opens one work package (docs/guides/ci-runners.md).
+      - alert: CiQueueSlower
+        expr: >-
+          quantile_over_time(0.5, homelab_ci_run_queue_seconds[1d]) > 2 * quantile_over_time(0.5, homelab_ci_run_queue_seconds[14d] offset 1d)
+          and quantile_over_time(0.5, homelab_ci_run_queue_seconds[1d]) - quantile_over_time(0.5, homelab_ci_run_queue_seconds[14d] offset 1d) > 120
+          and count_over_time(homelab_ci_run_queue_seconds[1d]) >= 5
+          and count_over_time(homelab_ci_run_queue_seconds[14d] offset 1d) >= 10
+        for: 6h
+        labels: {severity: warning}
+        annotations:
+          summary: >-
+            {{ $labels.repository }} {{ $labels.workflow }}: a run's wait for a runner has a median of {{ $value | humanizeDuration }} over the last day against
+            {{ with printf `quantile_over_time(0.5, homelab_ci_run_queue_seconds{repository=%q,workflow=%q}[14d] offset 1d)` $labels.repository $labels.workflow | query }}{{ . | first | value | humanizeDuration }}{{ end }}
+            in the 14 days before (2x and 120 s are the thresholds): CI dashboard, row Regressions. A warning, never a
+            gate: still firing after 3 days, the lead opens one work package (docs/guides/ci-runners.md).
       # AutomationJobStale sees only a job that pushed a success in the last seven days: one that never ran (or never
       # succeeded) has no series, and one silent for a week drops out of its window. The jobs expected to report are
       # named here: the NetBox sync (every 15 minutes, success only) and the wiki publication's freshness check.

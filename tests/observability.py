@@ -240,7 +240,8 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, label_replace, time. Staleness: an
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
+    between ranks, as Prometheus), label_replace, time. Staleness: an
     instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
     TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
                        r'|(?P<op>==|!=|<=|>=|=~|!~|[-+*/<>(){}\[\],=])|(?P<id>[A-Za-z_:][A-Za-z0-9_:]*))')
@@ -320,7 +321,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "label_replace", "time"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time"):
             self.take()
             self.take("(")
             args = []
@@ -403,6 +404,16 @@ class PromQL:
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
             if name == "max_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "quantile_over_time":
+                q = self.eval(args[0], series, at)
+                result = []
+                for labels, values in self.eval(args[1], series, at):
+                    ordered, rank = sorted(values), q * (len(values) - 1)
+                    low = int(rank)
+                    high = min(low + 1, len(ordered) - 1)
+                    value = ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
+                    result.append(({k: v for k, v in labels.items() if k != "__name__"}, float(value)))
+                return result
             if name == "absent":
                 if self.eval(args[0], series, at):
                     return []
@@ -793,7 +804,7 @@ def ci_metrics():
     assert all(p["datasource"]["uid"] == "prometheus" for p in board["panels"] if p["type"] != "row")
     rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]]
     ci_rules = [r for r in rules if "homelab_ci_" in r["expr"]]
-    assert [r["alert"] for r in ci_rules] == ["CiCollectorNotRunning", "CiRepositoryUnreadable"], [r["alert"] for r in ci_rules]
+    assert [r["alert"] for r in ci_rules] == ["CiCollectorNotRunning", "CiRepositoryUnreadable", *REGRESSIONS], [r["alert"] for r in ci_rules]
     assert all(r["labels"]["severity"] == "warning" and r["annotations"]["summary"] for r in ci_rules)
     assert "absent_over_time(homelab_ci_collector_last_run_timestamp_seconds[7d])" in ci_rules[0]["expr"] and "> 1800" in ci_rules[0]["expr"]
     # A repository the collector could not read at any push of the last hour (deleted, renamed, private without a
@@ -825,17 +836,122 @@ def ci_metrics():
     assert "homelab_ci_" not in (OBS / "cluster.alloy").read_text() + (OBS / "infrastructure.alloy").read_text(), "pushed, not scraped"
 
 
+# The regression warnings (TASK-112): alert -> (series, the matcher every window carries, ratio, seconds).
+REGRESSIONS = {
+    "CiGateStepSlower": ("homelab_ci_gate_step_seconds", 'conclusion="success"', 1.5, 60),
+    "CiWorkflowSlower": ("homelab_ci_run_duration_seconds", 'conclusion="success"', 1.5, 120),
+    "CiQueueSlower": ("homelab_ci_run_queue_seconds", "", 2, 120),
+}
+
+
+def ci_regressions():
+    """The regression warnings: the median of the last day against the median of the 14 days before, both a relative and
+    an absolute threshold, enough runs in both windows, successful runs only, held 6 hours; warnings, never a gate.
+    Evaluated with the offline PromQL above over runs stamped as the collector stamps them (one sample per run at its
+    end, at irregular times); the medians are also computed in Python on the same samples."""
+    import statistics
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    day, now = 86400, 30 * 86400 + hm("12:00")
+    for name, (metric, matcher, ratio, seconds) in REGRESSIONS.items():
+        rule = rules[name]
+        assert rule["for"] == "6h" and rule["labels"] == {"severity": "warning"}, name
+        selector = f"{metric}{{{matcher}}}" if matcher else metric
+        recent, base = f"quantile_over_time(0.5, {selector}[1d])", f"quantile_over_time(0.5, {selector}[14d] offset 1d)"
+        assert rule["expr"] == (f"{recent} > {ratio:g} * {base} and {recent} - {base} > {seconds} "
+                                f"and count_over_time({selector}[1d]) >= 5 and count_over_time({selector}[14d] offset 1d) >= 10"), rule["expr"]
+        assert balanced(rule["expr"]) and PromQL(rule["expr"]).tree, name
+        summary = rule["annotations"]["summary"]
+        assert "$value | humanizeDuration" in summary and "CI dashboard, row Regressions" in summary and "never a gate" in summary, name
+        assert f"{ratio:g}x and {seconds} s" in summary, name
+
+        def labels_of(step):
+            labels = {"__name__": metric, "repository": "Homelab/homelab-iac", "workflow": "validate.yml"}
+            labels["job" if metric == "homelab_ci_gate_step_seconds" else "workflow"] = step  # a case: a step or a workflow
+            if matcher:
+                labels["conclusion"] = "success"
+            return labels
+
+        def runs(step, values, first, last, conclusion="success"):
+            """len(values) runs spread evenly (not on the minute) between first and last before now."""
+            labels = labels_of(step) | ({"conclusion": conclusion} if matcher else {})
+            gap = (first - last) / max(1, len(values) - 1)
+            return (labels, [(round(now - first + i * gap) + 17, float(v)) for i, v in enumerate(values)])
+
+        normal = [300 + (i * 37) % 41 - 20 for i in range(28)]  # 280..320 s, two a day for 14 days
+        history = lambda step, values=normal: runs(step, values, 15 * day - 3600, day + 3600)
+        slow = [700, 720, 690, 710, 705, 730, 715, 700]  # 8 runs from 23 to 7 hours ago, 2.3x and +400 s
+        series = [history("held"), runs("held", slow, 23 * 3600, 7 * 3600)]
+        # one slow run among normal ones: neither median moves (the gate beside heavy tests with the swap full)
+        series += [history("one slow"), runs("one slow", [300, 290, 2000, 310, 305, 295, 300], 22 * 3600, 3600)]
+        # slow but only 4 runs in the day; slow with only 9 runs in the baseline
+        series += [history("few recent"), runs("few recent", slow[:4], 20 * 3600, 8 * 3600)]
+        series += [history("few baseline", normal[:9]), runs("few baseline", slow, 23 * 3600, 7 * 3600)]
+        # new or renamed: no baseline at all
+        series += [runs("new", slow, 23 * 3600, 7 * 3600)]
+        # failed and cancelled runs (quick failures before, timeouts now) move neither window: conclusion is a label, so
+        # they are series of their own, and only the successful one is asked for
+        series += [history("failures"), runs("failures", [400] * 6, 22 * 3600, 7 * 3600)]
+        if matcher:
+            series += [runs("failures", [5] * 40, 15 * day - 7200, day + 7200, "failure"),
+                       runs("failures", [3000] * 6, 22 * 3600, 7 * 3600, "failure"),
+                       runs("failures", [3000] * 6, 22 * 3600, 7 * 3600, "cancelled")]
+        # one threshold only: a short step five times slower by less than the seconds; a long one slower by the seconds
+        # but less than the ratio
+        series += [history("short", [10] * 20), runs("short", [10 + seconds - 5] * 8, 23 * 3600, 7 * 3600)]
+        long_base = [4 * seconds / (ratio - 1)] * 20
+        series += [history("long", long_base), runs("long", [long_base[0] * (1 + (ratio - 1) * 0.9)] * 8, 23 * 3600, 7 * 3600)]
+        # held, but only for 4 hours: slow runs from 4 hours ago, after a normal morning
+        series += [history("brief"), runs("brief", [300] * 5, 20 * 3600, 6 * 3600), runs("brief", slow, 4 * 3600, 600)]
+        merged = {}  # one series per label set, as VictoriaMetrics stores them
+        for labels, samples in series:
+            merged.setdefault(PromQL.key(labels, None) + (("__name__", metric),), (labels, []))[1].extend(samples)
+        series = [(labels, sorted(samples)) for labels, samples in merged.values()]
+        fired = firing(rule, series, now)
+        expected = {PromQL.key(labels_of("held"), None)}
+        assert fired == expected, f"{name}: {fired}"
+        # the arithmetic in Python on the same samples: the held step's medians and counts at now
+        held = [v for l, values in series if l == labels_of("held") for t, v in values]
+        recent_values = [v for l, values in series if l == labels_of("held") for t, v in values if now - day < t <= now]
+        base_values = [v for l, values in series if l == labels_of("held") for t, v in values if now - 15 * day < t <= now - day]
+        assert len(recent_values) == 8 and len(base_values) == 28 and len(held) == 36
+        assert statistics.median(recent_values) > ratio * statistics.median(base_values)
+        assert statistics.median(recent_values) - statistics.median(base_values) > seconds
+        value = {PromQL.key(l, None): v for l, v in PromQL(rule["expr"]).evaluate(series, now)}
+        assert value == {PromQL.key(labels_of("held"), None): statistics.median(recent_values),
+                         PromQL.key(labels_of("brief"), None): statistics.median(slow + [300] * 5)}, value  # brief: pending, not held 6 h
+        # the annotation's baseline query, its labels filled as Go's %q fills them, gives the Python median
+        template, names = re.search(r"printf `([^`]*)` ((?:\$labels\.\w+ ?)+)\|", summary).groups()
+        filled = template.replace("%q", "%s") % tuple(json.dumps(labels_of("held")[n.split(".")[1]]) for n in names.split())
+        assert [v for _, v in PromQL(filled).evaluate(series, now)] == [statistics.median(base_values)], filled
+        # every label the alert carries is one its series already has: no new label, nothing unbounded
+        assert {k for k, _ in next(iter(fired))} == set(labels_of("held")) - {"__name__"}
+        if matcher:  # without the success matcher, quick failures turned timeouts would be a regression of their own
+            loose = dict(rule, expr=rule["expr"].replace("{" + matcher + "}", ""))
+            assert PromQL.key({**labels_of("failures"), "conclusion": "failure"}, None) in firing(loose, series, now), name
+    # The dashboard shows each warning's two windows, in one row: what fired can be read in one view.
+    board = json.loads((OBS / "dashboards/ci.json").read_text())
+    row = next(i for i, p in enumerate(board["panels"]) if p["type"] == "row" and p["title"].startswith("Regressions"))
+    shown = " ".join(t["expr"] for p in board["panels"][row + 1:] for t in p.get("targets", []))
+    for name, (metric, matcher, _, _) in REGRESSIONS.items():
+        found = re.findall(rf"quantile_over_time\(0\.5, {metric}(\{{[^}}]*\}})?(\[\w+\](?: offset 1d)?)\)", shown)
+        assert {w for m, w in found} == {"[1d]", "[14d] offset 1d"} and all(matcher in m for m, _ in found), (name, found)
+        assert name in json.dumps(board["panels"][row + 1:]), f"{name} is named on its panel"
+    print("PASS: the CI regression warnings (gate steps, workflows, queue): held 6 hours fires; one slow run, too few runs, "
+          "a new step, failed runs, one threshold alone and a short regression do not")
+
+
 def main():
     resolver_probe()
     outage_rules()
     fixture_rules()
     ci_metrics()
+    ci_regressions()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:
         print(f"SKIPPED: the chart renderings and the checks after the first one ({reason}); run tests/observability.py where helm and the chart downloads are")
         print("PASS: the resolver probe and its alert (TASK-091), the observability VM's releases, rules and Alertmanager, "
-              "the CI dashboard's allow-list (TASK-112)")
+              "the CI dashboard's allow-list and the regression warnings (TASK-112)")
 
 
 def charts_and_collectors():
