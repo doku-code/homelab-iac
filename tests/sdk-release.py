@@ -299,6 +299,9 @@ def artifact_zip(files: dict[str, bytes], extra: dict[str, bytes] | None = None)
 
 
 def uploader_cases():
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED sdk-release-upload against the fake Forgejo: no loopback in the merge gate's steps unit (CI runs it)")
+        return
     with tempfile.TemporaryDirectory(prefix="sdk-release-test-") as directory:
         base = Path(directory)
         repo = base / "work"
