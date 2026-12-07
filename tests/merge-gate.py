@@ -1081,8 +1081,28 @@ def check_gate_concurrency(tmp: Path):
     assert running == 2, f"at most MERGE_GATE_JOBS at once, and that many: {running}"
     assert starts["after"] >= max(ends[n] for n in "abcd"), "a barrier starts after every step before it"
     timing = re.search(r"^merge-gate: timing steps=([0-9.]+)s summed=([0-9.]+)s jobs=2 concurrent=4$", out, re.M)
-    assert timing and float(timing.group(1)) < float(timing.group(2)), out
+    assert timing, out  # its seconds are not compared: this test itself runs inside a loaded gate
     assert out.index("merge-gate: timing ") < out.index("merge-gate: PASS "), "nothing of the gate's after the result"
+
+    # A barrier between concurrent steps: it starts after the concurrent step before it has ended, and the concurrent
+    # steps after it start when it has ended (and overlap with each other again). Order and overlap, never seconds.
+    (marks / "times").unlink()
+    barrier_step = ('      - name: mid\n        run: |\n'
+                    '          echo "start mid $(date +%s.%N) $$" >> "$MARKS/times"\n          sleep 0.5\n'
+                    '          echo "end mid $(date +%s.%N)" >> "$MARKS/times"')
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle="\n".join((concurrent_steps(("a", "1"), ("b", "0.2")), barrier_step,
+                                       concurrent_steps(("c", "1"), ("d", "1")))))})
+    commit_all(repo, env, "toy: a barrier between concurrent checks")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4"), check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    starts, ends, _ = intervals(marks)
+    assert starts["mid"] >= max(ends["a"], ends["b"]), "a barrier waits for every concurrent step before it"
+    assert min(starts["c"], starts["d"]) >= ends["mid"], "concurrent steps after a barrier wait for it"
+    assert starts["c"] < ends["d"] and starts["d"] < ends["c"], "and overlap with each other again"
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=concurrent_steps(("a", "1.5"), ("b", "0.2"), ("c", "1.5"), ("d", "0.2")))})
+    commit_all(repo, env, "toy: four concurrent checks again")
 
     # MERGE_GATE_JOBS=1: every step alone, in order, as before.
     (marks / "times").unlink()
@@ -1100,11 +1120,10 @@ def check_gate_concurrency(tmp: Path):
     write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
         marks=marks, middle=concurrent_steps(("slow", "30"), ("fail", "0.3"), ("later", "0.1")))})
     commit_all(repo, env, "toy: a failure beside a slow check")
-    start = time.monotonic()
     result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="3", MERGE_GATE_STOP_GRACE="2"),
                  check=False)
     out = result.stdout + result.stderr
-    assert result.returncode == 1 and time.monotonic() - start < 20, out
+    assert result.returncode == 1, out  # stopped, not waited for: "slow" never reaches its end (below)
     assert re.search(r"^merge-gate: FAIL step 5/\d+ validate\.yml: fail \(exit 2, [0-9.]+s\)$", out, re.M), out
     assert re.search(r"^merge-gate: cancel  4/\d+ validate\.yml: slow \(stopped after [0-9.]+s: step 5 failed\)$", out, re.M), out
     assert re.search(r"^merge-gate: cancel  7/\d+ validate\.yml: after \(not started: step 5 failed\)$", out, re.M), out
@@ -1625,6 +1644,27 @@ def check_gate(tmp: Path):
     (plan_dir / "plan.tsv").chmod(0o644)
     result = run(["bash", str(gate), str(repo), lead_planned], tmp, steps_env, check=False)
     assert result.returncode == 1 and "writable by the gate" in result.stdout, result.stdout
+    # concurrent.tsv (TASK-112) is bound like the plan: read-only, well-formed, naming run steps of the plan only.
+    plan_rows = [line.split("\t") for line in (plan_dir / "plan.tsv").read_text().splitlines()]
+    skip_index = next(r[0] for r in plan_rows if r[1] == "skip")
+    maps_index = next(r[0] for r in plan_rows if r[1] == "maps")
+    (plan_dir / "plan.tsv").chmod(0o444)
+    for content, writable, message in (("", True, "the plan's concurrent.tsv in"),
+                                       ("x\tforged\n", False, "the plan's concurrent.tsv has a malformed line"),
+                                       ("0\tforged\n", False, "the plan's concurrent.tsv has a malformed line"),
+                                       (f"{skip_index}\tforged\n", False, f"names step {skip_index}, which is not a run step"),
+                                       (f"{maps_index}\tforged\n", False, f"names step {maps_index}, which is not a run step"),
+                                       ("99\tforged\n", False, "names step 99, which is not a run step")):
+        plan_dir.chmod(0o755)
+        (plan_dir / "concurrent.tsv").chmod(0o644)
+        (plan_dir / "concurrent.tsv").write_text(content)
+        (plan_dir / "concurrent.tsv").chmod(0o644 if writable else 0o444)
+        plan_dir.chmod(0o555)
+        (marks / "order").unlink(missing_ok=True)
+        result = run(["bash", str(gate), str(repo), lead_planned], tmp, steps_env, check=False)
+        assert result.returncode == 1 and message in result.stdout, (content, result.stdout)
+        assert not (marks / "order").exists(), "refused before any step"
+    plan_dir.chmod(0o755)
     for leftover in tmp.glob("merge-gate.*"):
         shutil.rmtree(leftover)
     (marks / "expected").write_text("")

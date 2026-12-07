@@ -224,11 +224,17 @@ fi
 # Read once, before any step runs: nothing a step writes changes what runs after it.
 mapfile -t rows < "$plan/plan.tsv"
 # The steps main's parser marked concurrent (absent: none, every step a barrier). Bound to the plan like plan.tsv.
-declare -A concurrent=()
+declare -A concurrent=() plan_action=()
 if [[ -f $plan/concurrent.tsv ]]; then
   [[ $plan_source == own || ! -w $plan/concurrent.tsv ]] || fail "the plan's concurrent.tsv in $plan is writable by the gate"
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r index action _ <<<"$row"
+    [[ $action == require ]] || plan_action[$index]=$action
+  done
   while IFS=$'\t' read -r index _; do
     [[ $index =~ ^[1-9][0-9]{0,3}$ ]] || fail "the plan's concurrent.tsv has a malformed line"
+    # Only a run step can overlap: a skip, the generated-docs step or an index the plan lacks means another parser.
+    [[ ${plan_action[$index]:-} == run ]] || fail "the plan's concurrent.tsv names step $index, which is not a run step of the plan"
     concurrent[$index]=1
   done < "$plan/concurrent.tsv"
 fi
