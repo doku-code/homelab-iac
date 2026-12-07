@@ -11612,7 +11612,8 @@
         "Response",
         "Usage example",
         "Known limitations",
-        "Verification"
+        "Verification",
+        "Native MCP endpoint (read without credentials on 2026-12-07)"
       ],
       "relations": {
         "related": [

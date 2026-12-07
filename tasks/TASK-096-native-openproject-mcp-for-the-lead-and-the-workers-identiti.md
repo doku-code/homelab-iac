@@ -7,7 +7,7 @@ status: planned
 priority: high
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-07
 tags:
 - openproject
 - mcp
@@ -28,6 +28,7 @@ tests_justification: ''
 verification_commands: []
 evidence:
 - '2026-12-05: M026 adds to this task the audit of OpenProject authentication and MCP: human sign-in, the lead identity, worker permissions, MCP transport and authentication independent of any interactive redirect, API v3 authentication, project access, work package operations and negative-access tests'
+- '2026-12-07 read without credentials: the deployed 18.0.1 answers POST /mcp with 401 and ''WWW-Authenticate: Bearer … scope="mcp"'', and publishes OAuth metadata (scopes api_v3, scim_v2, mcp, bcf_v2_1; grants authorization_code, client_credentials, refresh_token; no dynamic registration): a native endpoint exists (reference document, section ''Native MCP endpoint''). Not verified: tools, what the Community edition serves, which credential it accepts'
 program:
   repo: homelab-iac
   stage: planned
