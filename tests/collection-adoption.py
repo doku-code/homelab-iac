@@ -9,6 +9,9 @@ homelab-iac's adoption values (ansible/vars/storage.yml) and compares them byte 
 role renders from its own defaults; compares every file, mount, package, service, handler and host name the
 three roles set. Pure Jinja rendering, configured like Ansible's template module: nothing runs against a host,
 localhost included. Needs `make collections` first.
+
+test_no_new_copies (TASK-109, audit A1-13) fails when a new copy of what a published package owns appears: a local
+VM module or inline VM root, a Proxmox or NetBox HTTP client, a role of the collection; allow-lists name today's state.
 """
 import hashlib
 import io
@@ -260,6 +263,103 @@ def test_playbooks_use_the_collection():
     assert storage["vars_files"] == ["../vars/storage.yml"]
     assert load(PLAYBOOKS / "configure-guests.yml")[0]["roles"][0] == "doku.infra.guest_base"
 
+# ───────────────────────── no new copy of what a published package owns (TASK-109, audit A1-13) ─────────────────────────
+# Each allow-list is the state of 2026-12-07 with its reason: the check passes today and fails on a new copy. Remove an
+# entry when its copy goes; add one only with a reason a reviewer accepts.
+
+# Local OpenTofu modules that declare a Proxmox VM. The published module is doku-tofu-modules `headless-vm`.
+LOCAL_VM_MODULES = {
+    "terraform/modules/headless-vm": "the retired copy, kept only for the Stage A root pve-lab-k3s (guests deleted on "
+                                     "2026-11-21, never applied again); deleted together with that root",
+}
+LOCAL_VM_MODULE_USERS = {"terraform/stacks/pve-lab-k3s"}
+# Roots with their own `resource "proxmox_virtual_environment_vm"` body (audit D2): each switches to the published
+# module when it is next changed, with a no-change plan and `moved` blocks; never as a sweep.
+INLINE_VM_ROOTS = {
+    **dict.fromkeys(("terraform/stacks/authentik", "terraform/stacks/ci-disposable", "terraform/stacks/ci-runner",
+                     "terraform/stacks/dns", "terraform/stacks/home-assistant", "terraform/stacks/k3s",
+                     "terraform/stacks/observability", "terraform/stacks/phase", "terraform/stacks/postgresql",
+                     "terraform/stacks/storage"),
+                    "live OpenTofu root with its own profile (disks, passthrough, agent); adopt the module when next changed"),
+    "terraform/stacks/pve-management-control": "live root whose state exists only on the workstation; adopt only with "
+                                               "a no-change plan run there",
+    **dict.fromkeys(("terraform/stacks/deb13-monitoring", "terraform/stacks/pve-lab-controller",
+                     "terraform/stacks/pve-lab-workstations"),
+                    "legacy Terraform root (ADR-007), its directory never touched"),
+    "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check",
+}
+# Raw HTTP clients. Proxmox: scripts/proxmox_read.py. NetBox: doku-netbox (doku_netbox.client.NetBox, its CLI).
+PROXMOX_CLIENTS = {
+    "scripts/proxmox_read.py": "the shared GET-only Proxmox client of the scripts",
+    "services/homepage/metrics/server.py": "runs in the Homepage pod, built from services/homepage/metrics alone: "
+                                           "scripts/ is not on its path",
+}
+NETBOX_HTTP = {
+    "scripts/netbox-sync.py": "reads through doku-netbox; raw HTTP only for token provisioning and the prune DELETE, "
+                              "the two calls the package deliberately lacks",
+    "scripts/sso-check.py": "signs in through Authentik in a browser session to prove SSO; not an API client",
+    "scripts/disposable-vm.py": "urllib for VictoriaMetrics queries only; NetBox through the doku-netbox CLI",
+    "scripts/pbs-alert-check.py": "urllib for Alertmanager only; NetBox leases through the doku-netbox CLI",
+    "scripts/windmill-admin.py": "urllib for Windmill's API only; hands the NetBox token to a Windmill variable",
+    "scripts/proxmox_read.py": "names netbox-sync.py in its documentation only",
+}
+SCANNED = ("scripts", "services", "windmill", "ansible/roles", "ansible/playbooks", "terraform", "modules", "stacks")
+HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp\.client\b|^\s*import requests\b|\brequests\.(?:get|post|Session)\b", re.M)
+VM_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_vm"', re.M)
+MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
+
+
+def scanned(*patterns):
+    for top in SCANNED:
+        for pattern in patterns:
+            for path in sorted((ROOT / top).rglob(pattern)):
+                if ".terraform" not in path.parts:
+                    yield path, path.relative_to(ROOT).as_posix()
+
+
+def test_no_new_copies():
+    found_modules, found_roots, users = set(), set(), set()
+    for path, _ in scanned("*.tf"):
+        text = path.read_text()
+        directory = path.parent.relative_to(ROOT).as_posix()
+        if VM_RESOURCE.search(text):
+            (found_modules if "/modules/" in f"/{directory}/" else found_roots).add(directory)
+        for source in MODULE_SOURCE.findall(text):
+            if source.startswith(".") and posixpath.normpath(posixpath.join(directory, source)) in LOCAL_VM_MODULES:
+                users.add(directory)
+    assert found_modules == set(LOCAL_VM_MODULES), \
+        f"a local VM module besides the allow-list: {sorted(found_modules - set(LOCAL_VM_MODULES))}; use doku-tofu-modules headless-vm"
+    assert users == LOCAL_VM_MODULE_USERS, f"roots on the retired local module: {sorted(users)}; pin doku-tofu-modules by commit"
+    assert found_roots == set(INLINE_VM_ROOTS), (
+        f"new inline proxmox_virtual_environment_vm: {sorted(found_roots - set(INLINE_VM_ROOTS))} (use doku-tofu-modules "
+        f"headless-vm); gone, remove from INLINE_VM_ROOTS: {sorted(set(INLINE_VM_ROOTS) - found_roots)}")
+
+    proxmox, netbox = set(), set()
+    for path, relative in scanned("*.py", "*.sh", "*.j2"):
+        text = path.read_text(errors="replace")
+        if "PVEAPIToken" in text:
+            proxmox.add(relative)
+        if re.search(r"(?i)netbox", text) and HTTP_CALL.search(text):
+            netbox.add(relative)
+    assert proxmox == set(PROXMOX_CLIENTS), (
+        f"a Proxmox client outside scripts/proxmox_read.py: {sorted(proxmox - set(PROXMOX_CLIENTS))}; "
+        f"gone, remove from PROXMOX_CLIENTS: {sorted(set(PROXMOX_CLIENTS) - proxmox)}")
+    assert netbox == set(NETBOX_HTTP), (
+        f"raw HTTP beside NetBox: {sorted(netbox - set(NETBOX_HTTP))}; read NetBox through doku-netbox "
+        f"(windmill/f/netbox shows how); gone, remove from NETBOX_HTTP: {sorted(set(NETBOX_HTTP) - netbox)}")
+
+    # Every role of the installed collection belongs to the collection only: no local role of that name, and no
+    # playbook names it unqualified.
+    owned = sorted(p.name for p in (NEW / "roles").iterdir() if p.is_dir())
+    assert set(FORMER_ROLES) <= set(owned), owned
+    for role in owned:
+        assert not (ROOT / "ansible/roles" / role).exists(), f"ansible/roles/{role}: a role doku.infra owns"
+        for playbook in sorted(PLAYBOOKS.glob("*.yml")):
+            for play in load(playbook) or []:
+                for entry in play.get("roles") or []:
+                    name = entry if isinstance(entry, str) else entry.get("role")
+                    assert name != role, f"{playbook.name}: {role} unqualified; use doku.infra.{role}"
+
 
 def extract_former_roles(target):
     """ansible/roles/<former role> of FORMER_ROLES_COMMIT, extracted below `target`; returns the roles directory."""
@@ -294,9 +394,11 @@ def run_tests():
     test_headless_baseline_equivalent()
     test_guest_base_equivalent()
     test_playbooks_use_the_collection()
+    test_no_new_copies()
     print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; nfs_server files byte-identical, "
           f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
-          "playbooks use the collection")
+          "playbooks use the collection; no new local VM module, inline VM root, Proxmox or NetBox HTTP client, "
+          "or role the collection owns")
 
 
 if __name__ == "__main__":
