@@ -413,7 +413,8 @@ def uploader_cases():
                 state["requests"].clear()
                 code, output = upload(**arguments)
                 assert code == 1 and needle in output, (arguments, output)
-            assert state["requests"] == [], "a repository not in the table is refused before any read"
+                if "repository" in arguments:
+                    assert state["requests"] == [], "a repository not in the table is refused before any read"
             # The artifact: expired, an extra file, a member in a directory, bytes that are not the tagged source.
             original = state["zips"][101]
             state["artifacts"][0]["expired"] = True
