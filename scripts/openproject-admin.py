@@ -297,6 +297,7 @@ class Admin:
         self.login, self._password = login, password
         self.new_session = session_factory
         self.ids: dict[str, dict[str, str]] = {"statuses": {}, "types": {}, "roles": {}, "fields": {}}
+        self.mismatches: list[str] = []   # the form check: every form that differs from 18.0.1, read without writing
         self.admin_id: str | None = None
 
     def __repr__(self):
@@ -1136,22 +1137,35 @@ class Admin:
                         login=self.login, password="", session_factory=self.new_session)
             dry.admin_id = self.admin_id
             dry.steps()
+            if dry.mismatches:
+                for line in dry.mismatches:
+                    self.r.problem("form", line.split(":", 1)[0], line)
+                raise Stop(f"form check: {len(dry.mismatches)} form(s) differ from {VERSION} (listed above); "
+                           "nothing written")
         self.steps()
+
+    def checked(self, step, *args):
+        """Run one step. In a read-only pass (plan, apply's form check) a form that differs from 18.0.1 is recorded
+        as a PROBLEM and the next step runs, so one plan shows every form that differs; a writing pass stops."""
+        if self.apply:
+            return step(*args)
+        try:
+            return step(*args)
+        except web.FormMismatch as mismatch:
+            self.mismatches.append(str(mismatch))
+            self.r.problem("form", str(mismatch).split(":", 1)[0], str(mismatch))
+            return None
 
     def steps(self):
         self.any_role = next((str(e["id"]) for e in collection(self.s, "roles", "roles")), "")
-        self.statuses()
-        self.types()
-        self.roles()
-        self.custom_fields()
-        self.forms()
-        self.workflows()
-        self.admin_token()
+        for step in (self.statuses, self.types, self.roles, self.custom_fields, self.forms, self.workflows,
+                     self.admin_token):
+            self.checked(step)
         projects = self.projects()
-        self.project_types(projects)
-        self.admin_membership(projects)
-        self.accounts()
-        self.boards(projects)
+        self.checked(self.project_types, projects)
+        self.checked(self.admin_membership, projects)
+        self.checked(self.accounts)
+        self.checked(self.boards, projects)
 
     def demo(self):
         self.start()

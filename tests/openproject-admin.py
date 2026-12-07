@@ -334,7 +334,7 @@ for path, name, mode in (("/statuses/new", "status[category]", "drop"), ("/admin
     r = Run()
     (r.fake.drop_field if mode == "drop" else r.fake.require_field)(path, name)
     code, out, err = r("apply")
-    check(code == 1 and name in err and r.fake.writes in ([], [("POST", "/login")]),
+    check(code == 1 and name in out + err and r.fake.writes in ([], [("POST", "/login")]),
           f"form guard ({mode} {name} on {path}): stopped before a write, the field named ({err.strip()})")
 r = Run()
 r("apply")
@@ -342,7 +342,24 @@ r.fake.structure_apply()
 uid = next(u["id"] for u in r.fake.users.values() if u["login"] == "dokulab-reader")
 r.fake.drop_field(f"/users/{uid}/edit", "user[force_password_change]")
 code, out, err = r("plan")
-check(code == 1 and "user[force_password_change]" in err, "form guard: the plan reads the account form too")
+check(code == 1 and "user[force_password_change]" in out, "form guard: the plan reads the account form too")
+
+# one plan shows every form that differs, class by class, then exits 1; apply lists them and writes nothing
+r = Run()
+r.fake.drop_field("/statuses/new", "status[category]")
+r.fake.drop_field("/types/creation_wizard/new", "type[allow_project_variants]")
+r.fake.require_field("/admin/roles/new", "role[colour]")
+r.fake.drop_field("/admin/settings/work_package_custom_fields/new", "type")
+code, out, err = r("plan")
+forms = [line for line in lines(out, "form       ") if "PROBLEM" in line]
+check(code == 1 and len(forms) == 4 and all("form differs" in line for line in forms)
+      and all(n in out for n in ("status[category]", "type[allow_project_variants]", "role[colour]", "has no field type)")),
+      f"plan reports all four forms that differ and exits 1 ({code}; {forms})")
+check(r.fake.writes == [("POST", "/login")] and "token      admin: mint" in out, "plan goes on after them and writes nothing")
+code, out, err = r("apply")
+check(code == 1 and len([x for x in lines(out, "form       ") if "PROBLEM" in x]) == 4 and "form check: 4 form(s) differ" in err
+      and r.fake.writes[-1] == ("POST", "/login") and not [w for w in r.fake.writes if w[0] != "POST" or w[1] != "/login"],
+      f"apply lists every form that differs and writes nothing ({code}; {err.strip()})")
 
 # -- refusals -----------------------------------------------------------------------------------------------------------
 r = Run()

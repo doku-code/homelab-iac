@@ -41,7 +41,8 @@ class WebError(RuntimeError):
                  detail: str = ""):
         self.step, self.method, self.path, self.status = step, method, path, status
         self.messages = [m for m in (messages or []) if m]
-        line = f"{step}: {method} {path}: {status if status is not None else 'no answer'}"
+        unanswered = "form differs" if isinstance(self, FormMismatch) else "no answer"
+        line = f"{step}: {method} {path}: {status if status is not None else unanswered}"
         if detail:
             line += f" ({detail})"
         if self.messages:

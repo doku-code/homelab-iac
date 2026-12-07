@@ -192,8 +192,9 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    - `token admin: mint …`;
    - `plan: N change(s), M waiting, 0 problem(s)`.
 
-   An `error:` line here means a form on the deployed instance differs from 18.0.1 (a missing or unknown field).
-   Nothing has been written.
+   A `form <step>: PROBLEM … form differs (…)` line means a form on the deployed instance differs from 18.0.1 (a
+   missing field or an unknown required one). The plan lists every such form, class by class, then exits 1; with
+   `OPENPROJECT_DEBUG_DIR` set each one's page is kept (values blanked). Nothing has been written.
 3. **Administration apply.** `make openproject-admin-apply OPENPROJECT_ADMIN_APPROVED=yes` → one line per object,
    each write followed by `… (read back)`. In order, it writes:
    - statuses, types, roles and custom fields;
@@ -335,8 +336,10 @@ the deployment, and uses no headless browser.
 Rules:
 - **Plan reads only.** Its one request that is not a read is the sign-in. The sign-in comes before the version guard
   because 18.0.1 shows its version (`coreVersion` of `GET /api/v3`) to an administrator only; then it refuses any
-  version but 18.0.1, before reading any form. It reads every form it would submit and stops at a missing expected field or an unknown required one, naming the
-  field (the form check). Exit codes:
+  version but 18.0.1, before reading any form. It reads every form it would submit and reports each one with a missing expected field or an unknown required
+  field as a `form` PROBLEM naming the field, then goes on to the next class, so one plan shows every form that
+  differs (the form check). Apply runs the same check first and, if any form differs, lists them all and stops
+  before its first write. Exit codes:
   - 0: nothing to do;
   - 2: changes, or objects waiting for `openproject-structure apply`;
   - 1: a problem or a `DIFFERENT` object.
