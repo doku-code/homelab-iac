@@ -17,8 +17,9 @@ locals {
 
 # One VM per entry of var.runners, through the released module. The module sets prevent_destroy: removing an
 # entry fails the plan; retiring a runner is the procedure of docs/guides/ci-runners.md, never a side effect.
+# doku-tofu-modules v1.1.0, pinned by commit because a tag can move (audit A1-06).
 module "runner" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.1.0"
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=5b913ebc50501d47ae2fc8809e3d268efc4b9b41" # v1.1.0
   for_each = var.runners
 
   profile = {
