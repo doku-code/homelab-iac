@@ -638,6 +638,14 @@ def check_parser(tmp: Path):
             assert name in str(error) and ("may only run on" in str(error) or "triggers changed" in str(error)), error
         else:
             raise AssertionError(f"a trigger change of {name} was accepted")
+    # An exact pin is one digest or several (a reviewed trigger change on its way): each is 64 hex characters, the
+    # workflow as it is matches one of them, and nothing but a listed digest is accepted (the case above).
+    for name, rule in M.NOT_GATED.items():
+        if "on_sha256" in rule:
+            pins = (rule["on_sha256"],) if isinstance(rule["on_sha256"], str) else rule["on_sha256"]
+            assert isinstance(pins, tuple) and 1 <= len(pins) <= 2 and len(set(pins)) == len(pins), (name, pins)
+            assert all(re.fullmatch(r"[0-9a-f]{64}", pin) for pin in pins), (name, pins)
+            assert M._on_digest(M.load(ROOT, name)) in pins, f"{name}: its `on:` is none of its pins"
 
     # YAML that Forgejo (YAML 1.2) and PyYAML (1.1) would read differently, or that only serves to blow up: refused.
     for label, text, needle in (
@@ -1166,6 +1174,20 @@ def gone(pid):
     return state == "Z"
 
 
+@contextlib.contextmanager
+def orphans_stay_zombies():
+    """Inside: an orphaned descendant of this process is reparented to it and, once dead, stays a zombie (this
+    process waits for none of them), as under a first process that reaps nothing: the CI job container. Linux's
+    PR_SET_CHILD_SUBREAPER; the zombies end with this process."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(36, 1, 0, 0, 0) == 0, os.strerror(ctypes.get_errno())  # PR_SET_CHILD_SUBREAPER
+    try:
+        yield
+    finally:
+        libc.prctl(36, 0, 0, 0, 0)
+
+
 def gone_soon(pid, seconds=5):
     """gone(), allowing for the moment between KILL and the process's end (the gate exits right after sending it)."""
     deadline = time.monotonic() + seconds
@@ -1260,16 +1282,21 @@ def check_gate_stop(tmp: Path):
     for name in ("stubborn.pid", "times"):
         with contextlib.suppress(FileNotFoundError):
             (marks / name).unlink()
-    gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
-    stubborn = wait_for(marks / "stubborn.pid")
-    marked("exit fail")
-    time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
-    assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
-    gate_process.send_signal(signal.SIGTERM)
-    out, _ = gate_process.communicate(timeout=30)
-    assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
-    assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+    # The killed child is an orphan by then (its leader is gone). Where nothing reaps orphans it stays a zombie, and a
+    # gate that takes a group of zombies for a live one waits out the grace period (60 s here) instead of exiting:
+    # CI's Validate on 2026-12-07, in its job container. The same condition here, on any host.
+    with orphans_stay_zombies():
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="60"))
+        stubborn = wait_for(marks / "stubborn.pid")
+        marked("exit fail")
+        time.sleep(1.5)  # the failure is reaped, the stubborn leader too; the gate waits for the stopped group
+        assert gate_process.poll() is None and not gone(stubborn), "the gate is in its grace period"
+        gate_process.send_signal(signal.SIGTERM)
+        out, _ = gate_process.communicate(timeout=30)
+        assert gate_process.returncode == 143 and "merge-gate: interrupted (TERM)" in out, out
+        assert gone_soon(stubborn), "the child that ignores TERM is killed even when the signal comes during the grace period"
+        assert Path(f"/proc/{stubborn}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z", "it stayed a zombie: the case is the one meant"
     # This test's own sleeps only (the machine is shared: another account's processes are neither ours nor readable).
     naps = run(["pgrep", "-u", str(os.getuid()), "-f", "-x", "sleep 60"], tmp, env, check=False).stdout.split()
     ours = []
@@ -1323,6 +1350,137 @@ def check_gate_signals(tmp: Path):
         mask = int((marks / "sigign").read_text().split()[1], 16)
         for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE):
             assert not mask & (1 << (number - 1)), f"jobs={jobs}: {signal.Signals(number).name} is ignored in the step"
+
+
+# Seams for check_gate_collect: bash imports an exported function, and a function named like a builtin is called
+# before it. No switch of the gate's is involved: what the gate does with `wait` is what it does with bash's own.
+# Every seam answers `wait -n` with 127, as bash 5.2 at its worst (it hands out no child that ended while the shell
+# ran a foreground command): the gate does not call it (checked in the text). What no seam proves: how 5.2 itself
+# keeps a reaped child's status for `wait <pid>`, reads /proc, times `read -t` or ends at a failed $(<file); only a
+# run under 5.2 does (CI's image, or python:3.13-bookworm: a fresh clone mounted read-only, copied to a root-owned
+# /workspace, a venv with pyyaml, a first process that reaps nothing, then this file).
+# A `wait <pid>` that collects the child and then complains as bash does for a pid it does not know (control
+# characters in it): the gate must fail with the step's number and the text cleaned.
+WAIT_NOT_A_CHILD = ('if [ "${1-}" = -n ]; then return 127; fi; '
+                    'if [ $# = 1 ] && [ -e "$WAIT_BREAK" ]; then builtin wait "$1"; '
+                    'printf "bash: wait: pid %s is not a child of this shell\\033[2J\\a\\n" "$1" >&2; return 127; fi; '
+                    'builtin wait "$@"')
+# What bash itself writes at `wait <pid>` for a child ended by a signal it does not handle: its job notice, on the same
+# stderr as wait's complaints, with the child's own status (above 128). It is no lost status.
+WAIT_NOTICE = ('if [ "${1-}" = -n ]; then return 127; fi; builtin wait "$@"; rc=$?; '
+               'if [ $# = 1 ] && [ $rc -gt 128 ]; then '
+               'printf "merge-gate.sh: line 9: %s Killed   ( exec step )\\n" "$1" >&2; fi; return $rc')
+TOGETHER_MAKEFILE = CONCURRENT_MAKEFILE + """\
+# Steps that end in the same instant: each says it started, then waits for the file the test creates once all three
+# run (no clock: a loaded runner only delays it); "oom" kills its own process group as the kernel's OOM killer would
+# (exit 137, never sent by the gate).
+together-%-check:
+\t@echo "$*" >> "$(MARKS)/together"; while [ ! -e "$(MARKS)/go" ]; do sleep 0.01; done; \\
+\t  if [ "$*" = oom ]; then kill -KILL 0; fi
+"""
+# A step whose leader runs under a command name with a newline in it (the name is the candidate's to choose): the
+# gate reads /proc/<pid>/stat of its steps and of every process when it watches stopped groups.
+NEWLINE_STEP = """\
+      - name: newline
+        run: |
+          p="$MARKS/sl$(printf '\\nx')"
+          printf '#!/bin/sh\\nsleep 0.5\\n' > "$p"
+          chmod +x "$p"
+          exec "$p"
+"""
+TOGETHER_STEPS = "\n".join(f"      - name: together-{n}\n        run: make together-{n}-check" for n in ("a", "oom", "b"))
+
+
+def check_gate_collect(tmp: Path):
+    """TASK-112, bash 5.2: the gate never depends on which child `wait -n` hands out. Steps that end in the same instant
+    are each recorded with their own exit status; a step that failed on its own (137, not sent by the gate) is a FAIL
+    and the first failure, never "cancelled" by a later one; fail-fast still holds; a `wait` that loses a status fails
+    the gate with the step's number and clean text. Run with bash's own `wait` and with one that writes bash's notice for a killed child beside its status."""
+    env = toy_env(tmp)
+    marks = tmp / "marks"
+    marks.mkdir()
+    repo = tmp / "toy-collect"
+    write_files(repo, toy_gate_files(marks) | {"Makefile": TOGETHER_MAKEFILE, ".forgejo/workflows/validate.yml":
+                CONCURRENT_VALIDATE.format(marks=marks, middle=TOGETHER_STEPS)})
+    git(repo, env, "init", "-q")
+    commit_all(repo, env, "toy: three checks that end together, one killed")
+    gate = repo / "scripts/merge-gate.sh"
+    assert "wait -n" not in "\n".join(line for line in gate.read_text().splitlines() if not line.lstrip().startswith("#")), \
+        "the gate does not use wait -n"
+    # bash 5.2 ends the shell when $(<file) cannot open its file, even inside a condition (5.3 returns the failure):
+    # the gate reads a file that may be gone (/proc/<pid>/stat) with `read`, and $(<...) only for its own plan.
+    assert all("$plan/sha" in line for line in gate.read_text().splitlines() if "$(<" in line and not line.lstrip().startswith("#")), \
+        "the gate reads no file that may be missing with $(<file)"
+    # Twice: with bash's own wait, and with one that also writes bash's notice for a killed child where wait's
+    # complaints go (bash 5.3 does at times, 2026-12-07): the step keeps its own 137, nothing is "lost".
+    for name, function in (("bash", None), ("a signal notice from wait", WAIT_NOTICE)):
+        run_env = dict(env, MERGE_GATE_JOBS="4")
+        if function:
+            run_env["BASH_FUNC_wait%%"] = f"() {{ {function}; }}"
+        for mark in ("together", "go"):
+            with contextlib.suppress(FileNotFoundError):
+                (marks / mark).unlink()
+        gate_process = subprocess.Popen(["bash", str(gate), ".", "HEAD"], cwd=repo, text=True, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, env=run_env)
+        deadline = time.monotonic() + 120
+        while sorted((marks / "together").read_text().split() if (marks / "together").exists() else []) != ["a", "b", "oom"]:
+            assert time.monotonic() < deadline and gate_process.poll() is None, "the three steps never ran together"
+            time.sleep(0.05)
+        (marks / "go").write_text("")
+        out, _ = gate_process.communicate(timeout=120)
+        assert gate_process.returncode == 1, (name, out)
+        # a and b end 0 in the same instant, or a few milliseconds after oom: then the gate's TERM for oom's failure
+        # may reach them first, and "cancel ... stopped" is right. Either way each has a result of its own.
+        for step in ("4/9 validate\\.yml: together-a", "6/9 validate\\.yml: together-b"):
+            assert re.search(rf"^merge-gate: (ok    {step} |cancel  {step} \(stopped after )", out, re.M), (name, step, out)
+        assert re.search(r"^merge-gate: FAIL step 5/9 validate\.yml: together-oom \(exit 137, ", out, re.M), (name, out)
+        assert out.count("merge-gate: FAIL step") == 1, (name, out)
+        assert re.search(r"^merge-gate: cancel  7/9 validate\.yml: after \(not started: step 5 failed\)$", out, re.M), (name, out)
+        assert "cancel  5/" not in out and "lost" not in out, (name, out)
+        for kept in tmp.glob("merge-gate.*"):
+            shutil.rmtree(kept)
+
+    # A `wait <pid>` that says the step is not its child: the gate fails, naming the step, the text without control
+    # characters.
+    (tmp / "break").write_text("")
+    (marks / "go").write_text("")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="4", WAIT_BREAK=str(tmp / "break"),
+                                                               **{"BASH_FUNC_wait%%": f"() {{ {WAIT_NOT_A_CHILD}; }}"}), check=False)
+    out = result.stdout + result.stderr
+    found = re.search(r"^merge-gate: FAIL: lost the exit status of step (\d+): wait says '(.*)'$", out, re.M)
+    assert result.returncode == 1 and found, out
+    assert found.group(2) == f"bash: wait: pid {found.group(2).split()[3]} is not a child of this shell[2J", found.group(2)
+    assert "PASS" not in out and "\x1b" not in out and "\a" not in out, out
+    # The descriptor for wait's complaints (and the nap FIFO) has no name left in the work directory, which the steps
+    # can write: nothing there for a step to replace by a link.
+    kept = list(tmp.glob("merge-gate.*"))
+    assert len(kept) == 1 and not [e for e in kept[0].iterdir() if e.name.startswith(("wait", "nap"))], \
+        sorted(e.name for e in kept[0].iterdir())
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+    # A step under a command name with a newline: collected like any other (the whole stat file is read, the fields
+    # counted from after the name), also beside a failure, when the gate reads every process's entry.
+    write_files(repo, {".forgejo/workflows/validate.yml": CONCURRENT_VALIDATE.format(
+        marks=marks, middle=NEWLINE_STEP + concurrent_steps(("stubborn", "0"), ("fail", "1")))})
+    commit_all(repo, env, "toy: a step under a command name with a newline, then a stubborn check beside a failing one")
+    result = run(["bash", str(gate), ".", "HEAD"], repo, dict(env, MERGE_GATE_JOBS="2", MERGE_GATE_STOP_GRACE="1"), check=False)
+    out = result.stdout + result.stderr
+    assert re.search(r"^merge-gate: ok    4/9 validate\.yml: newline ", out, re.M), out
+    assert result.returncode == 1 and re.search(r"^merge-gate: FAIL step 6/9 validate\.yml: fail \(exit 2, ", out, re.M), out
+    assert "unbound variable" not in out and "lost" not in out, out
+    for kept in tmp.glob("merge-gate.*"):
+        shutil.rmtree(kept)
+
+    # The oldest bash the gate supports: the header names it and anything older is refused with one line (the check
+    # as the script writes it, run with older version numbers).
+    text = gate.read_text()
+    assert "# bash 5.2 or later" in text
+    check = re.search(r"^\(\( BASH_VERSINFO\[0\] > 5 .*\)\)", text, re.M).group(0)
+    for version, refused in (("5 1", True), ("4 4", True), ("5 2", False), ("5 3", False), ("6 0", False)):
+        probe = run(["bash", "-c", f"v=({version}); BASH_VERSION=x; " + check.replace("BASH_VERSINFO", "v") +
+                     ' || { echo "refused"; exit 2; }; echo accepted'], tmp, env, check=False)
+        assert probe.stdout.strip() == ("refused" if refused else "accepted"), (version, probe.stdout, probe.stderr)
 
 
 REPORT = ROOT / "scripts/merge-gate-report.py"
@@ -3630,7 +3788,7 @@ def run_isolated(check) -> tuple[str, float, str]:
 # reads nothing another one writes, so they run in parallel processes (TASK-112: 360 s serially, bounded by
 # check_integration, the longest, when they overlap). The slowest first. MERGE_GATE_TEST_JOBS=1 runs them in order in
 # this process, as before.
-CHECKS = ("check_integration", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
+CHECKS = ("check_integration", "check_gate_collect", "check_gate_signals", "check_gate_stop", "check_integration_gate_account", "check_integration_drivers", "check_tool_verification",
           "check_integration_regular_reads", "check_gate", "check_integration_attribute_reads",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",

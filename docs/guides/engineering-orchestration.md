@@ -433,7 +433,7 @@ directory, prints its sha and tree, verifies its tools, and runs **every** `run:
 compares it with the base's. The parser refuses step conditions, expressions, unknown actions, workflow `defaults:`,
 a plan in which nothing ran, and `ran + skipped != total` (the counts are workflow steps; the gate's own step is not
 among them). Every other workflow is listed in `NOT_GATED` with the triggers it may have (`workflow_dispatch` only;
-the wiki publication's exact `on:` by sha256); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
+the wiki publication's exact `on:` by sha256: to change that list, a first change adds the new pin beside the old one in the parser, because main's parser judges the candidate's workflows, and the change of the list follows and drops the old pin); **an unlisted workflow may only have `workflow_dispatch`**: `push`,
 `schedule`, `workflow_run`, `create`, `release`, `issue_comment`, `pull_request_target` or any other trigger is
 refused. The only steps it does not run set up the CI machine; each is listed in `SKIPS` keyed on its name and the
 sha256 of its text (`run`/`uses`, `env`, `with`), so an edited install step is refused until the trusted table is
@@ -477,7 +477,10 @@ steps still running are stopped (their process group, `setsid`: TERM, then KILL 
 and every step that did not finish is named with `cancel` (stopped after how long, or not started); the first failure
 keeps its `FAIL` block with its name and output tail. Only a step the gate sent TERM that ended by TERM or KILL (exit 143
 or 137) is cancelled: any other non-zero exit is a failure of its own and gets its `FAIL` block too, in the plan's
-order. Stopping rather than finishing them: the candidate is refused
+order. The gate needs bash 5.2 or later (CI's image has 5.2, the workstation 5.3) and does not rely on `wait -n`,
+which hands out different children on the two: it finds the steps that ended in `/proc` (a pid with another start time
+is another process) and takes each one's own status with `wait <pid>`, all those that ended together before it stops
+anything. Stopping rather than finishing them: the candidate is refused
 either way, a serial run never got that far, and the lead gets the answer sooner. The trust boundary is unchanged: the
 plan and `concurrent.tsv` come from main's parser in the lead's read-only code copy, the candidate's workflows are its
 data, and a candidate can only make its own steps serial (an unknown line) or concurrent with each other (check lines);
