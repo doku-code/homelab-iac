@@ -10,8 +10,10 @@
 #           harness-docs-validate.yml, in order, plus the generated-docs step. The plan is read once, before any step.
 #   local   (default, `scripts/merge-gate.sh . HEAD`) as steps, with the plan derived by the parser beside this script.
 # Steps that only set up the CI machine are skipped (SKIPS in the parser, keyed on the step's sha256); the tools they
-# would install must be on PATH and, with MERGE_GATE_TOOLS, match the CI pins byte for byte. The first failing step
-# stops the gate with its name and the tail of its output.
+# would install must be on PATH and, with MERGE_GATE_TOOLS, match the CI pins byte for byte. The steps run in the plan's
+# order; those the parser marks concurrent (offline checks, concurrent.tsv) overlap, at most MERGE_GATE_JOBS at a time,
+# and every other step is a barrier (TASK-112). The first failing step stops the gate with its name and the tail of its
+# output: nothing new starts, running steps are stopped, and each step that did not finish is named as cancelled.
 #
 # The candidate's own steps run candidate code: what they check binds only as far as the candidate's tests do. The
 # gate guarantees the trusted checks and that the published steps ran in order; it does not prove a hostile candidate
@@ -32,11 +34,17 @@
 #                                default: the candidate's own copy (local use only)
 #   MERGE_GATE_TMPDIR            parent of the work directory; MERGE_GATE_TAIL lines of output on failure (40);
 #   MERGE_GATE_KEEP=1            keep the work directory after a pass (always kept after a failure)
+#   MERGE_GATE_JOBS              concurrent steps at most (default 4, fewer on fewer cores; 1: every step alone, as before)
+#   MERGE_GATE_STOP_GRACE        seconds between TERM and KILL for steps stopped after a failure (10)
 #
 # Output: "merge-gate: candidate <sha> tree <tree>" first; last, one of
 #   merge-gate: CHECKS-PASS sha=<sha> tree=<tree> secret-scan=clean commits=<n> tools=<verified|unverified> ignore=<main|none>
 #   merge-gate: PASS sha=<sha> tree=<tree> ran=<n> skipped=<n> cases_skipped=<n> total=<n> tools=<verified|unverified> base=<sha|none> plan=<lead|own>
 #   (ran/skipped/total count the workflows' steps; the gate's own generated-docs step is not among them)
+#   Before it, per step in the plan's order: "ok N/M <label> (<s>s)", "skip N/M <label> (<reason>)", "cancel N/M ...",
+#   and "merge-gate: timing steps=<wall>s summed=<s>s jobs=<n> concurrent=<n> memory_high=<n> memory_max=<n>"
+#   (the last two: the high and max counters of the gate's cgroup's memory.events, or "memory_events=unavailable";
+#   scripts/merge-gate-report.py reads them).
 #   merge-gate: FAIL step <n>/<total> <workflow>: <name> ...         (exit 1, with the output tail)
 #   merge-gate: MAPS-STALE sha=<sha> tree=<tree> (exit 3; the patch as "merge-gate: maps-patch | " lines before it)
 set -euo pipefail
@@ -56,6 +64,18 @@ base_ref=${MERGE_GATE_BASE:-}
 steps_parser=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-gate-steps.py
 [[ -f $steps_parser ]] || die "$steps_parser missing: the gate needs its own step parser beside it"
 harness_dir=${MERGE_GATE_HARNESS:-}
+# Concurrent steps at most (TASK-112): 4 by default, not more than the cores. The unit's MemoryMax and TasksMax hold for
+# all steps together, and the gate shares its machine with the lead and the workers: with 6 steps at once the whole
+# machine reached 7.9 of 9 GB (review of TASK-112), so the default stays at 4 until the reports' memory peaks say more.
+if [[ -n ${MERGE_GATE_JOBS:-} ]]; then
+  jobs=$MERGE_GATE_JOBS
+  [[ $jobs =~ ^[1-9][0-9]?$ ]] || die "MERGE_GATE_JOBS must be a number from 1 to 99"
+else
+  cores=$(nproc 2>/dev/null || echo 1)
+  [[ $cores =~ ^[1-9][0-9]*$ ]] || cores=1
+  jobs=$(( cores < 4 ? cores : 4 ))
+fi
+[[ ${MERGE_GATE_STOP_GRACE:-10} =~ ^[0-9]{1,3}$ ]] || die "MERGE_GATE_STOP_GRACE must be a number of seconds from 0 to 999"
 # The gate's own git: no configuration but its own, no hook, no external diff, no LFS filter.
 # (Only for the gate's own commands: the steps get the environment CI gives them.)
 safe=(-c "safe.directory=$src" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
@@ -206,6 +226,28 @@ else
 fi
 # Read once, before any step runs: nothing a step writes changes what runs after it.
 mapfile -t rows < "$plan/plan.tsv"
+# The steps main's parser marked concurrent (absent: none, every step a barrier). Bound to the plan like plan.tsv.
+declare -A concurrent=() plan_action=()
+if [[ -f $plan/concurrent.tsv ]]; then
+  [[ $plan_source == own || ! -w $plan/concurrent.tsv ]] || fail "the plan's concurrent.tsv in $plan is writable by the gate"
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r index action _ <<<"$row"
+    [[ $action == require ]] || plan_action[$index]=$action
+  done
+  while IFS=$'\t' read -r index _; do
+    [[ $index =~ ^[1-9][0-9]{0,3}$ ]] || fail "the plan's concurrent.tsv has a malformed line"
+    # Only a run step can overlap: a skip, the generated-docs step or an index the plan lacks means another parser.
+    [[ ${plan_action[$index]:-} == run ]] || fail "the plan's concurrent.tsv names step $index, which is not a run step of the plan"
+    concurrent[$index]=1
+  done < "$plan/concurrent.tsv"
+fi
+# setsid: a concurrent step gets a process group of its own, so a failure elsewhere can stop all of it.
+launcher=()
+if (( jobs > 1 )); then
+  command -v setsid >/dev/null || fail "setsid missing (util-linux): needed to stop concurrent steps; MERGE_GATE_JOBS=1 runs serially"
+  launcher=(setsid -w)
+fi
+echo "merge-gate: jobs $jobs (concurrent steps: ${#concurrent[@]}; MERGE_GATE_JOBS sets it, 1 runs every step alone)"
 
 # Every tool a skipped step stands for must be there before anything runs.
 missing=0
@@ -233,59 +275,222 @@ stale_patch() {  # stale_patch: 0 and the patch on stdout when the checkout diff
   pg diff --cached --binary --no-ext-diff --no-textconv "$sha"
 }
 
-total=0 steps=0
+total=0 steps=0 nrows=0
+r_index=() r_action=() r_label=() r_detail=()
 for row in "${rows[@]}"; do
-  IFS=$'\t' read -r index action _ <<<"$row"
+  IFS=$'\t' read -r index action label detail <<<"$row"
   [[ $action == run || $action == skip ]] && total=$((total + 1))
-  [[ $action == require ]] || steps=$((steps + 1))
+  [[ $action == require ]] && continue
+  steps=$((steps + 1))
+  r_index+=("$index") r_action+=("$action") r_label+=("$label") r_detail+=("$detail")
+  nrows=$((nrows + 1))
 done
 ran=0 skipped=0 cases_skipped=0
 skip_re='^[[:space:]]*SKIPPED([[:space:]:]|$)' skip_names=50
-for row in "${rows[@]}"; do
-  IFS=$'\t' read -r index action label detail <<<"$row"
-  case $action in
-    skip) skipped=$((skipped + 1)); printf 'merge-gate: skip %2d/%d %s (%s)\n' "$index" "$steps" "$label" "$detail" ;;
-    run|maps)
-      log=$work/logs/$(printf '%03d' "$index").log
-      start=$SECONDS
-      if [[ $action == run ]]; then
-        # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
-        (cd "$co" && bash --noprofile --norc -eo pipefail "$detail") >"$log" 2>&1 </dev/null && rc=0 || rc=$?
-      else
-        # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
-        (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
-sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null && rc=0 || rc=$?
-      fi
-      if [[ $rc != 0 ]]; then
-        printf 'merge-gate: FAIL step %d/%d %s (exit %d, %ds)\n' "$index" "$steps" "$label" "$rc" "$((SECONDS - start))"
+
+# ── the steps, in the plan's order; concurrent ones overlap, at most $jobs at a time (TASK-112) ─────────────────────
+# A barrier (every step the parser did not mark concurrent, and the gate's own generated-docs step) starts when every
+# step before it has ended, and no step after it starts before it ends. Results are printed in the plan's order, each
+# step's output in its own log. After the first failure nothing new starts and the steps still running are stopped
+# (their process group: TERM, KILL after $stop_grace s); each is named as cancelled, like every step not started.
+# The process groups that were sent TERM are kept: after the last leader is reaped, whatever of them is still alive (a
+# child that ignores TERM) gets KILL when the grace period ends. INT or TERM to the gate itself (Ctrl-C in local mode)
+# stops every running step the same way before the gate exits.
+declare -A st=() t0=() secs=() rcs=() pid_index=() termed=()
+stop_groups=() stop_at=0 launching="" bang_before=""
+us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
+fmt_secs() { printf '%d.%d' $(($1 / 1000000)) $((($1 / 100000) % 10)); }
+gate_start=$(us_now) running=0 failed_at="" next=0 summed=0 watchdog=""
+stop_grace=${MERGE_GATE_STOP_GRACE:-10}
+log_of() { printf '%s/logs/%03d.log' "$work" "$1"; }
+# bash starts every background command with SIGINT and SIGQUIT ignored (no job control), and an ignored signal stays
+# ignored across exec: each step would differ from CI's even with MERGE_GATE_JOBS=1. The plan's Python puts them back
+# to their default before it execs the step, and SIGPIPE and SIGXFSZ too (Python itself ignores those at startup).
+signal_reset='import os, signal, sys
+for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGPIPE, signal.SIGXFSZ):
+    signal.signal(number, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])'
+
+launch() {  # launch <row>: start the step in the background, its own process group when steps overlap
+  local p=$1 i=${r_index[$1]} log
+  log=$(log_of "$i")
+  t0[$i]=$(us_now) st[$i]=running
+  # A signal between the fork and pid_index below: on_signal finds the new step through $! (changed since here).
+  bang_before=${!:-} launching=$i
+  if [[ ${r_action[p]} == run ]]; then
+    # The shell CI uses for `run:` with bash: bash --noprofile --norc -eo pipefail {0}.
+    (cd "$co" && exec "$plan_python" -I -B -c "$signal_reset" "${launcher[@]}" bash --noprofile --norc -eo pipefail \
+       "${r_detail[p]}") >"$log" 2>&1 </dev/null &
+  else
+    # The trusted harness indexes, then the candidate's docs-maps rewrites its blocks; the result is a patch.
+    (cd "$co" && "$plan_python" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from harness.cli import main
+sys.exit(main(["docs", "index"]))' "$harness_dir" && make -s --no-print-directory docs-maps) >"$log" 2>&1 </dev/null &
+  fi
+  pid_index[$!]=$i launching=""
+  running=$((running + 1))
+}
+stop_running() {  # after a failure: TERM to every running step's process group, KILL after the grace period
+  local pid groups=()
+  stop_at=$(us_now)
+  for pid in "${!pid_index[@]}"; do
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    groups+=("-$pid") stop_groups+=("$pid") termed[${pid_index[$pid]}]=1
+  done
+  (( ${#groups[@]} == 0 )) && return 0
+  # A leader that ignores TERM would block the reap loop: the watchdog KILLs the groups when the grace period ends.
+  # Only groups still alive: a group id whose processes are all gone may name another group by then.
+  # Stopped itself (TERM), it ends its sleep too: no sleep of the gate outlives it.
+  (trap 'kill "$nap" 2>/dev/null; exit 0' TERM; sleep "$stop_grace" & nap=$!; wait "$nap"
+   for g in "${groups[@]}"; do kill -0 -- "$g" && kill -KILL -- "$g"; done) </dev/null >/dev/null 2>&1 &
+  watchdog=$!
+}
+groups_alive() { local g; for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && return 0; done; return 1; }
+kill_stopped() {  # the rest of the grace period for the stopped groups, then KILL to every one still alive
+  local g deadline=$(( stop_at + stop_grace * 1000000 ))
+  (( ${#stop_groups[@]} > 0 )) || return 0
+  while groups_alive && (( $(us_now) < deadline )); do sleep 0.1; done
+  for g in "${stop_groups[@]}"; do kill -0 -- "-$g" 2>/dev/null && { kill -KILL -- "-$g" 2>/dev/null || true; }; done
+  return 0
+}
+on_signal() {  # INT or TERM to the gate: stop every running step (its process group), then exit
+  trap '' INT TERM
+  local pid pids=("${!pid_index[@]}")
+  [[ -z $launching || ${!:-} == "$bang_before" ]] || pids+=("$!")  # started, not recorded yet
+  # Groups stopped after a failure already had their TERM: the signal ends their grace period now.
+  for pid in "${stop_groups[@]}"; do kill -0 -- "-$pid" 2>/dev/null && { kill -KILL -- "-$pid" 2>/dev/null || true; }; done
+  if (( ${#pids[@]} > 0 )); then
+    stop_at=$(us_now)
+    for pid in "${pids[@]}"; do
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      stop_groups+=("$pid")
+    done
+  fi
+  # Also when every leader is already reaped (a signal during the wait after a failure): every stopped group still gets
+  # KILL (above, or when its grace period ends) before the watchdog that would have sent it is stopped.
+  kill_stopped
+  [[ -z $watchdog ]] || kill "$watchdog" 2>/dev/null || true
+  echo "merge-gate: interrupted ($1): the running steps were stopped; candidate $sha NOT validated; work directory kept: $work"
+  if [[ $1 == INT ]]; then exit 130; fi
+  exit 143
+}
+reap() {  # wait for one running step and record its result
+  local pid="" rc=0 i
+  wait -n -p pid || rc=$?
+  [[ -n $pid ]] || fail "lost track of a running step (wait exit $rc)"
+  if [[ $pid == "$watchdog" ]]; then watchdog=""; return 0; fi
+  [[ -n ${pid_index[$pid]+set} ]] || return 0  # no step of ours
+  i=${pid_index[$pid]}
+  unset 'pid_index[$pid]'
+  running=$((running - 1))
+  secs[$i]=$(( $(us_now) - ${t0[$i]} ))
+  summed=$((summed + secs[$i]))
+  # Cancelled: only a step the gate sent TERM that ended by TERM or KILL (143, 137). Any other exit is its own failure,
+  # printed with its output, whether or not another step failed first.
+  if [[ $rc == 0 ]]; then st[$i]=ok
+  elif [[ -n ${termed[$i]:-} ]] && (( rc == 143 || rc == 137 )); then st[$i]=cancelled rcs[$i]=$rc
+  else
+    st[$i]=failed rcs[$i]=$rc
+    [[ -n $failed_at ]] || { failed_at=$i; stop_running; }
+  fi
+  flush
+}
+flush() {  # print every result that is final, in the plan's order, up to the first one that is not
+  local i action label detail log n
+  while (( next < nrows )); do
+    i=${r_index[next]} action=${r_action[next]} label=${r_label[next]} detail=${r_detail[next]}
+    log=$(log_of "$i")
+    case ${st[$i]:-} in
+      skip) printf 'merge-gate: skip %2d/%d %s (%s)\n' "$i" "$steps" "$label" "$detail" ;;
+      failed)
+        printf 'merge-gate: FAIL step %d/%d %s (exit %d, %ss)\n' "$i" "$steps" "$label" "${rcs[$i]}" "$(fmt_secs "${secs[$i]}")"
         echo "merge-gate: --- last $tail_lines lines of its output ---"
         tail -n "$tail_lines" "$log" | sed 's/^/  | /'
-        echo "merge-gate: --- end of output; full log: $log ---"
-        echo "merge-gate: candidate $sha tree $tree NOT validated; work directory kept: $work"
-        exit 1
-      fi
-      [[ $action == maps ]] || ran=$((ran + 1))
-      printf 'merge-gate: ok   %2d/%d %s (%ds)\n' "$index" "$steps" "$label" "$((SECONDS - start))"
-      # A test case that skipped itself here (no loopback in the steps unit, a missing tool) says so with a line that
-      # starts with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented or not): counted into the PASS line and named,
-      # control characters out, the first $skip_names of a step each, then one skipped-more line with the rest's count.
-      # lead-integrate.sh checks that the names and the counts add up to cases_skipped and records them in the stamp.
-      n=$(grep -acE "$skip_re" "$log" || true)
-      if (( n > 0 )); then
-        cases_skipped=$((cases_skipped + n))
-        grep -aE "$skip_re" "$log" | head -n "$skip_names" | LC_ALL=C tr -d '\000-\011\013-\037\177' \
-          | sed 's/^[[:space:]]*//' | cut -c1-200 | sed "s/^/merge-gate: skipped-case $index | /"
-        (( n <= skip_names )) || echo "merge-gate: skipped-more $index $((n - skip_names))"
-      fi
-      if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
-        echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"
-        sed 's/^/merge-gate: maps-patch | /' "$work/maps.patch"
-        echo "merge-gate: MAPS-STALE sha=$sha tree=$tree"
-        cleanup
-        exit 3
-      fi ;;
-  esac
+        echo "merge-gate: --- end of output; full log: $log ---" ;;
+      cancelled) printf 'merge-gate: cancel %2d/%d %s (stopped after %ss: step %d failed)\n' "$i" "$steps" "$label" \
+                   "$(fmt_secs "${secs[$i]}")" "$failed_at" ;;
+      notrun) printf 'merge-gate: cancel %2d/%d %s (not started: step %d failed)\n' "$i" "$steps" "$label" "$failed_at" ;;
+      ok)
+        [[ $action == maps ]] || ran=$((ran + 1))
+        printf 'merge-gate: ok   %2d/%d %s (%ss)\n' "$i" "$steps" "$label" "$(fmt_secs "${secs[$i]}")"
+        # A test case that skipped itself here (no loopback in the steps unit, a missing tool) says so with a line that
+        # starts with SKIPPED ("SKIPPED name: why", "SKIPPED: why", indented or not): counted into the PASS line and
+        # named, control characters out, the first $skip_names of a step each, then one skipped-more line with the
+        # rest's count. lead-integrate.sh checks that the names and the counts add up to cases_skipped and records them.
+        n=$(grep -acE "$skip_re" "$log" || true)
+        if (( n > 0 )); then
+          cases_skipped=$((cases_skipped + n))
+          grep -aE "$skip_re" "$log" | head -n "$skip_names" | LC_ALL=C tr -d '\000-\011\013-\037\177' \
+            | sed 's/^[[:space:]]*//' | cut -c1-200 | sed "s/^/merge-gate: skipped-case $i | /"
+          (( n <= skip_names )) || echo "merge-gate: skipped-more $i $((n - skip_names))"
+        fi
+        # The generated-docs step is a barrier: nothing else runs while its patch is taken.
+        if [[ $action == maps ]] && stale_patch > "$work/maps.patch"; then
+          echo "merge-gate: the generated docs are stale; patch for lead-integrate.sh ($detail):"
+          sed 's/^/merge-gate: maps-patch | /' "$work/maps.patch"
+          echo "merge-gate: MAPS-STALE sha=$sha tree=$tree"
+          cleanup
+          exit 3
+        fi ;;
+      *) break ;;
+    esac
+    next=$((next + 1))
+  done
+}
+
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
+barrier() { [[ ${r_action[$1]} != run || -z ${concurrent[${r_index[$1]}]:-} ]] || (( jobs == 1 )); }
+for ((p = 0; p < nrows; p++)); do
+  [[ -z $failed_at ]] || break
+  if [[ ${r_action[p]} == skip ]]; then
+    st[${r_index[p]}]=skip skipped=$((skipped + 1))
+    flush
+    continue
+  fi
+  if barrier "$p"; then
+    while (( running > 0 )); do reap; done
+  else
+    while (( running >= jobs )); do reap; done
+  fi
+  [[ -z $failed_at ]] || break
+  launch "$p"
+  if barrier "$p"; then
+    while (( running > 0 )); do reap; done
+  fi
 done
+while (( running > 0 )); do reap; done
+kill_stopped
+[[ -z $watchdog ]] || { kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true; }
+trap - INT TERM
+if [[ -n $failed_at ]]; then
+  for ((p = 0; p < nrows; p++)); do
+    i=${r_index[p]}
+    [[ -n ${st[$i]:-} ]] && continue
+    if [[ ${r_action[p]} == skip ]]; then st[$i]=skip; else st[$i]=notrun; fi
+  done
+fi
+flush
+wall=$(( $(us_now) - gate_start ))
+# MemoryHigh throttles without killing, and the unit is collected before the lead could read its memory.events: the
+# gate reads its own cgroup's counters here (in the steps unit, the unit's cgroup). high > 0: the steps were throttled.
+memory_events() {
+  local path file key value high="" max=""
+  path=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -n 1)
+  file=${MERGE_GATE_CGROUP_ROOT:-/sys/fs/cgroup}$path/memory.events
+  if [[ -n $path && -r $file ]]; then
+    while read -r key value; do
+      case $key in high) high=$value ;; max) max=$value ;; esac
+    done < "$file"
+  fi
+  if [[ $high =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]]; then echo "memory_high=$high memory_max=$max"
+  else echo "memory_events=unavailable"; fi
+}
+# Before the result line: nothing of the gate's may follow it (lead-integrate.sh refuses a gate line after it).
+echo "merge-gate: timing steps=$(fmt_secs "$wall")s summed=$(fmt_secs "$summed")s jobs=$jobs concurrent=${#concurrent[@]} $(memory_events)"
+if [[ -n $failed_at ]]; then
+  echo "merge-gate: candidate $sha tree $tree NOT validated; work directory kept: $work"
+  exit 1
+fi
 
 [[ $ran -gt 0 ]] || fail "no step ran"
 [[ $((ran + skipped)) == "$total" ]] || fail "ran ($ran) + skipped ($skipped) != total ($total)"

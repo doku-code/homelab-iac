@@ -85,7 +85,8 @@ The package upload credential is in Phase (`/forgejo-packages`) and is used only
 `make sdk-release-upload`; no runner and no Forgejo secret holds it.
 
 1. **CI builds, nothing more.** Each SDK's `release.yml` (identical in the three, only `env:` differs) runs on a tag
-   push, on `validation` (the pool), with the read-only job token only: it releases only a SemVer tag on the run's
+   push, on `doku-ci` (the label the organization's runner serves today; `validation` only once the pool's
+   registrations are live there, read on 2026-12-07: `doku-ci` alone), with the read-only job token only: it releases only a SemVer tag on the run's
    own commit, on `main`, equal to `__version__`; lints, tests, builds; checks both files against `git archive` of the
    tag (`.forgejo/scripts/sdk_release_check.py`, a copy of homelab-iac's); keeps them as the artifact `dist` for one day
    and prints their sha256 and the upload command.

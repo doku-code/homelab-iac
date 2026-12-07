@@ -270,6 +270,39 @@ SUBSTITUTIONS = {
 # the controller environment exists. Stale generated files end the gate with exit 3 and a patch that
 # lead-integrate.sh applies only to the generated files.
 MAPS_AFTER = ("validate.yml", "Rebuild controller environment")
+# Concurrency (TASK-112). The gate runs the plan in order; a step may overlap with its neighbours only when main's
+# parser marks it concurrent, and every other step is a barrier: it starts when everything before it has ended and
+# nothing after it starts before it ends. So whatever builds state later steps read (the controller environment, the
+# collections, the harness venv, the generated docs, an install a step adds) stays in order, and a workflow edit that
+# adds an unknown kind of step only makes it serial. A step is concurrent when each of its lines (blank lines,
+# comments and `set -euo pipefail` aside) matches CONCURRENT_LINES: an offline check that writes only below its own
+# temporary directory or its own `.local/tofu-check/<root>` (each Make target names its own roots), or when its exact
+# text was reviewed for that (CONCURRENT_REVIEWED: workflow, name and the sha256 of the step as the gate renders it, so
+# its script, its environment merged from the workflow, the job and the step, and its working directory; an edited
+# step, or one that gains an environment variable at any level, is a barrier again until it is reviewed). A step with a
+# working directory is always a barrier. Concurrent steps share the checkout, the controller venv (written only by barriers before them) and
+# TMPDIR (each takes its own mktemp).
+CONCURRENT_LINES = re.compile(
+    r"(?:[A-Z][A-Z0-9_]*=[A-Za-z0-9_./-]* )*"
+    r"(?:make [a-z0-9][a-z0-9-]*-check"
+    r"|\.venv/bin/python tests/[a-z0-9][a-z0-9_-]*\.py"
+    r"|docker-compose -f [A-Za-z0-9_./-]+ config --quiet"
+    r"|git show --format= --check HEAD)")
+CONCURRENT_REVIEWED = {
+    ("validate.yml", "Validate Terraform formatting and configuration", "868d9a9b7cc6bf775463f7907cf4a73062d41b2dba5ee07831c58c551f08f51d"):
+        "terraform fmt and validate of the legacy roots, each with its own TF_DATA_DIR, the plugin cache in the step's "
+        "own mktemp",
+    ("validate.yml", "Validate Ansible playbooks", "9e973c13938fc729dbd3712c4c89119b76494252f4e7d10d17f3c27ba1c0f9ec"):
+        "ansible-playbook --syntax-check of each playbook against the collections installed before it",
+    ("validate.yml", "Validate OpenTofu root terraform/stacks/disposable-vm offline", "c8872ad4578481121cb835acd3944b0717f39fe1e19bcd631afc4e120c01a49d"):
+        "tofu fmt, init, validate and test with TF_DATA_DIR in its own mktemp",
+    ("validate.yml", "Check the hash-pinned DokuLab packages", "bb8020d8ec442d60d64c7756aa74b2f1e60ad15efba0f5e1eef7be529bbe3722"):
+        "reads the installed versions of the controller venv",
+    ("validate.yml", "Test the Wiki.js portal export and its checks offline", "d46f8b946c4621002716fcadee6eb70a5b12816a7cb95c56db54c9cf0d0da35f"):
+        "tests/wiki.py and an export into its own mktemp",
+    ("validate.yml", "Parse configuration and check script syntax", "f337964301be9cf2ebb34c9ad55d7bdc87bc97b32599792c27e6a1ff8cd3d2ea"):
+        "scripts/check-quality.py parses files and writes nothing",
+}
 STEP_KEYS = {"name", "run", "uses", "with", "env", "working-directory", "shell", "id"}
 JOB_KEYS = {"if", "runs-on", "steps", "env", "name", "timeout-minutes", "permissions", "needs"}
 
@@ -533,6 +566,25 @@ def plan(root: Path) -> list[dict]:
     return steps
 
 
+def concurrency_digest(entry: dict) -> str:
+    """sha256 of a run step as the gate runs it (render): script, merged env and working directory."""
+    return hashlib.sha256(render(entry).encode()).hexdigest()
+
+
+def concurrency(entry: dict) -> str | None:
+    """Why a run step may overlap with its concurrent neighbours, or None: a barrier (see CONCURRENT_LINES)."""
+    if entry["action"] != "run" or entry.get("workdir"):
+        return None
+    reviewed = CONCURRENT_REVIEWED.get((entry["workflow"], entry["name"], concurrency_digest(entry)))
+    if reviewed:
+        return "reviewed: " + reviewed
+    lines = [line.strip() for line in entry["script"].splitlines()]
+    lines = [line for line in lines if line and not line.startswith("#") and line != "set -euo pipefail"]
+    if lines and all(CONCURRENT_LINES.fullmatch(line) for line in lines):
+        return "offline checks only"
+    return None
+
+
 def _keyed(steps: list[dict]) -> dict:
     """Run steps by (workflow, name, occurrence): two steps of the same name stay two steps."""
     seen: dict = {}
@@ -698,20 +750,26 @@ def render(entry: dict) -> str:
 
 
 def emit(steps: list[dict], out: Path) -> None:
+    """plan.tsv (index, action, label, script or reason; a require row per tool of a skip) and concurrent.tsv (index and
+    reason of each run step that may overlap with its concurrent neighbours; every other step is a barrier)."""
     out.mkdir(parents=True, exist_ok=True)
-    rows = []
+    rows, concurrent = [], []
     for index, entry in enumerate(steps, 1):
         label = re.sub(r"[\x00-\x1f\x7f]", " ", f"{entry['workflow']}: {entry['name']}")  # one TSV row, no escapes
         if entry["action"] == "run":
             script = out / f"{index:03d}.sh"
             script.write_text(render(entry))
             rows.append(f"{index}\trun\t{label}\t{script}")
+            why = concurrency(entry)
+            if why:
+                concurrent.append(f"{index}\t{why}")
         elif entry["action"] == "maps":
             rows.append(f"{index}\tmaps\t{label}\tthe generated files of main's harness and docs-maps")
         else:
             rows.append(f"{index}\tskip\t{label}\t{entry['reason']}")
             rows += [f"{index}\trequire\t{label}\t{tool}" for tool in entry["requires"]]
     (out / "plan.tsv").write_text("\n".join(rows) + "\n")
+    (out / "concurrent.tsv").write_text("".join(line + "\n" for line in concurrent))
 
 
 def _sha256(data: bytes) -> str:
@@ -913,6 +971,7 @@ def main() -> int:
     else:
         for index, entry in enumerate(steps, 1):
             note = f"  ({entry['reason']})" if entry["action"] == "skip" else ""
+            note += "  [concurrent]" if concurrency(entry) else ""
             print(f"{index:3d} {entry['action']:4s} {entry['workflow']}: {entry['name']}{note}")
     return 0
 

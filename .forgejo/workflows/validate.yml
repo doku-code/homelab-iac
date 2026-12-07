@@ -113,11 +113,15 @@ jobs:
           .venv/bin/ansible-galaxy collection list doku.infra
 
       # Production state is operator-local. Do not add plan/apply here.
+      # One provider download for all roots: a plugin cache in the step's own directory (106 s to 19 s measured,
+      # TASK-112); never shared with another step or run, so no two inits use it at once.
       - name: Validate Terraform formatting and configuration
         run: |
           set -euo pipefail
           terraform_data_root="$(mktemp -d)"
           trap 'rm -rf "$terraform_data_root"' EXIT
+          export TF_PLUGIN_CACHE_DIR="$terraform_data_root/plugin-cache"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           terraform fmt -check -recursive terraform
           for root in \
             terraform/stacks/pve-lab-workstations \

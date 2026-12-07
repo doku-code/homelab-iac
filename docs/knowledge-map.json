@@ -4969,6 +4969,7 @@
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
+        "scripts/merge-gate-report.py",
         "scripts/install-hooks.sh",
         ".githooks/pre-push"
       ],
@@ -5029,6 +5030,7 @@
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
+          "scripts/merge-gate-report.py",
           "scripts/install-hooks.sh",
           ".githooks/pre-push"
         ]
@@ -19588,7 +19590,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md",
       "tags": [
         "sdk",
@@ -19751,7 +19753,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md",
       "tags": [
         "ci",
@@ -19805,7 +19807,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-113-publication-trust-and-supply-chain-sdk-releases-on-a-trusted.md",
       "tags": [
         "security",

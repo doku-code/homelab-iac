@@ -3,7 +3,7 @@ id: TASK-113
 title: "Publication trust and supply chain: SDK releases on a trusted runner, CI image rebuilt and pinned by digest, safe install instructions, wiki readers not administrators"
 summary: "Audit 2026-12 security findings: publishing credentials leave the shared validation runner, the CI image is rebuilt by its workflow and pinned by digest, READMEs stop inviting dependency confusion"
 type: task
-status: planned
+status: in-progress
 priority: critical
 milestone: M027
 created: 2026-12-07
@@ -20,7 +20,10 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 delivered by a worker (claude-opus-5-5, medium), reviewed twice (opus, high): the first design (a release runner process holding the credential) was replaced on the reviewer''s finding by an upload from the workstation: make sdk-release-upload checks a tag''s release artifact against git archive of the tag and uploads with a hash-locked twine; no runner and no Actions secret holds a package credential; ci-base is published as a new version and used by digest; ADR-028 proposed. Round 2: eleven small items, all fixed. Merged to main in 4c7c79a6 (08:26Z).'
+- '2026-12-07 live (lead, anonymous reads): the registry holds exactly the tagged versions (doku-secrets 0.1.0; doku-netbox 0.2.0, 0.2.1; doku-plane 0.1.0, 0.3.0), two files each, hashes of the three pinned versions equal requirements-doku.txt: nothing was published beyond the tags. The lock''s lazy-importer is a declared dependency of importlib-metadata 10.2.0 on pypi.org. The three SDK pull requests (netbox 6, plane 5, secrets 5) passed ci with the new install job and are merged; their release and install jobs run on doku-ci, the only label the organization''s runner serves today (the pool''s validation label of configure-ci-runner.yml is not live there).'
+- 'Open, in this order: the operator revokes the token behind the PACKAGE_PUBLISH secrets; the lead deletes those two organization secrets and the two stale Infisical secrets of homelab-iac and reads the listings back; a new token with write:package only into /forgejo-packages (the operator''s word); main''s branch protection of the three SDK repositories read; the lock regenerated for the workstation''s Python and installed into a throwaway environment; the first release through the plan then the approved upload; ci-base 1.1.0 published and the runner labels moved to its digest.'
 program:
   repo: homelab-iac
   stage: planned

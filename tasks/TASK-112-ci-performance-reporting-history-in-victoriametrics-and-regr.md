@@ -3,7 +3,7 @@ id: TASK-112
 title: CI performance reporting, history in VictoriaMetrics and regression detection across the repositories
 summary: "Workflows and the merge gate write a summary and a structured report with stage durations, a collector feeds the existing monitoring, regressions against a rolling baseline raise a warning"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
@@ -20,7 +20,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07 delivered by a worker (claude-opus-5-5, medium), reviewed twice (opus, high): main''s parser marks the steps that may run concurrently (56 of the Validate steps), the gate runs them with MERGE_GATE_JOBS (default 4, MemoryHigh 6G under the 8G limit), stops and reports cleanly on a failure or a signal, and writes a run report (JSON and Markdown, memory peak, throttling counters, skipped cases) with one metric push through scripts/job_metrics.py. Round 1: one major (memory) and nine smaller items; round 2: merge as is, two minors and three nits done as well. On the candidate after 4c7c79a6; the first concurrent run is the integration after its own.'
 program:
   repo: homelab-iac
   stage: planned
