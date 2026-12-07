@@ -595,7 +595,7 @@ check(web._Redirect().redirect_request(None, None, 302, "Found", {}, "https://el
       and any(isinstance(h, web._Redirect) for h in web._OPENER.handlers),
       "the urllib transport's opener never follows a redirect itself")
 
-# a validation message that quotes a secret: blanked, whatever the secret looks like
+# a validation message quoting a secret has it blanked, whatever the secret looks like
 r = Run()
 r.fake.structure_apply()
 r("apply")

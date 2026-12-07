@@ -698,7 +698,7 @@ class Admin:
             page = s.submit(f"token {login}: generate", form, [("token_api[token_name]", TOKEN_NAME),
                                                                ("token_api[expiry]", "never")], turbo=True, secret=True)
             shown = [a.get("value", "") for a in page.with_attr("name", r"^openproject_api_access_token$")]
-            token = shown[0] if shown else ""
+            token = (shown or [""])[0]
             del shown, page
             after = s.get(f"token {login}: tokens page", "/my/access_tokens", secret=True)
             after_rows = token_rows(after)
@@ -761,7 +761,7 @@ class Admin:
         if state not in ("absent", "invalid"):
             self.r.problem("token", self.login, UNREADABLE.format(path=path, var=var))
             return
-        self.r.change("token", self.login, f"mint, store in {path} as {var} (stored token: {state})")
+        self.r.change("token", self.login, f"mint, store in {path} as {var} (token in the store: {state})")
         if not self.apply:   # form check: the dialog every account's token goes through
             dialog = self.s.get("token: new token dialog", "/my/access_tokens/dialog?token_type=api",
                                 headers={"Accept": web.TURBO}, secret=True)
@@ -881,7 +881,7 @@ class Admin:
                 self.r.problem("account", login, UNREADABLE.format(path=path, var=var))
                 continue
             self.r.change("account", login, f"{user.get('status')}; set a password, mint a token, store it in {path} as "
-                          f"{var} (stored token: {state})")
+                          f"{var} (token in the store: {state})")
             if self.apply:
                 self.enable_account(user, path, var)
 
