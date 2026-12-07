@@ -40,9 +40,6 @@ forgejo_runner_registry_token: ""
 
 
 forgejo_runner_connection_tokens: {}
-# Job environment per instance name ({release: {NAME: value}}): kept apart from forgejo_runner_instances, like the
-# tokens, so no loop over the instances prints it.
-forgejo_runner_instance_envs: {}
 forgejo_runner_connection_uuids: {}
 forgejo_runner_registry_auth_dir: /etc/forgejo-runner/registry
 # Holds the .restart-<instance> markers between a changed configuration and its restart (tasks/main.yml).

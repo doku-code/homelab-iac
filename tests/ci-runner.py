@@ -2,9 +2,9 @@
 """Offline checks of the CI runners (TASK-033, TASK-078, ADR-025): ci-runner-01 is the trusted runner (the private
 Homelab repositories and the publication process), the pool runners hold every registration a fork pull request
 can reach; registrations only from the environment, no infrastructure credential, the general label `validation`
-beside the old labels, the Podman socket only on the publication process, which is off unless asked for, the SDK
-release process (TASK-113: its own label, never a validation label, no volume, off unless asked for), every label image
-by digest (a refused tag reference), the ci-base image built from checked downloads under a new version, capacity
+beside the old labels, the Podman socket only on the publication process, which is off unless asked for, its label
+never a validation label, no publication credential in any runner configuration (TASK-113), every label image by digest
+(a refused tag reference), the ci-base image built from checked downloads under a new version, capacity
 from the runner's size, job limits in one memory slice, timeouts, the nightly clean-up, base images of trusted
 builds pinned by digest, monitoring by scrape (no write path for the runners), the memory preflight of the pool's
 plan, guarded Make targets, the Homepage card.
@@ -40,12 +40,9 @@ SOCKET = "/run/podman/podman.sock"
 OPTIONS = "--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-parent=ci-jobs.slice"
 RUNNER_01 = {f"{p}_CONNECTION_{f}" for p in ("CEM", "CUSTOM_THEME", "OSS_ARCHIVE") for f in ("UUID", "TOKEN")}
 PUBLISH = {f"PUBLISH_HOMELAB_IAC_CONNECTION_{f}" for f in ("UUID", "TOKEN")}
-SDKS = ("doku-secrets-sdk", "doku-netbox-sdk", "doku-plane-sdk")
-RELEASE_CREDENTIAL = {"RELEASE_PACKAGE_PUBLISH_USER", "RELEASE_PACKAGE_PUBLISH_TOKEN"}
-RELEASE = {f"RELEASE_{s.upper().replace('-', '_')}_CONNECTION_{f}" for s in SDKS for f in ("UUID", "TOKEN")} | RELEASE_CREDENTIAL
 RUNNER_02 = {f"CI_RUNNER_02_{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "DOKU_AUTOMATION", "DOKU_PLATFORM") for f in ("UUID", "TOKEN")}
 REGISTRY = {"REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"}
-ALL = REGISTRY | RUNNER_01 | PUBLISH | RUNNER_02 | RELEASE
+ALL = REGISTRY | RUNNER_01 | PUBLISH | RUNNER_02
 PINNED = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?/[a-z0-9._/-]+:[\w.-]+@sha256:[0-9a-f]{64}")
 # The job image of every ci-base label, from the playbook (a digest reference), and the name Podman records for it.
 CI_BASE = yaml.safe_load(PLAYBOOK.read_text())[0]["vars"]["ci_runner_ci_base_image"]
@@ -61,12 +58,11 @@ def static_checks(play, text):
     assert play["hosts"] == "ci_runner" and play["roles"] == ["doku.infra.headless_baseline", "forgejo_runner"]
     variables = play["vars"]
     connections, publish = variables["ci_runner_connections"], variables["ci_runner_publish_connections"]
-    release = variables["ci_runner_release_connections"]
     # Every label image by digest (audit A2-03), except the accepted tag references, a list that only shrinks.
     assert PINNED.fullmatch(CI_BASE) and CI_BASE.startswith(CI_BASE_NAME + ":"), CI_BASE
     accepted = variables["ci_runner_tag_images_accepted"]
     assert set(accepted) <= {"git.doku-lab.net/cem/cem-ci:1.0.3"}, accepted
-    for name, connection in {**connections, **publish, **release}.items():
+    for name, connection in {**connections, **publish}.items():
         for label in connection["labels"]:
             assert "ci-base" not in label or label.endswith(":docker://{{ ci_runner_ci_base_image }}"), f"{name}: ci-base only through the variable"
         for label in labels_of(connection):
@@ -93,19 +89,13 @@ def static_checks(play, text):
     assert all(c["hosts"] == ["ci-runner-01"] for n, c in connections.items() if n not in public)
     assert list(publish) == ["homelab-iac"] and publish["homelab-iac"]["hosts"] == ["ci-runner-01"]
     assert [l.split(":", 1)[0] for l in publish["homelab-iac"]["labels"]] == ["homelab-publish"]
-    assert not {l.split(":", 1)[0] for c in connections.values() for l in c["labels"]} & {"homelab-publish", "homelab-deploy", "doku-release"}
+    assert not {l.split(":", 1)[0] for c in connections.values() for l in c["labels"]} & {"homelab-publish", "homelab-deploy"}
     assert variables["ci_runner_publish_enabled"] is False, "publication is off unless asked for"
-    # SDK releases (TASK-113): one repository registration per SDK on ci-runner-01, the label doku-release only, which
-    # no validation registration serves; off unless asked for.
-    assert list(release) == list(SDKS), list(release)
-    for sdk, connection in release.items():
-        assert connection["hosts"] == ["ci-runner-01"] and connection["scope"] == f"repos/doku-automation/{sdk}", sdk
-        assert connection["env"] == "RELEASE_" + sdk.upper().replace("-", "_"), connection["env"]
-        assert [l.split(":", 1)[0] for l in connection["labels"]] == ["doku-release"], sdk
-    trusted = {l.split(":", 1)[0] for c in (*publish.values(), *release.values()) for l in c["labels"]}
+    # No release process (TASK-113, review round 1): package uploads run from the workstation, never on a runner.
+    assert not {k for k in variables if "release" in k}, "no runner process holds an upload credential"
+    trusted = {l.split(":", 1)[0] for c in publish.values() for l in c["labels"]}
     validation = {l.split(":", 1)[0] for c in connections.values() for l in c["labels"]}
-    assert trusted == {"homelab-publish", "doku-release"} and not trusted & validation, (trusted, validation)
-    assert variables["ci_runner_release_enabled"] is False, "releases are off unless asked for"
+    assert trusted == {"homelab-publish"} and not trusted & validation, (trusted, validation)
     # Work caches: named volumes of the registration that uses them, never a host path.
     assert {n: c.get("volumes", []) for n, c in connections.items() if c.get("volumes")} == {"oss-archive": ["oss-archive-cache"]}
 
@@ -116,26 +106,13 @@ def static_checks(play, text):
     assert variables["ci_runner_publish_instance"]["enabled"] == "{{ ci_runner_publish_enabled | bool }}"
     assert variables["ci_runner_publish_instance"]["working_directory"] != variables["ci_runner_main_instance"]["working_directory"], \
         "own HOME: own cache database, no shared cache with validation jobs"
-    release_instance = variables["ci_runner_release_instance"]
-    assert release_instance["valid_volumes"] == [] and release_instance["cache_enabled"] is False and release_instance["capacity"] == 1
-    assert release_instance["enabled"] == "{{ ci_runner_release_enabled | bool }}"
-    assert release_instance["working_directory"] not in {variables["ci_runner_main_instance"]["working_directory"],
-                                                          variables["ci_runner_publish_instance"]["working_directory"]}
     assert variables["ci_runner_oom_score_adjust"] == -500
     assert variables["forgejo_runner_registry_auth_required"] is True
 
     # The runners execute code from any branch and from fork pull requests: no infrastructure credential (ADR-008).
-    # (The release registration of the doku-netbox SDK repository is a runner registration, not a NetBox credential.)
-    scrubbed = text.replace("RELEASE_DOKU_NETBOX_SDK", "")
-    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH"):
-        assert word not in scrubbed, f"{word} must never reach a CI runner"
-    # The package upload credential: read only for the release process, only while releases are on (TASK-113).
-    assert [line.strip() for line in text.splitlines() if "PACKAGE_PUBLISH" in line and not line.lstrip().startswith("#")] == [
-        "{{ ['RELEASE_PACKAGE_PUBLISH_USER', 'RELEASE_PACKAGE_PUBLISH_TOKEN']",
-        "'TWINE_USERNAME': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_USER') | trim,",
-        "'TWINE_PASSWORD': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_TOKEN') | trim}}"]
-    credential = next(t for t in play["pre_tasks"] if t["name"] == "Hand the upload credential to the release process only")
-    assert credential["no_log"] is True and "{'release': {" in credential["ansible.builtin.set_fact"]["forgejo_runner_instance_envs"]
+    # No publication credential in a runner configuration either (TASK-113): no job environment, no upload token.
+    for word in ("PROXMOX", "DEPLOY_", "KUBECONFIG", "PHASE_", "NETBOX", "REGISTRY_PUBLISH", "PACKAGE", "TWINE", "instance_envs"):
+        assert word not in text, f"{word} must never reach a CI runner"
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text), "no registration identity in Git"
     tasks = {task["name"]: task for task in play["pre_tasks"]}
     # The executed plays replace the visibility read (visibility_seam): the production task itself is held here. It is
@@ -173,12 +150,10 @@ def static_checks(play, text):
     makefile = (ROOT / "Makefile").read_text()
     assert set(re.search(r"^CI_RUNNER_SECRETS := (.*)$", makefile, re.M).group(1).split()) == REGISTRY | RUNNER_01
     assert set(re.search(r"^CI_RUNNER_PUBLISH_SECRETS := (.*)$", makefile, re.M).group(1).split()) == PUBLISH
-    assert set(re.search(r"^CI_RUNNER_RELEASE_SECRETS := (.*)$", makefile, re.M).group(1).split()) == RELEASE
-    assert re.search(r"^CI_RUNNER_RELEASE \?= disabled$", makefile, re.M)
     assert set(re.search(r"^CI_RUNNER_POOL_SECRETS := (.*)$", makefile, re.M).group(1).split()) == REGISTRY | RUNNER_02
     assert re.search(r"^CI_RUNNER_PUBLISH \?= disabled$", makefile, re.M)
-    assert "-e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) \\\n" in makefile
-    assert "-e ci_runner_release_enabled=$(if $(filter enabled,$(CI_RUNNER_RELEASE)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)" in makefile
+    assert "-e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)" in makefile
+    assert "RELEASE" not in makefile.split("ci-runner-configure:", 1)[1].split("\n\n", 1)[0], "no release process"
     assert "configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)" in makefile
 
     # Monitoring without a write path: the runners are not among the hosts that push (their job containers would push
@@ -204,7 +179,6 @@ def static_checks(play, text):
     # This repository's workflows: every label they ask for is served for homelab-iac; a job that mounts the socket
     # runs on homelab-publish, which no pull_request workflow may use.
     served = {l.split(":", 1)[0] for c in (connections["homelab-iac"], publish["homelab-iac"]) for l in c["labels"]}
-    assert "doku-release" not in served, "homelab-iac's workflows can never name the SDK release label"
     for workflow in (ROOT / ".forgejo/workflows").glob("*.yml"):
         body = workflow.read_text()
         asked = set(re.findall(r"^\s+runs-on: (\S+)$", body, re.M))
@@ -442,21 +416,20 @@ def executed_checks(play):
     secrets = synthetic(ALL)
     (ROOT / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ci-runner-tests-", dir=ROOT / "tmp") as directory:
-        # Default: publication and releases off, and their registrations and credential not even needed.
-        result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH | RELEASE}})
+        # Default: publication off, and its registration not even needed.
+        result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH}})
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
         rendered = load(directory)
-        assert set(rendered) == {"ci-runner-01-main", "ci-runner-01-publish", "ci-runner-01-release", "ci-runner-01-role",
+        assert set(rendered) == {"ci-runner-01-main", "ci-runner-01-publish", "ci-runner-01-role",
                                  "ci-runner-02-main", "ci-runner-02-role"}, sorted(rendered)
-        assert rendered["ci-runner-01-publish"] == {"enabled": False} and rendered["ci-runner-01-release"] == {"enabled": False}
+        assert rendered["ci-runner-01-publish"] == {"enabled": False}
         role = rendered["ci-runner-01-role"]
-        assert role["written"] == ["main"] and role["removed"] == ["publish", "release"], role
-        assert role["services"] == {"main": {"enabled": True, "state": "started"}, "publish": {"enabled": False, "state": "stopped"},
-                                    "release": {"enabled": False, "state": "stopped"}}, role
+        assert role["written"] == ["main"] and role["removed"] == ["publish"], role
+        assert role["services"] == {"main": {"enabled": True, "state": "started"}, "publish": {"enabled": False, "state": "stopped"}}, role
         assert rendered["ci-runner-02-role"] == {"written": ["main"], "removed": [], "egress_filter": False,
                                                  "services": {"main": {"enabled": True, "state": "started"}}}
         assert role["egress_filter"] is False, "the filter is off everywhere until the operator decides"
-        assert rendered["ci-runner-01-main"]["processes"] == ["main", "publish", "release"] and rendered["ci-runner-02-main"]["processes"] == ["main"]
+        assert rendered["ci-runner-01-main"]["processes"] == ["main", "publish"] and rendered["ci-runner-02-main"]["processes"] == ["main"]
 
         for host in ("ci-runner-01", "ci-runner-02"):
             main = rendered[f"{host}-main"]
@@ -501,7 +474,7 @@ def executed_checks(play):
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
         rendered = load(directory)
         role = rendered["ci-runner-01-role"]
-        assert role["written"] == ["main", "publish"] and role["removed"] == ["release"] and role["services"]["publish"] == {"enabled": True, "state": "started"}
+        assert role["written"] == ["main", "publish"] and role["removed"] == [] and role["services"]["publish"] == {"enabled": True, "state": "started"}
         publish = rendered["ci-runner-01-publish"]
         assert publish["config"]["container"]["valid_volumes"] == [SOCKET] and publish["config"]["runner"]["capacity"] == 1
         assert publish["config"]["cache"] == {"enabled": False}
@@ -512,39 +485,7 @@ def executed_checks(play):
         assert publish["config"]["server"]["connections"]["homelab-iac"]["uuid"] == secrets["PUBLISH_HOMELAB_IAC_CONNECTION_UUID"]
         assert 'Environment="HOME=/var/lib/forgejo-runner/publish"' in publish["unit"] and "Description=Forgejo Actions runner (publish)" in publish["unit"]
         assert "-c /etc/forgejo-runner/publish.yml" in publish["unit"] and "OOMScoreAdjust=-500" in publish["unit"]
-        assert rendered["ci-runner-01-release"] == {"enabled": False} and role["services"]["release"]["state"] == "stopped", \
-            "publication on leaves releases off"
-
-        # Releases turned on (-e ci_runner_release_enabled=true, as `make … CI_RUNNER_RELEASE=enabled` passes it),
-        # publication off: the release registrations only, no volume, no cache, one slot, its own home.
-        for stale in Path(directory).glob("ci-runner-0*.json"):
-            stale.unlink()
-        result = run_play(play, directory, {**clean, **{k: v for k, v in secrets.items() if k not in PUBLISH}}, "ci-runner-01,",
-                          ("-e", "ci_runner_release_enabled=true"))
-        assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
-        rendered = load(directory)
-        role = rendered["ci-runner-01-role"]
-        assert role["written"] == ["main", "release"] and role["removed"] == ["publish"], role
-        assert role["services"]["release"] == {"enabled": True, "state": "started"}, role
-        release = rendered["ci-runner-01-release"]
-        assert release["config"]["container"]["valid_volumes"] == [] and release["config"]["runner"]["capacity"] == 1
-        assert release["config"]["cache"] == {"enabled": False} and release["config"]["runner"]["timeout"] == "30m"
-        assert release["config"]["container"]["docker_host"] == "-" and release["config"]["container"]["options"] == OPTIONS
-        assert list(release["config"]["server"]["connections"]) == list(SDKS)
-        for sdk in SDKS:
-            connection = release["config"]["server"]["connections"][sdk]
-            assert connection["labels"] == [f"doku-release:docker://{CI_BASE}"], connection["labels"]
-            prefix = "RELEASE_" + sdk.upper().replace("-", "_")
-            assert connection["uuid"] == secrets[f"{prefix}_CONNECTION_UUID"] and connection["token"] == secrets[f"{prefix}_CONNECTION_TOKEN"]
-        assert 'Environment="HOME=/var/lib/forgejo-runner/release"' in release["unit"] and "-c /etc/forgejo-runner/release.yml" in release["unit"]
-        # The upload credential: in the release process's configuration only.
-        assert release["config"]["runner"]["envs"] == {"TWINE_USERNAME": secrets["RELEASE_PACKAGE_PUBLISH_USER"],
-                                                       "TWINE_PASSWORD": secrets["RELEASE_PACKAGE_PUBLISH_TOKEN"]}
-        assert "envs" not in rendered["ci-runner-01-main"]["config"]["runner"]
-        assert "RELEASE_PACKAGE_PUBLISH" not in json.dumps(release["instance"]) and secrets["RELEASE_PACKAGE_PUBLISH_TOKEN"] not in json.dumps(release["instance"]), \
-            "the credential is not part of the instance (loops over instances print it)"
-        assert set(rendered["ci-runner-01-main"]["config"]["server"]["connections"]) == {"cem", "forgejo-custom-theme", "oss-archive"}
-        assert rendered["ci-runner-01-main"]["keep_images"] == sorted({CI_BASE_KEPT, "git.doku-lab.net/cem/cem-ci:1.0.3", node_by_digest})
+        assert "envs" not in publish["config"]["runner"], "no job environment from the publication process"
 
         # The operator's decision taken (-e ci_runner_egress_filter=true): it covers the pool host only; ci-runner-01's
         # private jobs and the publication build stay unfiltered (review 078b, finding 2).
@@ -571,13 +512,8 @@ def executed_checks(play):
         filter_missing = copy.deepcopy(play)
         filter_missing["vars"]["ci_runner_pool_hosts"] = []
         enabled = ("-e", "ci_runner_publish_enabled=true")
-        releasing = ("-e", "ci_runner_release_enabled=true")
-        release_on_pool = copy.deepcopy(play)
-        release_on_pool["vars"]["ci_runner_release_connections"]["doku-plane-sdk"]["hosts"] = ["ci-runner-02"]
-        release_beside_public = copy.deepcopy(play)
-        release_beside_public["vars"]["ci_runner_connections"]["doku-automation"]["hosts"] = ["ci-runner-01", "ci-runner-02"]
         trusted_validation = copy.deepcopy(play)
-        trusted_validation["vars"]["ci_runner_connections"]["doku-automation"]["labels"].append("doku-release:docker://{{ ci_runner_ci_base_image }}")
+        trusted_validation["vars"]["ci_runner_connections"]["doku-automation"]["labels"].append("homelab-publish:docker://{{ ci_runner_ci_base_image }}")
         trusted_validation_elsewhere = copy.deepcopy(play)
         trusted_validation_elsewhere["vars"]["ci_runner_connections"]["cem"]["labels"].append("homelab-publish:docker://{{ ci_runner_ci_base_image }}")
         by_tag = copy.deepcopy(play)
@@ -599,21 +535,11 @@ def executed_checks(play):
             ("publication and validation share a registration", play, {**secrets, "PUBLISH_HOMELAB_IAC_CONNECTION_UUID": secrets["OSS_ARCHIVE_CONNECTION_UUID"]},
              "ci-runner-01,", enabled, distinct),
             ("a public registration beside the publication process", public_beside_publish, secrets, "ci-runner-01,", (), placement),
-            ("a release registration on a pool runner", release_on_pool, secrets, "ci-runner-02,", (), placement),
-            ("a public registration beside the release process", release_beside_public, secrets, "ci-runner-01,", releasing, placement),
-            ("the release label also a validation label (pool)", trusted_validation, secrets, "ci-runner-02,", (), placement),
+            ("the publication label also a validation label (pool)", trusted_validation, secrets, "ci-runner-02,", (), placement),
             ("a trusted label also a validation label (another runner's)", trusted_validation_elsewhere, secrets, "ci-runner-02,", (), placement),
             ("ci-base by tag on the pool", by_tag, secrets, "ci-runner-02,", (), digests),
-            ("ci-base by tag on the trusted runner", by_tag, secrets, "ci-runner-01,", releasing, digests),
+            ("ci-base by tag on the trusted runner", by_tag, secrets, "ci-runner-01,", enabled, digests),
             ("a tag reference no longer accepted", not_accepted, secrets, "ci-runner-01,", (), digests),
-            ("missing upload credential when releases are on", play,
-             {k: v for k, v in secrets.items() if k != "RELEASE_PACKAGE_PUBLISH_TOKEN"}, "ci-runner-01,", releasing, environment),
-            ("missing release token when releases are on", play,
-             {k: v for k, v in secrets.items() if k != "RELEASE_DOKU_NETBOX_SDK_CONNECTION_TOKEN"}, "ci-runner-01,", releasing, environment),
-            ("release and validation share a registration", play, {**secrets, "RELEASE_DOKU_SECRETS_SDK_CONNECTION_UUID": secrets["CEM_CONNECTION_UUID"]},
-             "ci-runner-01,", releasing, distinct),
-            ("release and publication share a registration", play, {**secrets, "RELEASE_DOKU_PLANE_SDK_CONNECTION_UUID": secrets["PUBLISH_HOMELAB_IAC_CONNECTION_UUID"]},
-             "ci-runner-01,", enabled + releasing, distinct),
             ("a registration that does not say whether it is public", no_flag, secrets, "ci-runner-01,", (), placement),
             ("a host path as a work cache", host_path, secrets, "ci-runner-01,", (), placement),
             ("unknown runner", play, secrets, "ci-runner-09,", (), placement),
@@ -978,14 +904,6 @@ def make_guards():
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=yes"],
                              cwd=ROOT, capture_output=True, text=True, env=no_publish)
     assert refused.returncode != 0 and "CI_RUNNER_PUBLISH is enabled or disabled" in refused.stderr, refused.stderr
-    # Releases likewise (TASK-113).
-    no_release = {**clean, **{k: v for k, v in synthetic(ALL).items() if k not in RELEASE}}
-    refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_RELEASE=enabled"],
-                             cwd=ROOT, capture_output=True, text=True, env=no_release)
-    assert refused.returncode != 0 and "RELEASE_DOKU_" in refused.stderr and "/forgejo-runner/release" in refused.stderr, refused.stderr
-    refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_RELEASE=on"],
-                             cwd=ROOT, capture_output=True, text=True, env=no_release)
-    assert refused.returncode != 0 and "CI_RUNNER_RELEASE is enabled or disabled" in refused.stderr, refused.stderr
     refused = subprocess.run(["make", "ci-base-digest"], cwd=ROOT, capture_output=True, text=True, env=clean)
     assert refused.returncode != 0 and "CI_BASE_VERSION" in refused.stderr, refused.stderr
     # A misspelt pass-through is refused before anything runs (the Makefile's *_ARGS guard).
@@ -1055,8 +973,8 @@ def main():
     egress_filter(play)
     restart_selection()
     executed_checks(play)
-    print("PASS: trusted placement (public registrations on the pool, publication and SDK releases on ci-runner-01 only, "
-          "off by default, their labels never validation labels), label images by digest, ci-base from checked downloads "
+    print("PASS: trusted placement (public registrations on the pool, publication on ci-runner-01 only, "
+          "off by default, its label never a validation label, no publication credential in a runner configuration), label images by digest, ci-base from checked downloads "
           "under a new version, registrations from the environment only, no infrastructure credential, validation label beside "
           "the old ones, the socket only on the publication process, capacity from size, job limits in one slice, "
           "clean-up keeps job images and work caches, trusted base images pinned, monitoring by scrape, memory "

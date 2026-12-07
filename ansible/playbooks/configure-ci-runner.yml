@@ -6,21 +6,19 @@
 #   /forgejo-runner/registry       REGISTRY_USERNAME, REGISTRY_READ_TOKEN (every runner)
 #   /forgejo-runner/connections    ci-runner-01's validation registrations: <env>_CONNECTION_UUID / _TOKEN
 #   /forgejo-runner/publish        ci-runner-01's publication registration: PUBLISH_HOMELAB_IAC_CONNECTION_UUID / _TOKEN
-#   /forgejo-runner/release        ci-runner-01's SDK release registrations: RELEASE_DOKU_<SDK>_SDK_CONNECTION_UUID / _TOKEN,
-#                                  and the upload credential its jobs get: RELEASE_PACKAGE_PUBLISH_USER / _TOKEN
 #   /forgejo-runner/<host>         a pool runner: <HOST>_<env>_CONNECTION_UUID / _TOKEN, e.g. CI_RUNNER_02_HOMELAB_IAC_…
 #
 # Placement by trust (ADR-025):
 #   ci-runner-01  the trusted runner: the private Homelab repositories (cem, forgejo-custom-theme, oss-archive), whose
-#                 code only their collaborators write, and the publication and release processes. No validation
-#                 registration that a fork pull request can reach.
+#                 code only their collaborators write, and the publication process. No registration that a fork
+#                 pull request can reach.
 #   pool          ci-runner-02, …: every validation registration of a public repository or organization (homelab-iac,
 #                 doku-automation, doku-platform), fork pull requests included. No publication material, no host path.
-# A registration marked `public` never lands on a runner that holds a publication or release registration (asserted
-# below). The trusted labels (homelab-publish, doku-release) are never validation labels: a job that asks for one is
-# served only by its off-by-default process on ci-runner-01, never by the pool.
+# A registration marked `public` never lands on a runner that holds a publication registration (asserted below). The
+# trusted label (homelab-publish) is never a validation label: a job that asks for it is served only by its
+# off-by-default process on ci-runner-01, never by the pool.
 #
-# Three runner processes, separated by what a job may mount and by when they exist:
+# Two runner processes, separated by what a job may mount:
 #   main     the validation registrations of this host; valid_volumes are only the named work caches of the
 #            registrations this host holds (never a host path, never the socket); capacity from the host's vCPU and
 #            memory; every job container in ci-jobs.slice, capped at the VM's memory less the reserve.
@@ -28,17 +26,12 @@
 #            rootful Podman socket (publish-ci-base.yml). Off unless asked for (-e ci_runner_publish_enabled=true,
 #            `make ci-runner-configure CI_RUNNER_PUBLISH=enabled`): when off, its service is stopped and disabled and its
 #            configuration (the registration) is removed from the VM.
-#   release  ci-runner-01 only, the label doku-release of the three Python SDK repositories (one repository
-#            registration each, TASK-113): the publish job of their release workflow. The process itself holds the
-#            package upload credential (job environment TWINE_USERNAME/TWINE_PASSWORD), not Forgejo: Forgejo hands
-#            every secret of a repository to every job of that repository, the pool's included. No volume, no cache
-#            server, capacity 1. Off unless asked for, like publish (-e ci_runner_release_enabled=true,
-#            `make ci-runner-configure CI_RUNNER_RELEASE=enabled`); off, its configuration (registrations and
-#            credential) is removed from the VM.
-# No runner of this group holds an infrastructure or deployment credential (ADR-008, ADR-014), and no validation
-# process holds a publication credential: the package upload credential exists on ci-runner-01, in the release
-# process's configuration, only while that process is on; the image publication credential is a Forgejo secret of
-# homelab-iac read only by publish-ci-base.yml on homelab-publish (docs/guides/ci-runners.md, "Trust model").
+# No runner configuration of this group holds an infrastructure, deployment or publication credential (ADR-008,
+# ADR-014; package uploads run from the workstation, `make sdk-release-upload`). Its jobs can still receive Forgejo
+# secrets: Forgejo hands every secret of a repository and its owner to every non-fork job of that repository, on
+# whichever runner serves it. homelab-iac's image publication credential is such a secret (publish-ci-base.yml), so
+# any job of a homelab-iac writer's branch can read it; what keeps a pushed image away from the runners is that every
+# label names its image by digest, changed only by a reviewed commit (docs/guides/ci-runners.md, "Trust model").
 - name: Configure the CI runners
   hosts: ci_runner
   become: true
@@ -124,30 +117,6 @@
           - "homelab-publish:docker://{{ ci_runner_ci_base_image }}"
     # Off by default: the lead turns it on for a dispatch of publish-ci-base.yml and off again (ADR-025, the guide).
     ci_runner_publish_enabled: false
-    # Trusted SDK releases (TASK-113): one repository registration per SDK (not the organization: no other repository
-    # of doku-automation, and none of their fork pull requests, can name the label), one label, one runner. Only the
-    # release workflow's tag-push jobs use it; never a pull_request or pull_request_target workflow.
-    ci_runner_release_connections:
-      doku-secrets-sdk:
-        env: RELEASE_DOKU_SECRETS_SDK
-        scope: repos/doku-automation/doku-secrets-sdk
-        hosts: [ci-runner-01]
-        labels:
-          - "doku-release:docker://{{ ci_runner_ci_base_image }}"
-      doku-netbox-sdk:
-        env: RELEASE_DOKU_NETBOX_SDK
-        scope: repos/doku-automation/doku-netbox-sdk
-        hosts: [ci-runner-01]
-        labels:
-          - "doku-release:docker://{{ ci_runner_ci_base_image }}"
-      doku-plane-sdk:
-        env: RELEASE_DOKU_PLANE_SDK
-        scope: repos/doku-automation/doku-plane-sdk
-        hosts: [ci-runner-01]
-        labels:
-          - "doku-release:docker://{{ ci_runner_ci_base_image }}"
-    # Off by default: the lead turns it on for a tag's release run and off again (the guide, "An SDK release").
-    ci_runner_release_enabled: false
 
     # Slots per runner from its own size (ADR-025): one per vCPU at most, and 1.5 GiB of memory per slot after
     # 1.5 GiB for the system, the runner and the Podman service. Memory is counted in whole GiB as Proxmox assigns
@@ -259,38 +228,13 @@
       supplementary_groups:
         - podman
       connections: "{{ ci_runner_publish_map }}"
-    ci_runner_release_instance:
-      name: release
-      service_name: forgejo-runner-release
-      enabled: "{{ ci_runner_release_enabled | bool }}"
-      user: runner
-      group: runner
-      # Its own home: its own action clones, no cache database shared with any other process.
-      working_directory: "{{ forgejo_runner_home }}/release"
-      config_file: /etc/forgejo-runner/release.yml
-      config_owner: runner
-      config_group: runner
-      podman_socket: "{{ forgejo_runner_podman_socket }}"
-      container_options: "{{ ci_runner_container_options }}"
-      capacity: 1
-      timeout: 30m
-      shutdown_timeout: "{{ ci_runner_shutdown_timeout }}"
-      oom_score_adjust: "{{ ci_runner_oom_score_adjust }}"
-      # No cache server and no volume: a release job restores nothing another job could have written.
-      cache_enabled: false
-      valid_volumes: []
-      supplementary_groups:
-        - podman
-      connections: "{{ ci_runner_release_map }}"
     forgejo_runner_instances: >-
-      {{ [ci_runner_main_instance]
-         + ([ci_runner_publish_instance] if ci_runner_host_publish | length > 0 else [])
-         + ([ci_runner_release_instance] if ci_runner_host_release | length > 0 else []) }}
+      {{ [ci_runner_main_instance] + ([ci_runner_publish_instance] if ci_runner_host_publish | length > 0 else []) }}
 
     # Every label of this runner, and the image each one runs.
     ci_runner_host_labels: >-
-      {{ (ci_runner_host_connections.values() | list + ci_runner_host_publish.values() | list
-          + ci_runner_host_release.values() | list) | map(attribute='labels') | flatten | list }}
+      {{ (ci_runner_host_connections.values() | list + ci_runner_host_publish.values() | list)
+         | map(attribute='labels') | flatten | list }}
     ci_runner_host_label_images: "{{ ci_runner_host_labels | map('regex_replace', '^[^:]+:docker://', '') | unique | sort }}"
     # The nightly clean-up keeps the images of this runner's labels (and, where publication runs, its base image)
     # and the named volumes a job may mount. An image pulled by name:tag@digest is recorded by Podman as name@digest
@@ -307,8 +251,6 @@
           {{ ci_runner_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
         ci_runner_host_publish: >-
           {{ ci_runner_publish_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
-        ci_runner_host_release: >-
-          {{ ci_runner_release_connections | dict2items | selectattr('value.hosts', 'contains', inventory_hostname) | items2dict }}
         # ci-runner-01 keeps the names it has in the store; another runner's names start with its own.
         ci_runner_env_prefix: "{{ '' if inventory_hostname == 'ci-runner-01' else (inventory_hostname | upper | replace('-', '_') ~ '_') }}"
 
@@ -318,16 +260,11 @@
           {{ ci_runner_host_connections.values() | map(attribute='volumes', default=[]) | flatten | unique | sort }}
         ci_runner_needed_envs: >-
           {{ ci_runner_host_connections.values() | map(attribute='env') | list
-             + (ci_runner_host_publish.values() | map(attribute='env') | list if ci_runner_publish_enabled | bool else [])
-             + (ci_runner_host_release.values() | map(attribute='env') | list if ci_runner_release_enabled | bool else []) }}
-        # The release process's upload credential: required and written only while releases are on.
-        ci_runner_release_credential_names: >-
-          {{ ['RELEASE_PACKAGE_PUBLISH_USER', 'RELEASE_PACKAGE_PUBLISH_TOKEN']
-             if ci_runner_release_enabled | bool and ci_runner_host_release | length > 0 else [] }}
+             + (ci_runner_host_publish.values() | map(attribute='env') | list if ci_runner_publish_enabled | bool else []) }}
         # The trusted labels (any runner's) and the validation labels (any runner's), by name.
         ci_runner_trusted_label_names: >-
-          {{ (ci_runner_publish_connections.values() | list + ci_runner_release_connections.values() | list)
-             | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '') | unique | list }}
+          {{ ci_runner_publish_connections.values() | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '')
+             | unique | list }}
         ci_runner_validation_label_names: >-
           {{ ci_runner_connections.values() | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '') | unique | list }}
 
@@ -335,22 +272,18 @@
       ansible.builtin.assert:
         that:
           - ci_runner_host_connections | length > 0
-          - inventory_hostname == 'ci-runner-01' or (ci_runner_host_publish | length == 0 and ci_runner_host_release | length == 0)
-          - (ci_runner_host_publish | length == 0 and ci_runner_host_release | length == 0)
-            or ci_runner_host_connections.values() | selectattr('public') | list | length == 0
+          - inventory_hostname == 'ci-runner-01' or ci_runner_host_publish | length == 0
+          - ci_runner_host_publish | length == 0 or ci_runner_host_connections.values() | selectattr('public') | list | length == 0
           - ci_runner_host_connections.values() | rejectattr('public', 'defined') | list | length == 0
           - ci_runner_host_volumes | select('search', '/') | list | length == 0
           - (inventory_hostname in ci_runner_pool_hosts) == (ci_runner_host_connections.values() | selectattr('public') | list | length > 0)
           - ci_runner_trusted_label_names | intersect(ci_runner_validation_label_names) | length == 0
-          - ci_runner_publish_connections.values() | map(attribute='labels') | flatten | map('regex_replace', ':.*$', '')
-            | list | intersect(ci_runner_release_connections.values() | map(attribute='labels') | flatten
-            | map('regex_replace', ':.*$', '') | list) | length == 0
         fail_msg: >-
-          {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication or release
-          registration it must not hold, a public registration beside the publication or release process, a
-          registration without `public`, a host path among its work caches, or is listed in ci_runner_pool_hosts (the
-          egress filter's hosts) although it holds no public registration, or the other way round; or a trusted label
-          ({{ ci_runner_trusted_label_names | join(', ') }}) is also a validation label, or publish and release share one.
+          {{ inventory_hostname }} has no validation registration in ci_runner_connections, a publication registration
+          it must not hold, a public registration beside the publication process, a registration without `public`, a
+          host path among its work caches, or is listed in ci_runner_pool_hosts (the egress filter's hosts) although
+          it holds no public registration, or the other way round; or a trusted label
+          ({{ ci_runner_trusted_label_names | join(', ') }}) is also a validation label.
 
     - name: Require every label image by digest (a tag can be pushed again)
       ansible.builtin.assert:
@@ -395,8 +328,8 @@
       ansible.builtin.assert:
         that:
           - lookup('ansible.builtin.env', item) | trim | length > 0
-        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/registry and /forgejo-runner/connections, /forgejo-runner/publish, /forgejo-runner/release or /forgejo-runner/{{ inventory_hostname }})."
-      loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN'] + ci_runner_release_credential_names
+        fail_msg: "Set {{ item }} in the environment (store paths /forgejo-runner/registry and /forgejo-runner/connections, /forgejo-runner/publish or /forgejo-runner/{{ inventory_hostname }})."
+      loop: "{{ ['REGISTRY_USERNAME', 'REGISTRY_READ_TOKEN']
                 + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_UUID') | list
                 + ci_runner_needed_envs | map('regex_replace', '^', ci_runner_env_prefix) | map('regex_replace', '$', '_CONNECTION_TOKEN') | list }}"
       delegate_to: localhost
@@ -438,44 +371,12 @@
         ci_runner_publish_map: {}
       when: ci_runner_host_publish | length == 0 or not ci_runner_publish_enabled | bool
 
-    - name: Map the release registrations in memory
-      ansible.builtin.set_fact:
-        ci_runner_release_map: >-
-          {{ ci_runner_release_map | default({}) | combine({item.key: {
-               'url': 'https://git.doku-lab.net/',
-               'uuid': lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_UUID') | trim,
-               'labels': item.value.labels}}) }}
-        forgejo_runner_connection_tokens: >-
-          {{ (forgejo_runner_connection_tokens | default({})) | combine({'release': (forgejo_runner_connection_tokens.release | default({}))
-               | combine({item.key: lookup('ansible.builtin.env', ci_runner_env_prefix ~ item.value.env ~ '_CONNECTION_TOKEN') | trim})}) }}
-      loop: "{{ ci_runner_host_release | dict2items if ci_runner_release_enabled | bool else [] }}"
-      loop_control:
-        label: "{{ item.key }}"
-      no_log: true
-
-    - name: No release registration in memory when releases are off or not on this runner
-      ansible.builtin.set_fact:
-        ci_runner_release_map: {}
-      when: ci_runner_host_release | length == 0 or not ci_runner_release_enabled | bool
-
-    # Only the release process's jobs get it (runner.envs of release.yml, mode 0600, removed when the process is off).
-    - name: Hand the upload credential to the release process only
-      ansible.builtin.set_fact:
-        forgejo_runner_instance_envs: >-
-          {{ {'release': {
-               'TWINE_USERNAME': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_USER') | trim,
-               'TWINE_PASSWORD': lookup('ansible.builtin.env', 'RELEASE_PACKAGE_PUBLISH_TOKEN') | trim}}
-             if ci_runner_release_credential_names | length > 0 else {} }}
-      no_log: true
-
     - name: Require one distinct registration per connection, and the socket on the publication process only
       ansible.builtin.assert:
         that:
-          - (ci_runner_main_map.values() | list + ci_runner_publish_map.values() | list + ci_runner_release_map.values() | list)
-            | map(attribute='uuid') | map('lower') | unique | length
-            == ci_runner_main_map | length + ci_runner_publish_map | length + ci_runner_release_map | length
+          - (ci_runner_main_map.values() | list + ci_runner_publish_map.values() | list) | map(attribute='uuid') | map('lower') | unique | length
+            == ci_runner_main_map | length + ci_runner_publish_map | length
           - ci_runner_main_instance.valid_volumes | select('search', 'podman.sock') | list | length == 0
-          - ci_runner_release_instance.valid_volumes | length == 0
           - ci_runner_capacity | int >= 1
         fail_msg: "Each connection needs its own Forgejo registration; the validation process never gets the Podman socket; the runner needs at least one slot."
       no_log: true
@@ -549,11 +450,11 @@
               # Managed by Ansible (configure-ci-runner.yml). Keeps the images of this runner's labels, the base image
               # of the publication build and the named volumes a job may mount; removes everything else nothing uses:
               # stopped job containers older than a day, other images, and volumes no container uses that are older
-              # than a day (jobs that were killed). Skipped while the publication or release process runs: a build in
-              # progress holds intermediate images no container references yet, and a release is never disturbed.
+              # than a day (jobs that were killed). Skipped while the publication process runs: a build in progress
+              # holds intermediate images no container references yet.
               set -u
-              if systemctl is-active --quiet forgejo-runner-publish.service forgejo-runner-release.service; then
-                echo 'ci-runner-prune: the publication or release process is running, skipped' >&2
+              if systemctl is-active --quiet forgejo-runner-publish.service; then
+                echo 'ci-runner-prune: the publication process is running, skipped' >&2
                 exit 0
               fi
               keep_images='{{ ci_runner_prune_keep_images | join(" ") }}'
