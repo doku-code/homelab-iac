@@ -2067,6 +2067,48 @@ def test_operator_account():
     assert_no_token(failing, out)
 
 
+def test_users_and_memberships_fail_closed():
+    """TASK-097 review round 2: the administrator flag is checked for every login under users:, a member or not; a
+    principal holding two memberships in one project blocks, both listed, and neither is taken for its roles."""
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    cfg = copy.deepcopy(config())
+    reader = cfg["users"]["reader"]["login"]
+    cfg["members"] = {k: [x for x in v if x != reader] for k, v in cfg["members"].items()}   # in users, in no member list
+    user = next(u for u in fake.users.values() if u["login"] == reader)
+    for flag, why in ((True, "is an administrator"), (None, "the answer does not show `admin`")):
+        user["admin"] = flag      # None: shown without the flag (hide_missing_admin)
+        plan = ops.Plan()
+        ops.plan_users(client(lambda *a: hide_missing_admin(fake, *a)), cfg, plan)
+        assert any(x.startswith(f"user       {reader}: BLOCKING {why}") for x in plan.lines), (flag, plan.lines)
+    user["admin"] = False
+    # two memberships of one principal in one project
+    parent = str(next(p["id"] for p in fake.projects.values() if p["identifier"] == "dokulab-program"))
+    lead = str(next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-lead"))
+    (first,) = [m for m in fake.memberships.values()
+                if op.href_id(m["_links"]["principal"]) == lead and op.href_id(m["_links"]["project"]) == parent]
+    mid = fake.new_id()
+    fake.memberships[mid] = {**copy.deepcopy(first), "id": mid}
+    fake.memberships[mid]["_links"]["self"] = fake_openproject._href("memberships", mid)
+    code, out = run(fake, "plan")
+    line = next((x for x in out.splitlines() if x.startswith("member     dokulab-program/dokulab-lead:")), "")
+    assert code == 1 and "BLOCKING holds 2 memberships in this project (" in line, out
+    assert f"#{first['id']}" in line and f"#{mid}" in line, line
+    assert "member     dokulab-program/dokulab-lead: ok" not in out and "dokulab-program/dokulab-lead: create" not in out, out
+
+
+def hide_missing_admin(fake, method, url, headers, body, timeout):
+    """The fake's answer, without `admin` for a user whose dict has none (an answer that does not show the flag)."""
+    status, head, data = fake(method, url, headers, body, timeout)
+    if method == "GET" and "/api/v3/users" in url and data:
+        answer = json.loads(data)
+        for item in answer.get("_embedded", {}).get("elements", []) + [answer]:
+            if item.get("_type") == "User" and item.get("admin") is None:
+                item.pop("admin", None)
+        data = json.dumps(answer).encode()
+    return status, head, data
+
+
 def test_cycle_operator():
     """TASK-097: the holder of DokuLab Operator is the operator in what the cycle prints (no id typed in
     operator_user_ids), and nothing the operator writes is an authorization: its release or assign line counts for
@@ -2107,7 +2149,8 @@ def main():
              test_ready_refusals, test_ready_scale, test_lead_notifications, test_cycle_inbox, test_cycle_ack,
              test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
              test_cycle_aggregation,
-             test_cycle_unreachable_and_refused, test_operator_account, test_cycle_operator,
+             test_cycle_unreachable_and_refused, test_operator_account, test_users_and_memberships_fail_closed,
+             test_cycle_operator,
              test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
