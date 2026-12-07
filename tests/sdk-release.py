@@ -379,6 +379,7 @@ def uploader_cases():
                 (dict(tag="0.2.1"), "is not vMAJOR.MINOR.PATCH"),
                 (dict(repository="doku-ansible-collection"), "SDK is one of"),
                 (dict(forgejo="http://git.example.invalid"), "https only"),
+                (dict(forgejo="https://git.example.invalid", approved=True), "an upload goes to https://git.doku-lab.net only"),
                 (dict(approved=True, credential=False), "set PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN"),
             ]
             for arguments, needle in refusals:

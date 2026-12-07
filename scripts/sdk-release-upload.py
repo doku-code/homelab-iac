@@ -65,11 +65,19 @@ class Stop(Exception):
     pass
 
 
-def base_url() -> str:
-    url = os.environ.get("SDK_RELEASE_FORGEJO_URL", "https://git.doku-lab.net").rstrip("/")
+FORGEJO = "https://git.doku-lab.net"
+LOOPBACK = ("127.0.0.1", "localhost")
+
+
+def base_url(upload: bool) -> str:
+    """Forgejo's URL. SDK_RELEASE_FORGEJO_URL may point a plan elsewhere; an upload, which hands the token to twine
+    for this host, goes to Forgejo itself or to a loopback test server, never to a host a stale variable names."""
+    url = os.environ.get("SDK_RELEASE_FORGEJO_URL", FORGEJO).rstrip("/")
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" and parsed.hostname not in ("127.0.0.1", "localhost"):
+    if parsed.scheme != "https" and parsed.hostname not in LOOPBACK:
         raise Stop(f"{url}: https only (plain http only for a loopback test server)")
+    if upload and url != FORGEJO and parsed.hostname not in LOOPBACK:
+        raise Stop(f"SDK_RELEASE_FORGEJO_URL={url}: an upload goes to {FORGEJO} only (unset the variable)")
     return url
 
 
@@ -249,7 +257,7 @@ def run(args: argparse.Namespace) -> int:
         if args.twine is None or not args.twine.is_file():
             raise Stop("--twine: the hash-locked twine (make sdk-release-upload installs it)")
     distribution, version = SDKS[args.repository], args.tag[1:]
-    base = base_url()
+    base = base_url(args.upload)
     with tempfile.TemporaryDirectory(prefix="sdk-release-") as directory:
         work = Path(directory)
         commit, tree, release_run = resolve(base, args.repository, args.tag, work)
