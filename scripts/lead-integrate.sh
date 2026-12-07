@@ -135,7 +135,9 @@ keyring_calls="add_key keyctl request_key"
 # memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
 # From the measured peaks (TASK-118, 2026-12-07, the steps unit under the CPU budget: 2.3, 1.9 and 1.7 GiB, page cache
 # included, 4 jobs; the budget allows 5 at most): MemoryHigh about 1.7 times the highest, MemoryMax one more GiB. Past
-# MemoryMax the kernel kills inside the unit and the unit fails: a failed gate run, main does not move. The workers'
+# MemoryMax the kernel kills inside the unit and OOMPolicy=stop (pinned below, not left to the manager's default) stops
+# the whole unit, which fails: a failed gate run, main does not move. Never just the killed process with the unit going
+# on, where a step waiting for a subprocess to fail could take the kill for the failure it expected. The workers'
 # slice (the agent_worker role) keeps MemoryHigh=6G: 4 + 6 GiB of high marks leave 5.4 of the workstation's 15.4 GiB.
 memory_high=4G
 # The units' resource figures for the report (TASK-118): the lead reads each unit's cgroup counters every few seconds
@@ -931,7 +933,8 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p SystemCallFilter="~$keyring_calls" -p SystemCallErrorNumber=EPERM
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
-    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p TasksMax="$tasks_max"
+    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p OOMPolicy=stop
+    -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
     -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run" -p Environment=MERGE_GATE_MODE="$mode"

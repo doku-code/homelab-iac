@@ -552,7 +552,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
              -p Environment=MERGE_GATE_NO_LOOPBACK=1
      -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<mode and gate letters>.<time>.<pid>   (short: a socket path in the steps' TMPDIR is limited to 107 bytes)
-     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=5G -p TasksMax=4096 -p UMask=0077
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=5G -p OOMPolicy=stop -p TasksMax=4096 -p UMask=0077
      -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
      -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
      </dev/null
@@ -566,7 +566,10 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    its persistent keyring are shared by all its units and no search below sees them; no step uses keyrings, so both
    units refuse `add_key`, `keyctl` and `request_key` with `EPERM` (a `~` list denies only those calls, every other
    call stays allowed; without `SystemCallErrorNumber=` a denied call would kill the process with SIGSYS), and the
-   stamp says so (`syscall_deny=`). A unit therefore cannot leave a key behind for a later candidate's unit. The Docker socket is not needed:
+   stamp says so (`syscall_deny=`). A unit therefore cannot leave a key behind for a later candidate's unit.
+   **Memory:** past its `MemoryMax` the kernel kills a process of the unit, and `OOMPolicy=stop` (set on the unit, not
+   left to the manager's `DefaultOOMPolicy=`) then stops the whole unit, which fails: never only the killed process
+   with the steps going on, where a test waiting for a subprocess to fail could take the kill for the refusal it expects. The Docker socket is not needed:
    `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
    of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp
    /dev/shm /run -xdev -user claude-gate`). **No run can read an earlier one**: each run directory is removed right
