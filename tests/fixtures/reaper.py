@@ -119,8 +119,8 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` ({pgid: the leader's start
     time when the group was adopted}: a group whose number now belongs to a leader with another start time is a new
     group, never the adopted one; with the leader gone, the number cannot have been reused while a member is left),
-    that are one of `pids`
-    ((pid, start time) pairs: a number reused by a later process is not the same process), or that have their
+    that are one of `pids` ({pid: start time}: a number reused by a later process is not the same process), or that
+    have their
     working directory or an open file below `roots`. A process forked without exec (a pool worker) shows the
     environment of the program it forked from: it is found by its pid or group, not by the mark.
     With `since` (now() when the scope opened), the pid, group and directory selectors match only a process that
@@ -131,6 +131,11 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     control group (TASK-122 review round 2, minor 5): a process keeps its cgroup when it is reparented or starts a
     session, so every process the run started is there, and one of another session or unit never is. A process whose
     cgroup cannot be read does not match. The mark is not bound: a marked process the run moved elsewhere is still its."""
+    return [pid for pid, _ in _find(mark, roots, groups, pids, since, cgroup)]
+
+
+def _find(mark, roots, groups, pids, since, cgroup) -> list[tuple[int, int]]:
+    """find(), with the start time read for each process before it was matched."""
     # `roots` are compared as given, never resolved again here: a Scope's are the real paths checked_root() returned,
     # and a symlink put in their place later must not steer the selector elsewhere (TASK-122 review round 2, minor 2).
     roots = [str(r) for r in roots]
@@ -148,21 +153,48 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
         if not name.isdigit() or int(name) in skip or not _mine(int(name)):
             continue
         pid = int(name)
-        recent = (since is None or (_starttime(pid) or -1) >= since) and (cgroup is None or _cgroup(pid) == cgroup)
-        if pid in pids and _starttime(pid) == pids[pid] and recent and not _zombie(pid):
-            found.append(pid)
+        start = _starttime(pid)  # read first: what is signalled later must still have it (_signal)
+        if start is None:
+            continue
+        recent = (since is None or start >= since) and (cgroup is None or _cgroup(pid) == cgroup)
+        if pid in pids and start == pids[pid] and recent and not _zombie(pid):
+            found.append((pid, start))
             continue
         value = _environ_mark(pid) if mark else None
         if mark and value is not None and (value == mark or value.startswith(mark + ".")):
-            found.append(pid)
+            found.append((pid, start))
             continue
         with contextlib.suppress(OSError):
             if groups and recent and os.getpgid(pid) in groups:
-                found.append(pid)
+                found.append((pid, start))
                 continue
         if roots and recent and any(_below(p, roots) for p in _paths(pid)):
-            found.append(pid)
+            found.append((pid, start))
     return found
+
+
+def _signal(pid: int, start: int | None, number: int) -> bool:
+    """Signals the process only if it is still the one that was found (the same start time). With a pidfd (Linux 5.3,
+    Python 3.9) the check and the signal address one process: a number reused after the check is never hit; without
+    one, os.kill after the check leaves only that instant. False when it was not signalled."""
+    try:
+        handle = os.pidfd_open(pid)
+    except (AttributeError, OSError):
+        handle = None
+    try:
+        if _starttime(pid) != start:
+            return False
+        try:
+            if handle is not None:
+                signal.pidfd_send_signal(handle, number)
+            else:
+                os.kill(pid, number)
+        except OSError:
+            return False
+        return True
+    finally:
+        if handle is not None:
+            os.close(handle)
 
 
 def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE, since: int | None = None,
@@ -176,15 +208,15 @@ def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = G
     deadline, end = started + grace, started + grace + KILL_WAIT
     found: list[int] = []
     while True:
-        found = [pid for pid in find(mark, roots, groups, pids, since, cgroup) if not _zombie(pid)]
+        seen = [(pid, start) for pid, start in _find(mark, roots, groups, pids, since, cgroup) if not _zombie(pid)]
+        found = [pid for pid, _ in seen]
         if not found or time.monotonic() >= end:
             break
         late = time.monotonic() >= deadline
-        for pid in found:
+        for pid, start in seen:
             # TERM once (a second TERM would restart a stopping test's own handler), KILL after the grace period.
             if late or pid not in signalled:
-                with contextlib.suppress(OSError):
-                    os.kill(pid, signal.SIGKILL if late else signal.SIGTERM)
+                _signal(pid, start, signal.SIGKILL if late else signal.SIGTERM)
             if pid not in signalled:
                 signalled.append(pid)
         _settle(found, max(0.0, min(0.2 if not late else 1.0, end - time.monotonic())))

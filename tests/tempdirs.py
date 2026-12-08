@@ -254,6 +254,23 @@ def check_cgroup_bound(base: Path) -> None:
         other.wait()
 
 
+def check_signal_identity(base: Path) -> None:
+    """A process is signalled only if it is still the one find() saw (its start time), through a pidfd where the kernel
+    has one: a number reused between the scan and the signal is never hit (TASK-122 review round 2, nit)."""
+    import reaper
+    sleeper = subprocess.Popen(["sleep", "120"], cwd=base)
+    try:
+        start = reaper._starttime(sleeper.pid)
+        assert reaper._signal(sleeper.pid, start - 1, signal.SIGTERM) is False and running(sleeper.pid), \
+            "a process with another start time was signalled"
+        assert reaper._signal(sleeper.pid, start, signal.SIGTERM) is True
+        sleeper.wait(timeout=10)
+    finally:
+        if sleeper.poll() is None:
+            sleeper.kill()
+            sleeper.wait()
+
+
 def check_empty_environment() -> None:
     """reaper.run(env={}) gives the child an empty environment (its mark aside), never the test's whole one: a test
     that proves a target fails without credentials passes exactly that (TASK-122 review, minor 7)."""
@@ -274,8 +291,8 @@ def check_bounded_reap() -> float:
     from unittest import mock
     sleeper = subprocess.Popen(["sleep", "120"])
     try:
-        with mock.patch.object(reaper, "find", lambda *a, **k: [sleeper.pid]), \
-                mock.patch.object(reaper.os, "kill", lambda *a: None):
+        with mock.patch.object(reaper, "_find", lambda *a, **k: [(sleeper.pid, reaper._starttime(sleeper.pid))]), \
+                mock.patch.object(reaper, "_signal", lambda *a: True):
             started = time.monotonic()
             try:
                 reaper.reap("bounded-test", grace=0.3, strict=True)
@@ -497,6 +514,7 @@ def main():
         check_pid_identity(base)
         check_group_identity(base)
         check_cgroup_bound(base)
+        check_signal_identity(base)
         check_empty_environment()
         check_bounded_reap()
         check_install_order(base)
