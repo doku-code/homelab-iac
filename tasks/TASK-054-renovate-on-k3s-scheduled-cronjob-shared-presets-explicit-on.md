@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - program
 depends_on:
@@ -33,6 +33,7 @@ verification_commands:
 - make docs-maps && make wiki-check
 evidence:
 - '2026-12-07 scheduled runs observed (kubectl get jobs -n renovate): renovate-29943437, 29943677, 29943917 and 29944157 Complete in 44 to 60 s. The one failed run, renovate-29943197 of 2026-12-06 21:17Z (BackoffLimitExceeded; its log: Initialization error, Authentication failure, during the hardware maintenance), was terminal and nothing else ran in the namespace; diagnostics kept in .local/reviews/renovate-29943197/, the Job deleted with the operator''s approval of 2026-12-07.'
+- '2026-12-08 lead, incident: a manual Renovate job (created 07:18:23Z by the lead while a low-memory alert for k3s-server-03 had been firing since 03:14Z, not read) ran on k3s-server-03; a node-wide OOM at 07:21:46Z killed its node process at 1.2 GB; kube-vip lost its lease and k3s exited on leader election on both remaining servers; the API was away 07:19:27Z to 07:22:08Z and recovered by itself, nothing restarted by hand. Verified from VictoriaMetrics: k3s-server-03 had 1.0 to 1.3 GB available for 14 hours (openproject-web 2.25 to 2.48 GB against a 1536Mi request), k3s-server-01 about 2.0 GB. Measures: the schedule held by hand (application automated sync off, CronJob suspended with a hold annotation); in Git: required anti-affinity to the OpenProject web pod and request 1536Mi (main 04a01ffa), limit equal to the request (this change). The hold is released after this lands, with the firing alerts and the servers available memory read first, and the first scheduled run watched. Open: the 8 GB servers have no kubelet memory reservation or eviction margin and limits add up to about 208 percent on k3s-server-03; no kubelet change while a server is away (pve-core down since 04:02Z); more memory for the server VMs is the operator decision.'
 program:
   repo: Homelab/homelab-iac + doku-platform/renovate-config
   stage: operational-verification

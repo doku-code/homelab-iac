@@ -1444,6 +1444,20 @@
   },
   {
    "app": null,
+   "class": "missing coverage",
+   "component": "CI base image (helm)",
+   "constraint": false,
+   "deps": [],
+   "desired": "4.3.2",
+   "files": [
+    "services/ci-images/base/Dockerfile"
+   ],
+   "id": "ci-base-image-helm",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
    "class": null,
    "component": "actions/checkout",
    "constraint": false,
