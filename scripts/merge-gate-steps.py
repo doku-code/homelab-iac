@@ -343,6 +343,115 @@ TOOLS = {
 }
 
 
+# The providers the steps' `init -lockfile=readonly` install (TASK-119): from a filesystem mirror the role keeps under
+# <tools>/providers (packed layout: <host>/<namespace>/<type>/terraform-provider-<type>_<version>_<platform>.zip, the
+# registry's own zip), never from a registry. merge-gate.sh points TF_CLI_CONFIG_FILE at <tools>/providers.tfrc, which
+# has a filesystem_mirror and no `direct` block. The versions are those the lock files name (provider_locks, read as
+# data); the role derives the same list with --provider-locks when it is applied, and check_providers refuses a run
+# whose lock files name a version the mirror lacks. OpenTofu and Terraform check each zip against the lock file
+# themselves (zh: the zip's SHA-256, h1: its contents; one match is enough), so a tampered zip fails the step.
+PROVIDER_HOSTS = ("registry.opentofu.org", "registry.terraform.io")
+PROVIDER_PLATFORM = "linux_amd64"
+PROVIDERS_DIR = "providers"
+PROVIDERS_CONFIG = "providers.tfrc"
+PROVIDERS_APPLY = "make agent-worker-configure"
+_LOCK_NAME = ".terraform.lock.hcl"
+_LOCK_BLOCK = re.compile(r'^provider "([^"\n]*)" \{\n(.*?)^\}$', re.M | re.S)
+_LOCK_VERSION = re.compile(r'^  version += "([^"\n]*)"$', re.M)
+_LOCK_HASH = re.compile(r'^    "([^"\n]*)",$', re.M)
+_PROVIDER_PART = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_PROVIDER_VERSION = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
+
+
+def providers_config(mirror: Path) -> str:
+    """The CLI configuration the gate's steps get (the role writes exactly this text)."""
+    return ("# Managed by Ansible (agent_worker, TASK-119): the merge gate's providers come only from this mirror.\n"
+            "provider_installation {\n"
+            "  filesystem_mirror {\n"
+            f'    path = "{mirror}"\n'
+            "  }\n"
+            "}\n")
+
+
+def provider_zip(type_: str, version: str) -> str:
+    return f"terraform-provider-{type_}_{version}_{PROVIDER_PLATFORM}.zip"
+
+
+def provider_locks(root: Path) -> tuple[dict, list[str]]:
+    """(host, namespace, type, version) -> {"zh": sorted zip hashes, "files": lock files} for every lock file below
+    root whose directories do not start with a dot (no .git, .terraform, .local, .venv), and the problems: a lock file
+    this reader cannot read exactly, a host the mirror does not serve, a name or version outside the plain forms."""
+    found: dict = {}
+    problems: list[str] = []
+    for path in sorted(root.rglob(_LOCK_NAME)):
+        rel = path.relative_to(root)
+        if any(part.startswith(".") for part in rel.parts[:-1]) or not path.is_file() or path.is_symlink():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        blocks = _LOCK_BLOCK.findall(text)
+        if len(blocks) != len(re.findall(r"^provider ", text, re.M)):
+            problems.append(f"{rel}: a provider block this reader cannot read")
+            continue
+        for source, body in blocks:
+            versions = _LOCK_VERSION.findall(body)
+            parts = source.split("/")
+            if len(versions) != 1:
+                problems.append(f"{rel}: {source!r} has no single version")
+                continue
+            version = versions[0]
+            if len(parts) != 3 or parts[0] not in PROVIDER_HOSTS or not all(_PROVIDER_PART.fullmatch(p) for p in parts[1:]):
+                problems.append(f"{rel}: provider {source!r} is not on {' or '.join(PROVIDER_HOSTS)}: the gate's "
+                                "mirror serves only those registries")
+                continue
+            if not _PROVIDER_VERSION.fullmatch(version):
+                problems.append(f"{rel}: {source} version {version!r} is not a plain MAJOR.MINOR.PATCH")
+                continue
+            zh = sorted(h[3:] for h in _LOCK_HASH.findall(body) if re.fullmatch(r"zh:[0-9a-f]{64}", h))
+            if not zh:
+                problems.append(f"{rel}: {source} {version} lists no zh: hash (the zips' SHA-256)")
+                continue
+            entry = found.setdefault((*parts, version), {"zh": set(), "files": []})
+            entry["zh"].update(zh)
+            entry["files"].append(str(rel))
+    for entry in found.values():
+        entry["zh"] = sorted(entry["zh"])
+    return found, problems
+
+
+def check_providers(root: Path, tools: Path, owner_uid: int = 0) -> tuple[list[str], list[str]]:
+    """Problems with the mirror for the lock files below root, and one line per provider it serves to them. Every
+    version a lock file names must be in the mirror as a root-owned, read-only zip whose SHA-256 is one of the lock
+    files' zh hashes; the configuration must be exactly providers_config()."""
+    locks, problems = provider_locks(root)
+    served: list[str] = []
+    mirror = tools / PROVIDERS_DIR
+    config = tools / PROVIDERS_CONFIG
+    if not mirror.is_dir() or mirror.is_symlink() or not config.is_file() or config.is_symlink():
+        return problems + [f"{mirror} or {config} missing: the role installs the provider mirror ({PROVIDERS_APPLY})"], served
+    _trusted(mirror, problems, owner_uid)
+    _trusted(config, problems, owner_uid)
+    if config.read_text(encoding="utf-8", errors="replace") != providers_config(mirror):
+        problems.append(f"{config} is not the configuration the gate expects ({PROVIDERS_APPLY} writes it)")
+    for (host, namespace, type_, version), entry in sorted(locks.items()):
+        where = mirror / host / namespace / type_
+        archive = where / provider_zip(type_, version)
+        name = f"{host}/{namespace}/{type_} {version}"
+        files = ", ".join(entry["files"][:3]) + (f" and {len(entry['files']) - 3} more" if len(entry["files"]) > 3 else "")
+        if not archive.is_file() or archive.is_symlink():
+            problems.append(f"{name} ({files}) is not in the gate's provider mirror: the lead applies the role "
+                            f"({PROVIDERS_APPLY}) from a checkout whose lock files name it")
+            continue
+        if not all([_trusted(p, problems, owner_uid) for p in (mirror / host, mirror / host / namespace, where, archive)]):
+            continue
+        digest = _file_sha256(archive)
+        if digest not in entry["zh"]:
+            problems.append(f"{name}: {archive} matches none of the zh: hashes of {files}: the lead applies the role "
+                            f"({PROVIDERS_APPLY}) again")
+            continue
+        served.append(f"{name} sha256:{digest} ({len(entry['files'])} lock files)")
+    return problems, served
+
+
 class PlanError(Exception):
     pass
 
@@ -966,6 +1075,10 @@ def main() -> int:
     group.add_argument("--list", action="store_true")
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
+    group.add_argument("--provider-locks", type=Path, metavar="ROOT",
+                       help="the providers the lock files below ROOT name, as JSON (the role's list)")
+    group.add_argument("--check-providers", nargs=2, type=Path, metavar=("ROOT", "TOOLS"),
+                       help="refuse a lock file below ROOT that names a provider TOOLS/providers lacks")
     group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
     group.add_argument("--check-workflow-tree", type=Path, metavar="LS_TREE_Z",
                        help="`git ls-tree -r -z --full-tree <commit>` output: refuse workflow entries Forgejo may read")
@@ -1052,6 +1165,23 @@ def main() -> int:
         for problem in problems:
             print(f"merge-gate-steps: maps patch refused: {problem}", file=sys.stderr)
         print("\n".join(touched))
+        return 1 if problems else 0
+    if args.provider_locks:
+        locks, problems = provider_locks(args.provider_locks)
+        for problem in problems:
+            print(f"merge-gate-steps: PROVIDER {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(json.dumps([{"host": h, "namespace": n, "type": t, "version": v, "zip": provider_zip(t, v),
+                           "platform": PROVIDER_PLATFORM, "zh": e["zh"], "files": e["files"]}
+                          for (h, n, t, v), e in sorted(locks.items())]))
+        return 0
+    if args.check_providers:
+        problems, served = check_providers(*args.check_providers, TOOL_OWNER_UID)
+        for problem in problems:
+            print(f"merge-gate-steps: PROVIDER {problem}", file=sys.stderr)
+        for line in served if not problems else []:
+            print(f"merge-gate-steps: provider from the mirror: {line}")
         return 1 if problems else 0
     if args.check_tools:
         problems = check_tools(args.check_tools, TOOLS, TOOL_OWNER_UID)
