@@ -21992,10 +21992,15 @@
           "ansible/playbooks/report-os-patching.yml",
           "ansible/playbooks/files/os-patching-probe.py",
           "scripts/os-patching.py",
-          "ansible/inventories/runner-migration.yml"
+          "ansible/inventories/runner-migration.yml",
+          "ansible/inventories/homelab.yml",
+          "ansible/inventories/runner-bootstrap.yml",
+          "ansible/inventories/garage.yml",
+          "ansible/inventories/tfstate.yml"
         ],
         "related_tests": [
-          "tests/os-patching.py"
+          "tests/os-patching.py",
+          "tests/stage-a.py"
         ],
         "milestone": [
           "M027"
