@@ -251,6 +251,28 @@ def check_bounded_reap() -> float:
     return seconds
 
 
+def check_install_order(base: Path) -> None:
+    """reaper.install() before scratch.install(): SIGTERM still removes the run's directory (each handler does its own
+    work, then calls the one set before it; TASK-122 review, nit)."""
+    tmp = base / "order"
+    tmp.mkdir()
+    script = ("import sys, tempfile, time; sys.path.append(sys.argv[1]); import reaper, scratch; reaper.install(); "
+              "scratch.install('order'); tempfile.mkdtemp(); print('ready', flush=True); time.sleep(60)")
+    env = {k: v for k, v in os.environ.items() if k not in ("TEST_PROCESS_MARK", "TEST_KEEP_TMP")}
+    child = subprocess.Popen([sys.executable, "-c", script, str(ROOT / "tests/fixtures")], env={**env, "TMPDIR": str(tmp)},
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        ready(child)
+        child.send_signal(signal.SIGTERM)
+        child.communicate(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    left = sorted(p.name for p in tmp.iterdir())
+    assert child.returncode == -signal.SIGTERM and left == [], (child.returncode, left)
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -368,6 +390,7 @@ def main():
         check_pid_identity(base)
         check_empty_environment()
         check_bounded_reap()
+        check_install_order(base)
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):

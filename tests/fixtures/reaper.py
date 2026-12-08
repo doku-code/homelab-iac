@@ -22,7 +22,8 @@ systemd unit's fixed environment, a grandchild in a new session); the mark finds
   end through the test's own handler (bounded: see finish() in install()) or, in the gate, the unit's control group;
   a test killed with SIGKILL leaves them.
 - install() must run before the first child is started (reaper.run and reaper.popen call it if it has not), and
-  before the run can be stopped: a TERM that arrives earlier finds no handler.
+  before the run can be stopped: a TERM that arrives earlier finds no handler. Its order with scratch.install() does
+  not matter: each handler does its own work and then calls the one set before it.
 - `scope(*directories)`: a context manager; a case that leaves a process alive on purpose (an integration killed
   without its cleanup) adopts it (`adopt(pid)`: its process group, or the pid alone) and the scope takes it at the end.
 - SIGKILL of the test itself leaves its processes: nothing runs then. The mark (and the run's directory, if it still
