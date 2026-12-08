@@ -38,6 +38,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
+import reaper  # noqa: E402 - every process a check starts ends with the check (TASK-122)
 GATE = ROOT / "scripts/merge-gate.sh"
 STEPS = ROOT / "scripts/merge-gate-steps.py"
 INTEGRATE = ROOT / "scripts/lead-integrate.sh"
@@ -2223,8 +2224,11 @@ def check_integration_killed(tmp: Path):
             path.unlink(missing_ok=True)
         mode.write_text("hang")
         log = open(tmp / f"{branch.split('/')[1]}.out", "w")
-        proc = subprocess.Popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        # In a session of its own, adopted by the check's scope (TASK-122): the KILL below leaves its unit and output
+        # pipeline alive on purpose, for the next run to stop; if the check fails or stops before that run, the
+        # scope ends them (on 2026-12-07 such leftovers of failed runs still ran two hours later).
+        proc = reaper.popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         deadline = time.time() + 120
         samplers = []
         while time.time() < deadline and not (started.exists() and samplers):
@@ -4570,11 +4574,13 @@ def drop_root():
 
 
 def run_isolated(check) -> tuple[str, float, str]:
-    """One check in its own temporary directory: (name, seconds, traceback or "")."""
+    """One check in its own temporary directory: (name, seconds, traceback or ""). Every process it started ends with
+    it, passed or failed (tests/fixtures/reaper.py: by the mark in its environment or by its working directory or an
+    open file below the check's directory, which is what finds a stub unit's processes with their fixed environment)."""
     import traceback
     start = time.monotonic()
     try:
-        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp, reaper.scope(tmp):
             check(Path(tmp))
         return check.__name__, time.monotonic() - start, ""
     except BaseException:  # noqa: BLE001 (reported by name in the parent, which fails)
@@ -4598,6 +4604,7 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
 
 def main():
     drop_root()
+    reaper.install()  # after drop_root: it ends processes of the account the checks run as
     check_real_workflows()
     check_role()
     checks = [globals()[name] for name in CHECKS]
