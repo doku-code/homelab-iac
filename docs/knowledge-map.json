@@ -5168,7 +5168,8 @@
         "intake",
         "worker-broker",
         "messages",
-        "merge-gate"
+        "merge-gate",
+        "renovate"
       ],
       "applies_to": [],
       "source_paths": [
@@ -5217,6 +5218,7 @@
         "Assigning work",
         "Message loop",
         "Integrating a change",
+        "Renovate pull requests",
         "Session recovery",
         "Security boundaries",
         "The lead's Auto Mode configuration",

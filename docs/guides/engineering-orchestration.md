@@ -6,10 +6,10 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
-topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
+topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
 source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
@@ -1080,6 +1080,42 @@ bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle 
 `core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
 `includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
 that is a file or a link.
+
+## Renovate pull requests
+
+Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
+`homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
+(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column).
+
+1. **Class**, from the pull request's title and labels and the inventory row:
+   - *security* (`[SECURITY]`, label `security`): first, outside the schedule;
+   - *patch group*, *digest* or *pin*: low risk, many components in one pull request;
+   - *minor* of one dependency;
+   - *high-risk class* (control plane, Cilium, PostgreSQL, Authentik, backup): its own group, never mixed;
+   - *approval-gated* (a major; a minor of the control plane, Cilium or Authentik): the pull request exists only
+     because the operator ticked it on the Dependency Dashboard. That tick approves merging it. A live step that
+     AGENTS.md reserves (the control plane, the pod network, authentication) still needs the operator's approval
+     naming it.
+2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
+   digest where the file has one. Read the release notes between the two versions for a migration, a removed
+   setting or a new required value. If a pin has a `*_sha256` beside it, add the publisher's checksum to the branch
+   and run the role's offline check. Then `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs
+   every CI step on the merge result. A conflict or a red gate is not fixed on Renovate's branch: the lead rebases it
+   from the Dependency Dashboard checkbox, or makes the change on a branch of its own.
+3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
+   updates its own pull request on its next run.
+4. **After the merge.**
+   - *Argo CD owns the object*: the application is `Synced` and `Healthy` at the merge commit, and the running
+     pods' image digests equal the new pins (`kubectl get pods -o jsonpath` on `.status.containerStatuses[*].imageID`).
+     The service's own health indicator (its Homepage card, its alert rules) is green.
+   - *Merging moves nothing* (the Makefile chart pins, Ansible roles, Cilium, TrueNAS apps): the lead runs the
+     target the Reason column names, with the approval it needs, and checks the same way.
+   - A failure is rolled back by a revert integrated the same way. An update that migrated data follows its
+     service's guide (for example, Wiki.js restores its dump), not the revert alone.
+5. **OpenProject.** No work package for a pull request that merges and verifies; the merge commit is the record.
+   The lead opens one only when an update is **blocked** (it needs a change beyond the pins, a migration plan, or an
+   operator decision that is not a dashboard tick) or **failed** (rolled back, or the service unhealthy after the
+   merge). It is linked to the pull request, and the pull request is closed with that link.
 
 ## Session recovery
 
