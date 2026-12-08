@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - program
 depends_on: []
@@ -35,7 +35,8 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator: the write:package token in Phase /forgejo-packages'
   authorization: "granted 2026-12-07: the operator's directive 'Post-Outage Resilience, Integration and Engineering Assurance' and ADR-021 (routine engineering; destructive, security and recovery boundaries unchanged)"
   workstream: Automation SDK
 ---

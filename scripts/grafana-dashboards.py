@@ -7,11 +7,20 @@ below, so that a panel is one line to add. The JSON files are committed; Argo CD
 
 Hand-made dashboards (homelab-overview, switch, truenas, proxmox-hosts) are not touched.
 """
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "services/observability/dashboards"
+
+
+def access_probes():
+    """scripts/access-probes.py: the declared names (ansible/vars/dns.yml) the accessibility board describes."""
+    spec = importlib.util.spec_from_file_location("access_probes", Path(__file__).with_name("access-probes.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 DS = {"type": "prometheus", "uid": "prometheus"}
 GOOD_BAD = [("red", None), ("green", 1)]
 BAD_GOOD = [("green", None), ("red", 1)]
@@ -64,12 +73,55 @@ class Board:
                 "mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("text", None)])]}}, "overrides": []},
             "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": descending}]}})
 
+    def joined(self, title, targets, w=24, h=14, description="", overrides=(), renames=None, by="component", hide=()):
+        """One row per value of the label `by` (component by default): instant queries in table format, joined on it."""
+        refs = [chr(65 + i) for i in range(len(targets))]
+        hidden = {"Time": True, "__name__": True, **{f"Time {i}": True for i in range(1, len(targets) + 1)}, **{name: True for name in hide}}
+        self.panels.append({
+            "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
+            "targets": [{"refId": ref, "expr": expr, "datasource": DS, "instant": True, "format": "table"} for ref, expr in zip(refs, targets)],
+            "transformations": [{"id": "joinByField", "options": {"byField": by, "mode": "outer"}},
+                                {"id": "organize", "options": {"excludeByName": hidden, "renameByName": dict(renames or {})}}],
+            "fieldConfig": {"defaults": {"custom": {"filterable": True}}, "overrides": [
+                {"matcher": {"id": "byName", "options": name}, "properties": [{"id": key, "value": value} for key, value in props]}
+                for name, props in overrides]},
+            "options": {"showHeader": True, "sortBy": [{"displayName": by, "desc": False}]}})
+
+    def text(self, title, content, w=24, h=5):
+        self.panels.append({"id": len(self.panels) + 1, "type": "text", "title": title, "gridPos": self._place(w, h),
+                            "options": {"mode": "markdown", "content": content}})
+
+    def merged(self, title, columns, w=24, h=12, description=""):
+        """One row per host: each column (name, expr, unit, value mappings) is an instant query joined on the labels
+        they share; a host without a series in a column shows an empty cell, never a zero."""
+        rename, exclude, overrides = {}, {"Time": True, "job": True, "__name__": True}, []
+        for i, (name, _, unit, mappings, hidden) in enumerate(columns):
+            field = f"Value #{chr(65 + i)}"
+            if hidden:
+                exclude[field] = True
+                continue
+            rename[field] = name
+            properties = [{"id": "unit", "value": unit}]
+            if mappings:
+                properties.append({"id": "mappings", "value": [{"type": "value", "options": {
+                    str(v): {"text": text, "color": color, "index": n} for n, (v, text, color) in enumerate(mappings)}}]})
+                properties.append({"id": "custom.cellOptions", "value": {"type": "color-text"}})
+            overrides.append({"matcher": {"id": "byName", "options": name}, "properties": properties})
+        self.panels.append({
+            "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
+            "targets": [{"refId": chr(65 + i), "expr": expr, "datasource": DS, "instant": True, "format": "table"}
+                        for i, (_, expr, _, _, _) in enumerate(columns)],
+            "transformations": [{"id": "merge", "options": {}},
+                                {"id": "organize", "options": {"excludeByName": exclude, "renameByName": rename}}],
+            "fieldConfig": {"defaults": {"custom": {"cellOptions": {"type": "auto"}}, "noValue": ""}, "overrides": overrides},
+            "options": {"showHeader": True, "sortBy": [{"displayName": "instance", "desc": False}]}})
+
     def json(self):
         variables = [{"name": name, "label": label, "type": "query", "datasource": DS, "query": {"query": query, "refId": name}, "definition": query,
                       "refresh": 2, "includeAll": True, "multi": True, "allValue": ".+", "current": {"selected": True, "text": "All", "value": "$__all"}, "sort": 1}
                      for name, label, query in self.variables]
         return {"uid": self.uid, "title": self.title, "tags": list(self.tags), "timezone": "browser", "schemaVersion": 39, "version": 1, "editable": True,
-                "refresh": "1m", "time": {"from": "now-6h", "to": "now"}, "annotations": {"list": []}, "links": [],
+                "refresh": "1m", "time": {"from": "now-6h", "to": "now"}, "annotations": {"list": []}, "links": list(getattr(self, "links", [])),
                 "templating": {"list": variables}, "panels": self.panels}
 
 
@@ -193,6 +245,18 @@ def machines():
     b.row("Network")
     b.graph("Received", [(f"sum by (instance) (rate(node_network_receive_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
     b.graph("Sent", [(f"sum by (instance) (rate(node_network_transmit_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
+    # The operator's workstation (TASK-120): the lead, the workers and the merge gate share its 12 CPUs; what the alerts
+    # CpuPressureHigh, CpuSaturated, SwapFilling and SwapNearlyFull read, whatever the Machine selection above.
+    ws = 'job="integrations/unix",instance="mgmt-control-01"'
+    b.row("The workstation (mgmt-control-01)")
+    b.graph("Time a task waited for a CPU (pressure)", [(f"rate(node_pressure_cpu_waiting_seconds_total{{{ws}}}[5m])", "cpu")], "percentunit", w=6, maximum=1,
+            description="PSI cpu some. CpuPressureHigh above 60 % for 30 minutes, CpuSaturated above 90 % for 15.")
+    b.graph("Time a task waited for memory (pressure)", [(f"rate(node_pressure_memory_waiting_seconds_total{{{ws}}}[5m])", "memory")], "percentunit", w=6, maximum=1,
+            description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %.")
+    b.graph("Swap in use", [(f"100 * (node_memory_SwapTotal_bytes{{{ws}}} - node_memory_SwapFree_bytes{{{ws}}}) / node_memory_SwapTotal_bytes{{{ws}}}", "swap")],
+            "percent", w=6, maximum=100, description="SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.")
+    b.graph("Load per CPU", [(f'node_load1{{{ws}}} / on (instance) count by (instance) (node_cpu_seconds_total{{{ws},mode="idle"}})', "load / CPU")], w=6,
+            description="Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.")
     return b
 
 
@@ -207,7 +271,7 @@ def services():
     b.stat("Availability, 7 days", f"100 * avg(avg_over_time(probe_success{{{web}}}[7d]))", "percent", [("red", None), ("yellow", 99), ("green", 99.9)], w=6)
     b.row("Each service")
     b.table("Answering now (1) or not (0), worst first", f'label_replace(probe_success{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', h=12, w=8,
-            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address.")
+            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).")
     b.table("Availability over 7 days, worst first", f'label_replace(100 * avg_over_time(probe_success{{{web}}}[7d]), "service", "$1", "job", "integrations/blackbox/(.+)")', "percent", h=12, w=8,
             steps=[("red", None), ("yellow", 99), ("green", 99.9)])
     b.table("Answer time now", f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "s", h=12, w=8,
@@ -216,6 +280,41 @@ def services():
     b.graph("Services not answering", [(f'label_replace(probe_success{{{web}}} == 0, "service", "$1", "job", "integrations/blackbox/(.+)") + 1', "{{service}}")], w=24, h=7,
             description="A line appears only while a service does not answer.")
     b.graph("Answer time", [(f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "{{service}}")], "s", w=24, h=9)
+    return b
+
+
+def backups():
+    """Backups (TASK-127): Proxmox Backup Server as its exporter reports it (job pbs) and PostgreSQL's pgBackRest. What
+    no metric holds is said where it would be: job results (the exporter has none) and the restore drill (recorded
+    only in the workstation's .local/pbs/key-copies-verified.json)."""
+    b = Board("backups", "Backups", ["backups", "pbs", "pgbackrest"])
+    pbs = 'job="pbs"'
+    b.row("Proxmox Backup Server")
+    b.stat("Answering its exporter", f"max(pbs_up{{{pbs}}}) or vector(0)", steps=GOOD_BAD,
+           description="0: the server, its API or the exporter does not answer (PBSDown after 10 minutes).")
+    b.stat("Datastore in use", f"100 * pbs_used{{{pbs}}} / pbs_size{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)], legend="{{datastore}}")
+    # A missing series is "No data", never a green 0: 0 only when the series exist and none is 0.
+    b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or 0 * count(pbs_snapshot_vm_last_verify{{{pbs}}})", steps=BAD_GOOD,
+           description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).")
+    b.stat("Oldest newest backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).")
+    b.stat("CPU", f"100 * pbs_host_cpu_usage{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 95)])
+    b.stat("Memory", f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)],
+           description="Used is total minus available, as PBS reads it.")
+    b.table("Each guest: last backup (age) and verification (1 ok, 0 not ok or not yet)",
+            f"time() - pbs_snapshot_vm_last_timestamp{{{pbs}}}", "s", h=10, w=16, descending=True,
+            steps=[("green", None), ("yellow", 93600), ("red", 129600)])
+    b.table("Newest backup verified ok (1) or not (0)", f"pbs_snapshot_vm_last_verify{{{pbs}}}", h=10, w=8, steps=[("red", None), ("green", 1)])
+    b.graph("Datastore", [(f"pbs_used{{{pbs}}}", "used {{datastore}}"), (f"pbs_size{{{pbs}}}", "size {{datastore}}")], "bytes", w=12,
+            description="Garbage collection (Sundays 05:30) is the drop; prune alone frees nothing.")
+    b.graph("Server", [(f"100 * pbs_host_cpu_usage{{{pbs}}}", "CPU"), (f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "memory"),
+                       (f"100 * pbs_host_disk_used{{{pbs}}} / pbs_host_disk_total{{{pbs}}}", "system disk")], "percent", w=12, maximum=100)
+    b.row("PostgreSQL (pgBackRest)")
+    b.stat("Last full or incremental backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], w=6)
+    b.stat("Repository readable", "max(pgbackrest_info_success) or vector(0)", steps=GOOD_BAD, w=6)
+    b.stat("Checksum errors in the last backup", "max(pgbackrest_backup_error_count)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
+    b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
     return b
 
 
@@ -284,7 +383,7 @@ def ci():
     b.graph("Process peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_pids_peak[1d])", "{{job}} processes")],
             "short", w=8, description="pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).")
     b.graph("Memory peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_memory_peak_bytes[1d])", "{{job}}")], "bytes", w=8,
-            description="The service manager's memory peak of the unit (MemoryHigh 6G and MemoryMax 8G for the steps unit).")
+            description="The service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).")
     b.graph("The bound in force: CPUs granted, concurrent steps, workers per step", [
         ("last_over_time(homelab_ci_gate_unit_cpus[1d])", "{{job}} CPUs"), ("last_over_time(homelab_ci_gate_unit_jobs[1d])", "{{job}} jobs"),
         ("last_over_time(homelab_ci_gate_unit_test_jobs[1d])", "{{job}} TEST_JOBS")], "short", w=8,
@@ -321,7 +420,213 @@ def ci():
     return b
 
 
-BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci}
+def versions():
+    """Software versions (TASK-131): per component, what Git deploys, what Renovate's last run found upstream and
+    pending, and what runs; the run's own state. The component series are pushed by the Renovate CronJob's last
+    container (services/renovate/versions.py) once per run, so every query looks back with last_over_time (12 h: two
+    schedules and a margin); the running tag is kube-state-metrics' kube_pod_container_info, only for the components whose
+    pin is an image tag in a k3s manifest (homelab_renovate_component_image). Everything else is "not reported"."""
+    b = Board("versions", "Software versions: Git, upstream, running", ["renovate", "versions", "lifecycle"])
+    b.links = [{"title": "Renovate's pull requests (Forgejo)", "type": "link", "url": "https://git.doku-lab.net/doku-renovate", "targetBlank": True},
+               {"title": "Coverage inventory", "type": "link", "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/README.md",
+                "targetBlank": True}]
+    cron = 'namespace="renovate", cronjob="renovate"'
+    window = "[12h]"
+    info = f"last_over_time(homelab_renovate_component_info{window})"
+    current = f"({info} == on(component) group_left max by (component) ({info}))"
+    # One risk per component even after a risk change: the newest info series' (as `current` selects it).
+    risk = f"on(component) group_left(risk) (0 * max by (component, risk) ({current}))"
+
+    def state(name):
+        return f'last_over_time(homelab_renovate_component_state{{state="{name}"}}{window})'
+
+    image = 'label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?")'
+    running = f'label_replace({image}, "running", "$1", "image_spec", "[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?")'
+    # The newest image series of each component (its value is the push time): the pin before a bump does not linger.
+    images = f"last_over_time(homelab_renovate_component_image{window})"
+    expected = f"max by (component, namespace, repository, version) ({images} == on(component) group_left max by (component) ({images}))"
+    drift = (f'{expected} unless on(namespace, repository, version) label_replace({image}, "version", "$1", "image_spec", '
+             f'"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?") and on(namespace, repository) {image}')
+    released = f"last_over_time(homelab_renovate_component_update_released_timestamp_seconds{window})"
+    b.text("How to read this", "Six states, kept apart. **Detected upstream** and **pull request open** come from Renovate's last run "
+           "(its report, pushed by the CronJob's last container: no registry is polled for this page). **Merged in Git** is the pin "
+           "of `services/renovate/coverage.yaml` at the commit Argo CD synced (`desired`). **Running** is the tag kube-state-metrics "
+           "reports, only where the pin is an image tag of a Deployment, StatefulSet or DaemonSet (a CronJob's completed pods keep old "
+           "tags; Renovate itself runs as an init container, not collected); elsewhere it reads *not reported*, never the Git value. "
+           "Drift compares the tag only: a new digest under the same tag is not seen. "
+           "**Synced by Argo CD** and **verified** are not reported: Argo CD's metrics are not collected and no verification is "
+           "recorded as a metric. *security* is Renovate's vulnerability flag (PyPI only, OSV): Renovate is not vulnerability "
+           "management. Age: since the oldest pending release, not since the pull request.", h=5)
+    b.row("Renovate's run")
+    b.stat("Last completed run", f"time() - kube_cronjob_status_last_successful_time{{{cron}}}", "s",
+           [("green", None), ("yellow", 18000), ("red", 28800)], description="Every four hours; RenovateRunStale after two schedules (8 h).")
+    b.stat("Suspended", f"max(kube_cronjob_spec_suspend{{{cron}}})", steps=BAD_GOOD, description="1: suspended; RenovateSuspended after a day.")
+    b.stat("Failed runs kept", 'sum(kube_job_status_failed{namespace="renovate"}) or vector(0)', steps=[("green", None), ("yellow", 1), ("red", 3)],
+           description="Failed Jobs still in the history (at most three, a week each).")
+    b.stat("Version metrics pushed", "time() - max(last_over_time(homelab_renovate_report_timestamp_seconds[7d]))", "s",
+           [("green", None), ("yellow", 18000), ("red", 28800)], description="The last push of the CronJob's container versions (VersionMetricsStale).")
+    b.stat("Problems in the last run", f'sum(last_over_time(homelab_renovate_repository_problems{{level=~"error|fatal"}}{window})) or vector(0)',
+           steps=[("green", None), ("yellow", 1)], description="Errors Renovate recorded in its report, all repositories (logs -c renovate).")
+    b.stat("Branches waiting for approval", f'sum(last_over_time(homelab_renovate_repository_branches{{result="needs-approval"}}{window}))',
+           description="All repositories: updates held for a tick on the Dependency Dashboard.")
+    b.row("Components")
+    b.stat("Components per class", f"count by (class) ({current})", legend="{{class}}", w=12,
+           description="The class of the coverage inventory, derived from this run's report (services/renovate/README.md).")
+    b.stat("Components per state", f"sum by (state) (last_over_time(homelab_renovate_component_state{window}))", legend="{{state}}", w=12)
+    b.stat("Oldest pending update, per risk class", f"max by (risk) ((time() - {released}) + {risk} and on(component) ({state('update_available')} == 1))", "s",
+           [("green", None), ("yellow", 604800), ("red", 1209600)], legend="{{risk}}", w=12,
+           description="Since the release of the oldest update Renovate proposes, per risk class (platform-base: renovate.json's approval list). "
+                       "No release date (ghcr.io without a github.com token): not counted.")
+    b.stat("Running tag differs from Git", f"count({drift}) or vector(0)", steps=[("green", None), ("yellow", 1)], w=12,
+           description="Now, among the components whose running tag is reported; VersionDrift after a day.")
+    b.joined("Each component", [
+        current,
+        f"max by (component, running) ({running} * on(namespace, repository) group_left(component) max by (namespace, repository, component) "
+        f"({expected}))",
+        f"max by (component) ({state('update_available')})", f"max by (component) ({state('pr_open')})",
+        f"max by (component) ({state('needs_approval')})", f"max by (component) ({state('blocked')})", f"max by (component) ({state('security')})",
+        f"max by (component) (time() - {released}) and on(component) (max by (component) ({state('update_available')}) == 1)",
+        f"max by (component) ({drift})"], h=20,
+        description="desired: the pin in Git; latest: the newest version Renovate proposes, else the one it found current; running: the tag "
+                    "a container runs (not reported where nothing reports it). 1 = yes in the state columns.",
+        renames={"Value #C": "update available", "Value #D": "pull request open", "Value #E": "awaiting approval", "Value #F": "blocked",
+                 "Value #G": "security", "Value #H": "age of oldest pending", "Value #I": "drift"},
+        overrides=[("running", [("noValue", "not reported")]), ("Value #A", [("custom.hidden", True)]), ("Value #B", [("custom.hidden", True)]),
+                   ("age of oldest pending", [("unit", "s")])])
+    b.row("Over time")
+    b.graph("Components with an update available, pull request open, awaiting approval, blocked",
+            [(f'sum by (state) (last_over_time(homelab_renovate_component_state{{state=~"update_available|pr_open|needs_approval|blocked"}}{window}))', "{{state}}")],
+            w=12)
+    b.graph("Branches per result (all repositories)", [(f"sum by (result) (last_over_time(homelab_renovate_repository_branches{window})) > 0", "{{result}}")], w=12)
+    return b
+
+
+def os_patching():
+    """Operating-system patching (TASK-132): what the daily report pushes (scripts/os-patching.py metrics), one sample
+    per host and measure a day. A host's current value is the last sample of 60 hours (one missed day, the timer's
+    delay and a margin, as the rules). Its values are shown only when its last report collected it: a host that
+    stopped answering reads "not collected" with its value cells empty, never its old values and never 0."""
+    b = Board("os-patching", "Operating-system patching", ["os-patching", "hosts"],
+              [("class", "Class", 'label_values(homelab_os_patch_host_collected{job="os-patching"}, class)')])
+    s = 'job="os-patching",class=~"$class"'
+
+    def last(measure):
+        return f"last_over_time(homelab_os_patch_{measure}{{{s}}}[60h])"
+
+    def current(expr):
+        return f"({expr}) and on (instance) {last('host_collected')} == 1"
+
+    def age(measure):
+        return current(f"time() - {last(measure)}")
+
+    b.row("The report")
+    b.stat("Last full report", 'time() - max(last_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d]))', "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)],
+           description="Once a day (os-patching-report.timer on the workstation). Over 36 hours: OsPatchReportStale. Empty: no report in 7 days.")
+    b.stat("Hosts collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="collected"}[7d])')
+    b.stat("Expected, not collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"}[7d])',
+           steps=[("green", None), ("yellow", 1)],
+           description="Hosts whose class expects a report and that gave none (down, unreachable, probe failed). For three days: OsPatchHostNotCollected.")
+    b.stat("Left out by design", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"}[7d])',
+           description="Classes with collected: false in services/os-patching/inventory.yaml (no apt, LXC containers, disposable and desktop guests).")
+    b.stat("Hosts needing a reboot", f"count({current(last('reboot_required'))} and {last('reboot_required')} == 1) or vector(0)",
+           steps=[("green", None), ("yellow", 1)],
+           description="Among the hosts collected at their last report. More than 14 days: OsPatchRebootPendingLong, one alert per class.")
+    b.stat("Hosts with security upgrades pending", f"count({current(last('security_upgrades_pending'))} and {last('security_upgrades_pending')} > 0) or vector(0)",
+           steps=[("green", None), ("yellow", 1)],
+           description="Pending a week apart on a host without automatic updates: OsPatchSecurityPendingWithoutAutomaticUpdates.")
+    b.row("Per host")
+    yes_no = [(1, "yes", "green"), (0, "no", "red")]
+    reboot_for = (f"(time() - {last('reboot_required_since_timestamp_seconds')}) and on (instance) {last('reboot_required')} == 1 "
+                  f"and on (instance) {last('host_collected')} == 1")
+    b.merged("Hosts: the last report of each (not collected: value cells empty)", [
+        ("Collected", last("host_collected"), "none", [(1, "yes", "green"), (0, "not collected", "red")], False),
+        ("OS", current(last("os_info")), "none", [], True),
+        ("Pending", current(last("upgrades_pending")), "none", [], False),
+        ("Security pending", current(last("security_upgrades_pending")), "none", [], False),
+        ("Reboot required", current(last("reboot_required")), "none", [(1, "yes", "orange"), (0, "no", "green")], False),
+        ("Reboot pending for", reboot_for, "s", [], False),
+        ("Kernel", current(last("kernel_info")), "none", [], True),
+        ("Automatic updates", current(last("unattended_upgrades_enabled")), "none", yes_no, False),
+        ("Last upgrade", age("last_upgrade_timestamp_seconds"), "s", [], False),
+        ("Last collected", 'time() - last_over_time(homelab_os_patch_collected_timestamp_seconds{' + s + '}[7d])', "s", [], False),
+    ], h=16, description="OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). "
+                         "Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects "
+                         "a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which "
+                         "says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. "
+                         "Ages are seconds since the time the host gave.")
+    b.row("Over time")
+    b.graph("Upgrades pending per host", [(f"max_over_time(homelab_os_patch_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Security upgrades pending per host", [(f"max_over_time(homelab_os_patch_security_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Hosts needing a reboot, per class", [(f"count by (class) (max_over_time(homelab_os_patch_reboot_required{{{s}}}[1d]) == 1)", "{{class}}")],
+            w=12, stack=True)
+    b.graph("Hosts collected and not, per report", [('max_over_time(homelab_os_patch_report_hosts{job="os-patching"}[1d])', "{{state}}")], w=12, stack=True)
+    return b
+
+
+def accessibility():
+    """Accessibility (TASK-104): each name as a person or a machine meets it, from the access probes that
+    scripts/access-probes.py writes from ansible/vars/dns.yml. One row per probe (a name, or one of its machine paths),
+    named after its job; the DNS answer joins on the name. Retired and not-operational names are listed, never probed."""
+    declared = access_probes().declarations()
+    b = Board("accessibility", "Accessibility: each name as a person meets it", ["accessibility", "probes", "services"])
+    b.links = [{"title": "The declaration (ansible/vars/dns.yml)", "type": "link", "targetBlank": True,
+                "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/dns.yml"},
+               {"title": "Tracing a failed request", "type": "link", "targetBlank": True,
+                "url": "https://wiki.doku-lab.net/docs/guides/tracing-a-failed-request"}]
+    http, dns = 'check="http"', 'check="dns"'
+
+    def named(expr, prefix="access"):
+        return f'label_replace({expr}, "name", "$1", "job", "integrations/blackbox/{prefix}-(.+)")'
+
+    skipped = "; ".join(f"`{n['host']}` ({n['access']}: {n['reason']})" for n in declared if n["access"] not in ("page", "sign-in", "refusal"))
+    b.text("How to read this", "Every name of `ansible/vars/dns.yml` declares what a person or a machine meets there; the observability VM "
+           "asks each one every minute through the LAN's DNS and the name's front door, the certificate verified. **page**: a page, "
+           "never Authentik's sign-in; **sign-in**: someone not signed in ends on Authentik's sign-in page; **refusal**: a machine "
+           "endpoint that refuses an anonymous request, never a redirect; **machine**: a path machines use answers itself (2xx, 401, "
+           "403), never a redirect. A healthy pod is not this evidence. Not probed and not presented as in service: " + skipped + ".", h=5)
+    b.row("Now")
+    # As declared over both kinds: the share of HTTP and DNS probes as declared, red below all of them, and red at
+    # 0 of 0 (no series is not a healthy platform: the share is then 0, never empty).
+    both = 'check=~"http|dns"'
+    b.stat("As declared (HTTP and DNS)", f"(sum(probe_success{{{both}}}) / count(probe_success{{{both}}})) or vector(0)", "percentunit",
+           GOOD_BAD, description="Probes as declared out of all probes, HTTP and DNS. Green only when every probe is as declared.")
+    b.stat("Not as declared", f"count(probe_success{{{http}}} == 0) or vector(0)", steps=BAD_GOOD, description="AccessNotAsDeclared after 5 minutes.")
+    b.stat("DNS answers not as declared", f"count(probe_success{{{dns}}} == 0) or vector(0)", steps=BAD_GOOD,
+           description="The LAN's shared DNS address asked for each name; AccessDnsAnswerChanged after 10 minutes.")
+    b.stat("Earliest certificate end", f"min(probe_ssl_earliest_cert_expiry{{{http}}}) - time()", "s",
+           [("red", None), ("yellow", 14 * 86400), ("green", 21 * 86400)], description="AccessCertificateExpiring under 14 days.")
+    b.stat("Slowest answer", f"max(probe_duration_seconds{{{http}}})", "s", [("green", None), ("yellow", 2), ("red", 3)])
+    b.stat("Front doors", 'probe_success{job=~"integrations/blackbox/(edge-shared-address|cluster-ingress)"}', steps=GOOD_BAD, legend="{{job}}",
+           description="The edge pair's address (EdgeDown) and k3s's ingress (ClusterIngressDown): a door down holds the alerts of its names.")
+    b.row("Each name")
+    mapping = [("mappings", [{"type": "value", "options": {"1": {"text": "as declared", "color": "green", "index": 0},
+                                                           "0": {"text": "not as declared", "color": "red", "index": 1}}}]),
+               ("custom.cellOptions", {"type": "color-text"})]
+    b.joined("Each name and machine path", [
+        named(f"probe_success{{{http}}}"),
+        f"max by (name) ({named(f'probe_http_status_code{{{http}}}')})",
+        f"max by (name) ({named(f'probe_http_redirects{{{http}}}')})",
+        f"max by (name) ({named(f'probe_duration_seconds{{{http}}}')})",
+        f"max by (name) ({named(f'(probe_ssl_earliest_cert_expiry{{{http}}} - time()) / 86400')})",
+        f"max by (name) ({named(f'probe_success{{{dns}}}', 'dns')})",
+        f"max by (name) ({named(f'avg_over_time(probe_success{{{http}}}[7d])')})"], h=22, by="name",
+        hide=("instance", "job", "check", "cluster"),
+        description="as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). "
+                    "DNS: the LAN's answer is exactly the declared one (the name's row only).",
+        renames={"Value #A": "now", "Value #B": "status", "Value #C": "redirects", "Value #D": "answer time", "Value #E": "certificate, days", "Value #F": "DNS",
+                 "Value #G": "7 days"},
+        overrides=[("now", mapping), ("DNS", mapping), ("answer time", [("unit", "s")]), ("certificate, days", [("decimals", 0)]),
+                   ("7 days", [("unit", "percentunit")])])
+    b.row("Over time")
+    b.graph("Probes not as declared", [(f'{named(f"probe_success{{{http}}} == 0")} + 1', "{{name}}")], w=12,
+            description="A line appears only while a probe is not as declared.")
+    b.graph("Answer time", [(named(f"probe_duration_seconds{{{http}}}"), "{{name}}")], "s", w=12)
+    return b
+
+
+BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
+          "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility}
 
 
 def main():

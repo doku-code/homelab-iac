@@ -5,6 +5,7 @@ access rules and that every dashboard and alert query uses a metric that is actu
 Needs `helm` and the chart downloads; no cluster access.
 """
 import configparser
+import importlib.util
 import json
 import os
 import re
@@ -54,10 +55,12 @@ def render(release, chart, repo_var, version_var, values):
     version = make_var(version_var)
     assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{chart} chart is pinned"
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         raise ChartsUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", release, chart, "--repo", make_var(repo_var), "--version", version,
                              "--namespace", "monitoring", "-f", str(OBS / values)], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr) and not internet_reachable():
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "the chart could not be downloaded, and CHART_RENDER_REQUIRED=1 requires the rendering (the runner needs egress to the chart repository): " + result.stderr.strip()[-300:]  # tests/chart_render.py
         raise ChartsUnavailable(f"the chart could not be downloaded: {result.stderr.strip()[-160:]}")
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d], result.stdout
@@ -240,8 +243,11 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
-    between ranks, as Prometheus), label_replace, time. Staleness: an
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, min_over_time, last_over_time (the
+    newest sample of the window), avg_over_time, absent_over_time, quantile_over_time (linear interpolation
+    between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
+    evaluation time, as Prometheus), rate (the increase between the first and last sample of the
+    window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
     instant selector takes the newest sample of the last 5 minutes, as VictoriaMetrics' -search.maxStalenessInterval."""
     TOKEN = re.compile(r'\s*(?:(?P<dur>\d+[smhd])(?![a-zA-Z0-9_])|(?P<num>\d+(?:\.\d+)?)|(?P<str>"(?:[^"\\]|\\.)*")'
                        r'|(?P<op>==|!=|<=|>=|=~|!~|[-+*/<>(){}\[\],=])|(?P<id>[A-Za-z_:][A-Za-z0-9_:]*))')
@@ -321,7 +327,8 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "last_over_time", "absent_over_time",
+                     "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
             self.take()
             self.take("(")
             args = []
@@ -398,12 +405,44 @@ class PromQL:
             _, name, args = node
             if name == "time":
                 return float(at)
+            if name == "predict_linear":
+                _, matchers, window, offset = args[0]
+                horizon, result, end = self.eval(args[1], series, at), [], at - offset
+                for labels, samples in series:
+                    inside = [(t - at, v) for t, v in samples if end - window < t <= end]
+                    if self.matches(labels, matchers) and len(inside) >= 2:
+                        n = len(inside)
+                        mean_t, mean_v = sum(t for t, _ in inside) / n, sum(v for _, v in inside) / n
+                        slope = sum((t - mean_t) * (v - mean_v) for t, v in inside) / sum((t - mean_t) ** 2 for t, _ in inside)
+                        intercept = mean_v - slope * mean_t
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, intercept + slope * horizon))
+                return result
+            if name == "rate":
+                _, matchers, window, offset = args[0]
+                result, end = [], at - offset
+                for labels, samples in series:
+                    inside = [(t, v) for t, v in samples if end - window < t <= end]
+                    if self.matches(labels, matchers) and len(inside) >= 2:
+                        rise = sum(b - a if b >= a else b for (_, a), (_, b) in zip(inside, inside[1:]))
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, rise / (inside[-1][0] - inside[0][0])))
+                return result
             if name == "vector":
                 return [({}, self.eval(args[0], series, at))]
             if name == "count_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
+            if name == "last_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(values[-1])) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "absent_over_time":
+                if self.eval(args[0], series, at):
+                    return []
+                equal = {l: t for l, op, t in args[0][1] if op == "=" and l != "__name__"}
+                return [(equal, 1.0)]
             if name == "max_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "min_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(min(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "avg_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, sum(values) / len(values)) for labels, values in self.eval(args[0], series, at) if values]
             if name == "quantile_over_time":
                 q = self.eval(args[0], series, at)
                 result = []
@@ -565,6 +604,8 @@ EMPTY_IS_SILENT = {
     "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
                                       "with no member reporting at all there is no expectation, which is "
                                       "PostgreSQLBackupUnobserved's case",
+    "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
+                                "at all is OsPatchReportStale",
 }
 
 
@@ -782,7 +823,9 @@ def outage_rules():
         names = []
         for side in ("source_matchers", "target_matchers"):
             matcher, *others = item[side]
-            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) for o in others), others
+            # Plain equalities; besides a bare value, one exact name of the access probes (TASK-104: host="auth.doku-lab.net"
+            # for Authentik's own paths), never a regex or a negation.
+            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) or re.fullmatch(r'host="[a-z0-9-]+\.doku-lab\.net"', o) for o in others), others
             match = re.fullmatch(r'alertname(=~?)"([^"]+)"', matcher)
             assert match, matcher
             side_names = match.group(2).split("|") if match.group(1) == "=~" else [match.group(2)]
@@ -807,6 +850,150 @@ def outage_rules():
     assert by_name["EtcdNoLeader"]["expr"] == 'etcd_server_has_leader{job="etcd"} == 0' and 'node="alert-delivery-test"} 0' in guide
     boards = " ".join(p.read_text() for p in (OBS / "dashboards").glob("*.json")) + (ROOT / "scripts/grafana-dashboards.py").read_text()
     assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
+
+
+def workstation_rules():
+    """CPU pressure and swap (TASK-120), replayed: the workstation on 2026-12-07 (TASK-118's record: 12 CPUs saturated,
+    load above 20, steal 11 to 12 %, 4 GiB of swap full, rebooted at 21:04), an ordinary day under the CPU budget, a
+    host without swap; and the disk rule at the root filesystem's 76 % of that day and at 90 %. The pressure figures
+    are not in the record (the host sent no metrics): saturation is modelled as a runnable task waiting 97 % of the
+    time, the budgeted day as 30 % with one merge-gate unit at 80 % for 25 minutes (the host's pressure under the
+    budget was not measured: TASK-120's open item)."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    expected = {"CpuPressureHigh": ("warning", "30m", "rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.60"),
+                "CpuSaturated": ("critical", "15m", "rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.90"),
+                "SwapFilling": ("warning", "30m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.75"),
+                "SwapNearlyFull": ("critical", "10m", "(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.95"),
+                "DiskAlmostFull": ("warning", "15m", "(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85")}
+    # (DiskAlmostFull unchanged by TASK-125; disk_rules replays the new disk warnings)
+    for name, (severity, wait, expr) in expected.items():
+        assert (rules[name]["labels"]["severity"], rules[name]["for"], rules[name]["expr"]) == (severity, wait, expr), name
+    # the collectors the rules read: pressure and meminfo on every agent, filesystem too
+    collectors = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["alloy_agent_collectors"]
+    assert {"pressure", "meminfo", "filesystem"} <= set(collectors)
+    host = {"instance": "mgmt-control-01"}
+    gib = 2 ** 30
+
+    def pressure(share_at):
+        """A PSI counter (seconds waited) whose rate at t is share_at(t), sampled every 30 s."""
+        def counter(t):
+            return sum(share_at(s) * 30 for s in range(hm("12:00"), t, 30))
+        return counter
+
+    saturated = lambda t: 0.97 if hm("19:00") <= t < hm("21:04") else 0.20  # noqa: E731
+    swap_free = lambda t: 4 * gib if t < hm("19:30") else max(0.0, 4 * gib * (1 - (t - hm("19:30")) / 1800))  # noqa: E731
+    day = [series_of(hm("12:00"), hm("21:03"), {"__name__": "node_pressure_cpu_waiting_seconds_total", **host}, pressure(saturated)),
+           series_of(hm("12:00"), hm("21:03"), {"__name__": "node_memory_SwapTotal_bytes", **host}, 4 * gib),
+           series_of(hm("12:00"), hm("21:03"), {"__name__": "node_memory_SwapFree_bytes", **host}, swap_free)]
+    at = hm("20:55")
+    for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+        assert firing(rules[name], day, at) == {(("instance", "mgmt-control-01"),)}, f"{name} silent on 2026-12-07"
+    assert not firing(rules["CpuSaturated"], day, hm("19:10")), "15 minutes first"
+    # an ordinary day under the budget: pressure 30 %, one gate unit at 80 % for 25 minutes; swap 1 of 4 GiB
+    gate = lambda t: 0.80 if hm("14:00") <= t < hm("14:25") else 0.30  # noqa: E731
+    ordinary = [series_of(hm("12:00"), hm("18:00"), {"__name__": "node_pressure_cpu_waiting_seconds_total", **host}, pressure(gate)),
+                series_of(hm("12:00"), hm("18:00"), {"__name__": "node_memory_SwapTotal_bytes", **host}, 4 * gib),
+                series_of(hm("12:00"), hm("18:00"), {"__name__": "node_memory_SwapFree_bytes", **host}, 3 * gib)]
+    for minute in range(hm("13:00"), hm("18:00"), 300):
+        for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+            assert not firing(rules[name], ordinary, minute), f"{name} fires on an ordinary day at {minute}"
+    # a host without swap: no series, no alert
+    noswap = [series_of(hm("12:00"), hm("14:00"), {"__name__": n, "instance": "k3s-server-01"}, 0.0)
+              for n in ("node_memory_SwapTotal_bytes", "node_memory_SwapFree_bytes")]
+    assert not firing(rules["SwapNearlyFull"], noswap, hm("14:00")) and not firing(rules["SwapFilling"], noswap, hm("14:00"))
+    # the disk: the workstation's root at 76 % (28 GB free) does not fire DiskAlmostFull (over 85 % for 15 minutes); 90 % does
+    root = {"instance": "mgmt-control-01", "mountpoint": "/", "fstype": "ext4"}
+    size = 117 * 10 ** 9
+
+    def disk(used):
+        return [series_of(hm("12:00"), hm("13:00"), {"__name__": "node_filesystem_size_bytes", **root}, size),
+                series_of(hm("12:00"), hm("13:00"), {"__name__": "node_filesystem_avail_bytes", **root}, size * (1 - used))]
+    assert not firing(rules["DiskAlmostFull"], disk(0.76), hm("13:00"))
+    assert firing(rules["DiskAlmostFull"], disk(0.90), hm("13:00")) == {tuple(sorted(root.items()))}
+    # the critical level holds the warning of the same host
+    inhibit = yaml.safe_load(render_vm("alertmanager.yml.j2"))["inhibit_rules"]
+    for source, target in (("CpuSaturated", "CpuPressureHigh"), ("SwapNearlyFull", "SwapFilling")):
+        assert {"source_matchers": [f'alertname="{source}"'], "target_matchers": [f'alertname="{target}"'], "equal": ["instance"]} in inhibit
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
+        assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
+
+
+def disk_rules():
+    """Disk warnings (TASK-125), replayed: the workstation's root from 53 % to 76 % of 118 GB, in three days and in six (the
+    record says "the days before 2026-12-07"); the flat k3s roots (56 and 52 %); pve-compute emptied from 71 to 35 %;
+    a Proxmox host at 45 % taking an 8 GB ISO and a 15 GB backup that is freed; a tmpfs /tmp filling in 20 minutes.
+    Fill figures: the lead's read of VictoriaMetrics, 30 days, 2026-12-07."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    filling, full, tmpfs = rules["DiskFillingUp"], rules["DiskAlmostFull"], rules["TmpfsFilling"]
+    assert (filling["labels"]["severity"], filling["for"]) == ("warning", "1h")
+    assert (full["labels"]["severity"], full["for"], full["expr"]) == ("warning", "15m", "(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85")
+    assert (tmpfs["labels"]["severity"], tmpfs["for"]) == ("warning", "10m")
+    day, start, step = 86400, 10 * 86400, 240  # under the 5-minute staleness
+
+    def disk(instance, mountpoint, size, used_at, end, fstype="ext4"):
+        labels = {"instance": instance, "mountpoint": mountpoint, "fstype": fstype}
+        return [series_of(start, end, {"__name__": "node_filesystem_size_bytes", **labels}, size, step=step),
+                series_of(start, end, {"__name__": "node_filesystem_avail_bytes", **labels}, lambda t: size * (1 - used_at(t)), step=step)]
+
+    def first_firing(rule, series, since, until, every=3600):
+        for at in range(since, until + 1, every):
+            if firing(rule, series, at):
+                return at
+        return None
+
+    # The workstation: bursts every 3 hours (sessions, clones, gates), from 53 % to 76 % in `days`, the warning before 76 %.
+    for days, branch in ((3, "predicted"), (6, "over 75 %")):
+        span = days * day
+
+        def used(t, span=span):
+            done = min(1.0, ((t - start) // 10800 * 10800) / span)
+            return 0.53 + 0.23 * done
+        ws = disk("mgmt-control-01", "/", 118e9, used, start + span)
+        at = first_firing(filling, ws, start + day, start + span)
+        assert at is not None, f"DiskFillingUp silent on a {days}-day fill to 76 %"
+        assert used(at) < 0.76, (days, used(at))
+        if branch == "predicted":
+            assert used(at) < 0.75, f"the 3-day fill should warn on its rate, before the static branch: {used(at):.3f}"
+        assert not firing(full, ws, start + span), "76 % is not DiskAlmostFull's"
+        print(f"PASS: the workstation's {days}-day fill to 76 % warns at {used(at):.1%} ({branch}), {(start + span - at) / 3600:.0f} h before it got there")
+    # The other hosts as read: none fires, at any hour of a week.
+    week = start + 7 * day
+    quiet = (disk("k3s-server-01", "/", 40e9, lambda t: 0.56, week) + disk("k3s-server-02", "/", 40e9, lambda t: 0.52, week)
+             + disk("pve-compute", "/", 100e9, lambda t: max(0.35, 0.71 - 0.05 * ((t - start) // 21600) * 21600 / day), week)
+             + disk("pve-core", "/", 100e9, lambda t: 0.45 + (0.08 if t >= start + 2 * day else 0.0)
+                    + (0.15 if start + 4 * day <= t < start + 4 * day + 7200 else 0.0), week))
+    for rule in (filling, full):
+        assert first_firing(rule, quiet, start + day, week, every=3 * 3600) is None, rule["alert"]
+    # tmpfs /tmp: 30 % to full in 20 minutes; its own alert fires, the day-scale rule does not.
+    noon = start + day
+
+    def tmp_used(t):
+        return 0.30 if t < noon else min(1.0, 0.30 + 0.70 * (t - noon) / 1200)
+    tmp = [series_of(start, noon + 3600, {"__name__": n, "instance": "mgmt-control-01", "mountpoint": "/tmp", "fstype": "tmpfs"},
+                     (lambda t: 7.6e9) if n.endswith("size_bytes") else (lambda t: 7.6e9 * (1 - tmp_used(t))), step=60)
+           for n in ("node_filesystem_size_bytes", "node_filesystem_avail_bytes")]
+    assert firing(tmpfs, tmp, noon + 1800) == {(("fstype", "tmpfs"), ("instance", "mgmt-control-01"), ("mountpoint", "/tmp"))}
+    assert not firing(tmpfs, tmp, noon - 60) and not firing(filling, tmp, noon + 3600)
+    steady = [(labels, [(t, v if labels["__name__"].endswith("size_bytes") else 7.6e9 * 0.4) for t, v in samples]) for labels, samples in tmp]
+    assert not firing(tmpfs, steady, noon + 3600)
+    # The runbook: on the workstation the cleanup command, dry run first; elsewhere the text as it was.
+    workstation = '{{ if eq $labels.instance "mgmt-control-01" }}'
+    for rule in (filling, full, tmpfs):
+        summary = rule["annotations"]["summary"]
+        assert summary.count(workstation) == 1 and summary.endswith("{{ end }}"), rule["alert"]
+        inner = summary[summary.index(workstation):]
+        assert inner.index("make lead-cleanup ") < inner.index("make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes"), rule["alert"]
+    assert full["annotations"]["summary"].split(workstation)[0] == "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"
+    make = (ROOT / "Makefile").read_text()
+    assert "\nlead-cleanup:" in make and '$(LEAD_CLEANUP_APPROVED)" = yes' in make
+    # one disk, one message: the higher level holds the lower; the guide explains each
+    inhibit = yaml.safe_load(render_vm("alertmanager.yml.j2"))["inhibit_rules"]
+    for source, target in (("DiskAlmostFull", "DiskFillingUp"), ("TmpfsFilling", "DiskAlmostFull")):
+        assert {"source_matchers": [f'alertname="{source}"'], "target_matchers": [f'alertname="{target}"'], "equal": ["instance", "mountpoint"]} in inhibit
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    for name in ("DiskFillingUp", "DiskAlmostFull", "TmpfsFilling"):
+        assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
 
 
 def ci_metrics():
@@ -997,9 +1184,53 @@ def ci_regressions():
           "a new step, failed runs, one threshold alone and a short regression do not; a quiet weekend keeps it firing")
 
 
+def os_patching():
+    """Operating-system patching (TASK-132): the rules and the dashboard ask only for the series scripts/os-patching.py
+    writes, by labels it gives them; the warnings are repeated once a day on the default receiver. Their behaviour on
+    today's state is tests/os-patching.py's."""
+    spec = importlib.util.spec_from_file_location("os_patching", ROOT / "scripts/os-patching.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    report = {"collected_at": 1, "limit": "", "hosts": {"pg-02": {"os": "Debian 13", "groups": ["postgresql"], "probe": {
+        "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
+        "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
+        "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
+              "not_collected": ["pg-01"], "not_collected_groups": {"pg-01": ["postgresql"]}}
+    allowed = {}
+    for line in module.metrics(report, module.load()).splitlines():
+        name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
+        allowed.setdefault(name, set()).update(re.findall(r'(\w+)="', labels))
+    rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] if g["name"] == "os-patching" for r in g["rules"]]
+    assert sorted(r["alert"] for r in rules) == ["OsPatchHostNotCollected", "OsPatchRebootPendingLong", "OsPatchReportStale",
+                                                 "OsPatchSecurityPendingWithoutAutomaticUpdates"]
+    board = json.loads((OBS / "dashboards/os-patching.json").read_text())
+    queries = [r["expr"] for r in rules] + [t["expr"] for p in board["panels"] for t in p.get("targets", [])]
+    queries.append(board["templating"]["list"][0]["definition"])
+    for expr in queries:
+        for name, matchers in re.findall(r"\b(homelab_os_patch_[a-z_]+)(?:\{([^}]*)\})?", expr):
+            assert name in allowed, f"not written by scripts/os-patching.py: {name}"
+            assert set(re.findall(r"(\w+)\s*=~?", matchers)) <= allowed[name], (name, matchers)
+        for label in re.findall(r"by \(([^)]*)\)", expr):
+            assert {l.strip() for l in label.split(",")} <= set().union(*allowed.values()), expr
+    assert all(r["labels"] == {"severity": "warning"} and r["for"] == "1h" for r in rules)
+    # An instant selector sees 5 minutes: every rule reads the daily series through a window of a day or more.
+    assert all(re.search(r"homelab_os_patch_\w+\{[^}]*\}(?!\[)", r["expr"]) is None for r in rules), "a bare selector"
+    route = yaml.safe_load(render_vm("alertmanager.yml.j2"))["route"]
+    (daily,) = [r for r in route["routes"] if r["matchers"] == ['alertname=~"OsPatch.+"']]
+    assert daily == {"matchers": ['alertname=~"OsPatch.+"'], "receiver": route["receiver"], "repeat_interval": "24h"}, daily
+    # "not collected" is a value mapping of the host table, never a zero in another cell.
+    (table,) = [p for p in board["panels"] if p["type"] == "table"]
+    mapped = json.dumps(table["fieldConfig"]["overrides"])
+    assert '"0": {"text": "not collected"' in mapped and table["fieldConfig"]["defaults"]["noValue"] == ""
+    print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
+
+
 def main():
+    os_patching()
     resolver_probe()
     outage_rules()
+    workstation_rules()
+    disk_rules()
     fixture_rules()
     ci_metrics()
     ci_regressions()
@@ -1220,7 +1451,10 @@ def charts_and_collectors():
     watcher = render_agent("infra-observability-01")
     assert infra.strip() in watcher and 'replacement  = "infra-observability-01"' in watcher
     assert 'url = "http://127.0.0.1:8428/api/v1/write"' in watcher and 'url = "http://127.0.0.1:3100/loki/api/v1/push"' in watcher
-    assert "doku-lab.net/api/v1/write" not in watcher
+    # No write url through the edge (the access probe's GET of https://metrics.doku-lab.net/api/v1/write, TASK-104, is
+    # a probe address, not where the VM writes).
+    assert not re.search(r'url\s*=\s*"https?://[a-z.-]*doku-lab\.net/(api/v1/write|loki/api/v1/push)"', watcher)
+    assert 'address = "https://metrics.doku-lab.net/api/v1/write"' in watcher or "access-metrics" not in watcher
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"
@@ -1277,7 +1511,7 @@ def charts_and_collectors():
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.
-    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health"]
+    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups", "versions", "accessibility"]
     check = subprocess.run([sys.executable, str(ROOT / "scripts/grafana-dashboards.py"), "--check"], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)

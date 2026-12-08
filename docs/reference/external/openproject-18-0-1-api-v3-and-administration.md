@@ -186,7 +186,9 @@ status and this identifier.
   From the specification (notifications.yml, notification.yml, notification_read.yml, my_preferences.yml):
   - the filters are `id`, `project`, `readIAN`, `reason`, `resourceId` and `resourceType`; sorting is by `id`,
     `reason` or `readIAN`;
-  - `POST /notifications/{id}/read_ian` answers 204;
+  - `POST /notifications/{id}/read_ian` answers 204. Observed live on 18.0.1 (2026-12-08): without
+    `Content-Type: application/json` it answers 406 and changes nothing; with an empty JSON object as its body it
+    answers 204, so the cycle sends `{}`;
   - another user's notification answers 404;
   - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
   - `PATCH /my_preferences` takes the properties to change.

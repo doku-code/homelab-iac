@@ -36,6 +36,8 @@ EXEMPT = {
     "logs.doku-lab.net": "write endpoint of the agents (/loki/api/v1/push), nothing to open",
     "plex.doku-lab.net": "card removed by the operator (c72c8fb); Jellyfin is the media card, Plex stays a widget source",
     "dropper.doku-lab.net": "the operator's own service on a Windows VM, not running (ansible/vars/edge.yml)",
+    "plane.doku-lab.net": "retired from the dashboard by the operator (2026-12-08): OpenProject is the engineering management "
+                          "platform; the route stays only for the migration and goes with Plane's decommissioning (TASK-126)",
     "s3.doku-lab.net": "Garage's S3 API: a machine endpoint with no page; the Garage card opens the guide until its "
                        "administration interface and the object browser are routed (TASK-101)",
 }
@@ -50,6 +52,7 @@ HEADLESS = {
 WIDGET_CARDS = {"k3s-service", "postgres-service", "remote-desktop-service"}
 
 HOST = re.compile(r"Host\(`([^`]+)`\)")
+SUBSTITUTED = re.compile(r"\{\{HOMEPAGE_(VAR|FILE)_[A-Z0-9_]+\}\}")
 
 
 def dig(data, path):
@@ -134,6 +137,14 @@ def check(hosts, entries, health, nodes, sources, dns, dirs):
                 failures.append(f"{card_id}: no {field}")
         if card_id not in health and card_id not in nodes and card_id not in WIDGET_CARDS and card["group"] != "Remote desktop":
             failures.append(f"{card_id}: no status line (HEALTH_CARDS in custom.js) and no widget of its own")
+        # Homepage's own widget (TASK-127) shows figures when its API answers: it never replaces the status line, and its
+        # credential is a variable Homepage substitutes on its server, never a value in Git.
+        widget = card.get("widget") or {}
+        if widget and card_id not in health and card_id not in nodes:
+            failures.append(f"{card_id}: Homepage's {widget.get('type')} widget but no status line; its figures are not the service's health")
+        for key in ("password", "key", "token"):
+            if key in widget and not SUBSTITUTED.fullmatch(str(widget[key])):
+                failures.append(f"{card_id}: the widget's {key} is not a {{{{HOMEPAGE_VAR_…}}}} or {{{{HOMEPAGE_FILE_…}}}} variable")
     for card_id, key in sorted(health.items()):
         if key not in sources["services"]:
             failures.append(f"{card_id}: status key {key} has no check in metrics/sources.json")
@@ -160,6 +171,11 @@ def self_test():
     assert check(hosts, entries, health, nodes, sources, {}, {**dirs, "job": (True, True)}) == [], "a routed service with a CronJob has its card by name"
     nameless = {**entries, "<no id: X>": {"name": "X", "group": "Services", "href": "https://a.doku-lab.net"}}
     assert any("card without id" in f for f in check(hosts, nameless, health, nodes, sources, {}, dirs))
+    native = dict(entries["a-service"], widget={"type": "proxmoxbackupserver", "password": "{{HOMEPAGE_VAR_X}}"})
+    assert check(hosts, {**entries, "a-service": native}, health, nodes, sources, {}, dirs) == []
+    assert any("not the service's health" in f for f in check(hosts, {**entries, "a-service": native}, {"renovate-service": "renovate"}, nodes, sources, {}, dirs))
+    clear = dict(native, widget={"type": "proxmoxbackupserver", "password": "synthetic"})
+    assert any("password is not" in f for f in check(hosts, {**entries, "a-service": clear}, health, nodes, sources, {}, dirs))
     assert any("remove its exemption" in f for f in check(hosts, {**entries, "h": dict(entries["a-service"], id="h", href="https://home.doku-lab.net")},
                                                           {**health, "h": "a"}, nodes, sources, {}, dirs))
 
@@ -209,9 +225,182 @@ def cronjob_status():
     assert 'check.kind === "cronjob"' in script, "custom.js draws the last run, not an HTTP status"
 
 
+# ── What a card says (TASK-133): reachable destination, one icon family, no retired or placeholder text ──────────
+
+# Names a card may open over plain HTTP, one reason each (the dashboard is LAN only; everything else is HTTPS).
+PLAIN_HTTP = {"adguard.doku-lab.net": "AdGuard Home serves its own interface on port 80 of the shared address, no TLS"}
+
+# Services retired from the dashboard: no card may name or open them.
+RETIRED = {"plane": "OpenProject replaced it (TASK-126)", "plex": "card removed by the operator (c72c8fb)"}
+
+# Machines defined in Git but not deployed: no card may name or watch them. The change that deploys one removes its
+# entry here (static on purpose: the backlog's state is not read from tasks/, which becomes frozen history).
+PENDING = {"ci-runner-02": "TASK-078 deploys the pool runner"}
+
+# Cards whose text another task owns at the moment: exempt from the placeholder rule only, with the task.
+PLACEHOLDER_OWNED = {"pbs-service": "TASK-127 reworks the PBS card (native widget, state from NetBox)"}
+
+PLACEHOLDER = re.compile(r"being installed|coming soon|placeholder|\btodo\b|not yet|opens its guide|\b20\d\d-\d\d-\d\d\b", re.I)
+MACHINE_NAME = re.compile(r"\b[a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d\d\b")  # dns-01, ci-runner-02, mgmt-control-01
+RAW_ADDRESS = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+ICON = re.compile(r"[a-z0-9-]+\.png")  # the dashboard-icons family, PNG, as Homepage resolves "<name>.png"
+
+
+def wiki_pages():
+    """The page paths the wiki really publishes from this repository, by the exporter's own rules
+    (scripts/wiki-export.py: sources() with its exclusions and private pages, page_path(), and a page that looks like
+    it holds a credential stops the export, so it is never a page either)."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("wiki_export", ROOT / "scripts/wiki-export.py")
+    export = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export)
+    pages = set()
+    for source in export.sources(ROOT):
+        if source == "README.md":
+            continue  # the repository's home page, not a path under docs/
+        try:
+            export.check_sensitive(source, export.content(ROOT, source) or "")
+        except ValueError:
+            continue
+        pages.add(export.page_path(source))
+    return pages
+
+
+# A node card prints facts of NetBox's record: sizes with their unit and model names (letters and digits). The words
+# around them may differ, so a wording edit of inventory.yaml ("GiB" for "GB", another order) does not fail this test.
+FACT = re.compile(r"\b\d+(?:\.\d+)?\s*(?:gb|tb|threads|cores)\b|\b(?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9-]{3,}\b")
+
+
+def facts(text):
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(g|t)i?b\b", r"\1 \2b", text.lower())
+    return {re.sub(r"\s+", " ", fact) for fact in FACT.findall(text)}
+
+
+def node_hardware(sources, nodes):
+    """Card id of a Proxmox node -> NetBox's description of the device (services/netbox/inventory.yaml)."""
+    devices = {d["name"]: d.get("description", "") for d in yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())["devices"]}
+    keys = {spec["key"]: name for cluster in sources["proxmox"] for name, spec in cluster["nodes"].items()}
+    return {card_id: devices.get(keys.get(key), "") for card_id, key in nodes.items()}
+
+
+def card_content(entries, dns, hardware, sources, pending, pages):
+    """The text and link of every card; returns the failures."""
+    failures = []
+    watched = " ".join(json.dumps(check) for check in sources["services"].values())
+    for card_id, card in sorted(entries.items()):
+        href = str(card.get("href", ""))
+        text = f"{card['name']} {card_id} {href}".lower()  # not the description: "control plane" is no service
+        url = urlsplit(href)
+        if card["group"] == "Remote desktop" and href.startswith("/api/rdp/"):
+            pass  # the launchers, served by the widget API on the dashboard's own name
+        elif url.scheme not in ("https", "http") or not url.hostname:
+            failures.append(f"{card_id}: link {href!r} is not an address a browser opens")
+        elif RAW_ADDRESS.match(url.hostname):
+            failures.append(f"{card_id}: link to the raw address {url.hostname}; open the service by its name")
+        elif url.scheme == "http" and url.hostname not in PLAIN_HTTP:
+            failures.append(f"{card_id}: plain HTTP to {url.hostname}; use HTTPS or record why in PLAIN_HTTP")
+        elif url.hostname.endswith(DOMAIN) and url.hostname not in dns:
+            failures.append(f"{card_id}: {url.hostname} has no answer in ansible/vars/dns.yml, the link cannot open")
+        elif url.path.startswith("/api/") or url.path.startswith("/v2/"):
+            failures.append(f"{card_id}: link to an API path {url.path}; a card opens a page for people")
+        if url.hostname == "wiki.doku-lab.net" and url.path.strip("/") and url.path.strip("/") not in pages:
+            failures.append(f"{card_id}: {href} names no published page of docs/")
+        icon = str(card.get("icon", ""))
+        if card["group"] != "Remote desktop" and not ICON.fullmatch(icon):
+            failures.append(f"{card_id}: icon {icon!r} is not of the dashboard-icons PNG family the other cards use")
+        description = str(card.get("description", ""))
+        if card_id not in PLACEHOLDER_OWNED and PLACEHOLDER.search(description):
+            failures.append(f"{card_id}: {description!r} reads as an installation placeholder or a dated note")
+        if card["group"] != "Remote desktop" and MACHINE_NAME.search(description):
+            failures.append(f"{card_id}: {description!r} names a machine; machines move, the status line names them")
+        for word, reason in RETIRED.items():
+            if re.search(rf"\b{word}\b", text):
+                failures.append(f"{card_id}: names the retired {word} ({reason})")
+        if card_id in hardware:
+            printed, recorded = facts(description), facts(hardware[card_id])
+            if not printed:
+                failures.append(f"{card_id}: a node card's description gives its hardware from NetBox's record; {description!r} gives none")
+            for fact in sorted(printed - recorded):
+                failures.append(f"{card_id}: {fact!r} is not in NetBox's record of the node (services/netbox/inventory.yaml)")
+    for machine, reason in pending.items():
+        if machine in watched or any(machine in str(card.get("description", "")) for card in entries.values()):
+            failures.append(f"{machine}: on the dashboard but not deployed ({reason}; remove it from PENDING in that change)")
+    return failures
+
+
+def card_content_self_test():
+    good = {"id": "a-service", "name": "A", "href": "https://a.doku-lab.net", "icon": "a.png", "description": "A thing", "group": "Services"}
+    dns, sources, pages = {"a.doku-lab.net": "x"}, {"services": {}}, {"docs/guides/a"}
+
+    def failures(**change):
+        return card_content({"a-service": dict(good, **change)}, dns, {}, sources, {}, pages)
+
+    assert failures() == []
+    assert any("raw address" in f for f in failures(href="http://192.168.0.20"))
+    assert any("no answer" in f for f in failures(href="https://b.doku-lab.net"))
+    assert any("plain HTTP" in f for f in failures(href="http://a.doku-lab.net"))
+    assert any("API path" in f for f in failures(href="https://a.doku-lab.net/api/v1/version"))
+    assert any("not an address" in f for f in failures(href="#"))
+    assert any("published page" in f for f in card_content({"w": dict(good, id="w", href="https://wiki.doku-lab.net/docs/guides/b")},
+                                                         {"wiki.doku-lab.net": "x"}, {}, sources, {}, pages))
+    assert any("icon" in f for f in failures(icon="mdi-desktop"))
+    assert any("placeholder" in f for f in failures(description="Backups · being installed"))
+    assert any("dated" in f for f in failures(description="joined on 2026-11-24"))
+    assert any("names a machine" in f for f in failures(description="Pool ci-runner-02"))
+    assert any("retired plane" in f for f in failures(name="Plane"))
+    node = {"a-service": "Intel Core i7-11700, 32 GB RAM, 1 TB NVMe for the guests"}
+    assert card_content({"a-service": dict(good, description="Core i7-11700 · 32 GiB RAM · 1 TB NVMe")}, dns, node, sources, {}, pages) == []
+    assert any("'64 gb' is not in NetBox" in f for f in card_content({"a-service": dict(good, description="i7-11700 · 64 GB RAM")},
+                                                                     dns, node, sources, {}, pages))
+    assert any("'k3s' is not in NetBox" in f for f in card_content({"a-service": dict(good, description="k3s · DNS")}, dns, node, sources, {}, pages))
+    assert any("gives none" in f for f in card_content({"a-service": dict(good, description="Storage · DNS")}, dns, node, sources, {}, pages))
+    assert any("not deployed" in f for f in card_content({"a-service": good}, dns, {}, {"services": {"r": {"instances": ["ci-runner-02"]}}},
+                                                         {"ci-runner-02": "TASK-078"}, pages))
+
+
+def members_status():
+    """Status lines of a service with several members (kinds "urls" and "deployments") on canned answers."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("homelab_metrics", HOMEPAGE / "metrics/server.py")
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
+    adguard, hubble = sources["adguard"], sources["hubble"]
+    assert adguard["kind"] == "urls" and set(adguard["urls"]) == {"dns-01", "dns-02"}, "both resolvers, not the shared address only"
+    # The same pair the guests resolve with (ansible/roles/internal_resolvers): when the resolvers move, both move.
+    pair = yaml.safe_load((ROOT / "ansible/roles/internal_resolvers/defaults/main.yml").read_text())["internal_resolvers_servers"]
+    assert [urlsplit(adguard["urls"][name]).hostname for name in ("dns-01", "dns-02")] == [str(a) for a in pair], (adguard["urls"], pair)
+    answering = {"http://192.168.0.70/login.html"}
+    server.check_service = lambda check: {"online": check["url"] in answering}
+    one = server.check_urls(adguard)
+    assert (one["online"], one["reporting"], one["total"], one["missing"], one["verb"]) == (False, 1, 2, ["dns-02"], "answering"), one
+    answering.add("http://192.168.0.71/login.html")
+    assert server.check_urls(adguard)["online"] is True
+    assert hubble["kind"] == "deployments" and hubble["deployments"] == ["hubble-ui", "hubble-relay"], "the interface and the relay it reads"
+    queries = []
+    server.prom = lambda base, query: queries.append(query) or [{"metric": {"deployment": "hubble-ui"}}]
+    relay_down = server.check_deployments(hubble, "http://victoria-metrics.invalid")
+    assert (relay_down["online"], relay_down["missing"], relay_down["verb"]) == (False, ["hubble-relay"], "ready"), relay_down
+    assert 'namespace="kube-system"' in queries[0] and "> 0" in queries[0], "a Deployment scaled to zero is not ready"
+    bad = server.check_deployments({**hubble, "deployments": ['x"} or vector(1']}, "http://victoria-metrics.invalid")
+    assert bad["online"] is False and bad["error"].startswith("invalid")
+
+    def unreachable(*_args):
+        raise OSError("no network in tests")
+
+    server.prom = unreachable
+    assert server.check_deployments(hubble, "http://victoria-metrics.invalid")["error"].startswith("Prometheus: ")
+    script = (HOMEPAGE / "config/custom.js").read_text()
+    assert "check.verb" in script, "custom.js says answering or ready, not reporting, for a service's members"
+    # A status line never keeps its colour when the checks stopped: the collector's age, and the page's own refreshes.
+    assert "STALE_SECONDS" in script and "staleSince(data.meta)" in script and "No fresh data" in script
+
+
 def main():
     self_test()
     cronjob_status()
+    card_content_self_test()
+    members_status()
     hosts = routed_hosts()
     assert {"plane.doku-lab.net", "hubble.doku-lab.net", "git.doku-lab.net", "media.doku-lab.net"} <= set(hosts), sorted(hosts)
     entries = cards()
@@ -219,12 +408,13 @@ def main():
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())
     dns = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     failures = check(hosts, entries, health, nodes, sources, dns, service_dirs())
+    failures += card_content(entries, dns, node_hardware(sources, nodes), sources, PENDING, wiki_pages())
     if failures:
         print("FAIL: service integration contract\n  " + "\n  ".join(failures))
         sys.exit(1)
-    # Plane and Renovate (TASK-062): the application card and the headless card, each with its check.
-    assert entries["plane-service"]["href"] == "https://plane.doku-lab.net" and health["plane-service"] == "plane"
-    assert sources["services"]["plane"]["url"] == "https://plane.doku-lab.net/api/instances/", "the API and its database, not the page"
+    # Plane has no card any more (the operator, 2026-12-08): still routed for the migration, exempt by name until it goes.
+    assert "plane-service" not in entries and "plane-service" not in health and "plane" not in sources["services"]
+    assert "plane.doku-lab.net" in EXEMPT and not any("plane.doku-lab.net" in str(e.get("href")) for e in entries.values())
     # OpenProject (TASK-092): routed by its IngressRoute, card in the Services group, status from the health check.
     assert hosts["openproject.doku-lab.net"] == "services/openproject/access.yaml" and dns["openproject.doku-lab.net"] == CLUSTER
     assert entries["openproject-service"]["href"] == "https://openproject.doku-lab.net" and health["openproject-service"] == "openproject"

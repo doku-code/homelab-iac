@@ -7,7 +7,7 @@ status: completed
 priority: high
 milestone: M016
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - agents
 - security
@@ -36,6 +36,7 @@ evidence:
 - make agent-worker-configure 2026-12-04 ok=19 changed=12 failed=0
 - make agent-worker-probe 2026-12-04 0 failures
 - '2026-12-07: Records pass (TASK-114): criterion 2: Workers run as claude-worker since: TASK-050 ''Worker result | 5 commits (aae854c)'' and ''Lead verification (fresh clone, run as claude-worker)'' (2026-12-04); TASK-064 program.agent ''task-064-merge-gate (claude-worker, claude-opus-5-5, medium)''; TASK-109 ''2026-12-07 delivered by a worker (claude-opus-5-5, medium) and reviewed (opus, high; minors fixed)''. The ''Not logged in'' row is superseded; the login blocker removed (TASK-050, TASK-064, TASK-109)'
+- '2026-12-08: agent-worker.sh send was refused once as ''Workspace not trusted'' for a clone started twenty minutes earlier; the helper now records the workspace trust before every start and every send (one function), tests/agent-worker.py runs the snippet on a sample account file (other entries and mode 0600 kept)'
 program:
   repo: homelab-iac
   stage: done

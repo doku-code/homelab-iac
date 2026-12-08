@@ -3,11 +3,11 @@ id: TASK-122
 title: Orphan terraform-provider processes after interrupted validation and test runs
 summary: 'Interrupted runs leave terraform-provider-* processes: a signal reaches only the direct child; tests and Make checks run OpenTofu in their own process group'
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M024
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - tests
 - workstation
@@ -25,7 +25,7 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''

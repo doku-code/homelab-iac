@@ -109,7 +109,9 @@ def plugins(deployments, settings):
         pod = deployment["spec"]["template"]["spec"]
         main = pod["containers"][0]
         (init,) = [c for c in pod["initContainers"] if c["name"] == "plugins"]
-        assert init["image"] == main["image"], "the plugins are installed with the interpreter that will load them"
+        # The same tag; the init container's line also carries that tag's digest (Renovate's pin, 2026-12-08), which the
+        # chart's own image line cannot yet (TASK-130: both by digest, moved together).
+        assert init["image"].split("@")[0] == main["image"].split("@")[0], "the plugins are installed with the interpreter that will load them"
         assert init["command"] == ["sh", "/config/install.sh"] and init["env"] == [{"name": "PLUGINS_RELEASE", "value": release}], \
             f"{name}: the release name in values.yaml must be {release}"
         security = init["securityContext"]
@@ -138,7 +140,7 @@ def access():
     assert all(d["metadata"].get("namespace", "netbox") == "netbox" for d in docs if d["kind"] != "Namespace")
     (valkey,) = [d for d in docs if d["kind"] == "Deployment"]
     (container,) = containers(valkey)
-    assert valkey["spec"]["replicas"] == 1 and re.fullmatch(r"docker\.io/valkey/valkey:\d+\.\d+\.\d+-alpine", container["image"])
+    assert valkey["spec"]["replicas"] == 1 and re.fullmatch(r"docker\.io/valkey/valkey:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}", container["image"])
     assert container["env"] == [{"name": "VALKEY_PASSWORD", "valueFrom": {"secretKeyRef": {"name": SECRET, "key": "valkey_password"}}}]
     assert "--requirepass" in container["args"] and container["securityContext"]["readOnlyRootFilesystem"]
     assert not [v for v in valkey["spec"]["template"]["spec"]["volumes"] if "persistentVolumeClaim" in v], "queue and cache only"

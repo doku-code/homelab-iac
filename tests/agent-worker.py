@@ -2,6 +2,7 @@
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -76,8 +77,8 @@ def check_slice():
         result = helper("list")
         assert result.returncode == 0 and result.stdout.strip() == "[]", result
         assert log.read_text().splitlines() == [
-            "-n systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
-            "systemd-run --quiet --scope --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
             "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
         (tmp / "missing").touch()
         log.write_text("")
@@ -266,13 +267,15 @@ def check_budget_proofs():
             rc, out = run_proof(probe, tmp, unit, files, nice)
             assert failed(probe, values, "agent_budget_gate_probe", rc, out), (files, nice, out)
         assert failed(probe, values, "agent_budget_gate_probe", 1, "500000 100000\n30\n10\n"), "a failed unit"
-        # The scope: its cgroup, then its slice's cpu.max and memory.high (the parent directory's).
+        # The scope: its cgroup, then its slice's cpu.max, memory.high and memory.max (the parent directory's).
         workers = "/dokulab.slice/dokulab-workers.slice"
-        good = {f"{workers}/cpu.max": "400000 100000", f"{workers}/memory.high": "6442450944"}
+        good = {f"{workers}/cpu.max": "400000 100000", f"{workers}/memory.high": "6442450944", f"{workers}/memory.max": "max"}
         rc, out = run_proof(scope, tmp, f"{workers}/run-r0123.scope", good)
-        assert (rc, out) == (0, f"{workers}/run-r0123.scope\n400000 100000\n6442450944\n"), (rc, out)
+        assert (rc, out) == (0, f"{workers}/run-r0123.scope\n400000 100000\n6442450944\nmax\n"), (rc, out)
         assert not failed(scope, values, "agent_budget_slice_probe", rc, out)
         for own, files in ((f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/memory.high": "max"})),
+                           # a hard limit on the slice (by hand or another file): it could stop a session's scope
+                           (f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/memory.max": "6442450944"})),
                            (f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/cpu.max": "max 100000"})),
                            ("/system.slice/run-r0123.scope", {"/system.slice/cpu.max": "400000 100000",
                                                               "/system.slice/memory.high": "6442450944"}),
@@ -281,7 +284,7 @@ def check_budget_proofs():
                              "/dokulabXslice/dokulab-workersXslice/memory.high": "6442450944"})):
             rc, out = run_proof(scope, tmp, own, files)
             assert failed(scope, values, "agent_budget_slice_probe", rc, out), (own, files, out)
-        assert failed(scope, values, "agent_budget_slice_probe", 1, f"{workers}/run-r1.scope\n400000 100000\n6442450944\n")
+        assert failed(scope, values, "agent_budget_slice_probe", 1, f"{workers}/run-r1.scope\n400000 100000\n6442450944\nmax\n")
 
 
 def check_fetch():
@@ -307,6 +310,9 @@ def check_fetch():
         script = tmp / "scripts/agent-worker.sh"
         script.parent.mkdir()
         original = (ROOT / "scripts/agent-worker.sh").read_text()
+        # The copy reads the cutover switch beside itself (TASK-097): the committed file, as in the repository.
+        (tmp / "services/plane").mkdir(parents=True)
+        shutil.copy(ROOT / "services/plane/projects.yaml", tmp / "services/plane/projects.yaml")
         fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
         assert fixed in original
         script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
@@ -481,7 +487,7 @@ def check_role_check_mode():
               "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced",
               "Start a probe unit named like a gate unit", "Start a scope in the workers' slice"}
     seen = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
             module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
@@ -532,7 +538,7 @@ def check_budget():
                 if module.startswith("ansible.builtin.") and isinstance(args, dict):
                     yield from (args[k] for k in ("path", "dest") if isinstance(args.get(k), str))
     paths = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         paths |= {t for t in targets(yaml.safe_load((ROLE / "tasks" / name).read_text())) if "/etc/systemd" in t}
     assert paths == {"/etc/systemd/system/merge-gate-.service.d", "/etc/systemd/system/merge-gate-.service.d/10-budget.conf",
                      "/etc/systemd/system/{{ agent_worker_slice }}"}, paths
@@ -544,7 +550,8 @@ def check_budget():
     slice_unit = by_name["Install the workers' slice"]["ansible.builtin.copy"]
     assert slice_unit["dest"] == "/etc/systemd/system/{{ agent_worker_slice }}"
     for line in ("[Slice]", "CPUQuota={{ agent_worker_slice_cpu_quota }}%", "CPUWeight={{ agent_worker_slice_cpu_weight }}",
-                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}"):
+                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}",
+                 "MemoryMax=infinity"):
         assert line in slice_unit["content"].splitlines(), line
     # The reload before the proofs, when either file changed (a task, not a handler: handlers run after the proofs).
     names = [t["name"] for t in tasks]
@@ -567,6 +574,11 @@ def check_budget():
         assert needle in probe["failed_when"], needle
     argv = scope["ansible.builtin.command"]["argv"]
     assert argv[:5] == ["sudo", "-n", "systemd-run", "--scope", "--quiet"] and "--slice={{ agent_worker_slice }}" in argv
+    # systemd-run expands ${...} in the command unless told not to: the scope's shell reads ${cg%/*} (first live apply,
+    # 2026-12-07: the proof failed on an empty expansion); both proofs and agent-worker.sh pass the flag before `--`.
+    assert "--expand-environment=no" in argv[:argv.index("--")] and "${cg%/*}" in argv[-1], argv
+    assert "--expand-environment=no" in probe["ansible.builtin.command"]["argv"]
+    assert "--expand-environment=no --slice=" in (ROOT / "scripts/agent-worker.sh").read_text()
     for needle in ("agent_budget_slice_cgroup", "agent_budget_slice_cpu_max", "human_to_bytes", ".rc != 0"):
         assert needle in scope["failed_when"], needle
     # The expected cpu.max of a quota in percent, and the slice's cgroup path, as the proof computes them.
@@ -627,6 +639,25 @@ def main():
     # Helper: acts as the worker only through sudo -u, removes the clone's origin, probes the credential paths.
     helper = (ROOT / "scripts/agent-worker.sh").read_text()
     subprocess.run(["bash", "-n", str(ROOT / "scripts/agent-worker.sh")], check=True)
+    # The workspace trust is recorded before every start and every send (a send to a clone was refused as "Workspace
+    # not trusted" on 2026-12-08: another clone's session had written the account's file back without the entry). The
+    # snippet keeps the other projects and the file's other keys, and leaves the file 0600.
+    for name, following in (("start", "send"), ("send", "list")):
+        branch = helper[helper.index(f"\n  {name})"):helper.index(f"\n  {following})")]
+        assert "record_trust " in branch and branch.index("record_trust ") < branch.index("claude --bg"), name
+    function = helper[helper.index("record_trust() {"):]
+    snippet = function[function.index("<<'PY'\n") + 6:function.index("\nPY\"")]
+    with tempfile.TemporaryDirectory() as home:
+        account = Path(home) / ".claude.json"
+        account.write_text(json.dumps({"kept": 1, "projects": {"/srv/other": {"hasTrustDialogAccepted": True, "x": 2},
+                                                               "/srv/clone": {"hasTrustDialogAccepted": False, "y": 3}}}))
+        for clone in ("/srv/clone", "/srv/new"):
+            subprocess.run([sys.executable, "-I", "-", clone], input=snippet, text=True, check=True, env={"HOME": home})
+        after = json.loads(account.read_text())
+        assert after == {"kept": 1, "projects": {"/srv/other": {"hasTrustDialogAccepted": True, "x": 2},
+                                                 "/srv/clone": {"hasTrustDialogAccepted": True, "y": 3},
+                                                 "/srv/new": {"hasTrustDialogAccepted": True}}}, after
+        assert account.stat().st_mode & 0o777 == 0o600 and not list(Path(home).glob("*.tmp"))
     assert 'sudo -n -u "$WORKER" -H bash -lc' in helper
     assert "remote remove origin" in helper and "--no-hardlinks" in helper
     for path in (".ssh/id_ed25519", ".git-credentials", ".kube/config", ".phase", ".infisical",

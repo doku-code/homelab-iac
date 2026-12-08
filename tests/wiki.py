@@ -2,7 +2,8 @@
 """Wiki.js (TASK-029, TASK-088, TASK-111): render the pinned official chart with our values, check the route and the
 wiring, run the documentation export on this repository (portal by audience, domains, provenance, links, what is not
 published) and on small repositories made here (privacy, removal and rename, freshness, SDK repositories), the
-configuration tool against an in-memory wiki, and that no workflow publishes the Forgejo built-in wiki again.
+configuration tool and its read-only comparison of the wiki's pages with the export against an in-memory wiki, and that
+no workflow publishes the Forgejo built-in wiki again.
 
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
@@ -69,11 +70,13 @@ def chart():
     assert re.fullmatch(r"\d+\.\d+\.\d+", source["targetRevision"]) and source["helm"]["releaseName"] == "wiki"
     assert application["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         print("SKIPPED: the chart rendering (helm is not installed); run tests/wiki.py where helm is")
         return None
     result = subprocess.run(["helm", "template", "wiki", f"oci://{source['repoURL']}/{source['chart']}", "--version", source["targetRevision"],
                              "--namespace", "wiki", "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "the chart could not be downloaded, and CHART_RENDER_REQUIRED=1 requires the rendering (the runner needs egress to the chart repository): " + result.stderr.strip()[-300:]  # tests/chart_render.py
         print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
         return None
     if result.returncode != 0:
@@ -89,7 +92,12 @@ def chart():
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False, "the wiki needs no Kubernetes credentials"
     (main,) = pod["containers"]
-    assert main["image"] == f"ghcr.io/requarks/wiki:{source['targetRevision']}", "image and chart are pinned together"
+    # Pinned by digest, the tag the same version as the chart (TASK-128; tests/renovate.py checks Renovate reads both).
+    image = yaml.safe_load((DIR / "values.yaml").read_text())["image"]
+    assert image["tag"] == source["targetRevision"], "image and chart are pinned together"
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]) and main["image"] == f"ghcr.io/requarks/wiki@{image['digest']}", \
+        "the chart runs the image by its digest"
+    assert deployment["metadata"]["labels"]["app.kubernetes.io/version"] == image["tag"], "the label holds the tag, never the digest"
     assert main["securityContext"]["readOnlyRootFilesystem"] and main["securityContext"]["runAsNonRoot"]
     assert main["resources"]["requests"]["memory"] and main["resources"]["limits"]["memory"]
     assert main["readinessProbe"]["httpGet"]["path"] == "/_ready" and main["livenessProbe"]["httpGet"]["path"] == "/_live"
@@ -148,6 +156,7 @@ def exported_tree():
         manifest = json.loads((Path(first) / export.MANIFEST).read_text())
         assert manifest["pages"] == len(pages) and manifest["repositories"][0]["repository"] == export.REPOSITORY
         assert manifest["repositories"][0]["commit"] == export.git_out(ROOT, "rev-parse", "HEAD")
+        export_as_verify_reads(first, files)
         assert export.MANIFEST.startswith("."), "a file whose name starts with a dot is never read by the wiki (storageFiles.isIgnoredPath)"
         generated = {"README", "domains"} | {p for p in pages if p.startswith("domains/")} | {f.lower() for f in index_pages(first)}
         for name in [f for f in files if f.endswith(".md")]:
@@ -531,7 +540,7 @@ def newer_export_kept():
             to_main(newer_root)
             real_build, raced = export.build, []
 
-            def racing(out, repositories=(), root=export.ROOT):
+            def racing(out, repositories=(), root=export.ROOT, warnings=None):
                 if not raced:
                     raced.append(1)
                     other = Path(directory) / "other"
@@ -540,7 +549,7 @@ def newer_export_kept():
                     subprocess.run(["git", "-C", str(other), "add", "extra.md"], check=True)
                     subprocess.run(["git", "-C", str(other), "commit", "-q", "-m", "meanwhile"], check=True)
                     subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "wiki"], check=True)
-                return real_build(out, repositories, root)
+                return real_build(out, repositories, root, warnings)
 
             with mock.patch.object(export, "build", racing):
                 assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is True
@@ -774,12 +783,27 @@ class FakeWiki(admin.Wiki):
         self.security = {"trustProxy": False, "disallowIframe": True}
         self.metrics = {"isEnabled": False, "path": "/metrics", "allowAnonymousLocal": True, "allowAnonymousPrivate": False,
                         "allowAnonymousExternal": False, "includeRuntime": True, "includeWiki": True}
+        # The theme a new site gets (backend/models/sites.ts createSite, 3.5.0 and 3.8.1), and the keys the Site
+        # schema of each version returns: a key it does not know is stored by the merge but never read back.
+        self.version = "3.5.0"
+        self.theme = {"dark": False, "codeBlocksTheme": "github-dark", "colorPrimary": "#1976D2", "colorSecondary": "#02C39A",
+                      "colorAccent": "#FF9800", "colorHeader": "#000000", "colorSidebar": "#1976D2", "injectCSS": "",
+                      "injectHead": "", "injectBody": "", "contentWidth": "full", "sidebarPosition": "left", "tocPosition": "right",
+                      "invertPositionsForRtl": True, "showPrintBtn": True, "showPageProgress": True, "pageTransitions": True,
+                      "baseFont": "roboto", "contentFont": "roboto"}
+        self.theme_schema = {"3.5.0": set(self.theme), "3.8.1": set(self.theme) | {"underlineLinks"}}
 
-    def call(self, method, path, body=None, expect=(200,)):
+    def send(self, method, path, body=None, expect=(200,)):
         if method != "GET":
             self.writes.append((method, path, body))
         if path == "/_api/sites/site-1" and method == "GET":
-            return dict(self.site_settings)
+            return {**self.site_settings, "theme": {k: v for k, v in self.theme.items() if k in self.theme_schema[self.version]}}
+        if path == "/_api/sites/site-1/theme" and method == "PUT":
+            # Validated against Site#/properties/theme, then merged onto what is stored (api/sites.ts, models/sites.ts).
+            assert isinstance(body, dict) and body and all(k in self.theme_schema["3.8.1"] for k in body), body
+            assert all(re.fullmatch(r"#(?:[a-fA-F0-9]{3,4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})", v) for k, v in body.items() if k.startswith("color"))
+            self.theme.update(body)
+            return {"ok": True, "message": "Site theme updated successfully."}
         if path == "/_api/sites/site-1" and method == "PUT":
             self.site_settings.update(body)
             return {"ok": True}
@@ -819,7 +843,7 @@ class FakeWiki(admin.Wiki):
             self.pages = 82
             return {"message": "Imported 82 page(s) and 0 asset(s)."}
         if path == "/_api/system/info":
-            return {"pagesTotal": self.pages}
+            return {"pagesTotal": self.pages, "currentVersion": self.version}
         raise AssertionError(f"unexpected call {method} {path}")
 
 
@@ -850,6 +874,54 @@ def configuration():
     assert 'test "$(WIKI_CONFIGURE_APPROVED)" = yes' in recipe("wiki-configure") and 'test "$(WIKI_PUBLISH_APPROVED)" = yes' in recipe("wiki-publish")
     text = (ROOT / "scripts/wiki-admin.py").read_text()
     assert "print(secret" not in text and "print(password" not in text
+
+
+def theme_configuration():
+    """TASK-129: the site's theme from the shared tokens and the adapter, planned without writing, applied as a partial
+    update, read back, idempotent; a setting is sent only to a version that has it."""
+    tokens = json.loads((ROOT / "services/_shared/theme/tokens.json").read_text())["color"]
+    for version in ("3.5.0", "3.8.1"):
+        wiki = FakeWiki()
+        wiki.version = version
+        wanted = admin.theme(admin.version_of(version))
+        assert {k: wanted[k] for k in admin.THEME_COLORS} == {k: tokens[t] for k, t in admin.THEME_COLORS.items()}, "colours by token name"
+        assert wanted["injectCSS"] == (ROOT / "services/wiki/theme.css").read_text() and wanted["dark"] is True
+        assert wanted["codeBlocksTheme"] == "" and {wanted["baseFont"], wanted["contentFont"]} == {"inter"}
+        assert ("underlineLinks" in wanted) == (version == "3.8.1")
+        # The plan only reads (as `theme` without --apply: the client refuses anything but a GET).
+        wiki.read_only = True
+        plan = admin.configure_theme(wiki, apply=False)
+        assert plan.startswith("theme: would update ") and "injectCSS (" in plan and wiki.writes == [], plan
+        assert ("not on 3.5.0: underlineLinks" in plan) == (version == "3.5.0"), plan
+        wiki.read_only = False
+        before = dict(wiki.theme)
+        assert admin.configure_theme(wiki).startswith("theme: updated ")
+        ((method, path, body),) = wiki.writes
+        assert (method, path) == ("PUT", "/_api/sites/site-1/theme") and set(body) <= set(wanted), "only the theme's own route"
+        assert all(wiki.theme[k] == before[k] for k in ("contentWidth", "sidebarPosition", "tocPosition", "injectHead", "injectBody")), \
+            "what the theme does not set is left as it was"
+        wiki.writes.clear()
+        assert admin.configure_theme(wiki).startswith("theme: unchanged") and wiki.writes == [], "a second run writes nothing"
+        # Changed by hand in the administration: only that setting is written back.
+        wiki.theme["colorPrimary"] = "#1976d2"
+        assert admin.configure_theme(wiki) == f"theme: updated colorPrimary, read back{'; not on 3.5.0: underlineLinks' if version == '3.5.0' else ''}"
+        assert wiki.writes[-1][2] == {"colorPrimary": tokens["fg-disabled"]}
+    # A wiki that keeps something else than it was sent is a failure, not a silent rewrite on every run.
+    wiki = FakeWiki()
+    wiki.theme_schema["3.5.0"].discard("baseFont")
+    try:
+        admin.configure_theme(wiki)
+    except admin.Stop as stop:
+        assert "did not keep baseFont" in str(stop)
+    else:
+        raise AssertionError("a setting the wiki does not read back must fail")
+    # An unknown version gets no version-bound setting; configure applies the theme before the pull.
+    assert "underlineLinks" not in admin.theme(admin.version_of("unknown")) and admin.version_of("v3.8.1-rc.1") == (3, 8, 1)
+    text = (ROOT / "scripts/wiki-admin.py").read_text()
+    assert "configure_theme, pull):" in text
+    assert admin.main(["theme", "--force"]) == 2 and admin.main(["status", "--apply"]) == 2
+    assert 'test "$(WIKI_THEME_APPROVED)" = yes' in recipe("wiki-theme-apply") and "wiki-admin.py theme --apply" in recipe("wiki-theme-apply")
+    assert "wiki-admin.py theme" in recipe("wiki-theme") and "--apply" not in recipe("wiki-theme")
 
 
 def documentation_maps():
@@ -955,6 +1027,557 @@ def live_order():
     assert migration.split("2. The order is", 1)[0].count("make plane-export") == 2, "the export is named only in (d) and in the line for later runs"
 
 
+class RenderedWiki(FakeWiki):
+    """The fake with pages: the tree listing (paged) and one page by the hash of its path, as Wiki.js 3.5.0 answers them."""
+
+    def __init__(self, pages):
+        super().__init__()
+        self.held = pages  # path -> {"title", "content", "render"}
+        self.reads = []
+        self.active = 0  # jobs the wiki runs (the render queue's drain among them)
+
+    def send(self, method, path, body=None, expect=(200,)):
+        if method == "GET" and path == "/_api/system/info":
+            return {"pagesTotal": len(self.held), "activeWorkers": self.active}
+        if method == "GET" and path.startswith("/_api/sites/site-1/tree?"):
+            query = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
+            assert query["types"] == "page" and int(query["depth"]) == admin.TREE_DEPTH
+            items = [{"id": f"id-{p}", "type": "page", "folderPath": posixpath.dirname(p), "fileName": posixpath.basename(p),
+                      "title": page["title"]} for p, page in sorted(self.held.items())]
+            start = int(query["offset"])
+            self.reads.append("tree")
+            return items[start:start + int(query["limit"])]
+        if method == "GET" and path.startswith("/_api/sites/site-1/pages/"):
+            hashed, query = path[len("/_api/sites/site-1/pages/"):].split("?", 1)
+            assert "withContent=true" in query.split("&") and 404 in expect
+            for p, page in self.held.items():
+                if admin.path_hash(p) == hashed:
+                    self.reads.append(p)
+                    return {"id": f"id-{p}", "path": p, "hash": hashed, **page}
+            return {"statusCode": 404, "message": "Page not found"}
+        return super().send(method, path, body, expect)
+
+
+CLEAN_SOURCE = "## Section\n\n| A | B |\n|---|---|\n| `x` | [y](/docs/a) |\n\n```sh\nmake wiki-verify\n```\n\n```mermaid\nflowchart TB\n```"
+CLEAN_RENDER = ('<h2 id="section">Section</h2><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>x</code></td>'
+                '<td><a href="/docs/a">y</a></td></tr></tbody></table><pre class="codeblock hljs"><code class="language-sh">make '
+                '<span class="hljs-built_in">wiki-verify</span>\n</code></pre><block-diagram><pre class="codeblock-mermaid"><code>'
+                'flowchart TB\n</code></pre></block-diagram>')
+# path -> (export body, what the wiki holds: (title, stored source, stored render) or None, expected kinds)
+VERIFY_CASES = {
+    "home": (CLEAN_SOURCE, ("Home", CLEAN_SOURCE, CLEAN_RENDER), set()),
+    "docs/a": ("Text with a [link](/home).", ("A", "Text with a [link](/home).", '<p>Text with a <a href="/home">link</a>.</p>'), set()),
+    "docs/table": ("| A | B |\n|---|---|\n| 1 | 2 |", ("Table", "| A | B |\n|---|---|\n| 1 | 2 |", "<p>| A | B |\n|---|---|\n| 1 | 2 |</p>"),
+                   {"render", "table-as-text"}),
+    "docs/fence": ("```sh\nls\n```", ("Fence", "```sh\nls\n```", "<p>```sh\nls\n```</p>"), {"render", "fence-as-text"}),
+    "docs/front": ("Text.", ("Front", "Text.", "<hr><h2>title: Front\ndescription: x\neditor: markdown</h2><p>Text.</p>"),
+                   {"render", "frontmatter-as-text"}),
+    "docs/mermaid": ("```mermaid\nflowchart TB\n```", ("Mermaid", "```mermaid\nflowchart TB\n```",
+                                                      '<pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre>'), {"mermaid-not-drawn"}),
+    "docs/links": ("[old](../gone.md) and [here](/docs/a#top)", ("Links", "[old](../gone.md) and [here](/docs/a#top)",
+                   '<p><a href="../gone.md">old</a> and <a href="/docs/a#top">here</a></p>'), {"unresolved-link"}),
+    "docs/new": ("## New", ("New", "## New", ""), {"not-rendered"}),
+    "docs/stale": ("## New", ("Stale", "## New", "<h2>Old</h2>"), {"render"}),
+    "docs/unpulled": ("## New", ("Unpulled", "## Old", "<h2>Old</h2>"), {"source"}),
+    "docs/renamed": ("Text.", ("Old name", "Text.", "<p>Text.</p>"), {"title"}),
+    "docs/missing": ("Text.", None, {"missing"}),
+    "docs/extra": (None, ("Extra", "Made in the wiki.", "<p>Made in the wiki.</p>"), {"extra"}),
+    # What the export writes now (export.for_the_wiki), as Wiki.js 3.5.0 stores its render: accepted.
+    "docs/diagram": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Diagram", None,
+                     '<block-diagram>\n<pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre></block-diagram>'), set()),
+    "docs/apart": (export.for_the_wiki("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |"), ("Apart", None,
+                   "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>"
+                   "<table><thead><tr><th>B</th></tr></thead><tbody><tr><td>2</td></tr></tbody></table>"), set()),
+    "docs/piped": (export.for_the_wiki("| A | B |\n|---|---|\n| `text\\|json` | `{a|b}` |"), ("Piped", None,
+                   "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>text|json</code></td>"
+                   "<td><code>{a|b}</code></td></tr></tbody></table>"), set()),
+    # The old forms, as the live run of 2026-12-08 found them: refused.
+    "docs/merged": ("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |", ("Merged", None,
+                    "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>B</td></tr>"
+                    "<tr><td>---</td></tr><tr><td>2</td></tr></tbody></table>"), {"render"}),
+    # A checklist as markdown-it-task-lists stores it: accepted (TASK-128).
+    "docs/checklist": ("- [ ] open [the guide](/docs/a)\n- [x] done", ("Checklist", None,
+                       '<ul class="contains-task-list"><li class="task-list-item"><input class="task-list-item-checkbox" disabled="" '
+                       'type="checkbox"> open <a href="/docs/a">the guide</a></li><li class="task-list-item"><input '
+                       'class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> done</li></ul>'), set()),
+    # Text in braces outside code, as markdown-it-mdc's inline props store it (the live finding of 2026-12-08): reported in a
+    # paragraph and a list item, where headings, cells, code and links do not show it; code keeps its braces.
+    "docs/braces": ("The exporter reports truenas_info{version} only.", ("Braces", None,
+                    '<p>The exporter reports <span version="true">truenas_info</span> only.</p>'), {"text-lost"}),
+    "docs/braceitem": ("- the metric node_load1{instance=a} reports", ("Braceitem", None,
+                       '<ul><li>the metric <span instance="a">node_load1</span> reports</li></ul>'), {"text-lost"}),
+    "docs/bracekept": ("Reports `truenas_info{version}`; a {{ b }} c; an escaped \\{x}.\n\n```\na{b}\n```", ("Bracekept", None,
+                       "<p>Reports <code>truenas_info{version}</code>; a {{ b }} c; an escaped {x}.</p><pre><code>a{b}\n</code></pre>"), set()),
+    # Bare square brackets, as markdown-it-mdc's inline span stores them (the live finding of 2026-12-08): reported; the
+    # export's escaped form, rendered with its brackets, is not.
+    "docs/bracketlost": ("A claim [verified: source] here.", ("Bracketlost", None,
+                         "<p>A claim <span>verified: source</span> here.</p>"), {"brackets-lost"}),
+    "docs/bracketkept": (export.for_the_wiki("A claim [verified: source] here, [x](/docs/a) a link."), ("Bracketkept", None,
+                         '<p>A claim [verified: source] here, <a href="/docs/a">x</a> a link.</p>'), set()),
+    # The export's escaped pair, rendered without its brackets (an escape that failed): reported as such.
+    "docs/escapelost": (export.for_the_wiki("A claim [verified: source] here."), ("Escapelost", None,
+                        "<p>A claim <span>verified: source</span> here.</p>"), {"escape-not-shown"}),
+    # A rendered table whose cell holds code spans apart by escaped pipes (the Renovate report reference): no pipe row.
+    "docs/pipecell": ("| A | B |\n|---|---|\n| `logging` \\| `file` \\| `s3` | x |", ("Pipecell", None,
+                      "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>logging</code> | "
+                      "<code>file</code> | <code>s3</code></td><td>x</td></tr></tbody></table>"), set()),
+    "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
+                      '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
+}
+
+
+def verify_tree(directory, cases, count=None):
+    """An exported tree of these pages, written as the export writes a page (front matter, then the title as heading)."""
+    pages = 0
+    for path, (body, _, _) in cases.items():
+        if body is None:
+            continue
+        title = "Home" if path == "home" else posixpath.basename(path).capitalize()
+        file = Path(directory) / ("README.md" if path == "home" else f"{path}.md")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(export.front_matter(title, "", [], {}) + f"# {title}\n\n{body}\n")
+        pages += 1
+    manifest = {"pages": pages if count is None else count, "repositories": [{"repository": export.REPOSITORY, "commit": "c" * 40}]}
+    (Path(directory) / export.MANIFEST).write_text(json.dumps(manifest))
+
+
+def verify_command():
+    """`wiki-admin.py verify` (TASK-111) against the fake: a clean tree, each kind of difference, and only reads."""
+    for path, hashed in (("home", "1867eaf483ceab"), ("docs/guides/wiki", "fbe273487ef14"), ("é𝄞/ü", "ea355f2115e84")):
+        assert admin.path_hash(path) == hashed, path  # the values of Wiki.js's own generatePathHash, run in Node
+    # A table as the export means it: a pipe escaped or in a code span stays in its cell; short rows are padded.
+    assert admin.table_cells("| `a|b` | c\\|d | e |") == [" `a|b` ", " c\\|d ", " e "]
+    assert admin.markdown_items("| A | B |\n|---|---|\n| 1 |\n\n| C |\n|---|\n| --- |")["cells"] == ["A", "B", "1", "", "C", "---"]
+    held = lambda cases: {p: dict(zip(("title", "content", "render"), (w[0], b if w[1] is None else w[1], w[2])))  # noqa: E731
+                          for p, (b, w, _) in cases.items() if w}
+    with mock.patch.object(admin, "TREE_LIMIT", 2), tempfile.TemporaryDirectory(prefix="wiki-verify-test-") as directory:
+        clean = {p: VERIFY_CASES[p] for p in ("home", "docs/a")}
+        verify_tree(Path(directory) / "clean", clean)
+        wiki = RenderedWiki(held(clean))
+        summary, differences = admin.verify(wiki, Path(directory) / "clean")
+        assert differences == [] and "2 pages, the wiki lists 2" in summary and "no difference" in summary, (summary, differences)
+        assert "not a browser view" in summary and wiki.writes == []
+
+        verify_tree(Path(directory) / "all", VERIFY_CASES)
+        wiki = RenderedWiki(held(VERIFY_CASES))
+        summary, differences = admin.verify(wiki, Path(directory) / "all")
+        found = {}
+        for path, kind, _ in differences:
+            found.setdefault(path, set()).add(kind)
+        assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
+        assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
+        assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
+        assert wiki.writes == [] and wiki.reads.count("tree") == 13, "only reads; the tree is paged until a short answer"
+        with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
+            assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
+        lines = out.getvalue().splitlines()
+        assert lines[0] == summary and "17 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
+        report = json.loads((Path(directory) / ".local/v.json").read_text())
+        assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
+        lost = next(d["detail"] for d in report["differences"] if d["path"] == "docs/braces" and d["kind"] == "text-lost")
+        heading = export.front_matter("Braces", "", [], {}).count("\n") + 1  # the line of `# Braces` in the export file
+        assert lost == [{"line": heading + 2, "text": "{version}"}], ("the export file's line", lost)
+        # Bounded: a second copy of the text that survives elsewhere counts once, so one of the two is still reported.
+        twice = admin.lost_braces("a{b}\n\nand {b} shown", admin.Render("<p>a</p><p>and {b} shown</p>"), 4)
+        assert twice == [{"line": 7, "text": "{b}"}], twice
+        assert admin.source_offset("---\nt: x\n---\n\n# T\n\nbody", "body") == 6
+        assert "another copy of it elsewhere hides a loss" in admin.KINDS["text-lost"]
+        lost = next(d["detail"] for d in report["differences"] if d["path"] == "docs/bracketlost" and d["kind"] == "brackets-lost")
+        heading = export.front_matter("Bracketlost", "", [], {}).count("\n") + 1
+        assert lost == [{"line": heading + 2, "text": "[verified: source]"}], ("the export file's line", lost)
+        render = admin.Render("<p>a <span>b</span> and [b] c, <span><em>d</em></span></p>")
+        assert admin.lost_brackets("a [b] and [b] c, [*d*]", render) == [{"line": 1, "text": "[b]"}], "counted; Markdown inside hides"
+        assert admin.lost_brackets("a \\[b\\] c", admin.Render("<p>a [b] c</p>")) == []
+        assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"]
+        assert "never an escaped one" in admin.KINDS["brackets-lost"] and "escape" not in admin.KINDS["brackets-lost"].split("(")[0]
+        # The verifier's rule on the line that only looks like a definition (wiki-js-3-5 reference, line 77): both lost.
+        source = "- item text\n" + LINE_77 + "\n\nLater [unverified] here."
+        render = admin.Render("<ul><li>item text <span>unverified</span>: check it under Administration → Navigation.</li></ul>"
+                              "<p>Later <span>unverified</span> here.</p>")
+        assert admin.lost_brackets(source, render) == [{"line": 2, "text": "[unverified]"}, {"line": 4, "text": "[unverified]"}]
+        escaped = export.for_the_wiki("a [b] c and [b] d")
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and [b] d</p>")) == []
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and <span>b</span> d</p>"), 3) == [{"line": 4, "text": "[b]"}]
+        # A pair holding Markdown is never found as text: silent, shown or lost, as KINDS says (never a false report).
+        marked = export.for_the_wiki("a [*b*] c")
+        assert marked == "a \\[*b*\\] c"
+        assert admin.unshown_escapes(marked, admin.Render("<p>a [<em>b</em>] c</p>")) == []
+        assert admin.unshown_escapes(marked, admin.Render("<p>a <span><em>b</em></span> c</p>")) == []
+        assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"] and "Markdown inside the pair" in admin.KINDS["escape-not-shown"]
+        stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
+        assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
+
+        assert "may still be queued" not in summary
+        wiki.active = 1
+        assert admin.verify(wiki, Path(directory) / "all")[0].endswith("1 wiki job(s) running, renders may still be queued: run again when none runs")
+        wiki = RenderedWiki(held(clean))
+        wiki.active = 1
+        assert "queued" not in admin.verify(wiki, Path(directory) / "clean")[0], "said only when a render differs"
+
+        verify_tree(Path(directory) / "count", clean, count=3)
+        assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 3, "files": 2})]
+    # Read-only: once verify has begun, anything but a GET is refused before it reaches the wiki.
+    wiki.writes.clear()
+    for method in ("PUT", "POST", "DELETE", "PATCH"):
+        try:
+            wiki.call(method, "/_api/sites/site-1", {})
+            raise AssertionError(f"{method} sent")
+        except admin.Stop as stop:
+            assert "refused, this command only reads" in str(stop)
+    assert wiki.writes == []
+    source = (ROOT / "scripts/wiki-admin.py").read_text()
+    body = source[source.index("# ── verify (TASK-111)"):source.index("\ndef main(")]
+    assert not re.search(r'"(PUT|POST|DELETE|PATCH)"', body), "verify's code sends only GET"
+    assert 'credential.helper=' in body and 'startswith(("WIKI_", "SSO_"))' in body, "the branch is read anonymously; the clone never sees the password"
+    with mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": ""}), contextlib.redirect_stderr(io.StringIO()):
+        assert admin.main(["verify", "--tree"]) == 2 and admin.main(["verify", "--password", "x"]) == 2 and admin.main(["status", "--json"]) == 2
+    make = recipe("wiki-verify")
+    assert "wiki-admin.py verify" in make and "APPROVED" not in make and "WIKI_ADMIN_PASSWORD" not in make, "a read; the password from the environment"
+
+
+def wiki_forms():
+    """export.for_the_wiki (TASK-111): the forms Wiki.js 3.5.0 renders as meant, and nothing else changed."""
+    form = export.for_the_wiki
+    assert form("a\n\n```mermaid\nflowchart TB\n  a --> b\n```\n\nb") == "a\n\n::block-diagram\n```mermaid\nflowchart TB\n  a --> b\n```\n::\n\nb"
+    assert form("```` mermaid {title=\"x\"}\nx\n```\n````") == "::block-diagram\n```` mermaid {title=\"x\"}\nx\n```\n````\n::", "info string and fence kept"
+    for kept in ("````md\n```mermaid\nx\n```\n````", "  ```mermaid\n  x\n  ```", "```mermaid\nx", "```sh\n| a |\n\n| b |\n```",
+                 "```sh\n| `a|b` |\n```", "| A |\n|---|\n| 1 |\n\ntext\n\n| B |\n|---|\n| 2 |", "| `a` | b \\| c |"):
+        assert form(kept) == kept, kept  # inside a fence, indented (a list's), left open; tables apart; no pipe in code
+    assert form("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |") == "| A |\n|---|\n| 1 |\n\n[//]: # (end of table)\n\n| B |\n|---|\n| 2 |"
+    assert form("| A |\n|---|\n| 1 |\n\n\n\n| B |") == "| A |\n|---|\n| 1 |\n\n[//]: # (end of table)\n\n| B |", "blank lines collapse"
+    assert form("| `text\\|json` | ``a|b`` | `x` |") == "| <code>text&#124;json</code> | <code>a&#124;b</code> | `x` |"
+    assert form("| `{a_b|[c]*}` and `|` and `x_y` |") == "| <code>&#123;a&#95;b&#124;&#91;c&#93;&#42;&#125;</code> and <code>&#124;</code> and `x_y` |", \
+        "punctuation as references: inside an HTML element the text is still Markdown and MDC"
+    assert "for_the_wiki" in (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1], "applied to every page of the tree"
+    # Checklists (TASK-128): written as GFM task lists, which the wiki's markdown-it-task-lists renders; neither the
+    # link rewrite nor the wiki forms touch the box, a link in an item is rewritten like any other.
+    checklist = "- [ ] open [the guide](b.md)\n- [x] done"
+    assert form(checklist) == checklist
+    assert export.rewrite_links(checklist, "docs/a.md", {"docs/b.md": "docs/b"}, set()) == "- [ ] open [the guide](/docs/b)\n- [x] done"
+    # Images and assets (TASK-128): the export writes pages only and the wiki's Git target takes pages only
+    # (wiki-admin.py GIT_CONTENT), so an image would have no asset. No published document has one: the image is left
+    # as written and export_as_verify_reads refuses it, so the first document with an image decides how its asset is
+    # published, in the same change.
+    image = "![diagram](img/flow.png) and [a link](b.md)"
+    assert admin.GIT_CONTENT == ["pages"]
+    assert export.rewrite_links(image, "docs/a.md", {"docs/b.md": "docs/b"}, set()) == "![diagram](img/flow.png) and [a link](/docs/b)"
+    assert form(image) == image
+    with tempfile.TemporaryDirectory(prefix="wiki-image-test-") as directory:
+        verify_tree(directory, {"docs/pictured": (image, None, set())})
+        try:
+            export_as_verify_reads(directory, ["docs/pictured.md", export.MANIFEST])
+            raise AssertionError("an exported image was not refused")
+        except AssertionError as refused:
+            assert "an image, admonition or block" in str(refused), refused
+
+
+# docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md line 77 (export of a78a0e75): a list
+# item's continuation that only looks like a reference definition.
+LINE_77 = "  [unverified]: check it under Administration → Navigation."
+
+
+def bracket_rule():
+    """A bare pair of square brackets (markdown-it-mdc's inline span takes it from the wiki's render, Wiki.js 3.8.1 lets
+    footnotes, task markers and defined shortcut references go): the export writes it escaped, and nothing else."""
+    form = export.for_the_wiki
+    converted = {
+        "paragraph": ("A claim [verified: source] here.", "A claim \\[verified: source\\] here."),
+        "line start": ("[inferred] at the start", "\\[inferred\\] at the start"),
+        "after a code span": ("`a` then [x] b", "`a` then \\[x\\] b"),
+        "heading": ("## Heading [unverified live]", "## Heading \\[unverified live\\]"),
+        "table cells": ("| A | B |\n|---|---|\n| [x] | `a\\|b` [y] |", "| A | B |\n|---|---|\n| \\[x\\] | <code>a&#124;b</code> \\[y\\] |"),
+        "list item": ("- an item [z]", "- an item \\[z\\]"),
+        "blockquote": ("> quoted [q]", "> quoted \\[q\\]"),
+        "reference without definition": ("[missing] has none", "\\[missing\\] has none"),
+        # escaping [missing] leaves [a] followed by a backslash: a span of its own, so it is escaped too
+        "full reference without definition": ("[a][missing]", "\\[a\\]\\[missing\\]"),
+        "nested": ("nested [a [b] c] pair", "nested \\[a \\[b\\] c\\] pair"),
+        "empty and stuck": ("list[str] and []", "list\\[str\\] and \\[\\]"),
+        "unclosed": ("an unclosed [ bracket", "an unclosed \\[ bracket"),
+        "in a link's text": ("[see [x]](/docs/a)", "[see \\[x\\]](/docs/a)"),
+        "a footnote's text": ("a[^1]\n\n[^1]: note [n]", "a[^1]\n\n[^1]: note \\[n\\]"),
+        "over two lines": ("a [b\nc] d", "a \\[b\nc\\] d"),
+        "after a task marker": ("- [x] done [z]", "- [x] done \\[z\\]"),
+        "after an HTML code element": ("<code>&#91;x&#93;</code> [after]", "<code>&#91;x&#93;</code> \\[after\\]"),
+        # A definition only where markdown-it reads one: not inside an open paragraph, nothing after the destination.
+        "a continuation that looks like a definition": ("- item text\n" + LINE_77 + "\n\nLater [unverified] here.",
+                                                        "- item text\n  \\[unverified\\]: check it under Administration → "
+                                                        "Navigation.\n\nLater \\[unverified\\] here."),
+        "text after the destination": ("[r]: /docs/a trailing text\n\n[r] here", "\\[r\\]: /docs/a trailing text\n\n\\[r\\] here"),
+        "an empty label is no definition": ("[ ]: /docs/a\n\nsee [ ] here", "\\[ \\]: /docs/a\n\nsee \\[ \\] here"),
+        "an ordered list not starting at 1 does not interrupt a paragraph": ("text\n2. [ ] y", "text\n2. \\[ \\] y"),
+        "a title followed by text: no definition": ("[r]: /docs/a \"t\" junk\n\n[r] here", "\\[r\\]: /docs/a \"t\" junk\n\n\\[r\\] here"),
+        "a definition-like line inside a paragraph":("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A line after a blockquote without its marker continues the quote's paragraph: it defines nothing.
+        "a definition-like line continuing a blockquote": ("> quote\n[r]: /docs/a\n\n[r] here", "> quote\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A chain of undefined references: escaping the last makes the one before it a span, and so on, in one pass.
+        "a chain of twelve": ("a" + "".join(f"[{i}]" for i in range(12)), "a" + "".join(f"\\[{i}\\]" for i in range(12))),
+        # A `]` inside a code span closes the span rule's pair; no backslash goes inside code: the `[` alone is escaped.
+        "a closing bracket inside code": ("[a `x]` b]", "\\[a `x]` b]"),
+        "an inline footnote's text": ("a note^[inline [n]] here", "a note^[inline \\[n\\]] here"),
+    }
+    kept = {
+        "inline link": "[link](/docs/a) and [b](</c d> \"t\")",
+        "image": "![alt](/i.png)",
+        "full and collapsed reference": "[text][r] and [r][]\n\n[r]: /docs/a",
+        "shortcut reference with a definition": "[R] here\n\n[r]: /docs/a",
+        "footnote reference": "a claim[^1]\n\n[^1]: the note",
+        "task list": "- [ ] open\n- [x] done\n- [X] also",
+        "code span": "`[x]` and ``a [b] c``",
+        "fenced block": "```\n[code]\n```",
+        "fence in a blockquote": "> ```\n> [code]\n> ```",
+        "indented code": "text\n\n    [code]",
+        "indented code in a list item": "- item\n\n      [code]",
+        "HTML block": "<div>\n[html]\n</div>",
+        "HTML comment": "<!-- [x] -->\n\na <!-- [y] --> b",
+        "tag attribute": "<span title=\"[x]\">y</span>",
+        "front matter": "---\ntitle: \"[x]\"\n---\n\n# T",
+        "definition": "[r]: /docs/a \"[t]\"",
+        "table separator": "[//]: # (end of table)",
+        "escaped already": "already \\[escaped] and \\[both\\]",
+        "diagram block": "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::",
+        "table code element": "| <code>&#91;c&#93;</code> |",
+        "nested task item at four spaces": "1. Parent\n    - [ ] child\n    - [x] done",
+        "definition indented under a list item": "- item\n\n    [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition as an item's first content": "- [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition with its destination on the next line": "[r]:\n/docs/a\n\n[r] here",
+        "a chain ending in a link": "a" + "".join(f"[{i}]" for i in range(12)) + "(/docs/a)",
+        "inline footnote": "a note^[the note] here",
+        "bare URL with brackets": "see https://example.org/?a[0]=1 and www.example.org/b[1]",
+        "processing instruction": "<?php [x] ?>",
+        "declaration": "<!DOCTYPE html [x]>",
+        "CDATA": "<![CDATA[ [x]\n]]>",
+        "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
+        # A blockquote interrupts a paragraph: the definition it opens with counts, the links that use it stay links.
+        "definition opening a blockquote after a paragraph": "para\n> [r]: /docs/a\n\nUse [r] and [t][r].",
+        # Definitions as markdown-it reads them: a title on the next line, with an escaped quote, over several lines.
+        "definition, title on the next line": "[r]: /docs/a\n\"the [title]\"\n\nUse [r] and [t][r].",
+        "definition, title with an escaped quote": "[r]: /docs/a \"a \\\" [b]\"\n\nUse [r] and [t][r].",
+        "definition, title over two lines": "[r]: /docs/a \"a\n[b] c\"\n\nUse [r] and [t][r].",
+        "definition, destination and title on their own lines": "[r]:\n/docs/a\n'title'\n\nUse [r] and [t][r].",
+        "ordered list starting at 1 interrupting a paragraph": "text\n1. [ ] y",
+        "ordered list's second item": "1. a\n2. [ ] b",
+        # Definitions after a block that leaves no paragraph open, and each title style.
+        "definition after a table": "| A |\n|---|\n| 1 |\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a heading": "## H\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a fence": "```\nx\n```\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition, double-quoted title": "[r]: /docs/a \"t\"\n\nUse [r] and [t][r].",
+        "definition, single-quoted title": "[r]: /docs/a 't'\n\nUse [r] and [t][r].",
+        "definition, parenthesised title": "[r]: /docs/a (t)\n\nUse [r] and [t][r].",
+        "definition, angle-bracket destination": "[r]: </docs/a b> \"t\"\n\nUse [r] and [t][r].",
+        # An indented line right after a block no line continues is indented code, blank line or not.
+        "indented code after a heading": "## H\n    [code]",
+        "indented code after a table": "| A |\n|---|\n| 1 |\n    [code]",
+        "indented code after a fence": "```\nx\n```\n    [code]",
+        "indented code after a definition": "[r]: /docs/a\n    [code]",
+        "indented code after an HTML block": "<?php x ?>\n    [code]",
+    }
+    for name, (text, written) in converted.items():
+        assert form(text) == written, (name, form(text))
+        assert export.bare_brackets(form(text)) == [], (name, "escaped once: nothing bare is left")
+        assert form(form(text)) == form(text), (name, "not escaped twice")
+    for name, text in kept.items():  # the bracket step alone: for_the_wiki would wrap the diagram block again
+        assert export.escape_brackets(text) == text, (name, export.escape_brackets(text))
+        assert export.bare_brackets(text) == [], (name, export.bare_brackets(text))
+    assert form("```mermaid\nflowchart TB\n  a[x] --> b\n```\n\n[y]") == "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::\n\n\\[y\\]"
+    assert export.bare_brackets("x\n\na [b] c [d\ne] f") == [(3, "[b]"), (3, "[d\ne]")]
+    assert export.bare_brackets("an unclosed [ bracket") == [(1, "[ bracket")]
+    assert export.bare_brackets("- item text\n" + LINE_77) == [(2, "[unverified]")], "the verifier's rule sees it too"
+    # The page title: Wiki.js's import takes the leading heading's raw text (storageFiles.ts takeLeadingH1); a later
+    # heading is a section and is escaped.
+    assert form("# T [x]\n\n## S [y]") == "# T [x]\n\n## S \\[y\\]"
+    # A setext H1 is the title too (takeLeadingH1 tries it after the ATX form), on both sides; a later one is a section.
+    assert form("---\ntitle: T\n---\n\nT [x]\n===\n\nbody [y]") == "---\ntitle: T\n---\n\nT [x]\n===\n\nbody \\[y\\]"
+    assert form("# T\n\nS [x]\n===") == "# T\n\nS \\[x\\]\n==="
+    assert admin.expected("---\ntitle: \"other\"\n---\n\nT [x]\n===\n\nbody [y]") == ("T [x]", "body [y]")
+    assert admin.expected("---\ntitle: \"other\"\n---\n\n# T [x]\n\nbody") == ("T [x]", "body")
+    assert export.escaped_brackets(form("a [b] and `\\[c\\]`, [d [e]]")) == [(1, "[b]"), (1, "[d [e]]"), (1, "[e]")]
+    # Nothing in this step stops the export: a chain of any length takes one pass, no pass limit to reach.
+    long_chain = "a" + "".join(f"[{i}]" for i in range(200))
+    assert export.bare_brackets(form(long_chain)) == []
+    # The page as the wiki receives it: written escaped in the export, the source in Git unchanged.
+    with tempfile.TemporaryDirectory(prefix="wiki-bracket-test-") as directory:
+        root = fixture(directory)
+        commit(root, {"docs/b.md": "# B\n\nA claim [verified: source] and [a link](a.md).\n"}, 1_700_000_300)
+        out = Path(directory) / "out"
+        export.build(out, root=root)
+        page = (out / "docs/b.md").read_text()
+        assert "A claim \\[verified: source\\] and [a link](/docs/a)." in page, page
+        assert "[verified: source]" in (root / "docs/b.md").read_text()
+
+
+def brace_rule():
+    """Text in braces outside code (markdown-it-mdc inline props take it from the wiki's render): the export refuses it
+    in every inline text, names the source line and says to write it as code; code keeps its braces."""
+    forms = export.brace_forms
+    refused = {
+        "paragraph": "The exporter reports truenas_info{version} only.",
+        "list item": "- the metric node_load1{instance=\"<name>\"} within three minutes",
+        "table cell": "| A | B |\n|---|---|\n| 1 | reports truenas_info{version} only |",
+        "heading": "## Settings {#settings}",
+        "link text": "See [the {name} page](/docs/a).",
+        "unclosed": "an opening { with nothing after it",
+        "after a code span": "`a` then {b}",
+        # markdown-it-attrs takes a brace at the end of a paragraph that MDC leaves (after `$`, `{` or a space)
+        "dollar brace": "the cost is ${b}",
+        "double brace": "a {{ b }}",
+        "escaped": "an escaped \\{x} (no escape is proven live yet)",
+        "after a code span holding a comment opener": "`<!--` then {b}\n\nand {c}",
+        "heading, one line": "## A `b\nc{d}` e",
+        "after a backtick fence opener with a backtick": "```a`b\n{x}",
+        "after an HTML comment block": "<!--\n\n```\n\n-->\n{y}",
+        "indented code (write it fenced)": "text\n\n    a{b}",
+    }
+    accepted = {
+        "code span": "The exporter reports `truenas_info{version}` only.",
+        "fenced block": "```sh\ncurl -w '%{http_code}' x\n```",
+        "code span over two lines": "a `jsonpath='{.spec\n.sourceRepos}'` b",
+        "double code span": "``a {b} ` c``",
+        "HTML comment": "<!-- {x} -->\ntext <!-- {y}\n{z} --> more",
+        "tag attribute": "<span title=\"{x}\">y</span>",
+        "link destination": "[x](/docs/a?q={y})",
+        "front matter": "---\ntitle: \"{x}\"\n---\n\n# T",
+        "entities": "<code>&#123;a&#125;</code>",
+        "HTML comment block": "<!--\n{x}\n\n{y}\n-->",
+        "fence in a blockquote": "> ```json\n> {\"a\": 1}\n> ```\n\nafter",
+        "fence in a nested blockquote": "> > ~~~\n> > a{b}\n> > ~~~",
+        "code span over two blockquote lines": "> a `x{y}\n> z` b",
+        "comment holding a backtick": "a <!-- ` --> b `c{d}` e",
+    }
+    for name, text in refused.items():
+        assert forms(text), f"{name}: not refused"
+    for name, text in accepted.items():
+        assert forms(text) == [], (name, forms(text))
+    assert forms("x\n\nreports truenas_info{version} only") == [(3, "{version}")]
+    assert forms("an opening { with nothing") == [(1, "{ with nothing")], "to the end of the line when no } follows"
+    assert forms("a {{ b }} and ${c}") == [(1, "{{ b }"), (1, "{ b }"), (1, "{c}")], "each brace, whatever stands before it"
+    assert forms("`<!--` then {b}\n\nand {c}") == [(1, "{b}"), (3, "{c}")], "a code span holding <!-- opens no comment"
+    assert forms("## A `b\nc{d}` e") == [(2, "{d}")],"a heading ends its inline text: no code span across it"
+    assert forms("```a`b\n{x}\n```\n{z}\n```") == [(2, "{x}")], "not a fence: the info string holds a backtick"
+    assert forms("> ```\n> a{b}\n\n{c}") == [(4, "{c}")], "a fence in a blockquote ends with the blockquote"
+    assert forms("<!--\n\n```\n\n-->\n{y}") == [(6, "{y}")], "an HTML comment block runs to -->, fences in it are not fences"
+    # A top-level fence showing a blockquoted fence: its `>` lines are the code's text, so the outer fence holds, the
+    # parity of the later fences is kept, and the braces after them are still refused.
+    assert forms("```markdown\n> ```\n> {x}\n> ```\n```\n{y}\n\n```\n{z}\n```\nafter {w}") == [(6, "{y}"), (11, "{w}")]
+    assert forms("> <!--\n> {a}\n\n{b}") == [(4, "{b}")], "an unclosed comment block ends with its blockquote"
+    assert forms("- item\n  <!--\n  {a}\n\n{b}") == [(5, "{b}")], "an unclosed comment block ends with its list item"
+    assert forms("a \\`x{b}` c") == [(1, "{b}")], "an escaped backtick opens no code span"
+    assert forms("a \\\\`x{b}` c") == [], "an escaped backslash before a backtick: the span opens"
+    assert forms("a \\<!-- {b} -->") == [(1, "{b}")], "an escaped < opens no comment"
+    # In the export: the page's source line is named, the fix said, nothing written.
+    with tempfile.TemporaryDirectory(prefix="wiki-brace-test-") as directory:
+        root = fixture(directory)
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports truenas_info{version} only.\n"}, 1_700_000_200)
+        out = Path(directory) / "out"
+        try:
+            export.build(out, root=root)
+            raise AssertionError("a brace outside code was exported")
+        except ValueError as stopped:
+            assert "docs/b.md:3: '{version}'" in str(stopped) and "write it as code" in str(stopped), stopped
+        assert not (out / "docs/b.md").exists(), "nothing exported"
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports `truenas_info{version}` only.\n"}, 1_700_000_210)
+        assert "docs/b.md" in export.build(out, root=root)
+        # The line named is the occurrence's own, not an earlier copy of the same text inside code.
+        commit(root, {"docs/b.md": "# B\n\nThe code `a{b}` first.\n\nThen a{b} outside.\n"}, 1_700_000_220)
+        try:
+            export.build(out, root=root)
+            raise AssertionError("a brace outside code was exported")
+        except ValueError as stopped:
+            assert "docs/b.md:5: '{b}'" in str(stopped) and "docs/b.md:3" not in str(stopped), stopped
+        commit(root, {"docs/b.md": "# B\n\nPlain.\n"}, 1_700_000_230)
+        # An SDK repository's page is advisory (the lead's decision): a warning per occurrence on stderr with repository,
+        # file and line, the page published unchanged, the count in the summary; this repository's pages still stop it.
+        sdk = Path(directory) / "sdk"
+        subprocess.run(["git", "init", "-q", "--initial-branch", "main", str(sdk)], check=True)
+        commit(sdk, {"README.md": "# doku-x {beta}\n\nSee [the guide](docs/guide.md).\n",
+                     "docs/guide.md": "# Guide\n\nThe `a{b}` code.\n\nReports x{version} and\n\n- an item{y}\n"}, 1_700_000_240)
+        repositories = [export.sdk_repository("org/doku-x", sdk, "v1.0.0")]
+        warnings, err = [], io.StringIO()
+        with contextlib.redirect_stderr(err):
+            files = export.build(out, repositories, root=root, warnings=warnings)
+        assert "repositories/doku-x/docs/guide.md" in files, files
+        assert "Reports x{version} and" in (out / "repositories/doku-x/docs/guide.md").read_text(), "published unchanged"
+        assert "org/doku-x docs/guide.md:5: '{version}'" in warnings and "org/doku-x docs/guide.md:7: '{y}'" in warnings, warnings
+        assert "org/doku-x README.md:1: '{beta}'" in warnings, warnings
+        assert [w for w in warnings if w.startswith("org/doku-x domains/sdk.md (exported) line ") and w.endswith("from README.md: '{beta}'")], \
+            ("a generated page repeating the SDK's title is advisory too", warnings)
+        assert not [w for w in warnings if not w.startswith("org/doku-x ")], warnings
+        assert err.getvalue().count("wiki-export: warning: text in braces outside code") == len(warnings), err.getvalue()
+        assert "org/doku-x docs/guide.md:5: '{version}' (published unchanged" in err.getvalue()
+        assert export.braces(warnings) == f"; {len(warnings)} text(s) in braces in SDK pages, published unchanged (warnings above)"
+        assert export.braces([]) == ""
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports truenas_info{version} only.\n"}, 1_700_000_250)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("this repository's brace was exported beside an SDK's")
+            except ValueError as stopped:
+                assert "docs/b.md:3: '{version}'" in str(stopped) and "doku-x" not in str(stopped), stopped
+        # A generated page's text is the SDK's only when no source of this repository holds it (here inside code) ...
+        commit(root, {"docs/b.md": "# B\n\nThe `x{beta}` code.\n"}, 1_700_000_252)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("a generated page's brace held by both repositories was only a warning")
+            except ValueError as stopped:
+                assert "domains/sdk.md (exported) line " in str(stopped) and "'{beta}'" in str(stopped), stopped
+        # ... and when this repository's own generated pages do not write it (an excluded file's title on the portal).
+        commit(root, {"docs/b.md": "# B\n\nPlain.\n", "docs/knowledge-map.md": "# Knowledge map {beta}\n"}, 1_700_000_254)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("an excluded file's title in braces was only a warning")
+            except ValueError as stopped:
+                assert "README.md (exported) line " in str(stopped) and "'{beta}'" in str(stopped), stopped
+        commit(root, {"docs/knowledge-map.md": "# Knowledge map\n"}, 1_700_000_256)
+        # ... and an SDK source holds it outside code (inside code it is not the SDK's text that reaches the page).
+        texts = {"guide.md": "The `a{q}` code.\n", "own.md": "Plain.\n"}
+        origins = {"sdk/guide.md": ("org/x", None, "guide.md", True), "own.md": ("home", None, "own.md", False)}
+        written = {"sdk/guide.md": texts["guide.md"], "own.md": texts["own.md"], "domains/x.md": "a{q}\n"}
+        with mock.patch.object(export, "content", lambda root, source: texts[source]), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.check_braces(written, origins, [], {})
+                raise AssertionError("a text the SDK holds only inside code was only a warning")
+            except ValueError as stopped:
+                assert "domains/x.md (exported) line 1: '{q}'" in str(stopped), stopped
+            texts["guide.md"] = "Reports a{q}.\n"
+            warned = []
+            export.check_braces({**written, "sdk/guide.md": texts["guide.md"]}, origins, warned, {})
+            assert "org/x domains/x.md (exported) line 1, from guide.md: '{q}'" in warned, warned
+        # The summary line of `--out` counts them and the exit code stays 0.
+        argv = ["wiki-export.py", "--out", str(Path(directory) / "cli")]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(export, "registry", lambda root=root: []), \
+                mock.patch.object(export, "fetch_repositories", lambda work, entries: repositories), \
+                mock.patch.object(export, "read_registry", lambda root=root: ([], [])), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
+            assert not export.main()
+        assert "text(s) in braces in SDK pages, published unchanged" in printed.getvalue(), printed.getvalue()
+    build = (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1]
+    assert build.index("for_the_wiki(text)") < build.index("check_braces(written"), "checked in the form the wiki receives"
+
+
+def export_as_verify_reads(out, files):
+    """verify reads an exported tree as the wiki imports it: every page at its path, the title its heading, the source
+    without the front matter; and the export writes no construct whose defect verify does not look for."""
+    pages, manifest = admin.export_tree(out)
+    assert set(pages) == {"home" if f == "README.md" else f[:-3] for f in files if f.endswith(".md")} and manifest["pages"] == len(pages)
+    for path, raw in pages.items():
+        title, source = admin.expected(raw)
+        assert title == yaml.safe_load(raw.split("---\n", 2)[1])["title"] and not source.startswith(("---", "# ")), path
+        admin.markdown_items(source)
+        assert not re.search(r"!\[[^\]]*\]\(|^ {0,3}(?:> ?)?\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]|^:::|^::block-(?!diagram$)", source, re.M), \
+            f"{path}: an image, admonition or block: add its defect kind to wiki-admin.py KINDS"
+        lines = source.split("\n")
+        mermaid = [i for i, line in enumerate(lines) if re.match(r"^ {0,3}```+\s*mermaid\b", line)]
+        assert all(i and lines[i - 1] == "::block-diagram" for i in mermaid), f"{path}: a Mermaid fence outside a diagram block"
+        assert lines.count("::block-diagram") == lines.count("::") == len(mermaid), f"{path}: a diagram block without its fence"
+        rows = [i for i, line in enumerate(lines) if admin.PIPE_ROW.match(line)]
+        assert not [i for a, i in zip(rows, rows[1:]) if i - a > 1 and not "".join(lines[a + 1:i]).strip()], f"{path}: two tables only blank lines apart"
+        assert not [line for line in lines if admin.PIPE_ROW.match(line) and any("|" in m.group(2) for m in export.CODE_SPAN.finditer(line))], f"{path}: a pipe in a code span of a cell"
+
+
 def main():
     access_and_database(chart())
     exported_tree()
@@ -966,6 +1589,11 @@ def main():
     registry_and_repositories()
     windmill_freshness()
     configuration()
+    theme_configuration()
+    wiki_forms()
+    brace_rule()
+    bracket_rule()
+    verify_command()
     documentation_maps()
     forgejo_wiki_retired()
     live_order()
@@ -974,7 +1602,9 @@ def main():
           "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "
           "documents (never a link, an oversized or a binary file) and no credential-shaped text, removals and renames as one commit on top of the last export, never over a newer export, freshness "
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
-          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; documentation maps equal to "
+          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept, the theme from the shared "
+          "tokens planned, applied and read back; the export in the forms the wiki renders (Mermaid in a diagram "
+          "block, tables kept apart, pipes in code cells), bare square brackets written escaped (links, references, footnotes, task lists and code kept), text in braces outside code refused with its own source line (an SDK page warned and published), blockquoted and commented code kept; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
 

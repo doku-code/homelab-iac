@@ -1,10 +1,6 @@
+# Retired Garage CT209 inventory: intentionally has no hosts (TASK-132).
+# It named `garage` at 192.168.0.29 as root for make garage-configure (no approval variable). CT209 was removed
+# before 2026-11-24 and no current root or role assigns 192.168.0.29 (only the legacy root pve-core-garage does);
+# Garage runs as a TrueNAS app (docs/guides/garage.md). Role and playbook are retired by TASK-075.
 all:
-  children:
-    garage_nodes:
-      hosts:
-        garage:
-          ansible_host: 192.168.0.29
-          ansible_user: root
-          ansible_become: false
-          ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'GUEST_SSH_PRIVATE_KEY_FILE') | default('~/.ssh/id_ed25519', true) }}"
-          ansible_python_interpreter: /usr/bin/python3
+  hosts: {}

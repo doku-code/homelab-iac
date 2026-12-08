@@ -15,7 +15,9 @@ The golden file (tests/fixtures/netbox/golden.json) is what the script printed a
 package; it is never edited by hand. It records the SHA-256 of the script it was written from: the test checks it
 against `git show d846c79:scripts/netbox-sync.py` when the history is there, and against the vendored copy
 tests/fixtures/netbox/netbox-sync-d846c79.py always, and writes the golden results again from that copy to prove
-they are its own. Every way the delegated script differs from it is listed in tests/fixtures/netbox/differences.json
+they are its own. Both scripts read the inventory the golden file was written from,
+tests/fixtures/netbox/inventory-50beb8a/inventory.yaml (services/netbox/inventory.yaml of 50beb8a839, SHA-256 checked
+the same way), never the live one: an edit to services/netbox/inventory.yaml changes nothing here (TASK-123). Every way the delegated script differs from it is listed in tests/fixtures/netbox/differences.json
 (reviewed, committed): the test fails when a difference appears that the file does not list, or when a listed one
 disappears.
 """
@@ -45,15 +47,44 @@ DIFFERENCES = FIXTURES / "differences.json"
 BEFORE_COMMIT = "d846c79"
 BEFORE = FIXTURES / f"netbox-sync-{BEFORE_COMMIT}.py"  # scripts/netbox-sync.py at that commit, byte for byte
 URL = "https://netbox.doku-lab.net"
-SEED = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+# The inventory the golden file was written from (TASK-123): services/netbox/inventory.yaml of the commit that wrote
+# golden.json, byte for byte, never the live file, so an inventory edit cannot change the results. Both scripts and the
+# scenarios below read it. The file keeps its name, which the results quote ("inventory.yaml").
+INVENTORY_COMMIT = "50beb8a839"
+INVENTORY = FIXTURES / "inventory-50beb8a/inventory.yaml"
+INVENTORY_SHA256 = "782ccbab174e03a5ac9cf20c687b01af442e2ef5083f2a2d08496e56988d91fd"
+
+
+def vendored(path, digest, commit, source):
+    """A vendored input: its SHA-256 always, and Git's copy at <commit> when the history is there."""
+    data = path.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == digest, \
+        f"{path.relative_to(ROOT)} is not the file the golden results were written from (SHA-256 {digest})"
+    try:
+        shown = subprocess.run(["git", "show", f"{commit}:{source}"], cwd=ROOT, capture_output=True, timeout=30)
+    except OSError:
+        shown = None
+    if shown is not None and shown.returncode == 0:
+        assert shown.stdout == data, f"{path.relative_to(ROOT)} is not {source} of {commit}"
+        return data, f"against git show {commit}"
+    return data, "against the vendored copy (no Git history here)"
+
+
+SEED = yaml.safe_load(vendored(INVENTORY, INVENTORY_SHA256, INVENTORY_COMMIT, "services/netbox/inventory.yaml")[0])
 
 
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    if module.ROOT != ROOT:  # a copy of the script kept outside the repository reads this repository's inventory
-        module.ROOT, module.SEED = ROOT, ROOT / "services/netbox/inventory.yaml"
+    # No __pycache__ beside the vendored script or in scripts/: the test writes nothing into the checkout (CI runs it
+    # beside other steps).
+    written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = written
+    # A copy of the script kept outside scripts/ runs as if it were in this repository; both read the vendored inventory.
+    module.ROOT, module.SEED = ROOT, INVENTORY
     return module
 
 
@@ -641,7 +672,9 @@ def main(argv):
     if found != listed:
         print(json.dumps(compare(listed, found), indent=1, sort_keys=True), file=sys.stderr)
         sys.exit(f"FAIL: the results differ from the golden file otherwise than {DIFFERENCES.relative_to(ROOT)} lists (above: listed -> found)")
-    print(f"PASS: golden file written from netbox-sync.py of {BEFORE_COMMIT} (SHA-256 checked {checked}, results reproduced); "
+    inventory_checked = vendored(INVENTORY, INVENTORY_SHA256, INVENTORY_COMMIT, "services/netbox/inventory.yaml")[1]
+    print(f"PASS: golden file written from netbox-sync.py of {BEFORE_COMMIT} (SHA-256 checked {checked}, results reproduced) "
+          f"and inventory.yaml of {INVENTORY_COMMIT} (SHA-256 checked {inventory_checked}); "
           f"{len(golden)} results compared: {len(golden) - len(found)} identical, {len(found)} differ exactly as "
           f"{DIFFERENCES.relative_to(ROOT)} lists")
 

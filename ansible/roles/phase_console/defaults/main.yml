@@ -1,6 +1,7 @@
 ---
 # Phase Console under Docker Compose on its own VM (ADR-020). Same release as the chart it replaces; review
 # the password-policy rewrite in compose.yml.j2 with every version change.
+# renovate: datasource=docker depName=docker.io/phasehq/backend
 phase_version: v2.79.0
 phase_redis_image: docker.io/library/redis:alpine3.19
 phase_host: phase.doku-lab.net

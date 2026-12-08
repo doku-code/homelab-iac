@@ -11,7 +11,7 @@ source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_I
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [reference, external, cli, pbs, backup]
 related_tasks: [TASK-066]
 related_milestones: [M023]
@@ -82,7 +82,7 @@ All accept `--output-format json` for reading. [verified: Command Syntax appendi
 | `prune-job create <id> --store --schedule [--ns] [--max-depth] --keep-last/daily/weekly/monthly` | retention | `prune.cfg` |
 | `verify-job create <id> --store [--schedule] [--ignore-verified true] [--outdated-after <days>]` | verification | defaults 1 reader, 4 verify threads |
 | `verify <store> [--ns] [--ignore-verified]` | one verification run now | used by the restore test |
-| `user create <userid> [--comment]`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name] |
+| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) [inferred]; `list-tokens` for a user that does not exist exits non-zero [inferred], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
 | `acl update <path> <role> --auth-id <user or token>` | rights | a token's rights are the intersection of its own ACL and its user's |
 | `openid create <realm> --issuer-url --client-id [--client-key] [--username-claim] [--autocreate] [--scopes] [--default]` | sign-in realm | **no group claim** in PBS 4.2: autocreated users have no rights |
 | `cert info` | the certificate and its SHA-256 fingerprint | what Proxmox VE pins |
@@ -149,8 +149,10 @@ v0.11.0 (2026-12-01), asset `pbs-exporter_v0.11.0_linux_amd64.tar.gz` (binary `p
 `be554cd6ea2fa46946cfbe5e9dab174b3af4ae8916634eb82885cc6fdbd60b55` (computed on download and equal to its
 `checksums.txt`). Environment: `PBS_ENDPOINT`, `PBS_USERNAME`, `PBS_API_TOKEN_NAME`, `PBS_API_TOKEN`,
 `PBS_INSECURE`, `PBS_LISTEN_ADDRESS` (default `:10019`). Metrics used: `pbs_up`, `pbs_size`, `pbs_used`,
-`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, `pbs_job_last_run_success`, … A token
-with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. [verified: release, README]
+`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, the `pbs_host_*` CPU, memory and
+disk figures. It has **no job metric** (no `pbs_job_*` in v0.11.0's `main.go` nor in any release's notes, read
+2026-12-08; the full list is `tests/pbs.py` `EXPORTER_METRICS`). Its README says it was tested with PBS 3.x.
+[verified: release, README, main.go]
 
 ## Proxmox VE side
 
@@ -217,6 +219,12 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 - `proxmox-backup-manager cert info --output-format json` is not confirmed to exist with that output; `scripts/pbs-proxmox.py`
   falls back to `openssl x509 -in /etc/proxmox-backup/proxy.pem -noout -fingerprint -sha256` (the certificate the
   proxy serves). [inferred]
+- **A token secret's shape**: a lowercase UUID, 36 characters, `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`.
+  [inferred, unconfirmed for PBS 4.x: recollection of PBS's `token_shadow` generating `format!("{:x}", Uuid::generate())`,
+  not read at the 4.2 tag]. `make homepage-pbs-token` (TASK-127) stores the dashboard's secret only when it has this
+  shape; a refused value is reported by length and character classes only (`length 36; a-f:… 0-9:… -:4 …`). The first
+  live run confirms it (a stored token) or corrects it from that line: change `PBS_ANSWER_PY` in the Makefile and this
+  entry together, never by rotating again. The role's own tokens (`pbs-apply` for `/pbs`) are not shape-checked.
 - Deleting an API token removes its ACL entries (the helper grants them again after replacing a token). [inferred]
 - `verify <store> --ns <namespace>` limiting a manual verification to one namespace [inferred from the verify job's
   `ns` option]; the restore test also checks the snapshot's verification state as the cluster lists it.
@@ -235,3 +243,4 @@ with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. 
 | 2026-12-05 | pvesm(1), the PBS storage wiki page, PBS client chapter and command syntax read; pve-manager Backup.pm, Notifications.pm, VZDump.pm, pve-storage PBSPlugin.pm and Config.pm, pve-guest-common VZDump/Plugin.pm read at HEAD; Packages index (proxmox-backup-client 4.2.15-1) | as labelled above |
 | 2026-12-05 | `tests/pbs.py` exercises encryption, key recovery, the drill, the read-only plan and the capacity arithmetic on fakes | pass; not verified against a live PBS 4.2 / PVE 9.2 |
 | 2026-12-05 | pvesm.pm, pve-common JSONSchema.pm, PTY.pm, CLIHandler.pm, RESTHandler.pm read at HEAD; PBS Prune documentation and prune simulator documentation; pbs-datastore paperkey.rs | as labelled above; the remote pvesm command run for real against a fake pvesm in tests/pbs.py |
+| 2026-12-08 | none: the token secret's shape and `user list`/`list-tokens` JSON keys recorded as [inferred] for TASK-127 | to confirm at the first `make homepage-pbs-token` |

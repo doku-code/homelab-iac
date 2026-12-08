@@ -16,44 +16,68 @@ adguard_service_address: 192.168.0.20
 #                 backend is outside k3s, listed in ansible/vars/edge.yml; they answer while the cluster is down.
 # git and cloud (hosted on TrueNAS) are also what the public tunnel publishes: its connector follows these
 # answers. dropper is the operator's own service on the Windows VM 700 (answers when that VM runs).
+# What a person or a machine meets at each name (TASK-104): the one declaration the access probes
+# (scripts/access-probes.py writes them into services/observability/infrastructure.alloy), their alerts, the
+# accessibility dashboard and tests/access.py derive from. AdGuard Home reads only domain and answer.
+#   access    page             a page, after any redirect within the application, never Authentik's sign-in
+#             sign-in          someone not signed in ends on Authentik's sign-in page (forward authentication)
+#             refusal          a machine endpoint that refuses an anonymous GET of its routed path with `status`
+#                              (400, 401, 403 or 405; never 404, which the edge answers for a lost route), never
+#                              a redirect: the write paths' backends and S3 themselves, not the edge, answer it
+#             retired          still routed, not probed, not presented (removing it is deleting its line)
+#             not-operational  routed but not in service yet or not running: not probed, not presented as operational
+#   path      what is opened (default /); scheme: http where the name has no TLS (default https)
+#   machine   paths machines use: they answer 2xx, 401 or 403 themselves and never redirect (not to a sign-in either);
+#             only a path the service answers an anonymous client WITHOUT recording a failed sign-in (Home Assistant
+#             counts an anonymous /api/ as one: tests/access.py keeps a list of such paths)
+#   status    the refusal's status (metrics 400 and logs 405 are expected, not yet seen live: VictoriaMetrics does
+#             not check the method of its write path, Loki documents only POST; S3 403 for anonymous access)
+#   monitored the name IS a monitored host (its agent's instance): HostSilent / ProxmoxHostSilent for it hold its
+#             AccessNotAsDeclared (one alert when the host is down; the card and the board still count it as failed)
+#   reason    why a retired or not-operational name is not probed
 adguard_rewrites:
-  - {domain: plex.doku-lab.net, answer: 192.168.0.21}
-  - {domain: adguard.doku-lab.net, answer: 192.168.0.20}
-  - {domain: qbit.doku-lab.net, answer: 192.168.0.21}
-  - {domain: s3.doku-lab.net, answer: 192.168.0.21}
-  - {domain: wiki.doku-lab.net, answer: 192.168.0.45}
-  - {domain: home.doku-lab.net, answer: 192.168.0.45}
-  - {domain: truenas.doku-lab.net, answer: 192.168.0.21}
-  - {domain: cloud.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21}
-  - {domain: vault.doku-lab.net, answer: 192.168.0.21}
-  - {domain: git.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pbs.doku-lab.net, answer: 192.168.0.21}
-  - {domain: dropper.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pfsense.doku-lab.net, answer: 192.168.0.21}
-  - {domain: switch.doku-lab.net, answer: 192.168.0.21}
-  - {domain: homepage.doku-lab.net, answer: 192.168.0.45}
-  - {domain: phase.doku-lab.net, answer: 192.168.0.21}
-  - {domain: grafana.doku-lab.net, answer: 192.168.0.21}
+  - {domain: plex.doku-lab.net, answer: 192.168.0.21, access: page, path: /web/index.html, machine: [/identity]}
+  - {domain: adguard.doku-lab.net, answer: 192.168.0.20, access: page, scheme: http}
+  - {domain: qbit.doku-lab.net, answer: 192.168.0.21, access: page}
+  - {domain: s3.doku-lab.net, answer: 192.168.0.21, access: refusal, status: 403}
+  - {domain: wiki.doku-lab.net, answer: 192.168.0.45, access: page}
+  - {domain: home.doku-lab.net, answer: 192.168.0.45, access: sign-in}
+  - {domain: truenas.doku-lab.net, answer: 192.168.0.21, access: page}
+  - {domain: cloud.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/status.php]}
+  # The Proxmox API path a machine probe asks: the realm list, which answers 200 without a sign-in. Not
+  # /api2/json/version: without a ticket Proxmox answers it 401 after a 3 s delay (read live 2026-12-08), which made
+  # every host's probe slow by design.
+  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-lab}
+  - {domain: vault.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/alive]}
+  - {domain: git.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/version, /v2/]}
+  - {domain: pbs.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "being installed (TASK-066): not presented as operational before its checklist is done"}
+  - {domain: dropper.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "the operator's own service on the Windows VM 700, not running"}
+  - {domain: pfsense.doku-lab.net, answer: 192.168.0.21, access: page}
+  - {domain: switch.doku-lab.net, answer: 192.168.0.21, access: page}
+  - {domain: homepage.doku-lab.net, answer: 192.168.0.45, access: sign-in}
+  - {domain: phase.doku-lab.net, answer: 192.168.0.21, access: page}
+  - {domain: grafana.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/health]}
   # Where the agents of the managed hosts push (they also pin these two names in /etc/hosts).
-  - {domain: metrics.doku-lab.net, answer: 192.168.0.21}
-  - {domain: logs.doku-lab.net, answer: 192.168.0.21}
-  - {domain: headlamp.doku-lab.net, answer: 192.168.0.45}
-  - {domain: netbox.doku-lab.net, answer: 192.168.0.45}
-  - {domain: argocd.doku-lab.net, answer: 192.168.0.45}
-  - {domain: windmill.doku-lab.net, answer: 192.168.0.45}
-  - {domain: plane.doku-lab.net, answer: 192.168.0.45}
-  - {domain: openproject.doku-lab.net, answer: 192.168.0.45}
-  - {domain: auth.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21}
-  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21}
-  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21}
-  - {domain: seerr.doku-lab.net, answer: 192.168.0.21}
-  - {domain: media.doku-lab.net, answer: 192.168.0.45}
-  - {domain: hubble.doku-lab.net, answer: 192.168.0.45}
+  # Read live 2026-12-08: the probe runs on a managed host, so the edge lets it through and VictoriaMetrics answers
+  # a GET of its write path with 204 (an empty write, nothing stored); Loki refuses the GET with 405.
+  - {domain: metrics.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /api/v1/write, status: 204}
+  - {domain: logs.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /loki/api/v1/push, status: 405}
+  - {domain: headlamp.doku-lab.net, answer: 192.168.0.45, access: page}
+  - {domain: netbox.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/]}
+  - {domain: argocd.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/version]}
+  - {domain: windmill.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/version]}
+  - {domain: plane.doku-lab.net, answer: 192.168.0.45, access: retired, reason: "decommissioning (TASK-126): OpenProject replaced it; the route stays until then"}
+  - {domain: openproject.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/v3/]}
+  - {domain: auth.doku-lab.net, answer: 192.168.0.21, access: sign-in, machine: [/-/health/ready/, /application/o/grafana/.well-known/openid-configuration]}
+  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-management}
+  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-core}
+  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-infra}
+  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-compute}
+  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/health]}
+  - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/status]}
+  - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}
+  - {domain: hubble.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   # Home Assistant (TASK-040): the usual name through the edge pair, and a second name straight to the VM
   # (port 80; 8123 redirects there) that needs no proxy at all.
-  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21}
-  - {domain: homeassistant.home.arpa, answer: 192.168.0.91}
+  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/manifest.json]}
+  - {domain: homeassistant.home.arpa, answer: 192.168.0.91, access: page, scheme: http}

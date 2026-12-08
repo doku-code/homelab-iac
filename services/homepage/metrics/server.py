@@ -380,6 +380,60 @@ def check_hosts(check, base):
     return hosts_state(check, loads)
 
 
+def members_state(check, kind, up, verb):
+    """A service made of several members (kind "urls": each address answers; kind "deployments": each Deployment
+    has its replicas ready): online when every member is, so a lost standby shows. up: member -> bool. Same shape
+    as hosts_state, so the page draws it the same way ("2 of 2 answering · dns-02 silent")."""
+    names = list(check["urls"] if kind == "urls" else check["deployments"])
+    reporting = [name for name in names if up.get(name)]
+    return {"label": check["label"], "kind": "hosts", "verb": verb, "online": len(reporting) == len(names) > 0,
+            "reporting": len(reporting), "total": len(names), "missing": [n for n in names if not up.get(n)]}
+
+
+def check_urls(check):
+    """kind "urls": several addresses of one service (e.g. both DNS resolvers), each an HTTP check of its own."""
+    up = {}
+    for name, url in check["urls"].items():
+        up[name] = check_service({"label": name, "url": url, "verify": check.get("verify", True)})["online"]
+    return members_state(check, "urls", up, "answering")
+
+
+def check_deployments(check, base):
+    """kind "deployments": Deployments of one namespace, from kube-state-metrics: ready when every wanted replica is
+    available (e.g. Hubble's interface and the relay it reads; the interface alone shows nothing without it)."""
+    namespace, names = check.get("namespace", ""), check.get("deployments", [])
+    if not names or not all(KUBERNETES_NAME.fullmatch(str(value)) for value in (namespace, *names)):
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": "invalid namespace or Deployment name"}
+    selector = "|".join(names)
+    query = (f'kube_deployment_status_replicas_available{{namespace="{namespace}",deployment=~"{selector}"}} '
+             f'>= kube_deployment_spec_replicas{{namespace="{namespace}",deployment=~"{selector}"}} > 0')
+    try:
+        ready = {r["metric"]["deployment"] for r in prom(base, query) if "deployment" in r["metric"]}
+    except Exception as error:  # noqa: BLE001
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": f"Prometheus: {error_name(error)}"}
+    return members_state(check, "deployments", {name: name in ready for name in names}, "ready")
+
+
+def probes_state(check, passed):
+    """kind "probes" (TASK-104): the access probes of the observability VM, each name and machine path as a person or
+    a machine meets it (declared in ansible/vars/dns.yml), HTTP and DNS together. passed: probe -> whether it passed
+    its declared module (HTTP probes by name and path, "git-v2"; DNS probes "dns-git"). Same shape as hosts_state
+    ("86 of 88 as declared · dns-git, git-v2 not as declared")."""
+    names = sorted(passed)
+    failing = [name for name in names if not passed[name]]
+    return {"label": check["label"], "kind": "hosts", "verb": "as declared", "online": not failing and len(names) > 0,
+            "reporting": len(names) - len(failing), "total": len(names), "missing": failing}
+
+
+def check_probes(check, base):
+    try:
+        passed = {r["metric"]["job"].removeprefix("integrations/blackbox/").removeprefix("access-"): float(r["value"][1]) == 1
+                  for r in prom(base, 'last_over_time(probe_success{check=~"http|dns"}[5m])') if "job" in r["metric"]}
+    except Exception as error:  # noqa: BLE001
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": f"Prometheus: {error_name(error)}"}
+    return probes_state(check, passed)
+
+
 # ── HTTP checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def check_service(check):
@@ -425,6 +479,12 @@ def collect_services(state, sources):
             results[key] = check_cronjob(check, sources["prometheus"])
         elif kind == "hosts":
             results[key] = check_hosts(check, sources["prometheus"])
+        elif kind == "urls":
+            results[key] = check_urls(check)
+        elif kind == "deployments":
+            results[key] = check_deployments(check, sources["prometheus"])
+        elif kind == "probes":
+            results[key] = check_probes(check, sources["prometheus"])
         else:
             results[key] = check_service(check)
 

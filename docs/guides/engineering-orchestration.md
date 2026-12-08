@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
-topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
+topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
 source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program]
 ---
@@ -427,7 +427,13 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
 2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
-   candidate's second, and both must pass. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
+   candidate's second, and both must pass. The candidate's steps unit runs only when its executor
+   (`scripts/merge-gate.sh` or `scripts/merge-gate-steps.py`, mode or content) differs from main's: both steps units
+   run the same candidate commit with the same plan, harness, ignore list, network and properties, all made on the
+   lead's side by main's parser (the plan from the candidate's workflows, checked against main's; the harness and
+   the ignore list main's), so with main's executor the second unit would repeat the first.
+   The stamp and the report then say `candidate_gate=skipped (executor identical)`; every other check of a gate
+   change stands. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
    `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
    `paths` or `documents`, which decide where the harness reads and writes, is named separately), the workflows the
    gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`), **an added workflow, and a
@@ -491,6 +497,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RemoveIPC=yes
      checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
              /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
+     -p "SystemCallFilter=~add_key keyctl request_key" -p SystemCallErrorNumber=EPERM   (both units; TASK-124)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
      -p PrivatePIDs=yes   (the service manager, `systemctl show -p Version`, must be 257 or later: otherwise, or
                            unreadable, refused, unless MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1: then a NOTE and
@@ -509,7 +516,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
              -p Environment=MERGE_GATE_NO_LOOPBACK=1
      -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<mode and gate letters>.<time>.<pid>   (short: a socket path in the steps' TMPDIR is limited to 107 bytes)
-     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0077
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=5G -p OOMPolicy=stop -p TasksMax=4096 -p UMask=0077
      -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
      -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
      </dev/null
@@ -518,7 +525,15 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    The unit's environment is exactly that list; nothing of the lead's session reaches it, not even stdin. Only its
    run directory (0700, the gate's) is writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are
    private, other processes are invisible (and, with `PrivatePIDs=`, in another PID namespace), the D-Bus socket directory is inaccessible (`-`: no error where it does not
-   exist), IPC objects go with it, and the whole cgroup is killed when it ends. The Docker socket is not needed:
+   exist), IPC objects go with it, and the whole cgroup is killed when it ends. **Kernel keyrings:** each unit gets a session
+   keyring of its own (`KeyringMode=private`, systemd's default for a service), but the gate account's user keyring and
+   its persistent keyring are shared by all its units and no search below sees them; no step uses keyrings, so both
+   units refuse `add_key`, `keyctl` and `request_key` with `EPERM` (a `~` list denies only those calls, every other
+   call stays allowed; without `SystemCallErrorNumber=` a denied call would kill the process with SIGSYS), and the
+   stamp says so (`syscall_deny=`). A unit therefore cannot leave a key behind for a later candidate's unit.
+   **Memory:** past its `MemoryMax` the kernel kills a process of the unit, and `OOMPolicy=stop` (set on the unit, not
+   left to the manager's `DefaultOOMPolicy=`) then stops the whole unit, which fails: never only the killed process
+   with the steps going on, where a test waiting for a subprocess to fail could take the kill for the refusal it expects. The Docker socket is not needed:
    `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
    of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp
    /dev/shm /run -xdev -user claude-gate`). **No run can read an earlier one**: each run directory is removed right
@@ -691,9 +706,9 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=8G`
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=5G`
 holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
-7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
+7.9 of 9 GB, so the steps unit also gets `MemoryHigh=4G` (both from the measured peaks, below), above which the kernel reclaims and slows the unit before
 anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
 and the stamp names it as an override). Each step's output goes to its own log; the `ok`, `skip`, `FAIL` and `cancel`
 lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
@@ -720,7 +735,10 @@ seconds and self-skipped cases; totals; the commit, tree and base; the verified 
 lists the slowest ten steps and compares the run with the previous passing report in that directory: the gate's total
 and every step, absolute and in percent, with a `WARNING` line (also printed by `lead-integrate.sh`) for each that grew by
 more than 20 % **and** 30 s, and one when more test cases skipped themselves than in that run (naming the steps whose
-count grew: a download that times out under parallel load prints `SKIPPED`). One metric push per run, through `scripts/job_metrics.py` (`url_from`, `push`: the one endpoint,
+count grew: a download that times out under parallel load prints `SKIPPED`). It also compares each step with its
+median over the last ten passing reports (a `WARNING` at 1.5 times the median and 30 s more, once three earlier
+values exist: one slow previous run hides nothing) and prints the throughput of the main steps unit (steps per
+minute, steps at once on average) on its own line, apart from the CPU containment. One metric push per run, through `scripts/job_metrics.py` (`url_from`, `push`: the one endpoint,
 `JOB_METRICS_URL`, `off` disables; `LEAD_INTEGRATE_REPORT_PUSH=0` skips it):
 `homelab_merge_gate_duration_seconds`, `homelab_merge_gate_steps` and `homelab_merge_gate_last_run_timestamp_seconds`,
 labelled `job="merge-gate"`, `instance` and `result` only (never a commit, run or branch). The report never changes a
@@ -740,6 +758,18 @@ the candidate's unit returned it). `copy_gate` stages a commit's gate files in a
 accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
 gate account, from that unit's read-only code copy (`tests/merge-gate.py` `check_integration_main_parser`).
 
+**The searches for the gate account's files.** Nothing may run as the gate account between units, and it may own
+nothing outside its runs directory. The full search (`MERGE_GATE_STRAY_ROOTS`, the whole host by default) runs before
+the first unit and again after the last, before anything is stamped or `main` moves. After each unit only what a unit
+can write outside its run directory is searched (`/tmp`, `/var/tmp`, `/dev/shm`). The run's `gate_argv` makes the
+rest read-only (`ProtectSystem=strict`, `ProtectHome=yes`, `ReadWritePaths=` and `BindPaths=` only below the runs
+directory), `PrivateTmp=yes` puts its `/tmp` and `/var/tmp` below the host's, and `PrivateDevices=yes` leaves the
+host's `/dev/shm`. Before the next unit, `pgrep` checks that nothing runs. Every root must be a plain absolute path
+and an existing directory, and any error of `find` stops the run, except a file that vanished below a root during
+the walk (a live host's `/tmp` and `/run`). Each search's roots and duration are logged
+and reported, with the integration's time outside the units (`tests/merge-gate.py` `check_integration_scans`: a file
+planted outside the write set during a unit is found by the last full search, and nothing moves).
+
 **The execution budget** ([TASK-118](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
 After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
 workers' tests), the gate and the workers run under a budget that systemd enforces. The values are **measured
@@ -751,7 +781,8 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
 - `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
   name starts with `merge-gate-`: the units `lead-integrate.sh` starts, the role's probe unit, and any other unit
   given such a name (so no other unit is). Each gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
-- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
+- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`,
+  `MemoryMax=infinity` (no hard limit, on purpose: see the memory below).
   `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
   --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
   is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
@@ -810,12 +841,20 @@ throttled in more than 25 % of its periods: then the budget set the pace, not th
 exports them as `homelab_ci_gate_unit_*{repository,job="<label> <mode>"}` (the CI dashboard's row "The merge gate's
 budget"). Older reports and units files still read.
 
-**Memory, a proposal** (15.4 GiB now; not applied, the role's defaults keep the interim values). Keep about 3.5 GiB
-for the desktop, the lead's session and the system. The steps unit keeps `MemoryHigh=6G`, and `MemoryMax` drops from
-8G to 7G until the reports' peaks say otherwise. The workers' slice gets `MemoryHigh=5G` and `MemoryMax=6G`: four
-sessions of about 0.5 GiB and one test run of 1 to 2 GiB. That gives 6 + 5 = 11 GiB of high marks with 4.4 GiB left,
-and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's values are in `lead-integrate.sh` (a gate
-change); the slice's are role variables.
+**Memory, from the measured peaks** (TASK-118, 2026-12-07; the workstation has 15.4 GiB). The steps unit's memory
+peak under the CPU budget (the manager's summary, page cache included, 4 jobs; the budget allows 5 at most) was 2.3,
+1.9 and 1.7 GiB. The steps unit gets `MemoryHigh=4G` (about 1.7 times the highest) and `MemoryMax=5G`; the checks
+unit `MemoryMax=5G`. Past its `MemoryMax` the kernel kills inside the unit and the unit fails: a failed gate run, main
+does not move, nothing else is touched. The workers' slice keeps `MemoryHigh=6G` (no measured figure says otherwise)
+and gets **no** `MemoryMax`: past a slice's `MemoryMax` the kernel's OOM killer picks the process with the highest
+score in the whole slice (the largest: often a session itself, not the test that grew), and with this machine's
+`DefaultOOMPolicy=stop` the manager then stops that process's whole scope, which can be a session with its running
+commands and uncommitted work, whichever worker caused the pressure. `MemoryHigh` only reclaims and slows; the
+kernel's global OOM killer stays the last resort. So 4 + 6 = 10 GiB of high marks leave 5.4 GiB for the desktop, the
+lead's session and the system. The gate's values are in `lead-integrate.sh` (a gate change, tested by
+`expected_unit_argv`); the slice's are the role's, read back by its proof (`memory.high`, and `memory.max` = `max`).
+A report with `memory_high` above 0 says the steps were throttled: lower the jobs, or raise `MemoryHigh` from the
+peaks.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
 unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so
@@ -854,10 +893,57 @@ compares in the reports the steps unit's memory peak, the wall time and the self
 jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before changing the default. `MemoryHigh` throttles
 and never kills, and the unit is collected before the lead could read it, so the gate prints its own cgroup's
 `memory.events` counters in the timing line (`memory_high=<n> memory_max=<n>`, or `memory_events=unavailable`) and the
-report keeps them: a peak near 6G with a long wall time, or `high` above 0, means the steps were throttled: lower the
+report keeps them: a peak near 4G (the steps unit's `MemoryHigh`) with a long wall time, or `high` above 0, means the steps were throttled: lower the
 jobs. Steps now start with SIGPIPE at its default (before, they inherited systemd's `IgnoreSIGPIPE=yes`), so a
 `producer | head` under `pipefail` can exit 141 where it used to pass: compare such a failure with CI before blaming the
 gate.
+
+**Accepting a change to the units' properties** (TASK-124). `gate_argv` is built by the `lead-integrate.sh` that
+runs, which is always the lead's checkout of main: the integration of a change to the units' properties (a sandbox
+setting, a memory limit, a system call filter) runs its units under **main's old properties**, and the first run under
+the new ones is the next integration, of another candidate. If the new properties break a step, that run and every
+later one fail, the revert's included, until someone steps in (closed: main never moves on a failed run). The lead
+never lets a candidate's `lead-integrate.sh` move the real main (the candidate would authorize itself); before such
+an integration it runs the candidate's script once in a **throwaway clone** instead, where it can only move the clone's
+`main`. The script needs nothing more: it accepts any main checkout on `main` with a clean tree, takes its remote from
+`LEAD_INTEGRATE_REMOTE` (`origin`, here the lead's checkout as a local path) and keeps its stamps, log, report,
+`gate-refs.tsv` and worktree in the clone's `.local/`. It uses the **real** gate root `/srv/merge-gate` (leave
+`MERGE_GATE_ROOT` unset): `candidates.git`, the runs directory, the units' record and its lock, so
+`another integration is using /srv/merge-gate` keeps one heavy validation at a time in both directions. As the lead,
+when no integration runs, with the candidate's branch in the lead's checkout (here `task/task-124-keyrings`):
+
+```bash
+d=$(mktemp -d ~/.cache/gate-accept.XXXXXX)
+git clone -q ~/homelab-iac "$d/repo"                      # origin = the lead's checkout; the clone is on main
+git -C "$d/repo" fetch -q origin task/task-124-keyrings:task/task-124-keyrings
+git -C "$d/repo" show task/task-124-keyrings:scripts/lead-integrate.sh > "$d/lead-integrate.sh"
+git -C ~/homelab-iac rev-parse main origin/main > "$d/before"
+(cd "$d/repo" && LEAD_INTEGRATE_REPORT_PUSH=0 bash "$d/lead-integrate.sh" task/task-124-keyrings \
+   --no-push --accept-gate-change)
+git -C ~/homelab-iac rev-parse main origin/main | diff - "$d/before" && echo "real main unchanged"
+```
+
+`--no-push` keeps the clone's `main` local (its pre-push hook never runs); `LEAD_INTEGRATE_REPORT_PUSH=0` keeps the
+rehearsal's figures out of the CI metrics. Both are named in the stamp (`env_override=`), which lives in the clone and
+names the clone's merge commit, never one the real `main` gets, so the real pre-push hook cannot take it. Read the
+candidate's script before running it: it runs as the lead with the lead's `sudo`, and the clone protects the real
+`main` from the script as written, not from a hostile one. The run must show, in its output and in
+`$d/repo/.local/merge-gate/<sha>.{ok,report.md}`:
+
+- every `sudo -n systemd-run` line (trusted checks and steps) carries the new properties (for TASK-124:
+  `SystemCallFilter=~add_key keyctl request_key`, `SystemCallErrorNumber=EPERM`, `MemoryMax=5G`, `OOMPolicy=stop`,
+  the steps unit's `MemoryHigh=4G`), and the stamp has `syscall_deny=`;
+- `PASS` for main's gate. The steps unit runs main's `merge-gate.sh`, every step. The candidate's own unit is skipped
+  (`executor identical`) when only the script changed;
+- the same step results as the last real report in `~/homelab-iac/.local/merge-gate/`, a memory peak below
+  `MemoryHigh` and `memory_high` 0 (the clone has no earlier reports to compare with: compare by hand);
+- `real main unchanged`.
+
+Then integrate the candidate as usual, from the real checkout with main's script; its stamp names a different merge
+commit. Afterwards `rm -rf "$d"`. A failed rehearsal leaves its integration worktree in the clone and its
+`refs/heads/gate/<sha>` in `/srv/merge-gate/candidates.git`, recorded only in the clone's `gate-refs.tsv`: remove it
+(`git --git-dir=/srv/merge-gate/candidates.git update-ref -d refs/heads/gate/<sha>`) before deleting the clone. A
+passing run removes it itself. No offline test can prove the rehearsal; the lead records its outcome in the task.
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where
@@ -901,6 +987,63 @@ inside one: "dubious ownership"; the exact path on the command line allows both,
 (sticky): a worker cannot rename or replace what the lead owns there. The bare repository for verifying a worker's
 result moves from `/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers
 read it, only the lead writes it.
+
+**The gate's provider mirror** (TASK-119, `tasks/merge_gate_providers.yml`). The steps' `tofu` and `terraform`
+inits install providers only from `/opt/merge-gate-tools/providers` (root-owned, 0755/0644; the registry's own zips
+in the packed layout `<host>/<namespace>/<type>/terraform-provider-<type>_<version>_linux_amd64.zip`), never from a
+registry. What sets it: `scripts/merge-gate.sh` (main's copy, in the lead-owned read-only code directory) exports
+`TF_CLI_CONFIG_FILE=/opt/merge-gate-tools/providers.tfrc` when `MERGE_GATE_TOOLS` is set, after
+`merge-gate-steps.py --check-providers` has found every provider version the candidate's lock files name in the
+mirror with one of that lock file's `zh:` hashes (otherwise the gate stops before any step, naming
+`make agent-worker-configure`). That file has a `filesystem_mirror` and no `direct` block, and an explicit
+`provider_installation` turns off the implied in-tree `terraform.d/plugins` directories; the variable takes
+precedence over a `~/.terraformrc` in the run's home and over whatever the lead's environment holds (the units get a
+fixed environment anyway). A candidate cannot change what the mirror serves (root-owned, and read-only in the unit
+under `ProtectSystem=strict`) or what another run reads. It can, in its own steps, set another `TF_CLI_CONFIG_FILE`
+in a Make recipe or pass `-plugin-dir`: that affects only its own run, the diff shows it, and every init stays
+`-lockfile=readonly`, so what it installs must still match its own lock file, as before. The lock files need no
+change: both kinds already hold the linux_amd64 zip's `zh:` (its SHA-256, which a packed mirror is checked against)
+and its `h1:` (one match suffices); a tampered zip fails the init ("doesn't match any of the checksums previously
+recorded in the dependency lock file"). The versions are not listed anywhere: the role derives them when applied
+(`merge-gate-steps.py --provider-locks`; only `registry.opentofu.org` and `registry.terraform.io`) from main: the
+tree of `refs/heads/main` in the checkout the role runs from, whatever branch that checkout has out, and never a
+variable; the commit is printed. No working tree is read, so an untracked or modified lock file changes nothing; a
+lock file that is a symlink, larger than 1 MB, under a dot directory or not read exactly fails the apply, as it fails
+the gate. The parser's git runs isolated as the gate's (no system or global configuration, no hooks or fsmonitor, no
+lazy fetch, no inherited `GIT_*`). The role then asks the registry's download API for each zip, requires its published
+SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no signature, as for the
+tools), removes every zip no lock file names and writes `providers.tfrc`.
+
+A provider bump (Renovate changes lock files): the gate refuses the candidate until the mirror has the new version.
+Check out the candidate's branch in a worktree of the lead's checkout, apply the role with that worktree as a candidate
+root (its `HEAD` is read), integrate, then apply again without it (which removes the old version):
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"]}'"
+```
+
+From the candidate roots the parser accepts only versions of providers (`host/namespace/type`) main's lock files
+already name, at most `agent_gate_provider_max_new_versions` (2) new versions per provider over all candidate roots
+together, and refuses anything else before any download, naming the lock file. For a version main names, main's
+`zh:` hashes alone decide; a candidate's count only for the versions it adds. A candidate that adds a provider main
+does not name: after reading its lock file (source, version, `zh:` hashes against the registry's), the lead names
+exactly that provider, which is admitted under the same cap while the rest of that tree stays bound by main:
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"], \"agent_gate_provider_allow\": [\"registry.terraform.io/<namespace>/<type>\"]}'"
+```
+
+After the merge the provider is main's and needs no allowance. The former `agent_gate_provider_lock_roots` is
+refused. Do not apply the role while a gate runs: the prune can remove a zip between the gate's check and a step's
+init (the step fails, closed).
+
+What the steps still download at run time, and why: pip from PyPI in `make setup-controller` (the controller
+requirements are not hash-pinned, so a local wheelhouse would first need hashes); the third-party Ansible collections
+from galaxy.ansible.com (`collections/requirements.yml`; retried up to three times by `make third-party-collections`
+since a reset connection failed a gate on 2026-12-08; serving them from the tools directory is the proposal in
+TASK-119); `doku.infra` and the `doku-tofu-modules` tag from `git.doku-lab.net` (on site, checksum- and tag-pinned).
 
 Apply the role on the workstation, check mode first, then for real, then probe:
 
@@ -961,6 +1104,82 @@ bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle 
 `core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
 `includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
 that is a file or a link.
+
+## Renovate pull requests
+
+Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
+`homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
+(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column). This section
+describes what this repository's `renovate.json` does with the shared preset `#v1.2.0` it extends (adopted
+2026-12-08): the patches and digests of what Argo CD deploys on merge arrive as one pull request ("patch updates");
+the high-risk classes (control plane, Cilium, PostgreSQL, Authentik, backup tooling) each keep a branch of their own,
+minor and patch apart; everything else is one pull request per dependency and update. The gated packages no class
+takes (cert-manager, the CSI driver, Traefik) are kept out of the patch group by a rule of `renovate.json`.
+
+Renovate gives a vulnerability signal for PyPI pins only (OSV; preset v1.2.0 lists it on the Dependency Dashboard and
+opens no separate vulnerability pull requests); images and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
+whether the running version is vulnerable.
+
+1. **Class**, from `renovate.json` and the inventory row:
+   - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
+     opened in the Monday window when it is a minor and in any night's window when it is a patch, a digest or a pin;
+     a minor or patch after three days of release age, a digest or pin at once (the preset gives them no release
+     age: they carry no release of their own).
+   - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
+     The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
+     `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on
+     merge or at the next run of their target, which then upgrades whatever the pin says, even when it runs for an
+     unrelated change. Such a pull request is merged only together with its approved live step, or held open until
+     then; the operator's tick approves opening it, not the live step that AGENTS.md reserves.
+
+   | Dependency (Renovate's name) | Pin | What moves it |
+   |---|---|---|
+   | `argo-cd` | Makefile `ARGOCD_CHART_VERSION` | `make argocd-deploy` |
+   | `k3s-io/k3s` | `ansible/roles/k3s/defaults/main.yml`, `ansible/vars/k3s-stage-a.yml` | `make k3s-cluster-configure`, `make stage-a-configure` |
+   | `cilium` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `ghcr.io/kube-vip/kube-vip` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `cert-manager` | `services/argocd/apps/ingress.yaml` (and the Makefile pin tests read) | Argo CD (ingress) on merge |
+   | `csi-driver-nfs` | `services/argocd/apps/storage.yaml` (and the Makefile pin tests read) | Argo CD (storage) on merge |
+   | `traefik/traefik` | `ansible/roles/edge_proxy/defaults/main.yml` | `make edge-configure` |
+   | `ghcr.io/goauthentik/server` | `ansible/roles/authentik/defaults/main.yml` | `make authentik-deploy` |
+   | `docker.io/postgres` | `services/openproject/values.yaml` (the seeder's client; majors off) | Argo CD (openproject) on merge |
+   | `natrontech/pbs-exporter` | `ansible/roles/pbs/defaults/main.yml` | `make pbs-configure` |
+
+   PostgreSQL itself (Patroni) and pgBackRest are apt pins no manager reads: they move by their own procedures.
+2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
+   digest where the file has one. Read the release notes between the two versions for a migration, a removed
+   setting or a new required value. If a pin has a `*_sha256` beside it, Renovate's branch cannot pass: the lead
+   makes the same change on a branch of its own (the pin, the publisher's checksum, the role's offline check),
+   integrates that one, and Renovate closes its pull request at its next run. If the status `renovate/stability-days` is pending, Renovate may have found no
+   release date (ghcr.io without a github.com token; the coverage inventory lists the gap): the lead reads the
+   release date on the upstream release list and merges only after three days. Then
+   `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI step on the merge result. A
+   Renovate pull request needs no refresh of the coverage inventory (no check depends on its snapshots' age: the
+   moved pin's row only shows "snapshot older than pin" until the weekly refresh), and nobody commits to Renovate's
+   branch. A conflict or a red gate is not fixed there: the lead rebases it from the Dependency Dashboard checkbox,
+   or makes the change on a branch of its own.
+3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
+   updates its own pull request on its next run.
+4. **After the merge.**
+   - *Argo CD owns the object*: the application is `Synced` and `Healthy` at the merge commit, and the running
+     containers' images carry the new tag (`kubectl get pods -o jsonpath` on `.spec.containers[*].image`); where the
+     pin has a digest, `.status.containerStatuses[*].imageID` ends in it. The service's own health indicator (its
+     Homepage card, its alert rules) is green.
+   - *Merging moves nothing* (the targets in the table, the other Ansible roles, TrueNAS apps): the lead runs the
+     target, with the approval it needs, and checks the same way.
+   - A failure is rolled back by a revert integrated the same way. An update that migrated data follows its
+     service's guide (for example, Wiki.js restores its dump), not the revert alone.
+5. **OpenProject.** No work package for a pull request that merges and verifies; the merge commit is the record.
+   The lead opens one only when an update is **blocked** (it needs a change beyond the pins, a migration plan, or an
+   operator decision that is not a dashboard tick) or **failed** (rolled back, or the service unhealthy after the
+   merge). It is linked to the pull request, and the pull request is closed with that link.
+6. **Every pass of the loop.** The lead reads the Dependency Dashboard's "Pending Approval" section and lists its
+   entries (dependency, update, what moves it) in each checkpoint to the operator: a gated update exists only once
+   the operator ticks it, so an unlisted one waits unseen.
+7. **Weekly, and after each new service.** The lead refreshes the coverage inventory on a branch of its own
+   (`make renovate-coverage-refresh`, `services/renovate/README.md`, "Coverage inventory"): the CronJob's image runs
+   lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
+   running image without an entry) gets its entry in the same change.
 
 ## Session recovery
 

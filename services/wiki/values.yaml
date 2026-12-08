@@ -4,8 +4,16 @@
 # Everything secret comes from the Secret `wiki-secrets`, written by `make wiki-deploy` from the secret store.
 replicaCount: 1
 
+# The image, pinned by tag and digest (TASK-128). The chart (dev/chart/templates/_helpers.tpl, `wiki.imageRef`, the
+# same at 3.5.0 and 3.8.1) runs `<repository>@<digest>` when `digest` is set and writes `tag` into the label
+# app.kubernetes.io/version, so the digest has its own key: inside `tag` it would make that label invalid. Renovate's
+# helm-values manager reads `repository` and `tag` only, so these three lines are read by the regex manager of
+# renovate.json, which moves tag and digest together and in the same pull request as the chart in
+# services/argocd/apps/wiki.yaml (tests/renovate.py and tests/wiki.py check that the two versions are equal).
 image:
-  tag: "3.5.0"
+  repository: ghcr.io/requarks/wiki
+  tag: "3.8.1"
+  digest: "sha256:6cca7e54cedf22297b490174cb6072ca2ba0a0fa12c7d3941fa1b320736dc674"
 
 config:
   # Nothing leaves the LAN: no update check, no icon downloads.

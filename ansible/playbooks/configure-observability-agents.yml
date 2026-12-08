@@ -10,6 +10,16 @@
   roles:
     - alloy_agent
 
+# The same agent on the operator's workstation mgmt-control-01 (make observability-workstation, TASK-120): its host
+# metrics, and of its journal only the allow-list in the role's defaults (alloy_agent_journal_units): nothing of the
+# desktop, the user sessions or a command line. With OBS_INVENTORY=netbox, make observability-agents reaches it too.
+- name: Install and configure the Alloy agent on the operator's workstation
+  hosts: mgmt_control
+  become: true
+  gather_facts: true
+  roles:
+    - alloy_agent
+
 # The same agent on the Proxmox hosts, with their hardware sensors (make observability-hosts). It installs one
 # package and restarts nothing but itself.
 - name: Install and configure the Alloy agent on the Proxmox hosts

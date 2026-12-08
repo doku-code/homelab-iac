@@ -38,6 +38,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
+import reaper  # noqa: E402 - every process a check starts ends with the check (TASK-122)
 GATE = ROOT / "scripts/merge-gate.sh"
 STEPS = ROOT / "scripts/merge-gate-steps.py"
 INTEGRATE = ROOT / "scripts/lead-integrate.sh"
@@ -359,7 +360,7 @@ def check_real_workflows():
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
                      "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
                      "tests/plane-orchestration.py", "tests/plane-views.py", "tests/shared-clients.py",
-                     "tests/windmill-netbox.py", "tests/sdk-release.py",
+                     "tests/windmill-netbox.py", "tests/sdk-release.py", "tests/versions.py",
                      "docs/guides/engineering-orchestration.md"}, named
     assert {"tests/plane-broker.py", "tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
@@ -378,6 +379,7 @@ def check_real_workflows():
     for test in set(re.findall(r"tests/[a-z0-9_-]+\.py", validate)):
         assert test in scripts, test
     assert "tests/merge-gate.py" in scripts, "validate.yml runs this test"
+    check_parts([raw for wf, raw in expected if wf == "validate.yml"])
 
     with tempfile.TemporaryDirectory() as out:
         M.emit(steps, Path(out))
@@ -411,10 +413,13 @@ def check_real_workflows():
         entry = by_name.get(key[:2])
         assert entry and M.concurrency_digest(entry) == key[2], f"stale CONCURRENT_REVIEWED entry {key[:2]}"
         assert len(reason) > 20 and M.concurrency(entry).startswith("reviewed: "), key
-    for name in ("Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline",
-                 "Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
+    for name in ("Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
                  "Test the guests' internal-name routing and the resolver probe offline"):
         assert M.concurrency(by_name[("validate.yml", name)]) == "offline checks only", name
+    # Each part of this test and of the PostgreSQL backup test is a concurrent step of its own (TASK-112).
+    parts = [e for e in steps if e["action"] == "run" and re.search(r"^(MERGE_GATE_TEST_PART|POSTGRESQL_BACKUP_PART)=", e["script"], re.M)]
+    assert len(parts) == len(PARTS) + 3 and all(M.concurrency(e) == "offline checks only" for e in parts), \
+        [(e["name"], M.concurrency(e)) for e in parts]
     # The rule itself: only check lines; anything else, a working directory or an edited reviewed step is a barrier.
     probe = {"workflow": "validate.yml", "job": "validate", "name": "probe", "action": "run", "digest": "0" * 64,
              "workdir": None, "env": {}}
@@ -461,6 +466,69 @@ def check_real_workflows():
         assert role[name]["url"].startswith("https://") and pin["version"] in role[name]["url"], name
 
 
+def order_of(tasks, name):
+    return [t["name"] for t in tasks].index(name)
+
+
+def check_role_providers(defaults, gate_tasks):
+    """TASK-119: the role's provider mirror. The list comes from the gate's parser over the lock files, never from the
+    role; each zip is the registry's, its published SHA-256 one of the lock files' zh hashes; everything is root-owned
+    and read-only; the configuration is exactly what merge-gate.sh checks; what no lock file names is removed."""
+    names = [t["name"] for t in gate_tasks]
+    imported = next(t for t in gate_tasks if t.get("ansible.builtin.import_tasks") == "merge_gate_providers.yml")
+    assert names.index(imported["name"]) == names.index("Install the gate's tools") + 1
+    assert "agent_gate_provider_lock_roots" not in defaults and defaults["agent_gate_provider_candidate_roots"] == []
+    assert defaults["agent_gate_provider_allow"] == []
+    assert (ROOT / "ansible/roles/agent_worker").resolve().parents[2] == ROOT
+    tasks = yaml.safe_load((ROLE / "tasks/merge_gate_providers.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    listing = by_name["List the providers the lock files name (the gate's parser, on the controller)"]
+    # Main is the checkout the role runs from (its refs/heads/main), never a variable; candidates and the allowance follow.
+    assert listing["ansible.builtin.command"]["argv"] == (
+        "{{ [ansible_playbook_python, '-I', '-B', role_path ~ '/../../../scripts/merge-gate-steps.py', '--provider-locks',"
+        " role_path ~ '/../../..'] + agent_gate_provider_candidate_roots"
+        " + ['--max-new-versions', agent_gate_provider_max_new_versions | string]"
+        " + (agent_gate_provider_allow | map('regex_replace', '^', '--allow-provider=') | list) }}")
+    assert "loop" not in listing and listing["delegate_to"] == "localhost", "every root in one call: main first decides"
+    former = by_name["Refuse the former list of lock roots (main is no longer a variable)"]["ansible.builtin.assert"]
+    assert former["that"] == ["agent_gate_provider_lock_roots is not defined"]
+    assert order_of(tasks, "Refuse the former list of lock roots (main is no longer a variable)") < order_of(tasks, listing["name"])
+    assert defaults["agent_gate_provider_max_new_versions"] == M.MAX_NEW_VERSIONS == 2
+    # The registry's providers.v1 is pasted after https://<host>: only a path on that host is accepted (finding 8).
+    path_check = by_name["Require each provider API to be a path on the registry's own host"]["ansible.builtin.assert"]
+    assert "item.value is match('^/[A-Za-z0-9._~-][A-Za-z0-9._~/-]*$')" in path_check["that"]
+    assert order_of(tasks, "Require each provider API to be a path on the registry's own host") < order_of(
+        tasks, "Ask the registry for the zip of each provider version and its published SHA-256")
+    assert "gate runs" in (ROLE / "tasks/merge_gate_providers.yml").read_text(), "no apply during a gate run (finding 9)"
+    assert "agent_gate_providers:" not in (ROLE / "defaults/main.yml").read_text(), "no version list in the role"
+    ask = by_name["Ask the registry for the zip of each provider version and its published SHA-256"]["ansible.builtin.uri"]
+    assert ask["url"].startswith("https://{{ item.host }}") and ask["url"].endswith(
+        "{{ item.namespace }}/{{ item.type }}/{{ item.version }}/download/{{ item.platform | replace('_', '/') }}")
+    bound = by_name["Require the registry's published SHA-256 to be one of the lock files' zh hashes"]["ansible.builtin.assert"]
+    assert bound["that"] == ["(item.content | from_json).shasum in item.item.zh",
+                             "(item.content | from_json).filename == item.item.zip",
+                             "(item.content | from_json).download_url is match('https://')"]
+    order = [t["name"] for t in tasks]
+    download = by_name["Download each provider zip, checked against the registry's published SHA-256"]
+    assert order.index("Require the registry's published SHA-256 to be one of the lock files' zh hashes") < order.index(download["name"])
+    assert download["ansible.builtin.get_url"]["checksum"] == "sha256:{{ (item.content | from_json).shasum }}"
+    assert download["ansible.builtin.get_url"]["dest"] == "{{ agent_gate_tools_dir }}/providers/{{ item.item.path }}"
+    assert "ansible_check_mode" in download["when"]
+    for task in tasks:
+        for module in ("ansible.builtin.file", "ansible.builtin.get_url", "ansible.builtin.copy"):
+            spec = task.get(module)
+            if spec and spec.get("state") != "absent":
+                assert spec["owner"] == "root" and spec["group"] == "root" and spec["mode"] in ("0755", "0644"), task["name"]
+    prune = by_name["Remove every file no lock file names (a version Renovate replaced, anything else)"]
+    assert prune["ansible.builtin.file"]["state"] == "absent" and "difference(agent_gate_providers" in prune["loop"]
+    config = by_name["Write the gate's CLI configuration (filesystem mirror only, no `direct`; merge-gate.sh points "
+                     "TF_CLI_CONFIG_FILE here)"]["ansible.builtin.copy"]
+    assert config["dest"] == "{{ agent_gate_tools_dir }}/" + M.PROVIDERS_CONFIG
+    tools_dir = defaults["agent_gate_tools_dir"]
+    assert config["content"].replace("{{ agent_gate_tools_dir }}", tools_dir) == M.providers_config(
+        Path(tools_dir) / M.PROVIDERS_DIR), "the role writes exactly the text merge-gate.sh accepts"
+
+
 def check_role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     main_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -498,6 +566,7 @@ def check_role():
     at = by_name["Deny the gate at jobs"]["ansible.builtin.lineinfile"]
     assert at["create"] is False and "owner" not in at and "mode" not in at
     assert "creates:" not in tool_text and "versions/{{ agent_gate_tool.key }}" in tool_text
+    check_role_providers(defaults, gate_tasks)
     integrate = INTEGRATE.read_text()
     for default in ("${MERGE_GATE_USER:-claude-gate}", "${MERGE_GATE_ROOT:-/srv/merge-gate}",
                     f"${{MERGE_GATE_TOOLS:-{defaults['agent_gate_tools_dir']}}}", "gate_runs=$gate_root/runs"):
@@ -879,7 +948,14 @@ def check_parser(tmp: Path):
     # What the gate's patch may touch, from the repository's own harness and docs-maps.
     new, pages = M.generated_files(ROOT / "tools/agent-harness", ROOT)
     assert "docs/knowledge-map.md" in new and "docs/knowledge-map.json" in new and "docs/dashboard.md" in new, new
-    assert pages == ["docs/home.md", "docs/hubs/*.md"], pages
+    # The Renovate guide holds a generated block too (the coverage inventory, TASK-130), and the component list of the
+    # version metrics is a whole generated file (TASK-131): a file entry stays itself, a folder is its pages.
+    assert pages == ["docs/home.md", "docs/hubs/*.md", "services/renovate/README.md", "services/renovate/components.json"], pages
+    json_patch = patch_for("services/renovate/components.json", "index 1111111..2222222 100644\n")
+    assert M.check_maps_patch(json_patch, new, pages, {"services/renovate/components.json": "100644"}) == (
+        [], ["services/renovate/components.json"])
+    other_json = patch_for("services/renovate/coverage-facts.json", "index 1111111..2222222 100644\n")
+    assert "not a generated file" in M.check_maps_patch(other_json, new, pages, {"services/renovate/coverage-facts.json": "100644"})[0][0]
     check_maps_patch_rules(new, pages)
 
 
@@ -946,6 +1022,9 @@ def make_tool_tree(tools: Path):
     }
     for name in ("raw", "zipped", "tarred"):
         (tools / "bin" / name).write_bytes(payload[name])
+    # The provider mirror as the role leaves it, holding no provider yet (TASK-119).
+    (tools / M.PROVIDERS_DIR).mkdir()
+    (tools / M.PROVIDERS_CONFIG).write_text(M.providers_config(tools / M.PROVIDERS_DIR))
     (tools / "py/bin").mkdir(parents=True)
     (tools / "py/lib").mkdir()
     (tools / "py/bin/python").write_bytes(b"interp")
@@ -983,6 +1062,267 @@ def check_tools(tmp: Path):
     # The real pins: the CLI refuses a directory without them before anything else.
     result = run([sys.executable, str(STEPS), "--check-tools", str(tmp / "nowhere")], tmp, os.environ, check=False)
     assert result.returncode == 1 and "TOOL" in result.stderr
+
+
+def lock_text(source, version, zh, h1=("h1:K8NuSgN6Yz3bm72phs75M4x46pQru2L+gSUs8mncCxM=",)):
+    hashes = "".join(f'    "{h}",\n' for h in (*h1, *(f"zh:{z}" for z in zh)))
+    return (f'# This file is maintained automatically by "tofu init".\n\nprovider "{source}" {{\n'
+            f'  version     = "{version}"\n  constraints = "{version}"\n  hashes = [\n{hashes}  ]\n}}\n')
+
+
+def check_providers(tmp: Path):
+    """TASK-119: the lock files read as data, the mirror the role lays out, and every refusal naming the role."""
+    # The repository's own lock files: one version of one provider on both registries, each with zh hashes. They are
+    # read from a copy of the tracked files, never through the parser's git on this checkout: that git takes no global
+    # configuration (so no safe.directory), and a CI job's checkout belongs to another uid than the job, which git
+    # then refuses. The committed reading is exercised on the toy repositories of check_provider_roots.
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.terraform.lock.hcl"], capture_output=True,
+                             text=True, check=True).stdout.split()
+    own = tmp / "own"
+    for rel in tracked:
+        (own / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, own / rel)
+    locks, problems = M.provider_locks(own)
+    assert problems == [], problems
+    assert tracked and sorted(f for e in locks.values() for f in e["files"]) == sorted(tracked), "every lock file, read once"
+    assert {k[0] for k in locks} <= set(M.PROVIDER_HOSTS) and all(len(e["zh"]) >= 1 for e in locks.values())
+    # The CLI's list (run over toy repositories in check_provider_roots: a gate's checkout has no refs/heads/main).
+    listed = M.provider_entries(locks)
+    assert {(e["host"], e["namespace"], e["type"], e["version"]) for e in listed} == set(locks)
+    assert all(e["zip"] == M.provider_zip(e["type"], e["version"]) and e["platform"] == "linux_amd64"
+               and e["path"] == f"{e['host']}/{e['namespace']}/{e['type']}/{e['zip']}" for e in listed)
+
+    # A toy repository and the mirror as the role installs it (owned by this uid instead of root).
+    repo, tools = tmp / "repo", tmp / "tools"
+    archive_bytes = b"PK-the-registry-zip"
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    other = "0" * 64
+    write_files(repo, {"stacks/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [other, digest]),
+                       "stacks/b/.terraform.lock.hcl": lock_text("registry.terraform.io/bpg/proxmox", "0.112.0", [digest]),
+                       # Never read: the repository's own metadata.
+                       ".git/x/.terraform.lock.hcl": lock_text("evil.example/x/y", "9.9.9", [other])})
+    mirror = tools / M.PROVIDERS_DIR
+    for host in M.PROVIDER_HOSTS:
+        where = mirror / host / "bpg/proxmox"
+        where.mkdir(parents=True)
+        (where / M.provider_zip("proxmox", "0.112.0")).write_bytes(archive_bytes)
+    (tools / M.PROVIDERS_CONFIG).write_text(M.providers_config(mirror))
+    for path in [tools, *tools.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    uid = os.getuid()
+    problems, served = M.check_providers(repo, tools, uid)
+    assert problems == [] and len(served) == 2 and all(f"sha256:{digest}" in s for s in served), (problems, served)
+    assert 'filesystem_mirror' in M.providers_config(mirror) and "direct" not in M.providers_config(mirror)
+    assert any("uid 0" in p for p in M.check_providers(repo, tools, 0)[0]) or uid == 0, "root ownership by default"
+
+    def refused(words, root=repo):
+        problems = M.check_providers(root, tools, uid)[0]
+        assert any(all(w in p for w in words) for p in problems), (words, problems)
+
+    # Lock files tofu would read and this reader cannot vouch for are refused, never skipped (finding 4): under a dot
+    # directory (a root there is still a root), a symlink, an indented or unclosed block; and one over 1 MB (finding 3).
+    hidden = repo / "stacks/a/.terraform/x/.terraform.lock.hcl"
+    write_files(repo, {"stacks/a/.terraform/x/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [digest])})
+    refused(["stacks/a/.terraform/x/.terraform.lock.hcl", "under a dot directory"])
+    hidden.unlink()
+    link = repo / "stacks/c/.terraform.lock.hcl"
+    link.parent.mkdir()
+    link.symlink_to(repo / "stacks/b/.terraform.lock.hcl")
+    refused(["stacks/c/.terraform.lock.hcl", "symlink"])
+    link.unlink()
+    for name, text, words in (
+            ("indented", "\n".join("  " + line if line else line for line in lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [digest]).split("\n")), ["outside a provider block, not a comment"]),
+            ("unclosed", 'provider "registry.opentofu.org/bpg/proxmox" {\n  version = "0.112.0"\n', ["never closed"]),
+            ("large", "# " + "x" * (M.LOCK_MAX_BYTES + 1) + "\n", ["bytes, more than 1048576"])):
+        write_files(repo, {f"stacks/{name}/.terraform.lock.hcl": text})
+        refused([f"stacks/{name}/.terraform.lock.hcl", *words])
+        (repo / f"stacks/{name}/.terraform.lock.hcl").unlink()
+    # A few MB that never close a block: read in linear time (the old lazy pattern took hours on this).
+    # A file just under the cap that opens one block and never closes it: every line is scanned, refused in time.
+    pathological = tmp / "pathological"
+    body = 'provider "a" {\n' + "  x\n" * ((M.LOCK_MAX_BYTES - 20) // 4)
+    assert M.LOCK_MAX_BYTES - 8 < len(body) <= M.LOCK_MAX_BYTES
+    write_files(pathological, {"s/.terraform.lock.hcl": body})
+    started = time.monotonic()
+    problems = M.provider_locks(pathological)[1]
+    assert problems == ["s/.terraform.lock.hcl: a provider block this reader cannot read (provider 'a' is never closed)"], problems
+    assert time.monotonic() - started < 2
+    shutil.rmtree(pathological)
+    assert M.check_providers(repo, tools, uid)[0] == []
+
+    # The mirror's own files: a symlinked archive, a symlinked or writable configuration, a writable directory (finding 6).
+    zip_b = mirror / "registry.terraform.io/bpg/proxmox" / M.provider_zip("proxmox", "0.112.0")
+    real_zip = tmp / "elsewhere.zip"
+    zip_b.rename(real_zip)
+    zip_b.symlink_to(real_zip)
+    refused(["registry.terraform.io/bpg/proxmox 0.112.0", "is not in the gate's provider mirror"])
+    zip_b.unlink()
+    real_zip.rename(zip_b)
+    config = tools / M.PROVIDERS_CONFIG
+    real_config = tmp / "elsewhere.tfrc"
+    real_config.write_text(config.read_text())
+    config.unlink()
+    config.symlink_to(real_config)
+    refused(["missing", M.PROVIDERS_APPLY])
+    config.unlink()
+    config.write_text(real_config.read_text())
+    config.chmod(0o666)
+    refused([str(config), "not group/other-writable"])
+    config.chmod(0o644)
+    namespace_dir = mirror / "registry.opentofu.org/bpg"
+    namespace_dir.chmod(0o777)
+    refused([str(namespace_dir), "not group/other-writable"])
+    namespace_dir.chmod(0o755)
+    assert M.check_providers(repo, tools, uid)[0] == []
+    # Candidate paths reach the unit's output without control characters (finding 7).
+    escape = repo / "stacks/esc\x1b[2Jape/.terraform.lock.hcl"
+    write_files(repo, {escape.relative_to(repo): lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", [digest])})
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--check-providers", str(repo), str(tools)], tmp, os.environ, check=False)
+    assert result.returncode == 1 and "stacks/esc[2Jape" in result.stderr and "\x1b" not in result.stderr + result.stdout, result.stderr
+    shutil.rmtree(escape.parent)
+
+    # A version bump in one lock file (Renovate): refused before any step, naming the role's command.
+    bumped = repo / "stacks/b/.terraform.lock.hcl"
+    bumped.write_text(lock_text("registry.terraform.io/bpg/proxmox", "0.113.0", [digest]))
+    refused(["registry.terraform.io/bpg/proxmox 0.113.0", "stacks/b/.terraform.lock.hcl", "is not in the gate's provider mirror",
+             M.PROVIDERS_APPLY])
+    bumped.write_text(lock_text("registry.terraform.io/bpg/proxmox", "0.112.0", [digest]))
+    # A tampered zip in the mirror, or a lock file that names other bytes.
+    zip_a = mirror / "registry.opentofu.org/bpg/proxmox" / M.provider_zip("proxmox", "0.112.0")
+    zip_a.write_bytes(b"tampered")
+    refused(["matches none of the zh: hashes", M.PROVIDERS_APPLY])
+    zip_a.write_bytes(archive_bytes)
+    zip_a.chmod(0o664)
+    refused(["not group/other-writable"])
+    zip_a.chmod(0o644)
+    # A configuration that is not exactly the role's (another mirror, a `direct` block), or none.
+    config = tools / M.PROVIDERS_CONFIG
+    config.write_text(M.providers_config(mirror).replace("  filesystem_mirror", "  direct {}\n  filesystem_mirror"))
+    refused(["is not the configuration the gate expects"])
+    config.unlink()
+    refused(["missing", M.PROVIDERS_APPLY])
+    config.write_text(M.providers_config(mirror))
+    config.chmod(0o644)
+    assert M.check_providers(repo, tools, uid)[0] == []
+    # What the reader refuses: another registry, an odd name or version, no zh hash, a block it cannot read.
+    for text, words in ((lock_text("evil.example/bpg/proxmox", "0.112.0", [digest]), ["is not on registry.opentofu.org"]),
+                        (lock_text("registry.opentofu.org/bpg/../x", "0.112.0", [digest]), ["is not on"]),
+                        (lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0-rc1", [digest]), ["MAJOR.MINOR.PATCH"]),
+                        (lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", []), ["no zh: hash"]),
+                        ('provider "registry.opentofu.org/bpg/proxmox" { version = "0.112.0" }\n', ["cannot read"])):
+        odd = tmp / "odd"
+        write_files(odd, {"s/.terraform.lock.hcl": text})
+        assert any(all(w in p for w in words) for p in M.provider_locks(odd)[1]), (text, M.provider_locks(odd)[1])
+        refused(words, odd)
+        result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(odd)], tmp, os.environ, check=False)
+        assert result.returncode == 1 and "PROVIDER" in result.stderr and result.stdout == ""
+        shutil.rmtree(odd)
+    check_provider_roots(tmp)
+    # The CLI: one line per provider served; a missing mirror fails naming the command.
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--check-providers", str(repo), str(tmp / "nowhere")], tmp,
+                 os.environ, check=False)
+    assert result.returncode == 1 and M.PROVIDERS_APPLY in result.stderr
+
+
+def check_provider_roots(tmp: Path):
+    """The role's list (review rounds 1 to 3): main is refs/heads/main of the first root, whatever is checked out;
+    candidates are read at HEAD and may add only versions of main's providers (or one --allow-provider names), at most
+    MAX_NEW_VERSIONS per provider over all of them; main's zh: alone decides for main's versions; git runs isolated;
+    any refusal fails before a download."""
+    env = toy_env(tmp)
+    zh, other_zh = ["1" * 64], ["2" * 64]
+    main, cand, cand2 = tmp / "roots-main", tmp / "roots-cand", tmp / "roots-cand2"
+    for repo in (main, cand, cand2):
+        repo.mkdir()
+        git(repo, env, "init", "-q")
+    write_files(main, {"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", zh),
+                       "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/null", "3.2.0", zh)})
+    main_commit = commit_all(main, env, "main")
+    expected = [("registry.opentofu.org", "bpg", "proxmox", "0.112.0"), ("registry.terraform.io", "hashicorp", "null", "3.2.0")]
+    # What is not committed on main changes nothing: an untracked lock file, a modified one; nor does the branch the
+    # checkout has out (a candidate's, with its own lock files): main is refs/heads/main.
+    write_files(main, {"s/c/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh),
+                       "s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.999.0", zh)})
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "-b", "candidate")
+    commit_all(main, env, "a candidate's lock files on the checked-out branch")
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, "HEAD is not main"
+    # An inherited GIT_DIR (or object directory, or configuration) does not point the parser's git elsewhere.
+    hostile = dict(os.environ, GIT_DIR=str(cand / ".git"), GIT_OBJECT_DIRECTORY=str(cand / ".git/objects"),
+                   GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(tmp / "hooks"))
+    write_files(cand, {"s/x/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/x", "1.0.0", zh)})
+    commit_all(cand, env, "elsewhere")
+    saved = dict(os.environ)
+    try:
+        os.environ.update(hostile)
+        found, problems, commit = M.provider_list(main)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "main")
+    assert not list((main / "s").rglob("c")) and sorted(M.provider_list(main)[0]) == expected
+
+    def candidate(files, repo=cand, roots=None, **options):
+        for old in repo.rglob(M._LOCK_NAME):
+            old.unlink()
+        write_files(repo, files)
+        commit_all(repo, env, "candidate")
+        return M.provider_list(main, roots or [repo], **options)[:2]
+
+    # A bump of a provider main names: allowed, up to two new versions per provider.
+    found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", zh),
+                                 "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.114.0", zh)})
+    assert problems == [] and ("registry.opentofu.org", "bpg", "proxmox", "0.113.0") in found and len(found) == 4, problems
+    assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["files"] == [f"{cand}/s/a/.terraform.lock.hcl"]
+    # For a version main names, main's zh: alone decides; a candidate's hashes count for the versions it adds.
+    found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", other_zh),
+                                 "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", other_zh)})
+    assert problems == [] and found[("registry.opentofu.org", "bpg", "proxmox", "0.112.0")]["zh"] == zh, found
+    assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["zh"] == other_zh
+    # A provider main does not name (the same type under another namespace, or on the other registry): refused.
+    for source in ("registry.terraform.io/attacker/proxmox", "registry.terraform.io/bpg/proxmox"):
+        problems = candidate({"s/a/.terraform.lock.hcl": lock_text(source, "0.112.0", zh)})[1]
+        assert any(f"{cand}/s/a/.terraform.lock.hcl" in p and "does not name" in p for p in problems), (source, problems)
+    # --allow-provider admits exactly the named provider, under the same cap; the rest of that tree stays bound by main.
+    new = ("registry.terraform.io", "hashicorp", "random")
+    files = {"s/a/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", "3.6.0", zh),
+             "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh)}
+    found, problems = candidate(files, allow=[new])
+    assert (*new, "3.6.0") in found and len(problems) == 1 and "attacker/proxmox" in problems[0], problems
+    found, problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", f"3.{n}.0", zh)
+                                 for n in range(3)}, allow=[new])
+    assert len(problems) == 1 and "more than 2 new versions of registry.terraform.io/hashicorp/random" in problems[0], problems
+    # Too many versions of one provider, in one root or over several: the cap counts per provider over all of them.
+    problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh)
+                          for n in range(5)})[1]
+    assert len(problems) == 3 and all("more than 2 new versions of registry.opentofu.org/bpg/proxmox" in p for p in problems), problems
+    candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.130.0", zh),
+               "s/b/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.131.0", zh)})
+    problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.132.0", zh)},
+                         repo=cand2, roots=[cand, cand2])[1]
+    assert len(problems) == 1 and "0.132.0" in problems[0] and "over every root other than main" in problems[0], problems
+    # The CLI fails before printing a list (the role downloads nothing), with the cap and the allowance set by the
+    # role's variables; it names main's commit.
+    candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh) for n in range(5)})
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand)], tmp, env, check=False)
+    assert result.returncode == 1 and result.stdout == "" and "more than 2 new versions" in result.stderr
+    assert f"main is {main_commit} (refs/heads/main of {main})" in result.stderr
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand), "--max-new-versions", "5"],
+                 tmp, env, check=False)
+    assert result.returncode == 0 and len(json.loads(result.stdout)) == 7, result.stderr
+    candidate(files)
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand),
+                  "--allow-provider=registry.terraform.io/hashicorp/random"], tmp, env, check=False)
+    assert result.returncode == 1 and "attacker/proxmox" in result.stderr and "random" not in result.stderr.split("allowed beyond it")[0]
+    for wrong in ("hashicorp/random", "evil.example/x/y", "registry.terraform.io/x/../y"):
+        result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), f"--allow-provider={wrong}"],
+                     tmp, env, check=False)
+        assert result.returncode == 2 and result.stdout == "", wrong
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(tmp / "not-a-repository")], tmp, env, check=False)
+    assert result.returncode == 1 and result.stdout == "" and "cannot be read" in result.stderr
 
 
 # ── 3. the gate on a toy repository ───────────────────────────────────────────────────────────────────────────
@@ -2033,6 +2373,68 @@ def check_report(tmp: Path):
                   "--no-push"], tmp, os.environ, check=False)
     hand = json.loads((tmp / f"hand/{SHA_A}.report.json").read_text())
     assert result.returncode == 0 and hand["result"] == "pass" and hand["units"][0]["label"] == "local", result.stderr
+    check_report_median(R, tmp / "median", hand)
+
+
+def check_report_median(R, directory: Path, hand: dict):
+    """TASK-112: a step 1.5 times its median over the recent passing runs and 30 s more is a warning; one slow previous
+    run alone is not; fewer than three earlier values, a failed run and the same commit do not count; the throughput
+    line stands apart from the CPU containment."""
+    directory.mkdir()
+
+    def report(sha, finished, seconds, result="pass", wall=100.0):
+        steps = [{"index": i + 1, "workflow": "validate.yml", "name": name, "result": "ok", "seconds": s}
+                 for i, (name, s) in enumerate(seconds.items())]
+        return {"schema": R.SCHEMA, "kind": "merge-gate", "sha": sha, "result": result, "finished": finished, "gate_seconds": wall,
+                "units": [{"label": "main", "mode": "steps", "steps": steps,
+                           "timing": {"wall_seconds": wall, "summed_seconds": sum(seconds.values())}}],
+                "totals": {"steps_ok": len(steps)}}
+
+    history = [report(f"{i:040x}", 1000 + i, {"long": 100.0, "short": 10.0, "new": 5.0}) for i in range(4)]
+    history.append(report(f"{9:040x}", 1010, {"long": 400.0, "short": 10.0}))  # one slow run: the median holds
+    history.append(report(f"{8:040x}", 1011, {"long": 900.0}, result="fail"))  # failed: never counted
+    for data in history:
+        (directory / f"{data['sha']}.report.json").write_text(json.dumps(data))
+    current = report("c" * 40, 2000, {"long": 160.0, "short": 30.0, "new": 60.0})
+    passes = R.recent_passes(directory, current["sha"])
+    assert [p["sha"][-1] for p in passes] == ["0", "1", "2", "3", "9"], [p["sha"] for p in passes]
+    median = R.against_median(current, passes)
+    # long: 160 against a median of 100: 1.6 times and 60 s more; short: 3 times but only 20 s more; new: 4 values (12x)
+    assert [(r["name"], r["median"], r["runs"]) for r in median["slower"]] == [("long", 100.0, 5), ("new", 5.0, 4)], median
+    assert median["warnings"][0] == ("step 'validate.yml: long' took 160s, 1.6 times its median 100s over the last 5 "
+                                     "passing runs"), median["warnings"]
+    # Against the previous run alone (400 s) the same 160 s is faster: the comparison with the median finds what it hides.
+    assert not R.compare(current, R.previous_pass(directory, current["sha"]))["warnings"]
+    assert not R.against_median(report("d" * 40, 3000, {"long": 140.0}), passes)["warnings"], "1.4 times: no warning"
+    assert R.against_median(report("d" * 40, 3000, {"rare": 99.0}), passes)["slower"] == [], "no history, no verdict"
+    assert R.against_median(current, []) is None
+    assert R.recent_passes(directory, "0" * 40, count=2) == passes[-2:], "the newest, never the same commit"
+    assert R.throughput_line(current) == "3 steps ok in 100s of the main steps unit, 1.8 steps per minute, 250s summed: " \
+        "2.5 steps at once on average"
+    # A median of zero (step times are kept to 0.1 s) gives no verdict and no division; a malformed report in the window
+    # is passed over, so this run's report is still written; the throughput counts the main unit's steps, as its wall
+    # time does (a run with both gates has twice the steps in its totals).
+    zero = [report(f"{i:040x}", 1, {"instant": 0.0}) for i in range(3)]
+    assert R.against_median(report("e" * 40, 3000, {"instant": 40.0}), zero)["slower"] == []
+    broken = json.loads(json.dumps(passes[0]))
+    broken["units"][0]["steps"] = [{"name": "long"}]
+    assert R.against_median(current, [broken] + passes)["warnings"] == median["warnings"]
+    both = json.loads(json.dumps(current))
+    both["totals"]["steps_ok"] = 6
+    assert R.throughput_line(both).startswith("3 steps ok in 100s"), R.throughput_line(both)
+    # The whole report, written as lead-integrate.sh has it written: a hand run's report with these steps.
+    full = json.loads(json.dumps(hand))
+    full["sha"] = current["sha"]
+    full["units"][0]["steps"] = current["units"][0]["steps"]
+    full["units"][0]["timing"].update(wall_seconds=100.0, summed_seconds=250.0)
+    full["totals"]["steps_ok"] = 3
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        R.write(full, directory, False)
+    assert "merge-gate-report: WARNING step 'validate.yml: long' took 160s, 1.6 times its median 100s" in printed.getvalue()
+    text = (directory / f"{current['sha']}.report.md").read_text()
+    assert "**WARNING** step 'validate.yml: long' took 160s, 1.6 times its median 100s" in text, text
+    assert "- throughput: 3 steps ok" in text and "- resources of the steps units (the lead's): not reported" in text
+    assert "| validate.yml: long | 160.0 | 100.0 | 5 |" in text, text
 
 
 def check_integration_report(tmp: Path):
@@ -2223,8 +2625,11 @@ def check_integration_killed(tmp: Path):
             path.unlink(missing_ok=True)
         mode.write_text("hang")
         log = open(tmp / f"{branch.split('/')[1]}.out", "w")
-        proc = subprocess.Popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        # In a session of its own, adopted by the check's scope (TASK-122): the KILL below leaves its unit and output
+        # pipeline alive on purpose, for the next run to stop; if the check fails or stops before that run, the
+        # scope ends them (on 2026-12-07 such leftovers of failed runs still ran two hours later).
+        proc = reaper.popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         deadline = time.time() + 120
         samplers = []
         while time.time() < deadline and not (started.exists() and samplers):
@@ -2263,8 +2668,182 @@ def check_integration_killed(tmp: Path):
     rc, out = integrate(lead, env, "task/after-kill")
     assert rc == 0 and "main fast-forwarded" in out, out
     assert f"lead-integrate: stopped the leftover unit {killed_unit}" in out and release.exists(), out
+    # ... and, at process level, nothing of the killed run is left (TASK-122 review, minor 9): its pipeline and the
+    # unit's processes were adopted with its group, and the scope would otherwise end them silently at the check's end.
+    adopted, deadline = reaper.current(), time.time() + 30
+    while reaper.alive(adopted) and time.time() < deadline:
+        time.sleep(0.2)
+    left = reaper.alive(adopted)
+    assert not left, f"the next integration left processes of the killed run: {left}"
     for path in left_copies + left_private:
         assert f"lead-integrate: removed the leftover {path}" in out and not path.exists(), out
+
+
+def check_integration_candidate_skip(tmp: Path):
+    """TASK-118 part 2, correction 1: the candidate's steps unit runs only when its executor differs from main's
+    (scripts/merge-gate.sh or scripts/merge-gate-steps.py, mode or blob). Both steps units run the same candidate
+    commit with the same plan, harness, ignore list and network, all made on the lead's side by main's parser and
+    from main's tree; only the executor comes from the commit copy_gate copies. Every other check of a gate change
+    stands: --accept-gate-change is still required."""
+    report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
+    stamps = lead / ".local/merge-gate"
+
+    def steps_units(name, files, units):
+        worker_branch(lead, env, name, files)
+        start = git(lead, env, "rev-parse", "main")
+        rc, out = integrate(lead, env, name)
+        assert rc != 0 and "refused: the candidate touches the gate" in out and git(lead, env, "rev-parse", "main") == start, out
+        drop_worktrees(lead, env)
+        before = len(gate_calls(tmp))
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        assert rc == 0 and "main fast-forwarded" in out, out
+        assert [c[0] for c in gate_calls(tmp)[before:]] == units, (name, gate_calls(tmp)[before:])
+        merged = git(lead, env, "rev-parse", "main")
+        return out, (stamps / f"{merged}.ok").read_text(), merged
+
+    skip_line = "candidate_gate=skipped (executor identical)"
+    # harness.yaml only: main's harness runs in both units and reads the candidate's harness.yaml from the same
+    # checkout: one steps unit; the stamp and the report say why.
+    out, stamp, merged = steps_units("task/harness-only", {"harness.yaml": TOY_HARNESS["harness.yaml"] + "verification: {}\n"},
+                                     ["main"])
+    assert skip_line in stamp.splitlines() and "summary_candidate_gate=" not in stamp, stamp
+    assert "the candidate's gate is not run: scripts/merge-gate.sh scripts/merge-gate-steps.py are main's" in out, out
+    report = json.loads((stamps / f"{merged}.report.json").read_text())
+    assert report["candidate_gate"] == "skipped (executor identical)" and [u["label"] for u in report["units"]] == ["trusted", "main"]
+    assert "- candidate gate: skipped (executor identical)" in (stamps / f"{merged}.report.md").read_text()
+    # A workflow-only change: one steps unit. Both units would run the plan the lead's main parser derived from the
+    # candidate's workflows (copy_gate's --emit takes nothing from the commit it copies), on the same checkout.
+    out, stamp, _ = steps_units("task/workflow-only", {".forgejo/workflows/deploy.yml": "on: workflow_dispatch\njobs: {}\n"},
+                                ["main"])
+    assert skip_line in stamp.splitlines() and "gate_change=.forgejo/workflows/deploy.yml" in stamp, stamp
+    # The executor changed: merge-gate.sh, or the parser beside it (the unit runs it: --cpu-budget, --check-tools):
+    # two steps units, and no skip recorded.
+    out, stamp, merged = steps_units("task/gate-sh", {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate")},
+                                     ["main", "candidate"])
+    assert skip_line not in stamp and "summary_candidate_gate=merge-gate: PASS" in stamp, stamp
+    assert json.loads((stamps / f"{merged}.report.json").read_text())["candidate_gate"] is None
+    out, stamp, _ = steps_units("task/parser", {"scripts/merge-gate-steps.py": STEPS.read_text() + "\n# changed\n"},
+                                ["candidate", "candidate"])  # main's stub since task/gate-sh calls itself so
+    assert skip_line not in stamp and "summary_candidate_gate=merge-gate: PASS" in stamp, stamp
+    # A run that skips the candidate's unit and then fails (here at the last full search) still reports the skip
+    # (review of part 2, nit 1).
+    before = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/skip-then-fail", {"harness.yaml": TOY_HARNESS["harness.yaml"] + "# again\n"})
+    (tmp / "fake-gate.mode").write_text("plant")
+    rc, out = integrate(lead, env, "task/skip-then-fail", "--accept-gate-change")
+    assert rc != 0 and "files of" in out and git(lead, env, "rev-parse", "main") == before, out
+    failed = sorted(stamps.glob("*.report.json"), key=lambda p: p.stat().st_mtime)[-1]
+    report = json.loads(failed.read_text())
+    assert report["result"] == "fail" and report["candidate_gate"] == "skipped (executor identical)", report
+    (tmp / "stray/planted").unlink()
+    (tmp / "fake-gate.mode").write_text("pass")
+    drop_worktrees(lead, env)
+    # A link or a submodule in place of an executor file differs (its tree entry does): the candidate's unit is due,
+    # copy_gate refuses the entry, nothing moves (review of part 2, nit 4).
+    for name, kind in (("task/gate-link", "link"), ("task/gate-submodule", "submodule")):
+        git(lead, env, "checkout", "-q", "-b", name, "origin/main")
+        target = "scripts/merge-gate-steps.py" if kind == "submodule" else "scripts/merge-gate.sh"
+        git(lead, env, "rm", "-q", "--cached", target)
+        (lead / target).unlink()
+        if kind == "link":
+            (lead / target).symlink_to("merge-gate-steps.py")
+            git(lead, env, "add", target)
+        else:
+            git(lead, env, "update-index", "--add", "--cacheinfo", f"160000,{before},{target}")
+        git(lead, env, "commit", "-q", "-m", f"feat: the gate's {kind}")
+        git(lead, env, "checkout", "-q", "-f", "main")
+        calls = len(gate_calls(tmp))
+        rc, out = integrate(lead, env, name, "--accept-gate-change")
+        assert rc != 0 and git(lead, env, "rev-parse", "main") == before, (kind, out)
+        assert "candidate_gate=" not in out and "the candidate's gate is not run" not in out, (kind, out)
+        mode_text = "160000" if kind == "submodule" else "120000"
+        assert f"refused: {target} in the candidate is not a regular file (mode {mode_text})" in out, (kind, out)
+        assert len(gate_calls(tmp)) - calls == 1, "main's gate ran; the candidate's was due and its copy refused"
+        drop_worktrees(lead, env)
+    # Only the mode of the executor: the unit runs (identical means mode and blob).
+    git(lead, env, "checkout", "-q", "-b", "task/gate-mode", "origin/main")
+    (lead / "scripts/merge-gate.sh").chmod(0o755)
+    commit_all(lead, env, "feat: the gate executable")
+    git(lead, env, "checkout", "-q", "main")
+    before = len(gate_calls(tmp))
+    rc, out = integrate(lead, env, "task/gate-mode", "--accept-gate-change")
+    assert rc == 0 and [c[0] for c in gate_calls(tmp)[before:]] == ["candidate", "candidate"], (out, gate_calls(tmp)[before:])
+
+
+def check_integration_scans(tmp: Path):
+    """TASK-118 part 2, correction 5: the full search for files of the gate account runs before the first unit and
+    after the last, before anything is stamped or main moves; after each unit only the unit's write set (what its
+    properties let it write outside its run directory) is searched, and pgrep before the next one. Each search's
+    duration goes to the log and the report. A file planted outside the write set during a unit is still found by
+    the last full search: nothing moves."""
+    report_files = {"scripts/merge-gate-report.py": REPORT.read_text(),
+                    "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main") | report_files)
+    stamps = lead / ".local/merge-gate"
+    mode = tmp / "fake-gate.mode"
+    searched = re.compile(r"^lead-integrate: searched (.+) for files of \S+ \((full|write-set), ([^)]+)\): \d+\.\ds$", re.M)
+
+    worker_branch(lead, env, "task/scans", {"feature-1.txt": "one\n"})
+    rc, out = integrate(lead, env, "task/scans")
+    assert rc == 0 and "main fast-forwarded" in out, out
+    scans = [(m.group(2), m.group(3), m.group(1)) for m in searched.finditer(out)]
+    assert scans == [("full", "before the first unit", str(tmp / "stray")),
+                     ("write-set", "after the trusted checks unit", str(tmp / "shm")),
+                     ("write-set", "after the main steps unit", str(tmp / "shm")),
+                     ("full", "after the last unit", str(tmp / "stray"))], scans
+    assert out.index("(full, after the last unit)") < out.index("main fast-forwarded"), out
+    report = json.loads((stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.json").read_text())
+    assert [(x["kind"], x["when"]) for x in report["scans"]] == [(k, w) for k, w, _ in scans], report["scans"]
+    assert report["scan_seconds"] >= 0 and report["seconds_outside_units"] > 0, report
+    assert "- the lead's searches for files of the gate account: 4 in " in (
+        stamps / f"{git(lead, env, 'rev-parse', 'main')}.report.md").read_text()
+
+    # Planted outside the write set during the main unit: the searches of the write set pass, the last full one
+    # finds it, and main does not move.
+    before = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/plant", {"feature-2.txt": "two\n"})
+    mode.write_text("plant")
+    rc, out = integrate(lead, env, "task/plant")
+    assert rc != 0 and f"files of {env['MERGE_GATE_USER']} exist outside" in out and str(tmp / "stray/planted") in out, out
+    assert "(write-set, after the main steps unit)" in out and "(full, after the last unit)" in out, out
+    assert git(lead, env, "rev-parse", "main") == before and "main fast-forwarded" not in out, out
+    drop_worktrees(lead, env)
+    (tmp / "stray/planted").unlink()
+    # Planted in the write set: found right after the unit that wrote it, before the next unit.
+    mode.write_text("plant-shm")
+    rc, out = integrate(lead, env, "task/plant")
+    assert rc != 0 and str(tmp / "shm/planted") in out and "(write-set, after the main steps unit)" in out, out
+    assert "after the last unit" not in out and git(lead, env, "rev-parse", "main") == before, out
+    drop_worktrees(lead, env)
+    (tmp / "shm/planted").unlink()
+    # A root that is not a plain absolute path (find would take a leading dash as an expression) or not an existing
+    # directory (find would skip a typo with the exit status of a vanished file): refused, nothing moves (review
+    # of part 2, minor). Any error of find but a file vanished below a root stops the run too.
+    mode.write_text("pass")
+    for extra, needle in (({"MERGE_GATE_WRITE_SET": str(tmp / "shmm")}, f"not an existing directory: {tmp / 'shmm'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": str(tmp / "strayy")}, f"not an existing directory: {tmp / 'strayy'}"),
+                          ({"MERGE_GATE_STRAY_ROOTS": "-delete"}, "is not a plain absolute path: -delete"),
+                          ({"MERGE_GATE_WRITE_SET": f"{tmp / 'shm'} -fprint"}, "is not a plain absolute path: -fprint")):
+        rc, out = integrate(lead, dict(env, **extra), "task/plant")
+        assert rc != 0 and needle in out and git(lead, env, "rev-parse", "main") == before, (extra, out)
+        assert "main fast-forwarded" not in out
+        drop_worktrees(lead, env)
+    rc, out = integrate(lead, dict(env, MERGE_GATE_STRAY_ROOTS="-delete"), "task/plant")
+    assert "lead-integrate: running" not in out, "a bad full-search root stops the run before any unit"
+    drop_worktrees(lead, env)
+    if os.geteuid() != 0:  # root reads a mode-000 directory
+        closed = tmp / "stray/closed"
+        closed.mkdir(mode=0)
+        try:
+            rc, out = integrate(lead, env, "task/plant")
+            assert rc != 0 and "Permission denied" in out and "cannot search for files of" in out, out
+            assert git(lead, env, "rev-parse", "main") == before
+        finally:
+            closed.chmod(0o700)
+            closed.rmdir()
+        drop_worktrees(lead, env)
 
 
 def check_integration_main_parser(tmp: Path):
@@ -2755,6 +3334,8 @@ case $mode in
   maps-other) echo changed > "$w/shared.txt"; patch ;;
   maps-extra) patch ;;
   maps-smuggle) index; patch ;;
+  plant) : > "$T/stray/planted"; pass "$sha" "$tree" ;;
+  plant-shm) : > "$T/shm/planted"; pass "$sha" "$tree" ;;
   hang) : > "$T/unit.started"; while [ ! -e "$T/unit.release" ]; do sleep 0.2; done; pass "$sha" "$tree" ;;
   maps-candidate) if [ "$GATE_ID" = candidate ]; then index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch
                   else pass "$sha" "$tree"; fi ;;
@@ -2938,6 +3519,7 @@ def setup_integration(tmp: Path, files: dict):
     gate_root.mkdir()
     gate_root.chmod(0o2750)
     (tmp / "stray").mkdir()
+    (tmp / "shm").mkdir()  # the units' write set as the gate's searches see it (the host's /tmp, /var/tmp, /dev/shm)
     gate_bin = tmp / "gate-bin"
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
@@ -2945,7 +3527,7 @@ def setup_integration(tmp: Path, files: dict):
     env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), MERGE_GATE_SYSTEMCTL=str(stubs / "systemctl"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
-               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
+               MERGE_GATE_STRAY_ROOTS=str(tmp / "stray"), MERGE_GATE_STRAY_PRUNE="", MERGE_GATE_WRITE_SET=str(tmp / "shm"), MERGE_GATE_PUBLIC_IPV4="198.51.100.7",
                MERGE_GATE_IF_INET6=str(tmp / "if_inet6"),
                # The units' cgroup as the lead reads it while they run (TASK-118): a fake tree, read every second.
                STUB_CGROUP="/system.slice/stub.service", LEAD_INTEGRATE_CGROUP_ROOT=str(tmp / "cgroup"),
@@ -3022,7 +3604,10 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
             *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
-            "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
+            "-p", "RemoveIPC=yes",
+            # The account's user and persistent keyrings outlive the units: neither unit reaches them (TASK-124).
+            "-p", "SystemCallFilter=~add_key keyctl request_key", "-p", "SystemCallErrorNumber=EPERM",
+            "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
             "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid", *([] if no_pid_namespace else ["-p", "PrivatePIDs=yes"]),
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
@@ -3033,9 +3618,11 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}", *home_bind,
-            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G",
+            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=5G",
             # The steps unit is throttled before its cap: the machine is shared (TASK-112 review round 1).
-            *(["-p", "MemoryHigh=6G"] if mode == "steps" else []), "-p", "TasksMax=4096",
+            *(["-p", "MemoryHigh=4G"] if mode == "steps" else []),
+            # An OOM kill stops the whole unit (it fails), whatever the manager's DefaultOOMPolicy= (TASK-124 review).
+            "-p", "OOMPolicy=stop", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
             "-p", "Environment=LANG=C.UTF-8",
@@ -3114,7 +3701,10 @@ def check_integration(tmp: Path):
     check_unit_argv(tmp, env, start)
     sudo = (tmp / "sudo.log").read_text().splitlines()
     finds = [line for line in sudo if line.startswith(f"-n find {tmp / 'stray'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
-    assert len(finds) == 4, "the account's files are searched for before and after each of the two units"
+    write_set = [line for line in sudo if line.startswith(f"-n find {tmp / 'shm'} -mindepth 1 -xdev ( -path {runs} ) -prune -o -user ")]
+    # The full search before the first unit; after each of the two units its write set (TASK-118 correction 5); the
+    # full search after the last unit only on the way to a stamp (here the gate failed: nothing moves).
+    assert (len(finds), len(write_set)) == (1, 2), (finds, write_set)
     calls = gate_calls(tmp)
     assert len(calls) == 1 and calls[0][0] == "main" and calls[0][2] == str(tmp / "merge-gate/candidates.git"), calls
     assert calls[0][5] == "main", "main's harness is shipped with the gate"
@@ -3567,6 +4157,12 @@ def check_integration(tmp: Path):
         rc, out = integrate(lead, env, name, "--accept-scan-exception", fp)
         nothing_moved(rc, out, "refused: the candidate touches the gate")
         assert f"THE GATE ITSELF CHANGED in this candidate: {named}" in out and ".gitleaksignore" not in out.split("THE GATE ITSELF CHANGED")[1].splitlines()[0], out
+        # The candidate's steps unit runs only when its executor differs from main's (TASK-118 part 2): the branch
+        # also changes merge-gate.sh, so that its gate runs (and fails) after main's.
+        git(lead, env, "checkout", "-q", name)
+        write_files(lead, {"scripts/merge-gate.sh": FAKE_GATE.format(gate_id="candidate")})
+        commit_all(lead, env, "feat: the candidate's own gate")
+        git(lead, env, "checkout", "-q", "main")
         mode.write_text("passfail")
         (tmp / "passfail.first").unlink(missing_ok=True)
         calls = units()
@@ -3598,8 +4194,12 @@ def check_integration(tmp: Path):
     assert "lead-integrate: 5 test case(s) skipped themselves in the gate and did not run there" in out, out
     assert "  skipped_case=9 | SKIPPED: the chart rendering (main)" in out, out
     assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
-    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key.
-    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n"})
+    # The keyring filter both units ran with (TASK-124): the argv is compared above, the stamp names it.
+    assert "syscall_deny=add_key keyctl request_key (EPERM, both units)" in stamp, stamp
+    # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key. Its executor
+    # changes (a parser comment), so that its steps unit runs (TASK-118 part 2).
+    worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n",
+                                                    "scripts/merge-gate-steps.py": STEPS.read_text() + "\n# the candidate's\n"})
     rc, out = integrate(lead, env, "task/skipcase-gate", "--accept-gate-change")
     assert rc == 0, out
     stamp = (stamps / f"{origin_main()}.ok").read_text().splitlines()
@@ -4212,12 +4812,39 @@ def check_tool_verification(tmp: Path):
     # main's parser with this tool table and owner (the real one requires root-owned files of the CI pins).
     parser = STEPS.read_text().replace('\nif __name__ == "__main__":',
                                        f"\nTOOLS = {table!r}\nTOOL_OWNER_UID = {os.getuid()}\n\nif __name__ == \"__main__\":")
-    env, origin, lead = setup_integration(tmp, toy_gate_files(marks) | {"scripts/merge-gate-steps.py": parser})
-    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools))
+    body = 'echo "third cli=${TF_CLI_CONFIG_FILE:-unset}" >> "$MARKS/order"'
+    env, origin, lead = setup_integration(tmp, toy_gate_files(marks, body=body) | {"scripts/merge-gate-steps.py": parser})
+    # The lead's own CLI configuration never reaches the steps: the gate sets the mirror's (TASK-119).
+    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools), TF_CLI_CONFIG_FILE=str(tmp / "lead.tfrc"))
     worker_branch(lead, env, "task/tools", {"feature-1.txt": "one\n", "docs/knowledge-map.md": "feature-0.txt\nfeature-1.txt\n"})
     rc, out = integrate(lead, env, "task/tools")
     assert rc == 0 and " tools=verified " in out, out
+    assert f"merge-gate: providers: the mirror in {tools}/providers only" in out, out
+    assert f"third cli={tools}/{M.PROVIDERS_CONFIG}" in (marks / "order").read_text().splitlines(), (marks / "order").read_text()
     sha = git(lead, env, "rev-parse", "main")
+    # A lock file naming a provider version the mirror lacks (a Renovate bump before the role is applied): refused
+    # before any step, naming the role's command; served from the mirror, it passes.
+    archive_bytes = b"PK-the-registry-zip"
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    lock = {"stacks/x/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", [digest])}
+    (marks / "order").write_text("")
+    worker_branch(lead, env, "task/tools-bump", lock | {"feature-bump.txt": "x\n"})
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc != 0 and "registry.opentofu.org/bpg/proxmox 0.113.0 (stacks/x/.terraform.lock.hcl) is not in the gate's provider mirror" in out, out
+    assert "make agent-worker-configure" in out and "mirror does not serve; nothing was run" in out, out
+    assert (marks / "order").read_text() == "" and git(lead, env, "rev-parse", "main") == sha
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
+    where = tools / M.PROVIDERS_DIR / "registry.opentofu.org/bpg/proxmox"
+    where.mkdir(parents=True)
+    (where / M.provider_zip("proxmox", "0.113.0")).write_bytes(archive_bytes)
+    for path in [tools / M.PROVIDERS_DIR, *(tools / M.PROVIDERS_DIR).rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc == 0 and f"provider from the mirror: registry.opentofu.org/bpg/proxmox 0.113.0 sha256:{digest}" in out, out
+    sha = git(lead, env, "rev-parse", "main")
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
     assert "tools=unverified" not in (lead / f".local/merge-gate/{sha}.ok").read_text()
     for label, spoil, restore in (
             ("tampered", lambda: (tools / "bin/zipped").write_bytes(b"tampered"),
@@ -4382,11 +5009,13 @@ def drop_root():
 
 
 def run_isolated(check) -> tuple[str, float, str]:
-    """One check in its own temporary directory: (name, seconds, traceback or "")."""
+    """One check in its own temporary directory: (name, seconds, traceback or ""). Every process it started ends with
+    it, passed or failed (tests/fixtures/reaper.py: by the mark in its environment or by its working directory or an
+    open file below the check's directory, which is what finds a stub unit's processes with their fixed environment)."""
     import traceback
     start = time.monotonic()
     try:
-        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp, reaper.scope(tmp):
             check(Path(tmp))
         return check.__name__, time.monotonic() - start, ""
     except BaseException:  # noqa: BLE001 (reported by name in the parent, which fails)
@@ -4402,16 +5031,68 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
           "check_integration_bootstrap", "check_integration_worktree_config", "check_integration_self_rewrite",
-          "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools",
+          "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools", "check_providers",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
-          "check_integration_main_parser", "check_integration_killed", "check_budget_fixture")
+          "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
+          "check_integration_candidate_skip", "check_integration_scans")
+# The parts the validation runs as separate steps (TASK-112): MERGE_GATE_TEST_PART=<part> runs that part's checks, and
+# BASICS_PART also the checks before and after them (the real workflows, the role, the default goal, the worst
+# TMPDIR); unset, everything runs, as before. Balanced from measured seconds with one worker each (2026-12-08:
+# check_integration 208 alone, the others about 110 per part). Every check is in exactly one part and validate.yml has
+# one step per part (check_parts): a check added to CHECKS fails until it is given a part.
+PARTS = {
+    "integration": ("check_integration",),
+    "others-1": ("check_integration_report", "check_integration_drivers", "check_gate", "check_integration_killed",
+                 "check_integration_attribute_reads", "check_weakened_gate", "check_integration_unicode_fingerprint",
+                 "check_gate_review_points", "check_integration_env_overrides", "check_gate_signals",
+                 "check_gate_attribute_reads"),
+    "others-2": ("check_integration_candidate_skip", "check_tool_verification", "check_gate_stop",
+                 "check_integration_regular_reads", "check_integration_leftovers", "check_gate_collect",
+                 "check_integration_binary_tripwires", "check_integration_git_env", "check_integration_bootstrap",
+                 "check_parser", "check_report", "check_clean_nested_c1", "check_budget_fixture"),
+    "others-3": ("check_integration_gate_account", "check_integration_scans", "check_gate_concurrency", "check_gate_budget",
+                 "check_integration_main_parser", "check_integration_tripwires_diff_config",
+                 "check_integration_public_ipv4_errors", "check_integration_worktree_config",
+                 "check_integration_self_rewrite", "check_providers", "check_hook", "check_tools"),
+}
+BASICS_PART = "others-3"
+PART_STEP = re.compile(r"^MERGE_GATE_TEST_PART=([a-z0-9-]+) \.venv/bin/python tests/merge-gate\.py$")
+
+
+def check_parts(workflow_steps: list[dict]) -> None:
+    """Every check in exactly one part; validate.yml runs each part once, as its own step, and this file only that
+    way (a step without a part would run everything a second time)."""
+    listed = [name for names in PARTS.values() for name in names]
+    assert sorted(listed) == sorted(CHECKS) and len(set(listed)) == len(listed), \
+        f"parts and checks differ: {sorted(set(listed) ^ set(CHECKS))} (each check in exactly one part)"
+    assert BASICS_PART in PARTS
+    runs = [line.strip() for step in workflow_steps for line in str(step.get("run") or "").splitlines()
+            if "tests/merge-gate.py" in line]
+    found = [m.group(1) for m in map(PART_STEP.match, runs) if m]
+    assert len(found) == len(runs) and sorted(found) == sorted(PARTS), \
+        f"validate.yml must run each part of tests/merge-gate.py once, as `MERGE_GATE_TEST_PART=<part> .venv/bin/python tests/merge-gate.py`: {runs}"
+
+
+def selected_part() -> tuple[str, list[str]]:
+    """(part or "", the names of the checks to run) from MERGE_GATE_TEST_PART."""
+    part = os.environ.get("MERGE_GATE_TEST_PART", "")
+    if not part:
+        return "", list(CHECKS)
+    if part not in PARTS:
+        sys.exit(f"merge gate: MERGE_GATE_TEST_PART={part!r} is not one of {', '.join(PARTS)}")
+    return part, [name for name in CHECKS if name in PARTS[part]]
 
 
 def main():
     drop_root()
-    check_real_workflows()
-    check_role()
-    checks = [globals()[name] for name in CHECKS]
+    reaper.install()  # after drop_root: it ends processes of the account the checks run as
+    part, names = selected_part()
+    check_parts([step for job in M.load(ROOT, "validate.yml")["jobs"].values() for step in job["steps"]])
+    basics = part in ("", BASICS_PART)
+    if basics:
+        check_real_workflows()
+        check_role()
+    checks = [globals()[name] for name in names]
     # MERGE_GATE_TEST_JOBS by hand, else TEST_JOBS (the gate's bound when it runs this as a step), else half the CPUs
     # granted (tests/fixtures/budget.py).
     jobs = int(os.environ.get("MERGE_GATE_TEST_JOBS") or budget.jobs(len(checks)))
@@ -4431,9 +5112,13 @@ def main():
         print(f"--- {name} ---\n{error}", file=sys.stderr)
     if failed:
         sys.exit(f"merge gate: {len(failed)} check(s) failed: {', '.join(name for name, _ in failed)}")
-    check_default_goal_and_docs()
-    check_tmpdir_worst_case()
-    print(f"merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok ({jobs} jobs)")
+    if basics:
+        check_default_goal_and_docs()
+        check_tmpdir_worst_case()
+    if part:
+        print(f"merge gate: part {part} ok: {len(names)} of {len(CHECKS)} checks{', with the basics' if basics else ''} ({jobs} jobs)")
+    else:
+        print(f"merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok ({jobs} jobs)")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,18 @@ route:
     - matchers: ['alertname=~"CiGateStepSlower|CiWorkflowSlower|CiQueueSlower"']
       receiver: discord
       repeat_interval: 24h
+    # The software lifecycle's slow states (TASK-131): a suspended Renovate, drift and an approval waiting last days.
+    - matchers: ['alertname=~"RenovateSuspended|VersionDrift|VersionApprovalPending"']
+      receiver: discord
+      repeat_interval: 24h
+    # Accessibility (TASK-104): an expiring certificate, a changed DNS answer and a slow name are warnings that last.
+    - matchers: ['alertname=~"AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow"']
+      receiver: discord
+      repeat_interval: 24h
+    # Operating-system patching (TASK-132): from a daily report; a reminder a day is enough.
+    - matchers: ['alertname=~"OsPatch.+"']
+      receiver: discord
+      repeat_interval: 24h
 # One cause, one alert (outage of 2026-12-07). Alerts of one name already go out as one message (group_by); these
 # rules keep the consequences of a cause that is already alerting out of the channel while it lasts. They stay
 # visible in Alertmanager (inhibited) and come back if they outlast the cause. docs/guides/alerts.md.
@@ -25,15 +37,28 @@ inhibit_rules:
   # (HostSilent, KubernetesNodeNotReady, PostgresMemberMissing, the Cilium agents, the pods), and every critical.
   - source_matchers: ['alertname="ProxmoxHostSilent"']
     target_matchers: ['alertname=~"LanDnsNotRedundant|EdgeNotRedundant|CiliumNodeUnreachable|KubernetesControlPlaneDegraded|EtcdMembersMissing"']
-  # Without kube-state-metrics there are no Ready series, and the count reads 0 of 3: the source alert says why.
+  # Without kube-state-metrics there are no Ready series, and the count reads 0 of 3; no series of the Renovate
+  # CronJob either (RenovateUnobserved, TASK-131): the source alert says why.
   - source_matchers: ['alertname="KubernetesMetricsSourceMissing"', 'job="kube-state-metrics"']
-    target_matchers: ['alertname="KubernetesControlPlaneDegraded"']
+    target_matchers: ['alertname=~"KubernetesControlPlaneDegraded|RenovateUnobserved"']
   # The same cause, one level down: a critical alert holds the warning of the same name family on the same host.
   - source_matchers: ['alertname="MemoryAvailableCritical"']
     target_matchers: ['alertname="MemoryAvailableLow"']
     equal: [instance]
   - source_matchers: ['alertname="MemoryThrashing"']
     target_matchers: ['alertname="MemoryStalling"']
+    equal: [instance]
+  - source_matchers: ['alertname="DiskAlmostFull"']
+    target_matchers: ['alertname="DiskFillingUp"']
+    equal: [instance, mountpoint]
+  - source_matchers: ['alertname="TmpfsFilling"']
+    target_matchers: ['alertname="DiskAlmostFull"']
+    equal: [instance, mountpoint]
+  - source_matchers: ['alertname="CpuSaturated"']
+    target_matchers: ['alertname="CpuPressureHigh"']
+    equal: [instance]
+  - source_matchers: ['alertname="SwapNearlyFull"']
+    target_matchers: ['alertname="SwapFilling"']
     equal: [instance]
   - source_matchers: ['alertname="EtcdWalFsyncVerySlow"']
     target_matchers: ['alertname="EtcdWalFsyncSlow"']
@@ -57,6 +82,35 @@ inhibit_rules:
   - source_matchers: ['alertname="PodRestarting"']
     target_matchers: ['alertname="PodContainerRestarted"']
     equal: [namespace, pod]
+  # Accessibility (TASK-104): a front door down, the LAN's DNS down or Authentik's sign-in page gone is one alert,
+  # not one per name behind it (the labels door and access come from ansible/vars/dns.yml). A door down does not hold
+  # AccessDnsAnswerChanged: the DNS probes ask the resolver directly, through no door.
+  - source_matchers: ['alertname="EdgeDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessSlow|AuthentikSignInUnavailable"', 'door="edge"']
+  # Every sign-in chain ends at auth.doku-lab.net, through the edge: with the edge down the cluster's sign-in names fail
+  # too. Held by EdgeDown directly, not through AuthentikSignInUnavailable (itself held by EdgeDown): Alertmanager's
+  # documentation does not say that an inhibited alert still inhibits.
+  - source_matchers: ['alertname="EdgeDown"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'access="sign-in"']
+  - source_matchers: ['alertname="ClusterIngressDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessSlow"', 'door="cluster"']
+  - source_matchers: ['alertname="LanDnsDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessDnsAnswerChanged|AccessSlow|AuthentikSignInUnavailable"']
+  # Authentik down: every sign-in name, and auth.doku-lab.net's own machine paths (health, OpenID discovery).
+  - source_matchers: ['alertname="AuthentikSignInUnavailable"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'access="sign-in"']
+  - source_matchers: ['alertname="AuthentikSignInUnavailable"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'host="auth.doku-lab.net"']
+  # A name that is a monitored host (pve-core, ...): the host's silence is the cause; AccessNotAsDeclared carries the
+  # host's instance (label monitored). Both host alerts fire for a Proxmox host; either holds it.
+  - source_matchers: ['alertname="ProxmoxHostSilent"']
+    target_matchers: ['alertname="AccessNotAsDeclared"']
+    equal: [instance]
+  - source_matchers: ['alertname="HostSilent"']
+    target_matchers: ['alertname="AccessNotAsDeclared"']
+    equal: [instance]
+  - source_matchers: ['alertname="EdgeCertificateExpiring"']
+    target_matchers: ['alertname="AccessCertificateExpiring"', 'door="edge"']
   - source_matchers: ['alertname="OpenProjectWorkerUnavailable"']
     target_matchers: ['alertname="WorkloadReplicasUnavailable"']
     equal: [namespace, deployment]

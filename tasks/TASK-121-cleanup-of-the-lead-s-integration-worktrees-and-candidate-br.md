@@ -3,11 +3,11 @@ id: TASK-121
 title: Cleanup of the lead's integration worktrees and candidate branches, with a dry run
 summary: One dry-run-first command removes an integration worktree under .local/integrate/ and its branch only when merged into main or named, never with uncommitted work
 type: task
-status: in-progress
+status: completed
 priority: medium
 milestone: M016
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - orchestration
 - lead
@@ -32,9 +32,11 @@ verification_commands:
 - make lead-cleanup
 evidence:
 - '2026-12-07 22:50Z-23:04Z: independent security review of the first delivery (ship after two majors: the gate check did not fail closed; the job-directory liveness rested on an unverified mapping) with the lead''s facts read on the workstation (jobs/<8 hex> is the first 8 characters of state.json''s sessionId; one ext4 filesystem); all ten findings fixed in eleven commits ending 245e6377, each with a test that fails without it; the lead read the lock handling and the Make quoting. NOT run live yet: the dry run of both parts (the script refuses while a gate holds the lock).'
+- '2026-12-07 23:40Z-23:48Z: the first gated run with this test (candidate f5974a32) FAILED at step 46 after 420 s, main unchanged: the test''s HeldLock helper read /proc/locks, which the gate''s units do not have (ProcSubset=pid). Fixed in the test (it waits until a non-blocking lock of its own is refused); tests/lead-cleanup.py PASS outside the sandbox and in a transient unit of the lead''s account with ProcSubset=pid, ProtectProc=invisible, PrivatePIDs and PrivateTmp. The script itself does not read /proc/locks.'
+- '2026-12-08 00:54Z (lead), LIVE: both dry runs read (.local/reviews/lead-cleanup-dry-1.out, -workers-1.out), then ''make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes'': removed 118 items (8 merged worktrees, 110 merged branches by ''branch -d''), 107 MB, rc 0, no refusal; the candidate''s worktree and the unmerged or dirty review trees were kept with their reasons. Workers'' part with ''--keep task-061b-netbox'': removed 32 items, 23 MB, the kept clone''s environment listed as kept. A dry run afterwards: 0 items. Free space unchanged at 54 GB (the items were small): the command is the routine, not the recovery of space.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: done
   agent: none
   workspace: ''
   branch: ''

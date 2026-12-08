@@ -156,6 +156,10 @@
     loop_var: agent_gate_tool
     label: "{{ agent_gate_tool.key }} {{ agent_gate_tool.value.version }}"
 
+# The providers the steps' inits install, for exactly the versions the lock files name (TASK-119).
+- name: Install the gate's provider mirror
+  ansible.builtin.import_tasks: merge_gate_providers.yml
+
 - name: Read the gate's groups
   ansible.builtin.command:
     argv: [id, -nG, "{{ agent_gate_user }}"]
@@ -206,7 +210,8 @@
 
     # PrivatePIDs= needs systemd 257 or later (the workstation has 259): this proof sets it unconditionally, so the role
     # fails here on an older systemd, as lead-integrate.sh refuses to gate there unless the lead sets
-    # MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1.
+    # MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1. With the keyring filter (TASK-124): had the manager's own setup of the unit's
+    # session keyring (KeyringMode=private) come after the filter, the unit would fail with 237/KEYRING here.
     - name: Start a sandboxed unit as the gate
       become: true
       become_user: "{{ agent_worker_lead }}"
@@ -214,13 +219,14 @@
         argv: [sudo, -n, systemd-run, --wait, --pipe, --collect, --quiet, --expand-environment=no,
                -p, "User={{ agent_gate_user }}", -p, "Group={{ agent_gate_user }}",
                -p, PrivateTmp=yes, -p, PrivateDevices=yes, -p, NoNewPrivileges=yes, -p, RestrictSUIDSGID=yes,
-               -p, RemoveIPC=yes, -p, ProtectSystem=strict, -p, ProtectHome=yes, -p, ProtectProc=invisible,
+               -p, RemoveIPC=yes, -p, "SystemCallFilter=~add_key keyctl request_key", -p, SystemCallErrorNumber=EPERM,
+               -p, ProtectSystem=strict, -p, ProtectHome=yes, -p, ProtectProc=invisible,
                -p, ProcSubset=pid, -p, PrivatePIDs=yes, -p, InaccessiblePaths=-/run/dbus,
                -p, PrivateNetwork=yes, -p, RestrictAddressFamilies=AF_UNIX,
                -p, "ReadWritePaths={{ agent_gate_root }}/runs/proof",
                -p, "BindPaths={{ agent_gate_root }}/runs/proof:{{ agent_gate_home }}",
                -p, KillMode=control-group, -p, RuntimeMaxSec=60, -p, MemoryMax=256M, -p, MemoryHigh=192M,
-               -p, TasksMax=16,
+               -p, OOMPolicy=stop, -p, TasksMax=16,
                -p, UMask=0077, -p, "WorkingDirectory={{ agent_gate_root }}/runs/proof",
                -p, "Environment=PATH=/usr/bin:/bin", -p, "Environment=HOME={{ agent_gate_root }}/runs/proof",
                /usr/bin/id, -un]

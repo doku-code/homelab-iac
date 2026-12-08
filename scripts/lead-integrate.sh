@@ -117,11 +117,29 @@ report_timeout=${LEAD_INTEGRATE_REPORT_TIMEOUT:-60}
 [[ $report_timeout =~ ^[1-9][0-9]{0,3}$ ]] || die "LEAD_INTEGRATE_REPORT_TIMEOUT must be a number of seconds from 1 to 9999"
 stray_roots=${MERGE_GATE_STRAY_ROOTS:-/ /tmp /var/tmp /dev/shm /run}
 stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/lib/containers}  # empty: nothing left out
+# What a steps or checks unit can write outside its run directory, from its properties in run_unit's gate_argv
+# (TASK-118 correction 5): ProtectSystem=strict and ProtectHome=yes make every path read-only but ReadWritePaths=$run
+# and BindPaths=$run/home:<the gate's home> (both below $gate_runs, removed after the unit); PrivateTmp=yes puts /tmp
+# and /var/tmp in the unit's own directories below the host's /tmp and /var/tmp (removed when it stops);
+# PrivateDevices=yes leaves the host's /dev/shm writable. RemoveIPC=yes removes its IPC objects. Between units only
+# these are searched; the full search runs before the first unit and after the last, before main moves.
+write_set=${MERGE_GATE_WRITE_SET:-/tmp /var/tmp /dev/shm}  # an override for the offline tests
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
-runtime_max=2h memory_max=8G tasks_max=4096
+runtime_max=2h memory_max=5G tasks_max=4096
+# The kernel keyrings (TASK-124): systemd's default KeyringMode=private gives each unit a session keyring of its own, but
+# the gate account's user keyring and persistent keyring are shared by all its units and no search between units sees
+# them. No step uses keyrings, so both units refuse the three calls that reach them (EPERM, not a SIGSYS kill): no unit
+# can leave a key there for a later one. A deny-list keeps every other call as it was (systemd.exec(5)).
+keyring_calls="add_key keyctl request_key"
 # The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
 # memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
-memory_high=6G
+# From the measured peaks (TASK-118, 2026-12-07, the steps unit under the CPU budget: 2.3, 1.9 and 1.7 GiB, page cache
+# included, 4 jobs; the budget allows 5 at most): MemoryHigh about 1.7 times the highest, MemoryMax one more GiB. Past
+# MemoryMax the kernel kills inside the unit and OOMPolicy=stop (pinned below, not left to the manager's default) stops
+# the whole unit, which fails: a failed gate run, main does not move. Never just the killed process with the unit going
+# on, where a step waiting for a subprocess to fail could take the kill for the failure it expected. The workers'
+# slice (the agent_worker role) keeps MemoryHigh=6G: 4 + 6 GiB of high marks leave 5.4 of the workstation's 15.4 GiB.
+memory_high=4G
 # The units' resource figures for the report (TASK-118): the lead reads each unit's cgroup counters every few seconds
 # while it runs (sample_unit below); LEAD_INTEGRATE_CGROUP_ROOT exists for the offline tests' fake tree.
 sample_every=${LEAD_INTEGRATE_SAMPLE_SECONDS:-2}
@@ -349,6 +367,22 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 has_gate() { local f; for f in "${gate_files[@]}"; do git cat-file -e "$1:$f" 2>/dev/null || return 1; done; }
+# Does the candidate's steps unit run other code than main's (TASK-118, correction 1)? The two steps units get the same
+# inputs except the executor: the same candidate commit (the steps run in its checkout), the same plan (main's
+# parser, lead-side, on the candidate's workflows against main's: copy_gate's --emit has no input from the copied
+# commit), main's harness, main's .gitleaksignore with the accepted exceptions, the same network (main's parser) and
+# the same properties (run_unit: only the unit's and the run directory's names carry the label). What copy_gate takes
+# from the commit it copies is gate_files, and nothing else: the executor. Identical entries (mode and blob) in base
+# and candidate: the candidate's unit would repeat main's. Anything unreadable counts as different: the unit runs.
+executor_differs() {  # executor_differs <base> <candidate>
+  local f a b
+  for f in "${gate_files[@]}"; do
+    a=$(git ls-tree --full-tree "$1" -- "$f" 2>/dev/null) || return 0
+    b=$(git ls-tree --full-tree "$2" -- "$f" 2>/dev/null) || return 0
+    [[ -n $a && $a == "$b" ]] || return 0
+  done
+  return 1
+}
 bootstrap=0
 has_gate "$base" || bootstrap=1
 
@@ -688,17 +722,29 @@ check_gate_dir() {  # every entry the lead's, group gate, directories 2550, file
               -o \( -type f ! -perm 440 \) -o \( ! -type d ! -type f \) \) -print -quit)
   [[ -z $odd ]] || die "$odd in the gate's code copy is not $lead_user:$gate_group 2550/0440 (refusing to run the gate)"
 }
-gate_idle() {  # nothing may run as the gate account, and it may own nothing outside its runs directory
-  local rc=0 roots
+gate_idle() {  # gate_idle full|write-set|none <when>: nothing may run as the gate account, and it may own nothing
+               # outside its runs directory (full: the stray roots; write-set: what a unit can write; none: pgrep only)
+  local rc=0 roots kind=$1 when=$2 scan_start
   pgrep -u "$gate_user" >/dev/null || rc=$?
   [[ $rc == 1 ]] || die "processes of $gate_user are running (pgrep exit $rc): refusing to gate"
-  read -r -a roots <<<"$stray_roots"
+  [[ $kind != none ]] || return 0
+  scan_start=$(us_now)
+  if [[ $kind == full ]]; then read -r -a roots <<<"$stray_roots"; else read -r -a roots <<<"$write_set"; fi
+  # Each root a plain absolute path (as the prune list: find takes a leading dash as an expression) and an existing
+  # directory (a typo would be skipped by find with exit 1, which is also its exit status for a vanished file).
+  local root
+  [[ ${#roots[@]} -gt 0 ]] || die "no root to search for files of $gate_user ($kind)"
+  for root in "${roots[@]}"; do
+    [[ $root == / || ( $root =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $root != *..* && $root != *//* && $root != */. && $root != */./* ) ]] \
+      || die "a root of the search for files of $gate_user is not a plain absolute path: $(clean <<<"$root")"
+    [[ -d $root && ! -L $root ]] || die "a root of the search for files of $gate_user is not an existing directory: $(clean <<<"$root")"
+  done
   # A container engine's storage holds image layers whose files carry numeric owners from inside the images; one of
   # them can equal the gate account's uid without being its file. Such a directory is left out only while it is a
   # real directory of root:root that no other account can enter (700 or 710, so the gate account cannot have put
   # anything there); each one left out is named. A name is a plain absolute path: find's -path takes a pattern.
-  local dir dirs prune=()
-  read -r -a dirs <<<"$stray_prune"
+  local dir dirs=() prune=()
+  [[ $kind != full ]] || read -r -a dirs <<<"$stray_prune"
   for dir in "${dirs[@]}"; do
     [[ $dir =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $dir != *..* && $dir != *//* && $dir != */. && $dir != */./* ]] \
       || die "MERGE_GATE_STRAY_PRUNE: $dir is not a plain absolute path"
@@ -709,15 +755,33 @@ gate_idle() {  # nothing may run as the gate account, and it may own nothing out
   rc=0
   sudo -n find "${roots[@]}" -mindepth 1 -xdev \( -path "$gate_runs" "${prune[@]}" \) -prune -o -user "$gate_user" -print \
     > "$private/strays" 2> "$private/strays.err" || rc=$?
-  if grep -q '^sudo:' "$private/strays.err" || [[ $rc -gt 1 ]]; then
-    cat "$private/strays.err" >&2
-    die "cannot search for files of $gate_user (find exit $rc)"
+  # find's error output: a file that vanished below a root during the walk (a live host's /tmp and /run) is no
+  # failure; any other line is (a root's own error, a directory it could not read, sudo's refusal).
+  local line others=""
+  while IFS= read -r line; do
+    if [[ $line =~ ^find:\ (\'|‘)(/.+)(\'|’):\ No\ such\ file\ or\ directory$ ]]; then
+      local path=${BASH_REMATCH[2]} below=0
+      for root in "${roots[@]}"; do
+        [[ $path == "${root%/}"/* && $path != "$root" ]] && below=1
+      done
+      [[ $below == 1 ]] && continue
+    fi
+    others+=$line$'\n'
+  done < "$private/strays.err"
+  if [[ -n $others || $rc -gt 1 ]]; then
+    head -n 20 <<<"$others" | clean >&2
+    die "cannot search for files of $gate_user (find exit $rc; its errors above)"
   fi
+  local seconds
+  seconds=$(awk -v us=$(( $(us_now) - scan_start )) 'BEGIN { printf "%.1f", us / 1e6 }')
+  echo "lead-integrate: searched ${roots[*]} for files of $gate_user ($kind, $when): ${seconds}s"
+  printf 'scan\t%s\t%s\t%s\n' "$kind" "$when" "$seconds" >> "$private/lead.tsv"
   if [[ -s $private/strays ]]; then
     head -n 20 "$private/strays" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/  /' >&2
     die "files of $gate_user exist outside $gate_runs (above; $(wc -l < "$private/strays") in all): remove them before gating"
   fi
 }
+full_scans=0
 # The unit's resource figures, read by the lead from the kernel (TASK-118): the unit's cgroup (the manager's
 # ControlGroup property) has cpu.stat (usage_usec, throttled_usec: time its quota held it back), pids.peak and
 # memory.peak, readable by any account and writable by none of the unit's processes. They exist only while the unit
@@ -779,7 +843,10 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   unit_out=$private/$label.$mode.$sha.out
   check_gate_root
   check_gate_dir "$dir"
-  gate_idle
+  # The full search once, before the first unit; before a later one pgrep only: the unit before it was followed by
+  # a search of its write set, and nothing has run as the gate account since.
+  if [[ $full_scans == 0 ]]; then gate_idle full "before the first unit"; full_scans=1
+  else gate_idle none "before the $label $mode unit"; fi
   # No run may read an earlier one: leftovers of an interrupted run go (the lock and gate_idle say none is live).
   for old in "$gate_runs"/run.*; do
     [[ -e $old ]] && { sudo -n rm -rf --one-file-system -- "$old"; echo "lead-integrate: removed the leftover $old"; }
@@ -863,9 +930,11 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   gate_argv=(systemd-run --wait --pipe --collect --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
+    -p SystemCallFilter="~$keyring_calls" -p SystemCallErrorNumber=EPERM
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
-    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p TasksMax="$tasks_max"
+    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p OOMPolicy=stop
+    -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
     -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run" -p Environment=MERGE_GATE_MODE="$mode"
@@ -944,7 +1013,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   # The output above is all that is kept: the run directory goes, so no later run can read it.
   sudo -n rm -rf --one-file-system -- "$run" || die "could not remove $run"
   current_run=""
-  gate_idle
+  gate_idle write-set "after the $label $mode unit"
 }
 only_result() {  # only_result <result word> <what>: exactly one "merge-gate: <word> " line, and no gate line after it
   # A step runs as the same account as the gate's bash and can write to the unit's output (/proc/<pid>/fd/1), also
@@ -1038,7 +1107,7 @@ apply_maps_patch() {  # the gate's generated-docs patch, only onto generated fil
 }
 
 log=$stamps/integrate.$(date +%Y%m%d%H%M%S).log
-summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0
+summary="" summary_candidate="" checks_summary="" maps_stat="" skipped_cases="" skipped_total=0 candidate_gate=""
 for attempt in 1 2; do
   sha=$(git -C "$wt" rev-parse HEAD)
   tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
@@ -1057,15 +1126,28 @@ for attempt in 1 2; do
   fi
   if [[ $stale == 0 && -n $changed && $bootstrap == 0 ]]; then
     has_gate "$sha" || die "the candidate removes the merge gate; main unchanged, nothing pushed"
-    copy_gate "$sha"; run_unit steps candidate "$gate_dir"
-    [[ $unit_rc == 3 ]] && stale=1
-    [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
-    if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
+    if executor_differs "$base" "$sha"; then
+      candidate_gate=""
+      copy_gate "$sha"; run_unit steps candidate "$gate_dir"
+      [[ $unit_rc == 3 ]] && stale=1
+      [[ $unit_rc == 0 || $unit_rc == 3 ]] || die "the candidate merge gate failed (exit $unit_rc, log $log); main unchanged, nothing pushed; worktree kept: $wt"
+      if [[ $unit_rc == 0 ]]; then check_pass candidate; summary_candidate=$gate_summary; collect_skipped skipped_case_candidate; fi
+    else
+      # Every other check of a gate change stands (--accept-gate-change, the workflow and harness.yaml checks above).
+      candidate_gate="skipped (executor identical)"
+      # For the report at once (main's merge-gate-report.py reads lead.tsv beside units.tsv; an older one ignores it):
+      # a run that fails later still reports the skip.
+      printf 'candidate_gate\t%s\n' "$candidate_gate" >> "$private/lead.tsv"
+      echo "lead-integrate: the candidate's gate is not run: ${gate_files[*]} are main's, so its steps unit would repeat main's" | tee -a "$log"
+    fi
   fi
   [[ $stale == 1 ]] || break
   [[ $attempt == 1 ]] || die "the generated docs are still stale after applying the gate's patch; worktree kept: $wt"
   apply_maps_patch
 done
+# The full search again after the last unit, before anything is stamped or main moves: what a unit could have left
+# outside its write set (a misconfigured property) is found here.
+gate_idle full "after the last unit"
 cp -- "$log" "$stamps/$sha.log"
 if [[ -n $plan_notes ]]; then
   echo "lead-integrate: !!! this candidate changes main's CI steps (the gate ran the candidate's version):"
@@ -1083,6 +1165,7 @@ stamp=$stamps/$sha.ok
     "$sha" "$tree" "$ref" "$source_sha" "$base" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$checks_summary" "$summary"
   [[ -z $summary_candidate ]] || printf 'summary_candidate_gate=%s\n' "$summary_candidate"
   [[ -z $changed ]] || printf 'gate_change=%s\n' "$changed"
+  [[ -z $candidate_gate ]] || printf 'candidate_gate=%s\n' "$candidate_gate"
   [[ -z $plan_notes ]] || sed -E 's/^CHANGED RUN STEP \(same name, other body\): /changed_step=/;
                                   s/^MOVED RUN STEP \(another order than main\): /moved_step=/;
                                   s/^REMOVED RUN STEP \(main runs it, the candidate does not\): /removed_step=/;
@@ -1092,6 +1175,7 @@ stamp=$stamps/$sha.ok
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
+  printf 'syscall_deny=%s (EPERM, both units)\n' "$keyring_calls"
   [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
   [[ ${#env_overrides[@]} == 0 ]] || printf 'env_override=%s\n' "${env_overrides[@]}"
   printf '%s' "$maps_stat"

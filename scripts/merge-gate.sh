@@ -27,7 +27,10 @@
 #   MERGE_GATE_BASE              base commit (local: planned too, removed run steps refused; always named in PASS)
 #   MERGE_GATE_ACCEPT_REMOVED=1  local: accept removed run steps
 #   MERGE_GATE_TOOLS             root-owned tool directory to verify (ansible/roles/agent_worker); "none": skip
-#                                the verification, the result line then says tools=unverified
+#                                the verification, the result line then says tools=unverified. With it, the steps'
+#                                providers come only from its mirror (<tools>/providers, TASK-119): the candidate's
+#                                lock files are checked against it before any step, and TF_CLI_CONFIG_FILE is set to
+#                                <tools>/providers.tfrc; with "none", the environment's own CLI configuration decides
 #   MERGE_GATE_PYTHON            interpreter with PyYAML for the parser and the harness (default /usr/bin/python3)
 #   MERGE_GATE_CONTROLLER_PYTHON Python 3.14 for the controller venv (default <tools>/python/bin/python3.14)
 #   MERGE_GATE_HARNESS           the trusted agent harness (main's tools/agent-harness) for `harness docs index`;
@@ -192,6 +195,20 @@ else
   echo "merge-gate: harness: $harness_dir"
 fi
 verify_tools
+# The provider mirror (TASK-119): every provider version a lock file of the candidate names must be in the role's
+# root-owned mirror with one of that lock file's zh hashes, before any step runs; then every step's tofu and terraform
+# read this CLI configuration (a filesystem mirror, no `direct`: no registry) instead of a ~/.terraformrc or the
+# environment the gate was started with. Each init still checks the zip against the lock file (-lockfile=readonly).
+if [[ $tools_dir != none ]]; then
+  "$plan_python" -I -B "$steps_parser" --check-providers "$co" "$tools_dir" > "$work/logs/providers.log" 2>&1 \
+    || { cat "$work/logs/providers.log"; fail "the candidate's lock files name providers the gate's mirror does not serve; nothing was run"; }
+  cat "$work/logs/providers.log"
+  TF_CLI_CONFIG_FILE=$tools_dir/providers.tfrc
+  export TF_CLI_CONFIG_FILE
+  echo "merge-gate: providers: the mirror in $tools_dir/providers only (TF_CLI_CONFIG_FILE=$TF_CLI_CONFIG_FILE)"
+else
+  echo "merge-gate: providers: not from the gate's mirror (MERGE_GATE_TOOLS=none): this environment's CLI configuration decides"
+fi
 # Steps' mktemp and the docs workflow's harness venv stay in the gate's directory, not the shared /tmp.
 MERGE_GATE_TMP=$work/tmp TMPDIR=$work/tmp
 export PATH MERGE_GATE_CONTROLLER_PYTHON MERGE_GATE_TMP TMPDIR

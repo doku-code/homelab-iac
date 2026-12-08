@@ -13,11 +13,39 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
+      # Disks (TASK-125). The workstation's root went from about 53 % to 76 % (28 GB of 118 GB free) in the days before
+      # 2026-12-07 and nothing warned: DiskAlmostFull wants 85 %. 30 days of every host (the lead's read of
+      # VictoriaMetrics, 39 real filesystems): 36 never above 50 %, the k3s servers' roots flat at 56 and 52 %,
+      # pve-compute's root 71 % at its peak while it was emptied, none above 85 %. DiskFillingUp warns in time with
+      # two branches, each catching what the other misses on that day:
+      # - full within 4 days at the last day's rate (predict_linear over 1d, 4 days ahead), above 60 %: a fill of
+      #   20 GB in three days warns near 70 %, days before 85 %. A day's window smooths a session's or a gate's burst;
+      #   4 days leave a weekend to act. The 60 % floor keeps a large upload (an ISO on a Proxmox host, a k3s server
+      #   pulling images) quiet on the hosts as they are: the highest today is 56 %. A disk above 60 % may still warn
+      #   during an upload of several GB, which is a fair question to ask of it.
+      # - above 75 %: a fill too slow to predict 4 days ahead (the same 20 GB over a week) still warns, at 75 % and
+      #   not at 76 %. Quiet on all 39 (the highest, 71 %, was pve-compute's past peak, falling).
+      # For an hour: a short spike is not a fill. tmpfs is left to TmpfsFilling (its fill takes minutes, not days).
+      - alert: DiskFillingUp
+        expr: '((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.75) or ((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.60 and predict_linear(node_filesystem_avail_bytes{fstype!="tmpfs"}[1d], 345600) < 0)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full and filling: over 75 %, or full within 4 days at the last day's rate{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+      # Unchanged (TASK-125 kept it): over 85 % for 15 minutes, a warning (one channel; only a critical repeats every
+      # hour). With DiskFillingUp before it, it is the level that says act now; it holds DiskFillingUp of the same disk.
       - alert: DiskAlmostFull
         expr: '(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85'
         for: 15m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full"}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+      # A tmpfs /tmp (measured on the workstation only: its 7.6 GB hold the sessions' scratch directories). It fills in
+      # minutes, not days, and a full /tmp fails every session's and the gate's writes at once; its pages are memory
+      # (and swap). Three quarters for 10 minutes leaves under 2 GB. It holds DiskAlmostFull of the same mount.
+      - alert: TmpfsFilling
+        expr: '(1 - node_filesystem_avail_bytes{fstype="tmpfs", mountpoint="/tmp"} / node_filesystem_size_bytes{fstype="tmpfs", mountpoint="/tmp"}) > 0.75'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} /tmp (tmpfs, memory) is {{ $value | humanizePercentage }} full: the sessions' and the gate's writes fail when it is full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
       # Memory (outage of 2026-12-07: k3s-server-03, 6 GiB and no swap, sat at 13-15 % available for two hours, then
       # thrashed and the kernel killed processes; the old rule wanted under 8 % for 15 minutes and never fired).
       # Available memory averaged over 10 minutes so that a short rise does not restart `for`: under 15 % warns
@@ -54,6 +82,37 @@ groups:
         for: 0m
         labels: {severity: warning}
         annotations: {summary: "The kernel of {{ $labels.instance }} killed {{ $value | humanize }} process(es) for lack of memory in 10 minutes (journalctl -k -g oom on it)"}
+      # CPU (2026-12-07, the workstation mgmt-control-01: 12 CPUs saturated, load above 20, steal 11 to 12 %, then all
+      # 4 GiB of swap used and a reboot; no rule watched either, and the host sent nothing). Pressure stall (PSI cpu
+      # "some": the share of time at least one runnable task waited for a CPU) says the saturation itself, whatever the
+      # number of CPUs, where load per CPU counts tasks waiting on disks too. 60 % sustained for 30 minutes warns: longer
+      # than one merge-gate unit at its budget (about 25 minutes, TASK-118) and well above a busy host's normal share.
+      # 90 % for 15 minutes is critical: a runnable task waiting nearly all the time, as with load 20 on 12 CPUs.
+      # For every host: no threshold needs the workstation's own value (its pressure under the budget is to be read).
+      - alert: CpuPressureHigh
+        expr: 'rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.60'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Tasks on {{ $labels.instance }} waited for a CPU {{ $value | humanizePercentage }} of the time for 30 minutes (top; on the workstation: systemd-cgtop, the merge gate and the workers' slice)"}
+      - alert: CpuSaturated
+        expr: 'rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.90'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.instance }} is CPU-saturated: tasks waited for a CPU {{ $value | humanizePercentage }} of the time for 15 minutes (load climbs, timeouts follow)"}
+      # Swap: a host without swap (SwapTotal 0) gives no series. The kernel parks idle pages in swap, so some use is
+      # normal on a long-running host; three quarters used for 30 minutes means pages still needed went out (the
+      # memory alerts say whether it thrashes); 95 % for 10 minutes is critical: the next allocation that finds no
+      # page is the OOM killer's (the workstation's 4 GiB were full on 2026-12-07).
+      - alert: SwapFilling
+        expr: '(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.75'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} has used {{ $value | humanizePercentage }} of its swap for 30 minutes (free -h; the memory alerts)"}
+      - alert: SwapNearlyFull
+        expr: '(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes) / (node_memory_SwapTotal_bytes > 0) > 0.95'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.instance }} has used {{ $value | humanizePercentage }} of its swap: next comes the OOM killer"}
   - name: postgresql
     rules:
       # A sum or count over no series is no sample, not 0: every count of healthy members here adds `or vector(0)`, so
@@ -168,6 +227,11 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "192.168.0.21 accepts no connection for 2 minutes: the names outside k3s (Git, Proxmox, TrueNAS, media) do not answer"}
+      - alert: ClusterIngressDown
+        expr: 'probe_success{job="integrations/blackbox/cluster-ingress"} == 0'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "192.168.0.45:443 accepts no connection for 2 minutes: the names of applications in k3s (Homepage, Argo CD, NetBox, the wiki, OpenProject) do not answer (kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik; kube-vip)"}
       - alert: EdgeNotRedundant
         expr: 'probe_success{job=~"integrations/blackbox/edge-0."} == 0 or up{job="edge"} == 0'
         for: 10m
@@ -184,13 +248,51 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}
       # Every host's own resolver (alloy_agent, TASK-091): an internal name asked the way the host's programs ask it.
-      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every web probe
-      # by name (ServiceNotAnswering for many services at once) follows. docs/guides/name-resolution-on-guests.md.
+      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every access
+      # probe (AccessNotAsDeclared for many names at once, TASK-104) and the web probes by name follow. docs/guides/name-resolution-on-guests.md.
       - alert: InternalNamesNotResolving
         expr: 'probe_success{job="integrations/blackbox/internal-name"} == 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }} has not resolved git.doku-lab.net to a LAN address for 5 minutes (no answer, no such name, or a public address): what it reaches by name fails, its services may still be up (resolvectl status on it; docs/guides/name-resolution-on-guests.md)"}
+  # The access probes (TASK-104): each name as a person or a machine meets it, written by scripts/access-probes.py
+  # from the declaration in ansible/vars/dns.yml (labels host, access, door, check, path). One cause behind many names
+  # is one alert: EdgeDown, ClusterIngressDown, LanDnsDown and the sign-in page of auth.doku-lab.net hold these
+  # (alertmanager.yml.j2). Never one per upstream release or per request: one series per name and path.
+  - name: accessibility
+    rules:
+      # The value is the last HTTP status: 0 is no answer (connection, TLS, DNS) or a redirect loop; 200 on a page means
+      # it ended on Authentik's sign-in, 200 on a sign-in name that it ended on another page; 30x on a machine path or a
+      # refusal is a redirect where none may be. A name that is a monitored host (label monitored, ansible/vars/dns.yml)
+      # carries that host's instance, so HostSilent / ProxmoxHostSilent for it hold this alert (alertmanager.yml.j2).
+      - alert: AccessNotAsDeclared
+        expr: 'label_replace(probe_http_status_code{check="http"}, "instance", "$1", "monitored", "(.+)") and on(job) probe_success{check="http"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}{{ $labels.path }} (declared {{ $labels.access }}) has not answered as declared for 5 minutes: last status {{ $value }} (0: no answer, TLS, or a redirect loop; docs/guides/tracing-a-failed-request.md)"}
+      # Authentik's own sign-in page: without it nobody signs in anywhere, and every sign-in name fails with it (held).
+      - alert: AuthentikSignInUnavailable
+        expr: 'probe_success{check="http", host="auth.doku-lab.net", access="sign-in"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "https://auth.doku-lab.net does not lead to Authentik's sign-in page for 5 minutes: nobody can sign in to Homepage, Hubble, the media tools or the OpenID Connect applications"}
+      # One certificate per front door (the edge's and the cluster's wildcard): one alert each, not one per name. A
+      # sign-in chain's last hop is auth.doku-lab.net (the edge's certificate), not its door's: not counted.
+      - alert: AccessCertificateExpiring
+        expr: 'min by (door) (probe_ssl_earliest_cert_expiry{check="http", access!="sign-in"}) - time() < 14 * 86400'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "A certificate served through the {{ $labels.door }} front door ends in {{ $value | humanizeDuration }}: its renewal fails (edge: make edge-status; cluster: cert-manager's Certificate)"}
+      - alert: AccessDnsAnswerChanged
+        expr: 'probe_success{check="dns"} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "192.168.0.20 has not answered {{ $labels.host }} with exactly its declared address for 10 minutes (ansible/vars/dns.yml; make dns-configure, or a change made in AdGuard's interface)"}
+      - alert: AccessSlow
+        expr: 'avg_over_time(probe_duration_seconds{check="http"}[15m]) > 3 and probe_success{check="http"} == 1'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}{{ $labels.path }} answers as declared but took {{ $value | humanizeDuration }} on average over 15 minutes"}
   - name: truenas
     rules:
       - alert: TrueNASSilent
@@ -497,9 +599,11 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}
-  # Proxmox Backup Server (TASK-066): its exporter on the server, scraped from this VM (infrastructure.alloy). The
-  # server's own failed jobs also arrive directly from it (notification target alertmanager); these rules cover what
-  # no notification says: the server silent, the datastore filling, a guest whose backup stopped arriving.
+  # Proxmox Backup Server (TASK-066): its exporter on the server (pbs-exporter 0.11.0), scraped from this VM
+  # (infrastructure.alloy): the server silent, the datastore filling, a guest whose backup stopped arriving or did not
+  # verify, the server's own disk and memory. PBS sends no notification, and that exporter reports no job result (no
+  # garbage collection, prune, verify or sync outcome: TASK-127, tests/pbs.py EXPORTER_METRICS): a failed prune or
+  # garbage collection is seen only on the PBS card (failed tasks, 24 h) and in its task log.
   - name: backups
     rules:
       - alert: PBSDown
@@ -538,11 +642,29 @@ groups:
         for: 8d
         labels: {severity: warning}
         annotations: {summary: "Fewer than the 3 k3s servers have a backup in namespace doku-lab/k3s of Proxmox Backup Server"}
-      - alert: PBSJobFailed
-        expr: 'pbs_job_last_run_success{job="pbs"} == 0'
-        for: 5m
+      # Verification (TASK-127): 1 only when the newest finished backup of a guest verified ok; 0 is failed or not yet
+      # verified. The verify job runs daily at 06:00 (role pbs, pbs_verify): a backup made just after it waits almost a
+      # day, so only a day and two hours of 0 is a failure: a failed verification (0 from its backup at 01:30 until the
+      # next one verifies at 06:00 the day after, 28.5 h: fires at 03:30, clears at 06:00 when that one is ok) or a
+      # verify job that does not run. The 26 h start again after a gap in the series longer than the lookback (PBS or
+      # its exporter down: PBSDown's case); a vmalert restart keeps them (state restored through remoteRead).
+      - alert: PBSBackupNotVerified
+        expr: 'pbs_snapshot_vm_last_verify{job="pbs"} == 0'
+        for: 26h
         labels: {severity: warning}
-        annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
+        annotations: {summary: "The newest backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) in {{ $labels.namespace }} has not verified ok for over a day"}
+      # The server's own system disk (logs, task logs, configuration; the datastore is apart) and memory, as PBS reads
+      # them (/nodes/localhost/status: used memory is total minus available, so the page cache does not count).
+      - alert: PBSSystemDiskAbove85
+        expr: 'pbs_host_disk_used{job="pbs"} / pbs_host_disk_total{job="pbs"} > 0.85'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The system disk of Proxmox Backup Server is over 85% full"}
+      - alert: PBSMemoryHigh
+        expr: 'pbs_host_memory_used{job="pbs"} / pbs_host_memory_total{job="pbs"} > 0.9'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Proxmox Backup Server has used over 90% of its memory for 30 minutes"}
   # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on the members of doku-pg writes
   # the repository's state every 10 minutes (pgbackrest-run metrics, node_exporter's textfile collector, job "node").
   # Every member reads the same repository, and only the primary reports WAL archiving, so the rules take the newest
@@ -744,3 +866,96 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has reported no success in seven days: it never ran, never succeeded, or stopped pushing (make netbox-autosync-install; Windmill f/wiki/freshness)"}
+  # Software lifecycle (TASK-131, services/renovate/README.md "Version metrics"): Renovate's run, from kube-state-metrics'
+  # series of its CronJob, and the gauges its last container pushes after each successful run (homelab_renovate_*,
+  # services/renovate/versions.py; one sample every four hours, so only *_over_time sees them between runs). Nothing
+  # here fires per upstream release: one rule per run state, drift per component only after a day, approval per risk
+  # class. The slow ones repeat once a day (alertmanager.yml.j2).
+  - name: software-lifecycle
+    rules:
+      # Two schedules (every four hours) without a completed run; a suspended CronJob is RenovateSuspended instead.
+      - alert: RenovateRunStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="renovate", cronjob="renovate"} > 28800) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"} == 0)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Renovate last completed a run {{ $value | humanizeDuration }} ago (two schedules are 8 hours): kubectl -n renovate get jobs, then logs -c renovate of the last one"}
+      - alert: RenovateSuspended
+        expr: 'kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"} == 1'
+        for: 1d
+        labels: {severity: warning}
+        annotations: {summary: "The Renovate CronJob has been suspended for over a day: no update is detected and the version dashboard ages (resume it, or record why it stays suspended)"}
+      - alert: RenovateUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob renovate/renovate: it is gone or kube-state-metrics does not report it, and the Renovate alerts cannot fire"}
+      # Renovate completed a run, and its push is missing: the container versions could not read the report or
+      # VictoriaMetrics refused it (kubectl -n renovate logs -c versions). For 6h: two runs in a row. A Job that failed,
+      # versions' own failures outside its script included (image never pulled, OOMKilled), is RenovateRunStale.
+      - alert: VersionMetricsStale
+        expr: '(max(kube_cronjob_status_last_successful_time{namespace="renovate", cronjob="renovate"}) - max(last_over_time(homelab_renovate_report_timestamp_seconds[7d])) > 3600) or absent_over_time(homelab_renovate_report_timestamp_seconds[7d])'
+        for: 6h
+        labels: {severity: warning}
+        annotations: {summary: "Renovate completes its runs but the version metrics are not pushed: the version dashboard is stale (kubectl -n renovate logs -c versions of the last job)"}
+      # The image and tag Git deploys (only where the pin is the tag of an image written in a Deployment, StatefulSet or
+      # DaemonSet manifest) runs in no container of its namespace, while the image runs there at another tag, for a day:
+      # Argo CD out of sync, a rollout that did not finish, or a change made by hand. A component that does not run at all
+      # is not drift. Only the newest image series of a component counts (its value is the push time), so the pin
+      # before a bump does not linger. The tag only: a new digest under the same tag is not seen.
+      - alert: VersionDrift
+        expr: >-
+          max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_image[12h])))
+          unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?"), "version", "$1", "image_spec", "[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?")
+          and on(namespace, repository) label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?")
+        for: 1d
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.component }}: Git deploys {{ $labels.repository }}:{{ $labels.version }} in {{ $labels.namespace }}, and for a day no container there runs that tag (Argo CD sync, a stuck rollout, a hand change)"}
+      # One alert per risk class, never per package: platform-base (renovate.json's approval list) or ordinary (then a
+      # major). The age is the update's release date (Renovate records no date for the approval itself): 14 days.
+      # The risk comes from the newest info series of each component, one per component even after a risk change.
+      - alert: VersionApprovalPending
+        expr: >-
+          max by (risk) (
+            (time() - last_over_time(homelab_renovate_component_approval_released_timestamp_seconds[12h]))
+            + on(component) group_left(risk) (0 * max by (component, risk) (last_over_time(homelab_renovate_component_info[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_info[12h]))))
+            and on(component) (last_over_time(homelab_renovate_component_state{state="needs_approval"}[12h]) == 1)
+          ) > 1209600
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "An update of class {{ $labels.risk }} released {{ $value | humanizeDuration }} ago still awaits approval on the Dependency Dashboard (version dashboard, Pending)"}
+  # Operating-system patching (TASK-132, docs/guides/operating-system-patching.md): what the daily report
+  # (os-patching-report.timer on the workstation, 09:00 plus up to 15 minutes) pushes once a day. A host's current
+  # value is the last sample of 60 hours: one day without a report (48 hours between two) plus the timer's delay and
+  # a margin, so neither the delay nor a missed day makes a rule resolve and fire again. The week-old value is the
+  # same window 7 days earlier. Warnings, repeated once a day (alertmanager.yml.j2); one message per alert name.
+  - name: os-patching
+    rules:
+      # No full report for 36 hours (a day missed fires it: that is this rule's purpose), or none in 7 days (never
+      # installed). A run below the floor (no host collected, none from NetBox) pushes no report time.
+      - alert: OsPatchReportStale
+        expr: 'time() - (max(last_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d])) or vector(0)) > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No full operating-system patch report in 36 hours: journalctl --user -u os-patching-report on the workstation"}
+      # A host whose class expects a result (the report pushes 0 for it; nothing for a host left out by design): missing
+      # at its last report, missing at a report at least two days earlier, and no result for three days. Reports a
+      # few hours apart (manual runs with push) cannot fire it: the earlier report must be two days old.
+      - alert: OsPatchHostNotCollected
+        expr: 'last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h]) == 0 and last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h] offset 2d) == 0 and max_over_time(homelab_os_patch_host_collected{job="os-patching"}[3d]) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} ({{ $labels.class }}) gave no patch report for three days: down, unreachable over SSH, or its probe failed"}
+      # The probe cannot say when a security update appeared: security upgrades pending at the last report and at the
+      # last report of 7 to 9.5 days ago (not necessarily the same update), on a host without automatic updates.
+      - alert: OsPatchSecurityPendingWithoutAutomaticUpdates
+        expr: 'last_over_time(homelab_os_patch_security_upgrades_pending{job="os-patching"}[60h]) > 0 and last_over_time(homelab_os_patch_security_upgrades_pending{job="os-patching"}[60h] offset 7d) > 0 and on (instance) last_over_time(homelab_os_patch_unattended_upgrades_enabled{job="os-patching"}[60h]) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} ({{ $labels.class }}): security upgrades pending a week apart and no automatic updates; patch it by its class's procedure"}
+      # One alert per class: the count of its hosts that still need a reboot (their last report) and have needed it for
+      # more than 14 days. A reboot ends a host's part at its next report (reboot_required 0).
+      - alert: OsPatchRebootPendingLong
+        expr: 'count by (class) ((time() - last_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds{job="os-patching"}[60h])) > 1209600 and on (instance) last_over_time(homelab_os_patch_reboot_required{job="os-patching"}[60h]) == 1)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have needed a reboot for more than 14 days (Grafana dashboard os-patching)"}

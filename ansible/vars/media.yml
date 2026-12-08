@@ -3,10 +3,15 @@
 # An update is a new version (and checksum) here, then `make media-configure`.
 media_versions:
   jellyfin: "12.4+deb13"
+  # renovate: datasource=github-releases depName=seerr-team/seerr
   seerr: v3.5.2
+  # renovate: datasource=node-version depName=node
   node: "22.23.5"
+  # renovate: datasource=github-releases depName=Radarr/Radarr versioning=loose extractVersion=^v(?<version>.+)$
   radarr: "7.0.3.10918"
+  # renovate: datasource=github-releases depName=Sonarr/Sonarr versioning=loose extractVersion=^v(?<version>.+)$
   sonarr: "4.0.20.3014"
+  # renovate: datasource=github-releases depName=Prowlarr/Prowlarr versioning=loose extractVersion=^v(?<version>.+)$
   prowlarr: "3.1.0.5799"
 media_checksums:
   seerr: d4340a2eb2c11e30dc7fbb600eb576e5694226580a3405e2879b768a3b53bb12

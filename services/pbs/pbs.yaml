@@ -27,7 +27,7 @@ assistant:
   component: pbs-no-subscription
   package_version: 9.2.14
 
-# The datastore: one, on the backup-pool zvol (serial PBS-DATASTORE). Names used by every client.
+# The datastore: one, on the backup-pool zvol (its serial is in services/truenas/vms/pbs.yaml). Names used by every client.
 datastore: main
 
 # The backup clients (ADR-024): one identity each, user <name>@pbs with the API token <token>, and the role

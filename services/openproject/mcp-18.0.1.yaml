@@ -33,6 +33,6 @@ tools:
   search_users: {read_only: true, args: [page, search_term]}
   search_versions: {read_only: true, args: [name, page, sharing]}
   search_work_packages: {read_only: true, args: [assigned_to_id, author_id, id, label_id, level_of_detail, page, project_id,
-                                                 status_id, subject, target_version_id, type_id, version]}
+                                                 status_id, subject, target_version_id, type_id, version_id]}
   update_work_package: {read_only: false, args: [data, id]}
   update_work_package_relation: {read_only: false, args: [description, id, lag, type]}

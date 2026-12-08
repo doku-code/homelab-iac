@@ -67,7 +67,7 @@ def main():
     loader = importlib.util.spec_from_file_location("theme", ROOT / "scripts/theme.py")
     generator = importlib.util.module_from_spec(loader)
     loader.loader.exec_module(generator)
-    assert len(generator.ADAPTERS) == 5 and all((ROOT / name).exists() for name in generator.ADAPTERS)
+    assert len(generator.ADAPTERS) == 6 and all((ROOT / name).exists() for name in generator.ADAPTERS)
     for name in generator.ADAPTERS:
         text = (ROOT / name).read_text()
         own = text.split("/* tokens:end */", 1)[1]
@@ -127,6 +127,47 @@ def main():
     assert ours - upstream == {"--fonts-override"} and len(ours) >= 50, sorted(ours - upstream)
     assert not re.search(r"--color-(diff|red|green|syntax|console|ansi)", forgejo.split("/* tokens:end */", 1)[1]), "diff, state and syntax colours stay Forgejo's"
 
+    # Wiki.js (TASK-129): the supported theme settings from the tokens by name, and an adapter that sets only the custom
+    # properties of page content Wiki.js declares (the same at 3.5.0 and 3.8.1), on its two stable classes, plus the
+    # underline of its own reader setting. Contrast at WCAG AA, computed from the tokens the wiki is given.
+    admin_loader = importlib.util.spec_from_file_location("wiki_admin", ROOT / "scripts/wiki-admin.py")
+    admin = importlib.util.module_from_spec(admin_loader)
+    admin_loader.loader.exec_module(admin)
+    palette = {**color, **{f"series-{k}": v for k, v in tokens["series"].items()}}
+    site = admin.theme((3, 8, 1))
+    assert site["dark"] is True and site["codeBlocksTheme"] == "" and site["underlineLinks"] is True
+    assert all(site[key] == color[token] for key, token in admin.THEME_COLORS.items())
+    # Solid buttons draw a white label on the primary and secondary colours (frontend WBtn.vue); the accent is drawn
+    # as text and highlight on the dark page. No bright blue: every colour the wiki is given is a token.
+    assert all(contrast("#FFFFFF", site[key]) >= 4.5 for key in ("colorPrimary", "colorSecondary"))
+    assert contrast(site["colorAccent"], color["canvas"]) >= 4.5
+    wiki = (ROOT / "services/wiki/theme.css").read_text()
+    own = re.sub(r"/\*.*?\*/", "", wiki.split("/* tokens:start", 1)[0] + wiki.split("/* tokens:end */", 1)[1], flags=re.S)
+    selectors = {s.strip() for block in re.findall(r"([^{}]+)\{", own) for s in block.split(",")}
+    assert selectors == {".page-contents a", "@media not print", ".body--dark .page-contents"}, sorted(selectors)
+    declared = set(re.findall(r"(--[a-z0-9-]+):", own))
+    upstream = {line for line in (ROOT / "services/wiki/wiki-js-content-variables.txt").read_text().split("\n") if line.startswith("--")}
+    assert len(upstream) == 60 and declared <= upstream and len(declared) >= 40, sorted(declared - upstream)
+    for forbidden in ("display:", "visibility", "content:", "position:", "pointer-events", "opacity", "url(", "@import", "!important",
+                      "<script", "--q-"):
+        assert forbidden not in own, f"Wiki.js's theme must not use {forbidden}"
+    value = dict(re.findall(r"--content-([a-z0-9-]+): var\(--ct-([a-z0-9-]+)\);", own))
+    pairs = {"body text": ("ink", "canvas"), "secondary text": ("ink-muted", "canvas"), "link": ("link", "canvas"),
+             "link in a table row": ("link", "table-row-alt"), "code": ("ink", "surface-code"), "table header": ("table-head-ink", "table-head"),
+             "table cell": ("ink", "table-row-alt")}
+    surfaces = {"canvas": "canvas", **{k: value[k] for k in ("surface-code", "table-head", "table-row-alt")}}
+    for name, (ink, ground) in pairs.items():
+        assert contrast(palette[value[ink]], palette[surfaces[ground]]) >= 4.5, name
+    for token in ("comment", "keyword", "string", "number", "title", "type", "attr", "meta", "addition", "deletion"):
+        assert contrast(palette[value[f"code-{token}"]], palette[value["surface-code"]]) >= 4.5, f"code {token}"
+    # The page itself is Wiki.js's dark ramp (`dark-5`, #0d1117, in frontend/src/css/_theme.scss at 3.5.0 and 3.8.1),
+    # which no setting reaches: what sits on it directly is checked against it too.
+    for ground in (color["canvas"], "#0d1117"):
+        for name in ("ink", "ink-muted", "link", "info", "success", "warning", "danger", "important"):
+            assert contrast(palette[value[name]], ground) >= 4.5, (name, ground)
+    # The link colour is too close to the text to mark a link alone (WCAG 1.4.1): so every link is underlined.
+    assert contrast(palette[value["link"]], palette[value["ink"]]) < 3 and "text-decoration: underline;" in own
+
     # AdGuard Home: its own dark mode, a setting of its configuration file.
     assert re.search(r"^theme: dark$", (ROOT / "ansible/roles/adguard_home/templates/AdGuardHome.yaml.j2").read_text(), re.M)
 
@@ -141,7 +182,8 @@ def main():
 
     print("PASS: one source of tokens and generated copies that match it; neutral warm chrome with readable contrast; adapters without hand-written "
           "colours or requests to other sites; Homepage's widget selectors kept; Authentik and Argo CD through their own settings; Forgejo within "
-          "the installed version's variables; a self-contained preview")
+          "the installed version's variables; Wiki.js through its theme settings and its own content variables, readable "
+          "at AA; a self-contained preview")
 
 
 if __name__ == "__main__":

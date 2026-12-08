@@ -48,22 +48,51 @@ def load_yaml(path):
     return yaml.safe_load((ROOT / path).read_text())
 
 
-def render(role_dir, template, extra=None, host="pg-02", groups=None):
-    """One template of a role, rendered by ansible-playbook on localhost with the role's defaults at group "all"."""
+# Renders and evaluations a test announces first (prerender, preevaluate) run in one ansible-playbook start; render
+# and ansible_eval then return them as if they had started their own (TASK-118: each start costs about a second, the
+# step made 33). Keyed by every argument, so a call that was not announced, or differs, starts its own as before.
+RENDERED = {}
+EVALUATED = {}
+
+
+def render_key(role_dir, template, extra=None, host="pg-02", groups=None):
+    return json.dumps([str(role_dir), template, extra or {}, host, groups], sort_keys=True)
+
+
+def render_many(role_dir, requests, groups=None):
+    """Templates of one role rendered by ONE ansible-playbook on localhost, the role's defaults at group "all": one play
+    per (template, extra, host), extra as that task's variables (as -e before: nothing between them sets these names).
+    Returns the texts in order."""
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         defaults = yaml.safe_load((role_dir / "defaults/main.yml").read_text())
         children = groups or {"postgresql": {"vars": {"patroni_virtual_ip": "192.168.0.60", "ansible_connection": "local"},
                                              "hosts": {name: {"ansible_host": ip} for name, ip in MEMBERS.items()}}}
         (base / "inventory.json").write_text(json.dumps({"all": {"vars": {**defaults, "role_path": str(role_dir)}, "children": children}}))
-        (base / "render.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "tasks": [
-            {"ansible.builtin.template": {"src": str(role_dir / "templates" / template), "dest": str(base / "out")}}]}]))
-        facts = {"ansible_facts": {"memtotal_mb": 3916}, **(extra or {})}
+        plays = [{"hosts": host, "gather_facts": False, "tasks": [
+            {"ansible.builtin.template": {"src": str(role_dir / "templates" / template), "dest": str(base / f"out-{index}")},
+             **({"vars": extra} if extra else {})}]} for index, (template, extra, host) in enumerate(requests)]
+        (base / "render.yml").write_text(yaml.safe_dump(plays))
+        facts = {"ansible_facts": {"memtotal_mb": 3916}}
         result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), "-e", json.dumps(facts),
                                  str(base / "render.yml")], capture_output=True, text=True,
                                 env={**os.environ, "ANSIBLE_NOCOLOR": "1", **SYNTHETIC})
         assert result.returncode == 0, result.stdout + result.stderr
-        return (base / "out").read_text()
+        return [(base / f"out-{index}").read_text() for index in range(len(requests))]
+
+
+def prerender(role_dir, requests, groups=None):
+    """requests: [(template, extra, host)], rendered in one start for the render() calls that follow."""
+    for (template, extra, host), text in zip(requests, render_many(role_dir, requests, groups)):
+        RENDERED[render_key(role_dir, template, extra, host, groups)] = text
+
+
+def render(role_dir, template, extra=None, host="pg-02", groups=None):
+    """One template of a role, rendered by ansible-playbook on localhost with the role's defaults at group "all"."""
+    key = render_key(role_dir, template, extra, host, groups)
+    if key not in RENDERED:
+        RENDERED[key] = render_many(role_dir, [(template, extra, host)], groups)[0]
+    return RENDERED[key]
 
 
 def tasks_of(path):
@@ -74,6 +103,8 @@ def test_archive_switch():
     """The switch adds exactly the archive parameters to the cluster-wide settings, and the way back archives nothing."""
     switch = load_yaml("ansible/vars/postgresql-backup.yml")["postgresql_wal_archive"]
     assert switch in ("off", "pgbackrest", "retiring"), switch
+    prerender(PATRONI, [(template, {"postgresql_wal_archive": value}, "pg-02") for value in ("off", "pgbackrest", "retiring")
+                        for template in ("dcs.yml.j2", "patroni.yml.j2")])
     params = {}
     for value in ("off", "pgbackrest", "retiring"):
         dcs = yaml.safe_load(render(PATRONI, "dcs.yml.j2", {"postgresql_wal_archive": value}))
@@ -115,8 +146,19 @@ def test_archive_switch():
     scenarios = ((True, {"rc": 0, "stdout": "on"}, True), (True, {"rc": 0, "stdout": "off"}, False),
                  (True, {"rc": 2, "stdout": "", "stderr": "connection refused"}, True),
                  (False, {"skipped": True, "changed": False}, False))
-    values = ansible_values([(condition, {"patroni_has_database": {"stat": {"exists": exists}}, "patroni_live_archive_mode": read})
-                             for exists, read, _ in scenarios])
+    refusal_cases = [(condition, {"patroni_has_database": {"stat": {"exists": exists}}, "patroni_live_archive_mode": read})
+                     for exists, read, _ in scenarios]
+    missing = tasks["Name what the cluster-wide write lacks"]
+    expression_text = missing["ansible.builtin.set_fact"]["patroni_cluster_write_missing"]
+    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
+
+    def lacks_cases(switch):
+        return [(expression_text, {"patroni_cluster": cluster, "postgresql_wal_archive": switch,
+                                   "patroni_leader_name": missing["vars"]["patroni_leader_name"]})]
+    preevaluate([(refusal_cases, "localhost")] + [(lacks_cases(switch), hosts) for hosts, switch in (
+        ("postgresql", "off"), ("postgresql", "pgbackrest"), ("pg-01", "pgbackrest"), ("pg-01", "off"), ("pg-03", "pgbackrest"),
+        ("pg-03", "off"))])
+    values = ansible_values(refusal_cases)
     assert values == [not refused for _, _, refused in scenarios], values
     order = list(tasks)
     assert order.index("Find whether this member holds a database") < order.index("Read whether WAL archiving is in effect on this member") \
@@ -129,13 +171,9 @@ def test_archive_switch():
     skipped = tasks["Say why the cluster-wide settings are not applied"]
     assert names.index(refusal["name"]) < names.index(missing["name"]) < names.index(skipped["name"]) < names.index(apply["name"])
     assert apply["when"] == "patroni_cluster_write_missing | length == 0" and skipped["when"] == "patroni_cluster_write_missing | length > 0"
-    expression_text = missing["ansible.builtin.set_fact"]["patroni_cluster_write_missing"]
-    cluster = {"json": {"members": [{"name": "pg-01", "role": "leader"}, {"name": "pg-02", "role": "replica"}]}}
 
     def lacks(hosts, switch):
-        values = {"patroni_cluster": cluster, "postgresql_wal_archive": switch,
-                  "patroni_leader_name": missing["vars"]["patroni_leader_name"]}
-        return ansible_eval([(expression_text, values)], hosts=hosts)[0]
+        return ansible_eval(lacks_cases(switch), hosts=hosts)[0]
     assert set(map(tuple, lacks("postgresql", "off").values())) == {()}, "every member reached: the write"
     assert set(map(tuple, lacks("postgresql", "pgbackrest").values())) == {()}
     assert lacks("pg-01", "pgbackrest") == {"pg-01": []}, "the leader alone suffices for other switches"
@@ -169,6 +207,10 @@ def test_role():
     assert re.fullmatch(r"\d+\.\d+\.\d+-\d+\.pgdg13\+\d+", defaults["pgbackrest_version"]), "pinned, from trixie-pgdg"
     patroni = load_yaml("ansible/roles/patroni_postgresql/defaults/main.yml")
     assert defaults["pgbackrest_pg_path"] == f"/var/lib/postgresql/{patroni['patroni_postgresql_version']}/{patroni['patroni_scope']}"
+    prerender(ROLE, [("pgbackrest.conf.j2", None, "pg-02"), ("pgbackrest.conf.j2", {"pgbackrest_s3_storage_host": "http://192.168.0.13:30188"}, "pg-02"),
+                     ("secrets.conf.j2", None, "pg-02"), ("pgbackrest-run.default.j2", None, "pg-03")]
+              + [(f"{name}.j2", None, "pg-02") for name in ("pgbackrest-backup@.service", "pgbackrest-backup.timer",
+                                                             "pgbackrest-metrics.service", "pgbackrest-metrics.timer")])
     conf = render(ROLE, "pgbackrest.conf.j2")
     settings = dict(line.split("=", 1) for line in conf.splitlines() if "=" in line and not line.startswith("#"))
     expected = {"repo1-type": "s3", "repo1-s3-endpoint": "s3.doku-lab.net", "repo1-s3-bucket": "doku-pg-backup",
@@ -232,7 +274,7 @@ def test_role():
     assert "pgbackrest_archive_mode.stdout == 'on'" in tasks["Check archiving end to end (on the primary, after the restart)"]["when"]
     # Garage's name resolves without DNS to the edge pair, which answers for s3 to the LAN.
     dns = {r["domain"]: r["answer"] for r in load_yaml("ansible/vars/dns.yml")["dns_rewrites"]} if "dns_rewrites" in load_yaml("ansible/vars/dns.yml") else None
-    answers = re.findall(r"\{domain: s3\.doku-lab\.net, answer: ([0-9.]+)\}", (ROOT / "ansible/vars/dns.yml").read_text())
+    answers = re.findall(r"\{domain: s3\.doku-lab\.net, answer: ([0-9.]+)[,}]", (ROOT / "ansible/vars/dns.yml").read_text())
     assert answers == [defaults["pgbackrest_s3_address"]], (answers, dns)
     site = next(s for s in load_yaml("ansible/vars/edge.yml")["edge_sites"] if s["name"] == "s3")
     assert site["lan_only"] is True and "192.168.0.13:30188" in site["backend"]
@@ -567,6 +609,7 @@ def test_script():
     assert "pgbackrest_info_success 0" in standby_text and "pgbackrest_archive_" not in standby_text
     assert "pgbackrest_wal_archiving_expected 1" in standby_text
     assert run_module.settings({})["archiving_expected"] == 0 and run_module.settings({"ARCHIVING_EXPECTED": "1"})["archiving_expected"] == 1
+    prerender(ROLE, [("pgbackrest-run.default.j2", {"postgresql_wal_archive": switch}, "pg-02") for switch in ("pgbackrest", "retiring", "off")])
     for switch, value in (("pgbackrest", "1"), ("retiring", "0"), ("off", "0")):
         default_file = render(ROLE, "pgbackrest-run.default.j2", {"postgresql_wal_archive": switch})
         assert f"\nARCHIVING_EXPECTED={value}\n" in default_file + "\n", (switch, default_file)
@@ -1000,6 +1043,7 @@ def test_alerts(metrics_text):
     # The textfile collector reads the role's directory on the PostgreSQL members only.
     groups = {"postgresql": {"vars": {"ansible_connection": "local"}, "hosts": {"pg-01": {"ansible_host": "192.168.0.61"}}},
               "storage": {"vars": {"ansible_connection": "local"}, "hosts": {"storage-01": {"ansible_host": "192.168.0.50"}}}}
+    prerender(ALLOY, [("config.alloy.j2", None, "pg-01"), ("config.alloy.j2", None, "storage-01")], groups=groups)
     member = render(ALLOY, "config.alloy.j2", host="pg-01", groups=groups)
     other = render(ALLOY, "config.alloy.j2", host="storage-01", groups=groups)
     directory = load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_metrics_directory"]
@@ -1288,33 +1332,61 @@ exit 0
         assert rc != 0 and "no member answered patronictl list" in out, out
 
 
-def ansible_eval(cases, hosts="localhost", host_vars=None):
+def eval_key(cases, hosts, host_vars):
+    return json.dumps([cases, hosts, host_vars], sort_keys=True)
+
+
+def ansible_evals(batches, host_vars=None):
     """Jinja expressions of the roles and playbooks evaluated by ansible-playbook itself (plain Jinja differs: this
-    Ansible passes backslashes in string literals through unchanged). cases: [(expression, task variables)], an expression
-    in braces or a bare condition. Inventory: localhost, and the group postgresql (pg-01..03, local connection, with
-    host_vars). Returns, per case, {host: value} for every host of `hosts`."""
+    Ansible passes backslashes in string literals through unchanged), in ONE start. batches: [(cases, hosts)], one play
+    each on its hosts; cases: [(expression, task variables)], an expression in braces or a bare condition. Each case is a
+    set_fact on the controller with its variables (no module runs), and one file per host and play holds the play's
+    values (one copy per host, not one per case). Inventory: localhost, and the group postgresql (pg-01..03, local
+    connection, with host_vars). Returns, per batch and case, {host: value} for every host of its play."""
     members = {name: {"ansible_connection": "local", **(host_vars or {}).get(name, {})} for name in MEMBERS}
     inventory = {"all": {"hosts": {"localhost": {"ansible_connection": "local"}},
                          "children": {"postgresql": {"hosts": members}}}}
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
-        tasks = []
-        for index, (text, values) in enumerate(cases):
-            text = text.strip()
-            expression_text = text if text.startswith("{{") else "{{ " + text + " }}"
-            tasks.append({"name": f"case {index}", "ansible.builtin.copy": {
-                "content": "{{ __value | to_json }}", "dest": f"{base}/{{{{ inventory_hostname }}}}-{index}.json", "mode": "0600"},
-                "vars": {**values, "__value": expression_text}})
+        plays = []
+        for play, (cases, hosts) in enumerate(batches):
+            tasks, names = [], []
+            for index, (text, values) in enumerate(cases):
+                text = text.strip()
+                expression_text = text if text.startswith("{{") else "{{ " + text + " }}"
+                names.append(f"__case_{play}_{index}")
+                tasks.append({"name": f"case {play}.{index}", "ansible.builtin.set_fact": {names[-1]: expression_text}, "vars": values})
+            tasks.append({"name": f"write the values of play {play}", "ansible.builtin.copy": {
+                "content": "{{ [" + ", ".join(names) + "] | to_json }}", "dest": f"{base}/{{{{ inventory_hostname }}}}-{play}.json",
+                "mode": "0600"}})
+            plays.append({"hosts": hosts, "gather_facts": False, "tasks": tasks})
         (base / "inventory.json").write_text(json.dumps(inventory))
-        (base / "eval.yml").write_text(yaml.safe_dump([{"hosts": hosts, "gather_facts": False, "tasks": tasks}]))
+        (base / "eval.yml").write_text(yaml.safe_dump(plays))
         result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", str(base / "inventory.json"), str(base / "eval.yml")],
                                 capture_output=True, text=True, env=ansible_env(base), cwd=base)
         assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-2000:]
-        found = {}
+        found = [[{} for _ in cases] for cases, _ in batches]
         for item in base.glob("*-*.json"):
-            host, index = item.stem.rsplit("-", 1)
-            found.setdefault(int(index), {})[host] = json.loads(item.read_text())
-        return [found.get(index, {}) for index in range(len(cases))]
+            host, play = item.stem.rsplit("-", 1)
+            values = json.loads(item.read_text())
+            assert len(values) == len(found[int(play)]), item
+            for index, value in enumerate(values):
+                found[int(play)][index][host] = value
+        return found
+
+
+def preevaluate(batches, host_vars=None):
+    """batches: [(cases, hosts)], evaluated in one start for the ansible_eval() calls that follow."""
+    for (cases, hosts), values in zip(batches, ansible_evals(batches, host_vars)):
+        EVALUATED[eval_key(cases, hosts, host_vars)] = values
+
+
+def ansible_eval(cases, hosts="localhost", host_vars=None):
+    """Per case, {host: value} for every host of `hosts` (ansible_evals, one batch)."""
+    key = eval_key(cases, hosts, host_vars)
+    if key not in EVALUATED:
+        EVALUATED[key] = ansible_evals([(cases, hosts)], host_vars)[0]
+    return EVALUATED[key]
 
 
 def ansible_values(cases):
@@ -1346,14 +1418,10 @@ def test_package_simulation():
                   "Remv patroni [4.0.7-3~deb13u1]"], ["postgresql-18", "patroni"]),
         # A new package of that family (not an upgrade) is not a change of the running server.
         (clean + ["Inst postgresql-client-common (283.pgdg13+1 apt.postgresql.org [all])"], []))
-    found = ansible_values([(side_effects, {"pgbackrest_simulation": {"stdout_lines": lines}}) for lines, _ in simulations])
-    assert found == [expected for _, expected in simulations], found
     # The rest of the Patroni stack as the role patroni_postgresql installs it is guarded too.
     patroni_packages = next(t for t in yaml.safe_load((ROOT / "ansible/roles/patroni_postgresql/tasks/main.yml").read_text())
                             if t["name"] == "Install Patroni, etcd and vip-manager from Debian")["ansible.builtin.apt"]["name"]
     upgrades = [f"Inst {name} [1.0-1] (1.0-2 Debian:13.9/stable [amd64])" for name in patroni_packages]
-    found = ansible_values([(side_effects, {"pgbackrest_simulation": {"stdout_lines": clean + upgrades}})])[0]
-    assert found == patroni_packages, found
     # Output it does not understand refuses: neither an install line for pgBackRest nor "already the newest version".
     understood_that = by_name["Refuse a simulation it does not understand"]["ansible.builtin.assert"]["that"]
     outputs = ((clean, True),
@@ -1361,8 +1429,15 @@ def test_package_simulation():
                  "0 upgraded, 0 newly installed, 0 to remove and 3 not upgraded."], True),
                (["E: Version '2.60.1-1.pgdg13+1' for 'pgbackrest' was not found"], False),
                (["Reading package lists...", "Inst pgbackrest-doc (2.60.1-1.pgdg13+1 apt.postgresql.org [all])"], False), ([], False))
-    values = ansible_values([(understood_that, {"pgbackrest_simulation": {"stdout_lines": lines, "stdout": "\n".join(lines)}})
-                             for lines, _ in outputs])
+    batches = [[(side_effects, {"pgbackrest_simulation": {"stdout_lines": lines}}) for lines, _ in simulations],
+               [(side_effects, {"pgbackrest_simulation": {"stdout_lines": clean + upgrades}})],
+               [(understood_that, {"pgbackrest_simulation": {"stdout_lines": lines, "stdout": "\n".join(lines)}}) for lines, _ in outputs]]
+    preevaluate([(cases, "localhost") for cases in batches])
+    found = ansible_values(batches[0])
+    assert found == [expected for _, expected in simulations], found
+    found = ansible_values(batches[1])[0]
+    assert found == patroni_packages, found
+    values = ansible_values(batches[2])
     assert values == [ok for _, ok in outputs], values
     guide = (ROOT / "docs/guides/postgresql-backups.md").read_text()
     assert "apt-get -s install --no-install-recommends pgbackrest=" + load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_version"] in guide
@@ -2094,15 +2169,47 @@ def run_group(group):
         return group.__name__, time.monotonic() - started, traceback.format_exc()
 
 
+# The parts the validation runs as separate steps (TASK-112): POSTGRESQL_BACKUP_PART=<part> runs that part's groups;
+# unset, all of them, as before. Balanced from measured seconds with one worker (2026-12-08: test_restart_pending 335,
+# drill_and_gates 169, the other five 78 together). Every group is in exactly one part and validate.yml runs each part
+# once, as its own step (check_parts).
+PARTS = {
+    "restart": ("test_restart_pending",),
+    "drill": ("drill_and_gates",),
+    "rest": ("test_archive_switch", "test_role", "test_package_simulation", "test_rebuilt_member", "script_and_alerts"),
+}
+PART_STEP = re.compile(r"^POSTGRESQL_BACKUP_PART=([a-z0-9-]+) \.venv/bin/python tests/postgresql-backup\.py$")
+
+
+def check_parts():
+    listed = [name for names in PARTS.values() for name in names]
+    groups = [group.__name__ for group in GROUPS]
+    assert sorted(listed) == sorted(groups) and len(set(listed)) == len(listed), \
+        f"parts and groups differ: {sorted(set(listed) ^ set(groups))} (each group in exactly one part)"
+    validate = yaml.safe_load((ROOT / ".forgejo/workflows/validate.yml").read_text())
+    runs = [line.strip() for job in validate["jobs"].values() for step in job["steps"]
+            for line in str(step.get("run") or "").splitlines() if "tests/postgresql-backup.py" in line]
+    found = [m.group(1) for m in map(PART_STEP.match, runs) if m]
+    assert len(found) == len(runs) and sorted(found) == sorted(PARTS), \
+        f"validate.yml must run each part of tests/postgresql-backup.py once, as `POSTGRESQL_BACKUP_PART=<part> .venv/bin/python tests/postgresql-backup.py`: {runs}"
+    steps = [str(step.get("run") or "").strip() for job in validate["jobs"].values() for step in job["steps"]]
+    assert "make postgresql-backup-syntax-check" in steps, "validate.yml runs the playbooks' syntax checks"
+
+
 def main():
-    jobs = min(len(GROUPS), parallel_jobs())
+    check_parts()
+    part = os.environ.get("POSTGRESQL_BACKUP_PART", "")
+    if part and part not in PARTS:
+        sys.exit(f"postgresql-backup: POSTGRESQL_BACKUP_PART={part!r} is not one of {', '.join(PARTS)}")
+    groups = [group for group in GROUPS if not part or group.__name__ in PARTS[part]]
+    jobs = min(len(groups), parallel_jobs())
     if jobs == 1:
-        results = [run_group(group) for group in GROUPS]
+        results = [run_group(group) for group in groups]
     else:
         import multiprocessing
         # fork: the children start from this module as loaded (no forkserver socket in TMPDIR).
         with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
-            results = list(pool.map(run_group, GROUPS))
+            results = list(pool.map(run_group, groups))
     for name, seconds, error in results:
         print(f"{'FAIL' if error else 'ok  '} {name} ({seconds:.1f}s)")
     failed = [(name, error) for name, _, error in results if error]
@@ -2110,6 +2217,9 @@ def main():
         print(f"--- {name} ---\n{error}", file=sys.stderr)
     if failed:
         sys.exit(f"postgresql-backup: {len(failed)} group(s) failed: {', '.join(name for name, _ in failed)}")
+    if part:
+        print(f"PASS: part {part} ({', '.join(PARTS[part])}), {len(groups)} of {len(GROUPS)} groups")
+        return
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "
           "scheduled runs on the primary only with a marker; alerts on metrics the script writes and on its failure line; "

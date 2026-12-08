@@ -33,6 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
 
 scratch.install(Path(__file__).stem)
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -1653,9 +1654,9 @@ def _text_check_dump(tc, fake, entries, out, scratch):
     # the Make target passes the pinned image tag, quoted
     makefile = (ROOT / "Makefile").read_text()
     assert "--dump '$(OPENPROJECT_TEXT_DUMP)' --openproject-version '$(OPENPROJECT_PINNED_VERSION)'" in makefile
-    pinned = subprocess.run(["make", "--no-print-directory", "-s", "--eval",
-                             "pinned-version: ; @echo $(OPENPROJECT_PINNED_VERSION)", "pinned-version"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    pinned = reaper.run(["make", "--no-print-directory", "-s", "--eval",
+                         "pinned-version: ; @echo $(OPENPROJECT_PINNED_VERSION)", "pinned-version"], cwd=ROOT,
+                        capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     tag = re.search(r'^image:\n(?:  .*\n)*?  tag: "([0-9.]+)-', (ROOT / "services/openproject/values.yaml").read_text(), re.M)
     assert tag and pinned.stdout.strip() == tag.group(1) == "18.0.1", pinned
 
@@ -2050,6 +2051,12 @@ def test_cycle_ack():
     assert posts == [f"/api/v3/notifications/{lead_ids[3]}/read_ian", f"/api/v3/notifications/{lead_ids[0]}/read_ian"], posts
     gets = [u.split(URL, 1)[1] for m, u, _ in fake.log if m == "GET"]
     assert gets.count(f"/api/v3/notifications/{lead_ids[0]}") == 2, "read back"
+    # the acknowledgement travels as JSON (18.0.1 refuses it otherwise: 406, live 2026-12-08), and the fake refuses a bare one
+    assert all(h.get("Content-Type") == "application/json" for m, u, h in fake.log if m == "POST" and u.endswith("/read_ian"))
+    bare = clients["lead"].transport("POST", f"{URL}/api/v3/notifications/{lead_ids[1]}/read_ian",
+                                     {k: v for k, v in next(h for m, u, h in fake.log if m == "POST" and u.endswith("/read_ian")).items()
+                                      if k != "Content-Type"}, None, 5)
+    assert bare[0] == 406 and not fake.notifications[lead_ids[1]]["readIAN"], bare[0]
     activity = fake.notifications[lead_ids[0]]["_activity"]
     state = json.loads((cy.STATE_DIR / "cycle-state.json").read_text())
     assert state["work_packages"][str(wp["first"])]["acked"] == [activity], state
@@ -2594,19 +2601,19 @@ def test_wiring():
         assert re.search(rf"^{target}:\n(\t@.*\n)?\t\$\(DOKU_SECRETS\) run /openproject-lead -- \$\(OPENPROJECT_STRUCTURE\) {command}",
                          makefile, re.M), target
         assert f"make {target}" in (ROOT / "docs/guides/engineering-orchestration.md").read_text(), target
-    answer = subprocess.run(["make", "--no-print-directory", "openproject-notifications-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    answer = reaper.run(["make", "--no-print-directory", "openproject-notifications-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
+                        capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     assert answer.returncode != 0 and "OPENPROJECT_NOTIFICATIONS_APPROVED=yes" in answer.stderr
     assert re.search(r"^openproject-text-check:", makefile, re.M) and 'test "$(OPENPROJECT_TEXT_CHECK_APPROVED)" = yes' in makefile
-    answer = subprocess.run(["make", "--no-print-directory", "openproject-text-check", "DOKU_SECRETS=/bin/false",
-                             "OPENPROJECT_TEXT_CHECK_APPROVED=yes"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    answer = reaper.run(["make", "--no-print-directory", "openproject-text-check", "DOKU_SECRETS=/bin/false",
+                         "OPENPROJECT_TEXT_CHECK_APPROVED=yes"], cwd=ROOT,
+                        capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     assert answer.returncode != 0 and "OPENPROJECT_PREFIX=scratch-" in answer.stderr, "a scratch prefix is required"
     assert "tests/openproject-structure.py" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "openproject-structure" in (ROOT / "harness.yaml").read_text()
     assert "openproject-structure" in (ROOT / "AGENTS.md").read_text()
-    answer = subprocess.run(["make", "--no-print-directory", "openproject-structure-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
-                            capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
+    answer = reaper.run(["make", "--no-print-directory", "openproject-structure-apply", "DOKU_SECRETS=/bin/false"], cwd=ROOT,
+                        capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin"})
     assert answer.returncode != 0 and "OPENPROJECT_STRUCTURE_APPROVED=yes" in answer.stderr
     for name in ("openproject_api.py", "openproject-structure.py", "openproject_config.py", "openproject_checklist.py",
                  "openproject_text_check.py", "openproject_mcp.py", "openproject_cycle.py"):

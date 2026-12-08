@@ -3,11 +3,11 @@ id: TASK-123
 title: 'netbox-equivalence: the golden file no longer reproduces, the test runs nowhere'
 summary: 'The golden file is not reproduced (the old script reads today''s inventory) and the test runs nowhere; bind it to its inputs, run it in Validate, use it for TASK-117'
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - netbox
 - tests
@@ -22,10 +22,11 @@ related_implementations: []
 related_tests: []
 tests_justification: ''
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-08: worker/task-123-netbox-equivalence 5208133e: the equivalence test reads the inventory its golden file was written from (50beb8a839, vendored under tests/fixtures/netbox/inventory-50beb8a, SHA-256 and git show checked); golden.json reproduced without --write, 55 results: 14 identical, 41 differ exactly as differences.json lists; mutants (vendored inventory, vendored script) fail; a new Validate step and the offline-tests list. The record named d846c79''s inventory: that one does not reproduce the golden results. For TASK-117: against doku-netbox 0.3.0 run from the SDK source, two purely additive differences in discover/* (branch task/task-117-netbox-030-consumer-r2, not merged; needs the published 0.3.0).'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''

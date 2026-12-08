@@ -218,8 +218,8 @@ host first and checks the component.
 
 | Firing | Means | Do |
 | --- | --- | --- |
-| `ServiceNotAnswering` for several services and `InternalNamesNotResolving` for `infra-observability-01` | the probing guest cannot resolve; the services are probably up | below, on `infra-observability-01` |
-| `ServiceNotAnswering` alone | the services (or the edge) really do not answer | `EdgeDown`, the service's own page |
+| `AccessNotAsDeclared` for many names (and `ServiceNotAnswering` for `openproject` and `phase`) with `InternalNamesNotResolving` for `infra-observability-01` | the probing guest cannot resolve; the services are probably up | below, on `infra-observability-01` |
+| `AccessNotAsDeclared` or `ServiceNotAnswering` alone | the services (or the edge) really do not answer | `EdgeDown`, the service's own page, the [accessibility dashboard](tracing-a-failed-request.md#synthetic-access-checks-task-104) |
 | `InternalNamesNotResolving` on many hosts and `LanDnsDown` | the DNS pair is down | the DNS guests |
 | `InternalNamesNotResolving` on one host, DNS probes fine | that host's resolver | below |
 

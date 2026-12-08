@@ -25,6 +25,7 @@ import json
 import posixpath
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -32,6 +33,9 @@ from pathlib import Path
 import yaml
 from ansible.module_utils.parsing.convert_bool import boolean
 from jinja2 import Environment, StrictUndefined
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
 
 ROOT = Path(__file__).resolve().parents[1]
 # The last commit with the former roles in ansible/roles (main, before their removal).
@@ -191,8 +195,44 @@ def test_live_targets_reinstall_the_verified_release():
             covered.update(names)
     assert covered == users, f"no live target found for {sorted(users - covered)}"
     setup = re.search(r"^setup-controller:\n((?:\t.*\n)+)", makefile, re.M).group(1)
-    assert '-r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"' in setup
+    assert "\t$(MAKE) --no-print-directory third-party-collections\n" in setup and "ansible-galaxy" not in setup
+    third = re.search(r"^third-party-collections:\n((?:\t.*\n)+)", makefile, re.M).group(1)
+    assert '-r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"' in third
     assert "--proto-redir '=https'" in makefile
+
+
+def test_third_party_install_retries():
+    """The Galaxy download is retried (TASK-119: a reset connection failed a merge gate): a stub ansible-galaxy that
+    fails a given number of times, run through the real target."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        stub = tmp / "venv/bin/ansible-galaxy"
+        stub.parent.mkdir(parents=True)
+        stub.write_text('#!/bin/sh\necho "$*" >> "$STUB_CALLS"\n'
+                        'n=$(wc -l < "$STUB_CALLS"); [ "$n" -gt "$STUB_FAILS" ] || { echo "Connection reset by peer" >&2; exit 1; }\n')
+        stub.chmod(0o755)
+        for fails, expected_rc, expected_calls in ((0, 0, 1), (2, 0, 3), (3, 2, 3), (9, 2, 3)):
+            calls = tmp / f"calls-{fails}"
+            calls.write_text("")
+            result = reaper.run(
+                ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
+                 "GALAXY_RETRY_PAUSE=0", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
+                capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": str(fails)})
+            lines = calls.read_text().splitlines()
+            assert (result.returncode, len(lines)) == (expected_rc, expected_calls), (fails, result.returncode, lines, result.stderr)
+            assert set(lines) == {f"collection install -r collections/requirements.yml -p {tmp / 'collections'}"}, lines
+            assert ("again in 0 s" in result.stderr) == (fails > 0), result.stderr
+            assert ("ansible-galaxy failed 3 times" in result.stderr) == (expected_rc != 0), result.stderr
+        # A count that is not a whole number from 1 (empty, a word, 0) fails at once instead of retrying forever.
+        for attempts in ("", "three", "0", "-1", "2x"):
+            calls = tmp / "calls-odd"
+            calls.write_text("")
+            result = reaper.run(
+                ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
+                 "GALAXY_RETRY_PAUSE=0", f"GALAXY_INSTALL_ATTEMPTS={attempts}", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
+                capture_output=True, text=True, timeout=30,
+                env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": "9"})
+            assert result.returncode != 0 and calls.read_text() == "" and "must be a whole number" in result.stderr, (attempts, result.stderr)
 
 
 def test_nfs_server_files_byte_identical():
@@ -301,6 +341,10 @@ PROXMOX_CLIENTS = {
                                            "scripts/ is not on its path",
     "scripts/sso-check.py": "signs in to Proxmox's web interface through Authentik (OpenID login, a session cookie) to "
                             "prove SSO; not a token client",
+    "Makefile: | curl -q -sk -w '\\n%{http_code}' --max-time 30 -H @- \"https":
+        "make homepage-pbs-token-check (TASK-127): status codes of Proxmox Backup Server's API on port 8007 for the "
+        "Homepage card's audit-only token, the token on standard input; Backup Server, not a Proxmox VE node, which "
+        "scripts/proxmox_read.py does not address",
 }
 NETBOX_HTTP = {
     "scripts/netbox-sync.py": "reads through doku-netbox; raw HTTP only for token provisioning and the prune DELETE, "
@@ -417,12 +461,13 @@ def main():
 def run_tests():
     test_install_matches_pin()
     test_live_targets_reinstall_the_verified_release()
+    test_third_party_install_retries()
     test_nfs_server_files_byte_identical()
     test_headless_baseline_equivalent()
     test_guest_base_equivalent()
     test_playbooks_use_the_collection()
     test_no_new_copies()
-    print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; nfs_server files byte-identical, "
+    print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; the Galaxy install retried; nfs_server files byte-identical, "
           f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
           "playbooks use the collection; no new local VM module, inline VM root, Proxmox or NetBox HTTP client, "
           "or role the collection owns")

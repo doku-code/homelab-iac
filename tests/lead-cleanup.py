@@ -12,6 +12,7 @@ permissions bounding the damage, and real sudo's secure_path and environment res
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -253,10 +254,15 @@ class HeldLock:
         self.proc = subprocess.Popen(["flock", str(lock), "sleep", "60"], start_new_session=True)
 
     def __enter__(self):
-        key = f":{self.lock.stat().st_ino} "
-        for _ in range(200):  # until /proc/locks shows it
-            if key in Path("/proc/locks").read_text():
-                return self
+        # Until a non-blocking attempt of our own is refused: not /proc/locks, which the gate's units do not have
+        # (ProcSubset=pid; the first gated run of this test failed on it, 2026-12-07).
+        for _ in range(200):
+            with open(self.lock) as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return self
+                fcntl.flock(probe, fcntl.LOCK_UN)
             time.sleep(0.05)
         raise AssertionError(f"{self.lock} was not locked")
 

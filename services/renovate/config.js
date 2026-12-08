@@ -23,8 +23,13 @@ module.exports = {
   requireConfig: 'required',
   onboardingConfig: {
     $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-    extends: ['local>doku-platform/renovate-config#v1.1.0'],
+    extends: ['local>doku-platform/renovate-config#v1.2.0'],
   },
+
+  // The run's report (dependencies, proposed updates, branches and their results) for the container versions of the
+  // CronJob (versions.py, TASK-131). On the emptyDir report, the only volume versions shares: gone with the pod.
+  reportType: 'file',
+  reportPath: '/tmp/report/report.json',
 
   // Nothing from a repository is executed: no post-upgrade commands.
   allowedCommands: [],

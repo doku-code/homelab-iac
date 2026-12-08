@@ -36,6 +36,16 @@ agent_review_root: /srv/agent-review
 # every archive and installed file against the same sha256 before a gate runs. Keep the three in step
 # (tests/merge-gate.py compares them).
 agent_gate_tools_dir: /opt/merge-gate-tools
+# The gate's provider mirror (TASK-119, tasks/merge_gate_providers.yml) holds exactly the provider versions main's lock
+# files name (refs/heads/main of the checkout the role runs from; not a variable), derived when the role is applied (no
+# list to keep in step). For a provider bump (a Renovate lock file change) the lead passes the candidate's checkout in
+# agent_gate_provider_candidate_roots for the integration (its HEAD is read), then applies again without it
+# (docs/guides/engineering-orchestration.md). The candidates may only add versions of main's providers, at most
+# agent_gate_provider_max_new_versions per provider over all of them; a provider main does not name only when
+# agent_gate_provider_allow names it (host/namespace/type), after the lead read its lock file (review of TASK-119).
+agent_gate_provider_candidate_roots: []
+agent_gate_provider_max_new_versions: 2
+agent_gate_provider_allow: []
 agent_gate_tools:
   gitleaks:
     version: "8.30.1"
@@ -87,4 +97,8 @@ agent_worker_slice: dokulab-workers.slice
 agent_worker_slice_cpu_quota: 400   # percent of one CPU: 4 of 12 for all workers together
 agent_worker_slice_cpu_weight: 50
 agent_worker_slice_io_weight: 50
-agent_worker_slice_memory_high: 6G  # reclaimed above it (slowed, not killed); no MemoryMax yet: see the guide's arithmetic
+# Reclaimed above it (slowed, never killed). Deliberately no MemoryMax (the slice says MemoryMax=infinity and the proof
+# reads it back): past a slice's MemoryMax the kernel kills the process with the highest OOM score in the whole slice,
+# often a session itself, and with this machine's DefaultOOMPolicy=stop the manager then stops that command's whole
+# scope (a session with its uncommitted work), whichever worker caused the pressure. See the guide's arithmetic.
+agent_worker_slice_memory_high: 6G

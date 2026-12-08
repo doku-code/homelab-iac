@@ -107,8 +107,22 @@ setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements-controller.txt
 	$(VENV)/bin/python -m pip install --isolated --require-hashes --no-deps --only-binary :all: -r requirements-doku.txt
-	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"
+	$(MAKE) --no-print-directory third-party-collections
 	$(MAKE) --no-print-directory collections
+
+# The third-party collections come from galaxy.ansible.com at run time, in CI and in every merge gate run (each has a
+# fresh HOME). A reset connection failed a gate on 2026-12-08 (TASK-119): the install is tried up to
+# GALAXY_INSTALL_ATTEMPTS times, GALAXY_RETRY_PAUSE seconds apart; a rerun keeps what an attempt already installed.
+GALAXY_INSTALL_ATTEMPTS ?= 3
+GALAXY_RETRY_PAUSE ?= 15
+.PHONY: third-party-collections
+third-party-collections:
+	@case "$(GALAXY_INSTALL_ATTEMPTS)" in ''|*[!0-9]*|0*) echo "third-party-collections: GALAXY_INSTALL_ATTEMPTS must be a whole number from 1 ('$(GALAXY_INSTALL_ATTEMPTS)')" >&2; exit 2;; esac; \
+	attempt=1; until $(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"; do \
+		if [ "$$attempt" -ge "$(GALAXY_INSTALL_ATTEMPTS)" ]; then echo "third-party-collections: ansible-galaxy failed $$attempt times" >&2; exit 1; fi; \
+		echo "third-party-collections: ansible-galaxy failed (attempt $$attempt of $(GALAXY_INSTALL_ATTEMPTS)); again in $(GALAXY_RETRY_PAUSE) s" >&2; \
+		sleep "$(GALAXY_RETRY_PAUSE)"; attempt=$$((attempt + 1)); \
+	done
 
 # Third-party collections (collections/requirements.yml) stay in the user's default location, named explicitly:
 # ansible.cfg searches ansible/collections first, which would otherwise be ansible-galaxy's default target, and
@@ -1312,6 +1326,7 @@ k3s-cluster-configure:
 # the doku-lab kubeconfig until Argo CD takes over (M009). The admin login token goes to the secret store.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=headlamp registryUrl=https://kubernetes-sigs.github.io/headlamp/
 HEADLAMP_CHART_VERSION := 0.46.0
 HEADLAMP_REPO := https://kubernetes-sigs.github.io/headlamp/
 # The same issuer and client the API servers accept (ansible/roles/k3s/defaults/main.yml).
@@ -1427,6 +1442,7 @@ phase-configure:
 # The deployed certificate must be the one in keys/k3s-ingress.crt, which the workstation trusts.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
 INGRESS_CERT_MANAGER_CHART := v1.21.3
 INGRESS_CERT_MANAGER_REPO := https://charts.jetstack.io
 
@@ -1465,6 +1481,7 @@ ingress-tls-deploy:
 
 STORAGE_DIR := terraform/stacks/storage
 STORAGE_PLAN := storage.tfplan
+# renovate: datasource=helm depName=csi-driver-nfs registryUrl=https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 STORAGE_CSI_CHART_VERSION := 4.13.6
 STORAGE_CSI_REPO := https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 
@@ -1612,7 +1629,7 @@ postgresql-upgrade:
 # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on pg-01..03 into the Garage
 # bucket doku-pg-backup, encrypted on the members. Every target that reaches the members uses the access of
 # postgresql-configure (the OpenTofu inventory, SSH as the members' administrator, sudo): no root SSH, no new client.
-.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
+.PHONY: postgresql-backup-check postgresql-backup-syntax-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
 POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 # `scripts/secrets.py run /postgresql` exports the whole path (superuser and replication passwords, the write key): the
@@ -1625,13 +1642,16 @@ POSTGRESQL_DRILL_ENV_FILTER = keep=" $(POSTGRESQL_DRILL_KEEP_ENV) $(POSTGRESQL_D
 POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
 
-# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax.
-postgresql-backup-check:
+# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax. The
+# validation runs the syntax checks and each part of the test (POSTGRESQL_BACKUP_PART) as steps of their own (TASK-112).
+postgresql-backup-check: postgresql-backup-syntax-check
+	$(VENV)/bin/python tests/postgresql-backup.py
+
+postgresql-backup-syntax-check:
 	$(ANSIBLE) ansible/playbooks/configure-postgresql-backup.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restart-postgresql-pending.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restore-drill-postgresql.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/postgresql-backup-members.yml --syntax-check -i ansible/inventories/homelab.yml
-	$(VENV)/bin/python tests/postgresql-backup.py
 
 # The repository's encryption passphrase, made once (never replaced, never printed): store path /postgresql, a
 # bootstrap path of the recovery bundle. Export the bundle again afterwards (the guide's key custody).
@@ -1715,13 +1735,15 @@ postgresql-restore-drill:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
-OBS_KSM_CHART := 9.1.0
+# renovate: datasource=helm depName=kube-state-metrics registryUrl=https://prometheus-community.github.io/helm-charts
+OBS_KSM_CHART := 9.1.1
+# renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
 OBS_ALLOY_CHART := 1.16.0
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik observability
 
-.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
+.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-workstation observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
 
 # Offline, and what the validation workflow runs: the VM's root (mocked provider) and its playbook.
 observability-vm-check:
@@ -1737,6 +1759,7 @@ observability-vm-check:
 observability-check: observability-vm-check
 	$(ANSIBLE) ansible/playbooks/configure-observability-agents.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/observability.py
+	$(VENV)/bin/python tests/workstation-agent.py
 
 # The cluster's collectors: writes the NAS's API key (environment only: store path /truenas), then hands the two
 # charts, the Alloy configuration, the TrueNAS exporters and the Services that name the observability VM to Argo CD
@@ -1821,6 +1844,16 @@ observability-agents:
 	else for root in $(OBS_AGENT_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
 	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; fi; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-observability-agents.yml --diff $(OBS_ANSIBLE_ARGS)
+
+# The same agent on the operator's workstation mgmt-control-01 (TASK-120), with the inventory of mgmt-configure:
+# host metrics and the journal's allow-list only (ansible/roles/alloy_agent/defaults/main.yml). Installs the pinned
+# Alloy package, its configuration and the alloy account's journal groups; restarts nothing but Alloy.
+observability-workstation:
+	@test "$(OBSERVABILITY_WORKSTATION_APPROVED)" = yes || (echo "Approve the agent on the workstation with OBSERVABILITY_WORKSTATION_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit mgmt_control --diff $(OBS_ANSIBLE_ARGS)
 
 # The same agent on the five Proxmox hosts, with their hardware sensors (temperatures). Installs the pinned Alloy
 # package and its configuration; restarts nothing else. OBS_HOSTS_LIMIT="pve-core" limits it to one host.
@@ -2595,6 +2628,7 @@ media-backup:
 # Forgejo. Argo CD itself is installed from the workstation: on a rebuilt cluster it is what deploys the rest.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
 ARGOCD_CHART_VERSION := 10.18.1
 ARGOCD_REPO := https://argoproj.github.io/argo-helm
 ARGOCD_HELM_ARGS := argocd argo-cd --repo $(ARGOCD_REPO) --version $(ARGOCD_CHART_VERSION) --namespace argocd -f services/argocd/values.yaml
@@ -2647,7 +2681,7 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
@@ -2722,6 +2756,25 @@ wiki-deploy:
 # Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
 renovate-check:
 	$(VENV)/bin/python tests/renovate.py
+	$(VENV)/bin/python tests/renovate-coverage.py
+
+# The coverage inventory's snapshots (services/renovate/README.md, "Coverage inventory"), then the table. The lead runs
+# it weekly and after every new service, on a branch of its own; never for a Renovate pull request (no check depends
+# on the snapshots' age, and nobody commits to Renovate's branches). It runs the CronJob's image by digest with docker
+# (or podman): a read-only root, an empty HOME on a tmpfs, a copy of the tracked files read-only, one output directory,
+# no credential, no socket, the default network. Nothing of the cluster: the image list is handed over as a file.
+#   RENOVATE_PRESET     required: default.json of doku-platform/renovate-config at the tag renovate.json extends
+#   RENOVATE_DASHBOARD  optional: the Dependency Dashboard issue's body, saved to a file
+#   RENOVATE_LIVE       optional: namespace<TAB>image<TAB>imageID of every container, read from the cluster by the lead
+#   RENOVATE_ENGINE     optional: docker (default) or podman
+.PHONY: renovate-coverage-refresh
+renovate-coverage-refresh:
+	@test -n "$(RENOVATE_PRESET)" || { echo "Set RENOVATE_PRESET to the shared preset's default.json at the tag renovate.json extends" >&2; exit 1; }
+	$(VENV)/bin/python scripts/renovate-coverage.py --dry-run "$(RENOVATE_PRESET)" --engine "$(or $(RENOVATE_ENGINE),docker)" \
+	  $(if $(RENOVATE_DASHBOARD),--dashboard "$(RENOVATE_DASHBOARD)") $(if $(RENOVATE_LIVE),--live "$(RENOVATE_LIVE)") \
+	  --as-of "$$(date -u +%Y-%m-%dT%H:%MZ)"
+	$(MAKE) docs-maps
+	$(VENV)/bin/python tests/renovate-coverage.py
 
 # Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
 # doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.
@@ -2812,7 +2865,7 @@ vaultwarden-configure:
 	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-vaultwarden.yml --diff $(VAULTWARDEN_ANSIBLE_ARGS)
 
-# Site name, Git storage and sign-in through Authentik, written through the wiki's API as its local
+# Site name, Git storage, sign-in through Authentik and the theme, written through the wiki's API as its local
 # administrator; then one pull of the whole tree. Changes only what differs.
 #   scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes
 wiki-configure:
@@ -2838,6 +2891,25 @@ wiki-sync:
 
 wiki-status:
 	$(VENV)/bin/python scripts/wiki-admin.py status
+
+# The site's theme (TASK-129, docs/guides/wiki.md "Theme"): Charcoal Titanium from the shared tokens and
+# services/wiki/theme.css. wiki-theme only reads and prints what would change; wiki-theme-apply writes what differs and
+# reads it back (make wiki-configure does the same as one of its steps).
+#   scripts/secrets.py run /wiki -- make wiki-theme
+#   scripts/secrets.py run /wiki -- make wiki-theme-apply WIKI_THEME_APPROVED=yes
+wiki-theme:
+	$(VENV)/bin/python scripts/wiki-admin.py theme
+
+wiki-theme-apply:
+	@test "$(WIKI_THEME_APPROVED)" = yes || (echo "Approve the update of the wiki's theme with WIKI_THEME_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py theme --apply
+
+# Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
+# more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any
+# difference; WIKI_VERIFY_FLAGS=--json writes the details to .local/wiki-verify.json.
+#   scripts/secrets.py run /wiki -- make wiki-verify
+wiki-verify:
+	$(VENV)/bin/python scripts/wiki-admin.py verify $(WIKI_VERIFY_FLAGS)
 
 # ─────────────────────────────────────────────
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
@@ -3036,6 +3108,7 @@ openproject-export:
 # Community Edition (exception to ADR-017, docs/guides/plane.md).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=plane-ce registryUrl=https://helm.plane.so
 PLANE_CHART_VERSION := 1.9.2
 PLANE_REPO := https://helm.plane.so
 PLANE_SECRET_INPUTS := PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD
@@ -3194,6 +3267,7 @@ plane-objects-mirror-files:
 # argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=openproject registryUrl=https://charts.openproject.org
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
@@ -3392,12 +3466,74 @@ netbox-inventory:
 	@test -n "$${NETBOX_READ_TOKEN:-}" || { echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1; }
 	NETBOX_TOKEN="$$NETBOX_READ_TOKEN" $(VENV)/bin/ansible-inventory -i ansible/inventories/netbox.yml --graph
 
+# Operating-system patch state per host, read-only (TASK-132, docs/guides/operating-system-patching.md): simulated apt,
+# file times; nothing installed, written or restarted on a host. Hosts from NetBox (read-only token), the Proxmox nodes
+# and the PBS VM; OS_PATCHING_INVENTORY replaces that list. Writes $(OS_PATCHING_DIR)/report.json and metrics.prom;
+# OS_PATCHING_PUSH=yes also sends the metrics to VictoriaMetrics' import API (scripts/job_metrics.py).
+#   scripts/secrets.py run /netbox -- make os-patching-report [OS_PATCHING_PUSH=yes] [OS_PATCHING_ARGS='--limit <host>:localhost']
+# A limit names localhost too: the report is written by a play on the controller, which a limit without it skips
+# ("No report written").
+# A host that fails or is unreachable (the stopped PBS VM) makes ansible-playbook exit non-zero: the metrics of the
+# hosts that answered are still written (and pushed), then the target fails with ansible's exit code. The previous
+# report is removed first, so metrics never come from an old one; no report (every host failed) means no metrics.
+# An inventory source that cannot be parsed (NetBox down, a wrong token) is fatal, not a warning that would drop every
+# VM from the run (ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED; docs/reference/external/ansible-core-2-21-inventory-*).
+# A report with no host collected, or, when netbox.yml is a source, none of a class NetBox supplies, is no report:
+# scripts/os-patching.py metrics exits 3 and writes neither the run's freshness nor any host as missing.
+# os-patching-check: offline, the inventory's classes, the guide's table and the playbook's syntax.
+OS_PATCHING_INVENTORY ?= -i ansible/inventories/netbox.yml -i ansible/inventories/proxmox-hosts.yml -i ansible/inventories/pbs.yml
+OS_PATCHING_DIR ?= $(CURDIR)/.local/os-patching
+.PHONY: os-patching-report os-patching-report-install os-patching-check
+os-patching-report:
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; \
+	if [ -n "$${NETBOX_READ_TOKEN:-}" ]; then export NETBOX_TOKEN="$$NETBOX_READ_TOKEN"; \
+	else case "$(OS_PATCHING_INVENTORY)" in *netbox.yml*) echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1;; esac; fi; \
+	rm -f "$(OS_PATCHING_DIR)/report.json" "$(OS_PATCHING_DIR)/metrics.prom"; rc=0; mrc=0; \
+	ANSIBLE_HOST_KEY_CHECKING=True ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml \
+	  -e os_patching_report_dir="$(OS_PATCHING_DIR)" $(OS_PATCHING_ARGS) || rc=$$?; \
+	if [ -f "$(OS_PATCHING_DIR)/report.json" ]; then \
+	  $(VENV)/bin/python scripts/os-patching.py metrics "$(OS_PATCHING_DIR)/report.json" --out "$(OS_PATCHING_DIR)/metrics.prom" $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,) || mrc=$$?; \
+	else echo "No report written: no metrics" >&2; mrc=1; fi; \
+	if [ "$(OS_PATCHING_PARTIAL_OK)" = yes ]; then \
+	  if [ "$$mrc" -ne 0 ]; then exit "$$mrc"; fi; \
+	  case "$$rc" in 0) ;; 2|4) echo "Partial report: ansible-playbook exited $$rc (a host failed or did not answer; see not_collected)" >&2;; *) exit "$$rc";; esac; \
+	  exit 0; \
+	fi; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; exit "$$mrc"
+
+# The report once a day, unattended (TASK-132, open item 2 of the guide): a user timer on the workstation, on the
+# pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
+# (scripts/secrets.py run /netbox); no credential is in a unit file or in Git. It pushes the metrics
+# (OS_PATCHING_PUSH=yes) and runs with OS_PATCHING_PARTIAL_OK=yes: a host that failed or did not answer
+# (ansible-playbook exit 2 or 4) is a partial report, not a failed unit. The unit fails when no report was written,
+# when an inventory source could not be parsed, when no host (or none from NetBox) was collected, when the push
+# failed, or on any other ansible-playbook exit code. Its freshness is its own push
+# (homelab_os_patch_report_timestamp_seconds; alert OsPatchReportStale), not job-success-metric.py, whose
+# AutomationJobStale wants a success every 30 minutes.
+# `systemctl --user list-timers os-patching-report.timer`; log: `journalctl --user -u os-patching-report`.
+#   make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes
+os-patching-report-install:
+	@test "$(OS_PATCHING_TIMER_APPROVED)" = yes || (echo "Approve the daily report timer on this workstation with OS_PATCHING_TIMER_APPROVED=yes" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@command -v phase >/dev/null || (echo "phase must be on PATH when installing" >&2; exit 1)
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):/usr/local/bin:/usr/bin:/bin#" services/os-patching/os-patching-report.service | install -m 0644 /dev/stdin "$(HOME)/.config/systemd/user/os-patching-report.service"
+	@install -m 0644 services/os-patching/os-patching-report.timer "$(HOME)/.config/systemd/user/os-patching-report.timer"
+	@sudo loginctl enable-linger "$(USER)"
+	@systemctl --user daemon-reload && systemctl --user enable --now os-patching-report.timer
+	@systemctl --user list-timers os-patching-report.timer --no-pager | sed -n 1,2p
+
+os-patching-check:
+	$(ANSIBLE) ansible/playbooks/report-os-patching.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/os-patching.py
+
 # ─────────────────────────────────────────────
 # Windmill on k3s (M009, ADR-005): forms, schedules and flows that read their data from NetBox (ADR-016).
 # Official chart, kept in sync by Argo CD (services/argocd/apps/windmill.yaml), database "windmill" on the
 # shared PostgreSQL. The targets of services/windmill/targets.mk belong to the retired Compose deployment.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=windmill registryUrl=https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_K3S_CHART_VERSION := 4.0.324
 WINDMILL_K3S_REPO := https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py
@@ -3566,7 +3702,7 @@ proxmox-sso:
 # ─────────────────────────────────────────────
 HOMEPAGE_PVE_HOST ?= 192.168.0.10
 
-.PHONY: homepage-k3s-check homepage-pve-token homepage-jellyfin-key homepage-deploy
+.PHONY: homepage-k3s-check homepage-pve-token homepage-pbs-token homepage-pbs-token-check homepage-jellyfin-key homepage-deploy
 
 # Offline: renders the manifests and checks cards, widgets, route, sign-in and the widget API on canned data.
 homepage-k3s-check:
@@ -3583,6 +3719,109 @@ homepage-pve-token:
 	  | $(VENV)/bin/python -c 'import json, sys; t = json.load(sys.stdin); print("HOMEPAGE_PVE_TOKEN=%s=%s" % (t["full-tokenid"], t["value"]))' \
 	  | scripts/secrets.py set /homepage
 
+# The dashboard's read-only token on Proxmox Backup Server for the PBS card's widget (TASK-127), its secret written to
+# the store (HOMEPAGE_PBS_TOKEN at /homepage) without being printed. The role pbs (make pbs-configure) creates the user
+# homepage@pbs with its three audit rights and leaves the token's description on the server; every run of this target
+# hands that description to the server's helper, which (re)creates the user, grants the user and the token their rights
+# again and corrects their propagate flag. The token itself:
+#   - /homepage holds its secret: kept (stored: true). A token missing on the server (rebuilt) is generated anew and
+#     its new secret replaces the store's useless one; a token that exists is never rotated.
+#   - /homepage holds none: generated when the server has no such token; when it has one, refused (another store
+#     selected, a key removed by hand: the working token is not deleted) unless HOMEPAGE_PBS_TOKEN_ROTATE=yes. The
+#     user is looked up first (user list) and its tokens only when it exists; any failure to read either refuses.
+#   - HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
+# Only HOMEPAGE_PBS_TOKEN is ever written, and only a value of a PBS token secret's shape (a lowercase UUID: assumed,
+# unconfirmed on PBS 4.x, recorded in the PBS 4.2 reference under docs/reference/external); a refused value is reported
+# by length and character classes, never by content. The description is refused unless it names exactly this user and
+# token. Refuses when /homepage cannot be read. A failed run says what it
+# stored and exits 1; run it again (it repairs).
+#   scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes [HOMEPAGE_PBS_TOKEN_ROTATE=yes]
+PBS_DASHBOARD_DESCRIPTION := /etc/pbs-apply/dashboard-token.json
+PBS_DASHBOARD_USER := homepage@pbs
+PBS_DASHBOARD_TOKEN_NAME := dashboard
+PBS_DASHBOARD_TOKENID := $(PBS_DASHBOARD_USER)!$(PBS_DASHBOARD_TOKEN_NAME)
+# The description on stdin, its one token marked stored or not (PBS_TOKEN_STORED=true|false) on stdout; refused unless
+# it is this user's and this token's only (a changed store_as or another identity would write elsewhere or grant others).
+PBS_DESCRIPTION_PY = import json, os, sys; \
+	description = json.load(sys.stdin); \
+	tokens = description.get("tokens", []); \
+	len(tokens) == 1 or sys.exit("the description on the server names %d tokens, not one: role pbs applied? make pbs-configure" % len(tokens)); \
+	expected = {"userid": "$(PBS_DASHBOARD_USER)", "name": "$(PBS_DASHBOARD_TOKEN_NAME)", "store_as": "HOMEPAGE_PBS_TOKEN"}; \
+	all(tokens[0].get(k) == v for k, v in expected.items()) or sys.exit("the description on the server is not that of the dashboard token (%s): refused" % sorted(expected.items())); \
+	{u.get("userid") for u in description.get("users", [])} <= {"$(PBS_DASHBOARD_USER)"} or sys.exit("the description on the server names other users: refused"); \
+	{a.get("auth_id") for a in description.get("acls", [])} <= {"$(PBS_DASHBOARD_USER)", "$(PBS_DASHBOARD_TOKENID)"} or sys.exit("the description on the server grants other identities: refused"); \
+	set(description) <= {"users", "tokens", "acls"} or sys.exit("the description on the server describes more than the dashboard identity: refused"); \
+	tokens[0]["stored"] = {"true": True, "false": False}[os.environ["PBS_TOKEN_STORED"]]; \
+	print(json.dumps(description))
+# The helper's JSON answer on stdin: its actions to stderr; on stdout one line HOMEPAGE_PBS_TOKEN=<secret> for the store,
+# only that key and only a UUID-shaped value (a PBS token secret); anything else is reported (names only) and refused.
+# Exit 1 when the helper failed, did not answer or answered anything else.
+PBS_ANSWER_PY = import json, re, sys; \
+	text = sys.stdin.read(); \
+	answer = json.loads(text) if text.strip().startswith("{") else sys.exit("no answer from the server (role pbs applied? make pbs-configure)"); \
+	[print(action, file=sys.stderr) for action in answer.get("actions", [])]; \
+	secrets = answer.get("secrets", {}); \
+	value = secrets.get("HOMEPAGE_PBS_TOKEN"); \
+	good = isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value) is not None; \
+	good and print("HOMEPAGE_PBS_TOKEN=" + value); \
+	refused = sorted(set(secrets) - ({"HOMEPAGE_PBS_TOKEN"} if good else set())); \
+	classes = {"a-f": "abcdef", "g-z": "ghijklmnopqrstuvwxyz", "A-Z": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0-9": "0123456789", "-": "-", "whitespace": " \t\r\n"}; \
+	shape = lambda v: "length %d; %s" % (len(v), " ".join("%s:%d" % (n, sum(c in chars for c in v)) for n, chars in classes.items()) + " other:%d" % sum(not any(c in chars for chars in classes.values()) for c in v)) if isinstance(v, str) else "not a string"; \
+	[print("refused, not stored: %s (%s)" % (name, shape(secrets[name])), file=sys.stderr) for name in refused]; \
+	refused and print("only HOMEPAGE_PBS_TOKEN shaped like a lowercase UUID is stored; that shape is an assumption not yet confirmed on PBS 4.x (docs/reference/external: the PBS 4.2 reference). The token on PBS now has no stored secret (an audit token nobody holds). Run this target once more with HOMEPAGE_PBS_TOKEN_ROTATE=yes; refused a second time the same way: the shape check is wrong: do not rotate again; correct PBS_ANSWER_PY from the length and classes above and record them in that reference", file=sys.stderr); \
+	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else (1 if refused else 0))
+PBS_SSH = ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST)
+# A JSON list of objects on stdin (proxmox-backup-manager ... --output-format json): exit 10 when one has PBS_LIST_KEY
+# equal to PBS_LIST_WANT, 0 when none has, 1 on anything else (empty, not JSON, not a list of objects).
+PBS_LISTED_PY = import json, os, sys; \
+	items = json.loads(sys.stdin.read()); \
+	isinstance(items, list) and all(isinstance(i, dict) for i in items) or sys.exit("not a list of objects"); \
+	sys.exit(10 if any(i.get(os.environ["PBS_LIST_KEY"]) == os.environ["PBS_LIST_WANT"] for i in items) else 0)
+homepage-pbs-token:
+	@test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes || (echo "Approve the dashboard's read-only token on Proxmox Backup Server with HOMEPAGE_PBS_TOKEN_APPROVED=yes" >&2; exit 1)
+	$(call PBS_WITH_KEY,rc=0; scripts/secrets.py run /homepage -- sh -c 'test -z "$${HOMEPAGE_PBS_TOKEN:-}" || exit 10' || rc=$$?; \
+	  if [ "$$rc" -eq 10 ]; then stored=true; elif [ "$$rc" -eq 0 ]; then stored=false; else echo "/homepage could not be read (exit $$rc): nothing done" >&2; exit 1; fi; \
+	  if [ "$(HOMEPAGE_PBS_TOKEN_ROTATE)" = yes ]; then stored=false; echo "HOMEPAGE_PBS_TOKEN_ROTATE=yes: the token is replaced"; \
+	  elif [ "$$stored" = true ]; then echo "HOMEPAGE_PBS_TOKEN is in the store: the token is not rotated; the user and the rights are checked"; \
+	  else urc=0; $(PBS_SSH) 'proxmox-backup-manager user list --output-format json' \
+	    | PBS_LIST_KEY=userid PBS_LIST_WANT='$(PBS_DASHBOARD_USER)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || urc=$$?; \
+	    trc=0; if [ "$$urc" -eq 10 ]; then $(PBS_SSH) 'proxmox-backup-manager user list-tokens $(PBS_DASHBOARD_USER) --output-format json' \
+	      | PBS_LIST_KEY=tokenid PBS_LIST_WANT='$(PBS_DASHBOARD_TOKENID)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || trc=$$?; \
+	    elif [ "$$urc" -ne 0 ]; then echo "the server's users could not be read (exit $$urc): nothing done" >&2; exit 1; fi; \
+	    if [ "$$trc" -eq 10 ]; then echo "$(PBS_DASHBOARD_TOKENID) exists on $(PBS_HOST) but /homepage holds no secret for it: nothing done. Check the selected store (.local/secret-store) and the key; if the secret is really lost run again with HOMEPAGE_PBS_TOKEN_ROTATE=yes (then make homepage-deploy)" >&2; exit 1; \
+	    elif [ "$$trc" -ne 0 ]; then echo "the tokens of $(PBS_DASHBOARD_USER) could not be read (exit $$trc): nothing done" >&2; exit 1; fi; fi; \
+	  description="$$($(PBS_SSH) 'cat $(PBS_DASHBOARD_DESCRIPTION)' | PBS_TOKEN_STORED=$$stored $(VENV)/bin/python -c '$(PBS_DESCRIPTION_PY)')" \
+	    || { echo "no usable description at $(PBS_DASHBOARD_DESCRIPTION) on $(PBS_HOST): nothing done (role pbs applied? make pbs-configure)" >&2; exit 1; }; \
+	  answer="$$(printf '%s' "$$description" | $(PBS_SSH) /usr/local/sbin/pbs-apply)" || true; \
+	  prc=0; lines="$$(printf '%s' "$$answer" | $(VENV)/bin/python -c '$(PBS_ANSWER_PY)')" || prc=$$?; unset answer; \
+	  if [ -n "$$lines" ]; then printf '%s\n' "$$lines" | scripts/secrets.py set /homepage >/dev/null \
+	    || { echo "the new token's secret could not be stored: the token on PBS is useless. Run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes (without it the run refuses or keeps the useless token)" >&2; exit 1; }; \
+	    echo "a new HOMEPAGE_PBS_TOKEN is stored under /homepage"; fi; \
+	  if [ "$$prc" -ne 0 ]; then echo "the run failed (above): run this target again; with the secret stored it repairs the user and the rights without rotating the token" >&2; exit $$prc; fi; \
+	  if [ -n "$$lines" ]; then echo "next: make homepage-deploy (the dashboard reads the new token at its start)"; else echo "token kept; user and rights as described"; fi)
+
+# What the dashboard's token can read beyond the widget's three paths (TASK-127 review): the HTTP status of each, with
+# the token from the store's /homepage in the environment, never on a command line or printed (curl reads the header on
+# stdin). 200 on nodes/localhost/report means the token reads PBS's system report (hosts, network, datastore, user and
+# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. For the report it also
+# says, without printing the body, how often the body names "client-key" and whether it holds the sign-in realm's
+# client key itself: SSO_PBS_CLIENT_SECRET (store path /authentik) reaches grep as a pattern file on a descriptor, never
+# on a command line. TLS is not verified (-k), as the widget's own requests are not (the certificate is self-signed).
+#   scripts/secrets.py run /homepage /authentik -- make homepage-pbs-token-check
+PBS_TOKEN_CHECK_PATHS := status/datastore-usage nodes/localhost/status nodes/localhost/tasks nodes/localhost/rrd?timeframe=hour&cf=AVERAGE nodes/localhost/report
+homepage-pbs-token-check:
+	@set -eu; : "$${HOMEPAGE_PBS_TOKEN:?run under scripts/secrets.py run /homepage -- make …}"; \
+	for path in $(foreach p,$(PBS_TOKEN_CHECK_PATHS),'$(p)'); do \
+	  body="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
+	    | curl -q -sk -w '\n%{http_code}' --max-time 30 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
+	  code="$${body##*$$'\n'}"; body="$${body%$$'\n'*}"; [ -n "$$code" ] || code=000; \
+	  if [ "$$path" != nodes/localhost/report ]; then printf '%s %s\n' "$$code" "$$path"; continue; fi; \
+	  named="$$(printf '%s' "$$body" | grep -o client-key | wc -l | tr -d ' ')"; \
+	  if [ -z "$${SSO_PBS_CLIENT_SECRET:-}" ]; then key="not compared (SSO_PBS_CLIENT_SECRET not set: add /authentik)"; \
+	  elif printf '%s' "$$body" | grep -qF -f <(printf '%s\n' "$$SSO_PBS_CLIENT_SECRET"); then key="PRESENT"; else key="absent"; fi; \
+	  printf '%s %s (body not shown): "client-key" named %s times; the realm'"'"'s client key: %s\n' "$$code" "$$path" "$$named" "$$key"; \
+	  unset body; done
+
 # The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
 # (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.
 #   scripts/secrets.py run /media -- make homepage-jellyfin-key HOMEPAGE_JELLYFIN_KEY_APPROVED=yes
@@ -3592,10 +3831,11 @@ homepage-jellyfin-key:
 	if scripts/secrets.py run /homepage -- bash -c 'test -n "$${HOMEPAGE_JELLYFIN_API_KEY:-}"' 2>/dev/null; then echo "HOMEPAGE_JELLYFIN_API_KEY is already in the store: nothing created"; exit 0; fi; \
 	MEDIA_ADMIN_USER=admin $(VENV)/bin/python scripts/homepage-jellyfin-key.py | scripts/secrets.py set /homepage
 
-# Writes the two Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
+# Writes the three Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
 # restarts it when a Secret changed. Every value is optional; a widget without its credential says so on the
 # page. Read from the environment:
 #   HOMEPAGE_PVE_TOKEN (make homepage-pve-token); PVE_EXPORTER_USER, _TOKEN_NAME, _TOKEN_VALUE (old host, path /);
+#   HOMEPAGE_PBS_TOKEN (make homepage-pbs-token): Secret homepage-widgets, read by Homepage itself, not the widget API;
 #   HOMEPAGE_PLEX_TOKEN, HOMEPAGE_QBIT_USERNAME, HOMEPAGE_QBIT_PASSWORD, HOMEPAGE_JELLYFIN_API_KEY (make homepage-jellyfin-key);
 #   HOMEPAGE_PERSONAL_SERVICES_B64, HOMEPAGE_PERSONAL_WIDGETS_B64: base64 of the YAML added to services.yaml
 #   and widgets.yaml (links and location that do not belong in a public repository).
@@ -3604,13 +3844,16 @@ homepage-deploy:
 	@test "$(HOMEPAGE_DEPLOY_APPROVED)" = yes || (echo "Approve the dashboard deployment with HOMEPAGE_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@kubectl --context doku-lab create namespace homepage --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n homepage"; \
-	version() { $$k get secret homepage-metrics homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
+	version() { $$k get secret homepage-metrics homepage-widgets homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
 	before="$$(version)"; legacy=""; \
 	if [ -n "$${PVE_EXPORTER_TOKEN_VALUE:-}" ]; then legacy="$${PVE_EXPORTER_USER}!$${PVE_EXPORTER_TOKEN_NAME}=$${PVE_EXPORTER_TOKEN_VALUE}"; fi; \
 	$$k create secret generic homepage-metrics --dry-run=client -o yaml \
 	  --from-env-file=<(printf 'PVE_TOKEN=%s\nPVE_LEGACY_TOKEN=%s\nPLEX_TOKEN=%s\nQBIT_USERNAME=%s\nQBIT_PASSWORD=%s\nJELLYFIN_API_KEY=%s\n' \
 	    "$${HOMEPAGE_PVE_TOKEN:-}" "$$legacy" "$${HOMEPAGE_PLEX_TOKEN:-}" "$${HOMEPAGE_QBIT_USERNAME:-}" "$${HOMEPAGE_QBIT_PASSWORD:-}" "$${HOMEPAGE_JELLYFIN_API_KEY:-}") \
 	  | $$k apply -f - >/dev/null; echo "secret/homepage-metrics applied"; \
+	$$k create secret generic homepage-widgets --dry-run=client -o yaml \
+	  --from-env-file=<(printf 'PBS_TOKEN=%s\n' "$${HOMEPAGE_PBS_TOKEN:-}") \
+	  | $$k apply -f - >/dev/null; echo "secret/homepage-widgets applied"; \
 	$$k create secret generic homepage-personal --dry-run=client -o yaml \
 	  --from-file=services.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_SERVICES_B64:-}" | base64 -d) \
 	  --from-file=widgets.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_WIDGETS_B64:-}" | base64 -d) \

@@ -22,6 +22,8 @@ that branch's content:
   matter names are linked under it (a page of the wiki, or the record on Forgejo);
 - links between documents become wiki paths, links to anything else of a repository become links to the file
   on Forgejo;
+- what the wiki renders otherwise than Forgejo is written in its own form (for_the_wiki): a Mermaid fence inside a
+  diagram block, two adjacent tables kept apart, a pipe in a code span of a table cell as an HTML code element;
 - `.wiki-export.json` records what was exported from which commit (the wiki never reads a file whose name
   starts with a dot); the scheduled check windmill/f/wiki/freshness.py compares it with main.
 
@@ -604,6 +606,660 @@ def portal(site, home, members, statuses=None):
     return front_matter("DokuLab documentation", "Portal of the DokuLab documentation, generated from Git", ["index", "home"], {}) + "\n".join(lines) + "\n"
 
 
+# What the wiki's renderer needs that Forgejo does not (Wiki.js 3.5.0, docs/reference/external/wiki-js-3-5-git-storage-
+# navigation-and-metrics.md). Applied to the exported tree only: the repository's Markdown stays the GFM Forgejo renders.
+# - A Mermaid fence is drawn only as the body of a diagram block (frontend/src/renderers/shared.js:323-331, blocks/
+#   block-diagram/component.js): `::block-diagram`, the fence unchanged, then `::` (the block fence frontend/src/helpers/
+#   blocks.js:126-127 and 188-190 write for a block whose template holds no `::`).
+# - Two tables apart only by blank lines are one table to the MultiMarkdown plugin the site setting `multimdTable` turns
+#   on (multibody): a reference definition between them ends the first whatever the setting, and renders as nothing.
+# - A pipe in a code span of a table row splits the cell in GFM unless escaped, and stays escaped (`\|`) with the
+#   MultiMarkdown plugin: written as an HTML code element whose punctuation is character references, it is one cell
+#   holding `|` either way (the site setting `allowHTML`, on by default).
+DIAGRAM_BLOCK = ("::block-diagram", "::")
+TABLE_SEPARATOR = "[//]: # (end of table)"
+WIKI_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+CODE_SPAN = re.compile(r"(?<!\\)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+
+
+def fence_opening(line):
+    """The fence a line opens or closes (WIKI_FENCE), or None: a backtick fence whose info string holds a backtick is
+    not a fence in CommonMark, it is text (a code span perhaps)."""
+    opening = WIKI_FENCE.match(line)
+    if opening and opening.group(1)[0] == "`" and "`" in opening.group(2):
+        return None
+    return opening
+
+
+def code_element(match):
+    code = match.group(2).replace("\\|", "|")
+    if "|" not in code:
+        return match.group(0)
+    # Every character but letters, digits and spaces as a character reference: inside an HTML element the text is still
+    # Markdown (emphasis, links) and MDC (`{...}` inline props), and a decoded character is never syntax.
+    return "<code>" + "".join(c if c.isalnum() or c == " " else f"&#{ord(c)};" for c in code) + "</code>"
+
+
+def for_the_wiki(text):
+    """A page's Markdown in the forms this wiki renders as meant (see above, and escape_brackets); fenced code is left as
+    it is."""
+    out, fence, block, last_row, opened = [], None, False, None, 0
+    for line in text.split("\n"):
+        opening = fence_opening(line)
+        if fence:
+            out.append(line)
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not opening.group(2).strip():
+                fence = None
+                if block:
+                    out.append(DIAGRAM_BLOCK[1])
+                    block = False
+            continue
+        if opening:
+            fence = opening.group(1)
+            block = opening.group(2).strip().split(" ")[0].split("{")[0] == "mermaid" and not line.startswith(" ")
+            if block:
+                opened = len(out)
+                out.append(DIAGRAM_BLOCK[0])
+            out.append(line)
+            last_row = None
+            continue
+        if TABLE_ROW.match(line):
+            if last_row is not None and last_row < len(out) - 1:
+                out[last_row + 1:] = ["", TABLE_SEPARATOR, ""]
+            out.append(CODE_SPAN.sub(code_element, line))
+            last_row = len(out) - 1
+            continue
+        if line.strip():
+            last_row = None
+        out.append(line)
+    if block:  # a fence left open runs to the end of the page: a closing marker would land inside it, so no block
+        del out[opened]
+    return escape_brackets("\n".join(out))
+
+# Text in braces outside code is dropped by the wiki's Markdown renderer (Wiki.js 3.8.1, frontend/src/renderers/
+# markdown.js; docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md), and Forgejo
+# shows it, so the loss is silent. Two plugins share `{`: markdown-it-mdc 0.2.12's inline props take a brace stuck to the
+# character before it, up to the next `}` or to the end of the inline text (`truenas_info{version}` renders as
+# `truenas_info`), and markdown-it-attrs 5.0.1 takes the others when they end a paragraph, heading, list item or cell, or
+# follow an inline element. Which exact positions survive depends on both plugins and on how Wiki.js wraps them, and no
+# escape has been seen to survive a live render yet: so every `{` in inline text is refused, certain rather than clever.
+# Not inline text, so not checked: front matter, fenced code (also inside a blockquote), code spans, HTML comments, the
+# inside of an HTML tag and a link's destination. Indented code blocks are not recognised: write code fenced. The fix
+# is to write the expression as code. This repository's pages stop the export; an SDK repository's pages are published
+# unchanged with a warning (the lead's decision, 2026-12-08: another repository's release never blocks this one's).
+HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+LINK_DESTINATION = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+\"[^\"]*\")?\)")
+REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*\S+")
+BLOCK_START = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s)")
+HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+QUOTE = re.compile(r"^ {0,3}> ?")
+HTML_COMMENT_BLOCK = re.compile(r"^ {0,3}<!--")
+
+
+def quoted(line, most=None):
+    """(blockquote depth, the line without its markers): at most `most` markers are read (inside a fence opened at depth
+    d, a `>` past the d-th is the code's own text)."""
+    depth = 0
+    while (most is None or depth < most) and (marker := QUOTE.match(line)):
+        depth, line = depth + 1, line[marker.end():]
+    return depth, line
+
+
+def inline_code_and_comments(text):
+    """text with every code span (CommonMark: a run of n backticks up to the next run of exactly n, across line breaks)
+    and every inline HTML comment replaced by spaces, line breaks kept, so positions still map to lines. Whichever
+    starts first wins, as in markdown-it: a code span holding `<!--` opens no comment. Unmatched, both stay as text."""
+    out, at = [], 0
+    while at < len(text):
+        if text[at] == "\\" and at + 1 < len(text) and text[at + 1] in "`<\\":  # escaped: opens neither
+            out.append(text[at:at + 2])
+            at += 2
+            continue
+        if text.startswith("<!--", at):
+            end = text.find("-->", at + 4)
+            if end != -1:
+                out.append("".join("\n" if c == "\n" else " " for c in text[at:end + 3]))
+                at = end + 3
+                continue
+        if text[at] != "`":
+            out.append(text[at])
+            at += 1
+            continue
+        run = len(text[at:]) - len(text[at:].lstrip("`"))
+        found = re.compile(r"(?<!`)" + "`" * run + r"(?!`)").search(text, at + run)
+        if not found:
+            out.append("`" * run)
+            at += run
+            continue
+        out.append("".join("\n" if c == "\n" else " " for c in text[at:found.end()]))
+        at = found.end()
+    return "".join(out)
+
+
+def brace_forms(text):
+    """[(line number, the braced text)] for every `{` in this page's inline text (see above): the export refuses them,
+    wiki-admin.py verify looks for each in the stored render."""
+    lines = text.split("\n")
+    first = 0
+    if lines and lines[0] == "---":  # the export's front matter: read by the wiki's import, never rendered
+        first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
+    blocks, block, fence, comment, depth_before = [], [], None, None, 0
+
+    def close():
+        if block:
+            blocks.append(list(block))
+            block.clear()
+
+    for number in range(first, len(lines)):
+        depth, line = quoted(lines[number])
+        if fence and depth < fence[1]:  # the blockquote holding the fence ended, and the fence with it
+            fence = None
+        if fence:
+            line = quoted(lines[number], fence[1])[1]
+            opening = fence_opening(line)
+            if opening and opening.group(1)[0] == fence[0][0] and len(opening.group(1)) >= len(fence[0]) and not opening.group(2).strip():
+                fence = None
+            continue
+        if comment:  # an HTML block that is a comment runs to the line holding `-->`, blank lines and fences included,
+            # or to the end of its container: the blockquote it is in, or the list item it is indented under
+            indent = len(line) - len(line.lstrip(" "))
+            if depth < comment[0] or (line.strip() and indent < comment[1]):
+                comment = None
+            else:
+                comment = None if "-->" in line else comment
+                continue
+        if HTML_COMMENT_BLOCK.match(line):
+            close()
+            if "-->" not in line[line.index("<!--") + 4:]:
+                comment = (depth, len(line) - len(line.lstrip(" ")))
+            continue
+        opening = fence_opening(line)
+        if opening:
+            close()
+            fence = (opening.group(1), depth)
+            continue
+        # One inline text: a paragraph or list item runs over its lines (a code span may too); a table row, a heading,
+        # the start of an item or a change of blockquote depth begins a new one, and a heading is one line.
+        if not line.strip() or TABLE_ROW.match(line) or BLOCK_START.match(line) or HEADING.match(line) or depth != depth_before:
+            close()
+        depth_before = depth
+        if line.strip():
+            block.append((number + 1, line))
+        if TABLE_ROW.match(line) or HEADING.match(line):
+            close()
+    close()
+    found = []
+    for block in blocks:
+        text_lines = inline_code_and_comments("\n".join(line for _, line in block)).split("\n")
+        for (number, _), line in zip(block, text_lines):
+            line = HTML_TAG.sub(lambda m: " " * len(m.group(0)), LINK_DESTINATION.sub(lambda m: "]" + " " * (len(m.group(0)) - 1),
+                                                                                 REFERENCE_DEFINITION.sub(lambda m: " " * len(m.group(0)), line)))
+            for at, char in enumerate(line):
+                if char != "{":
+                    continue
+                end = line.find("}", at)
+                found.append((number, line[at:end + 1] if end != -1 else line[at:].rstrip()))
+    return found
+
+
+def source_lines(source_text):
+    """Braced text -> the lines of the source holding it outside code, in order, as the export reads the source: so an
+    occurrence is named by its own line, never by an earlier copy inside code. One pass per page."""
+    lines = {}
+    for number, found in brace_forms(for_the_wiki(source_text)):
+        lines.setdefault(found, []).append(number)
+    return lines
+
+
+def outside_code(raw):
+    """The braced texts of a source outside code, front matter values included (a title or summary reaches the
+    generated pages from there)."""
+    lines = raw.split("\n")
+    head = []
+    if lines and lines[0] == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i] == "---"), 0)
+        head = lines[1:end]
+    return {snippet for _, snippet in brace_forms(raw)} | {snippet for _, snippet in brace_forms("\n\n".join(head))}
+
+
+def check_braces(written, origins=None, warnings=None, own=None):
+    """Find the text a page holds that the wiki's renderer would drop (see brace_forms), naming each place: the source
+    file and line for a document, else the exported page and its line. origins: exported name -> (repository, root,
+    source, whether it is an SDK repository's). An SDK repository's page is advisory: one line per occurrence on stderr,
+    appended to warnings, the page published unchanged; any other stops the export (ValueError), nothing written.
+    A generated page (index, domain, portal) is advisory for a text only when all three hold: the page holds it more
+    often than own (the generated pages as this repository alone writes them) does, an SDK source holds it outside code,
+    and no source of this repository holds it anywhere."""
+    problems, origins, own = [], origins or {}, own or {}
+    sources = {name: content(origin[1], origin[2]) or "" for name, origin in origins.items()}
+    sdk = {name: outside_code(held) for name, held in sorted(sources.items()) if origins[name][3]}
+    home = [held for name, held in sources.items() if not origins[name][3]]
+    for name, text in sorted(written.items()):
+        if not name.endswith(".md"):
+            continue
+        origin, original = origins.get(name), sources.get(name)
+        lines = source_lines(original) if original is not None else {}
+        own_counts = {}
+        for _, snippet in brace_forms(own.get(name, "")):
+            own_counts[snippet] = own_counts.get(snippet, 0) + 1
+        seen = {}
+        for number, snippet in brace_forms(text):
+            ordinal = seen[snippet] = seen.get(snippet, -1) + 1
+            where = f"{name} (exported) line {number}"
+            if ordinal < len(lines.get(snippet, ())):
+                where = f"{origin[2]}:{lines[snippet][ordinal]}"
+            owner = origin
+            if origin is None and ordinal >= own_counts.get(snippet, 0):  # not written by this repository's own pages
+                copied = next((other for other, held in sdk.items() if snippet in held), None)
+                if copied and not any(snippet in held for held in home):
+                    owner, where = origins[copied], f"{name} (exported) line {number}, from {origins[copied][2]}"
+            if owner and owner[3]:
+                line = f"{owner[0]} {where}: {snippet!r}"
+                print(f"wiki-export: warning: text in braces outside code, which the wiki's renderer drops: {line} "
+                      "(published unchanged; write it as code in that repository)", file=sys.stderr)
+                if warnings is not None:
+                    warnings.append(line)
+            else:
+                problems.append(f"{where}: {snippet!r}")
+    if problems:
+        raise ValueError("text in braces outside code, which the wiki's renderer drops (markdown-it-mdc, markdown-it-attrs); "
+                         "write it as code (`...`); nothing exported:\n  " + "\n  ".join(problems))
+
+
+# A bare pair of square brackets loses its brackets in the wiki's render: markdown-it-mdc 0.2.12's inline span rule,
+# registered before `link`, reads every `[` up to its matching `]` (or, with none, to the end of the inline text) as
+# `<span>` unless the character after that `]` is `(` or `[`, so `[verified: source]` is stored as
+# `<span>verified: source</span>`. Wiki.js 3.8.1 (frontend/src/renderers/markdown.js) wraps the rule: a footnote
+# reference `[^…`, a task-list marker `[ ] `/`[x] ` at the start of the inline text and a shortcut reference whose label
+# has a definition on the page are left to their own rules. markdown-it 15.0.3's `escape` rule runs before it, so a
+# backslash-escaped `\[` is plain text (read in the source; unverified live). The export therefore writes `\[` and `\]`
+# for every pair the span rule would take, outside code, and leaves links, references, footnotes, images, task lists,
+# definitions, bare URLs, HTML, front matter and the page's leading heading as they are (Wiki.js's import takes that
+# heading's raw text as the title, backend/helpers/storageFiles.ts takeLeadingH1, so a backslash there would show); the
+# Markdown in Git stays as Forgejo and editors read it.
+# docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md has the sources.
+# A reference definition, as markdown-it's `reference` block rule accepts one: the label (not blank), a destination
+# (on the label's line or the next), and nothing after it on its line but a title, which may start on the next line,
+# hold escaped quotes and run over several lines (never a blank one). Matched against the line and those after it.
+_DEFINITION_TITLE = r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))"
+DEFINITION = re.compile(r"\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*\n?[ \t]*(?:<(?:[^<>\n\\]|\\.)*>|[^\s<]\S*)"
+                        r"(?:(?:[ \t]+|[ \t]*\n[ \t]*)" + _DEFINITION_TITLE + r")?[ \t]*(?:\n|\Z)")
+FOOTNOTE_DEFINITION = re.compile(r"^\[\^[^\]]+\]:")
+ABBREVIATION = re.compile(r"^\*\[[^\]]+\]:")
+HTML_BLOCK_NAMES = ("address article aside base basefont blockquote body caption center col colgroup dd details dialog dir "
+                    "div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html "
+                    "iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary "
+                    "table tbody td tfoot th thead title tr track ul").split()
+HTML_BLOCK = re.compile(r"^ {0,3}</?(" + "|".join(HTML_BLOCK_NAMES) + r")(?:\s|/?>|$)", re.I)  # CommonMark type 6
+HTML_TAG_LINE = re.compile(r"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")                # type 7
+HTML_RAW_BLOCK = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.I)               # type 1
+HTML_OTHER_BLOCKS = ((re.compile(r"^ {0,3}<\?"), "?>"), (re.compile(r"^ {0,3}<![A-Za-z]"), ">"),  # types 3, 4, 5
+                     (re.compile(r"^ {0,3}<!\[CDATA\["), "]]>"))
+LIST_ITEM = re.compile(r"^([-*+]|\d{1,9}[.)])( +|$)")
+TASK_MARKER = re.compile(r"\[[ xX]\] ")
+HEADING_MARK = re.compile(r"^ {0,3}#{1,6}(?: +|$)")
+LEADING_H1 = re.compile(r"^#[ \t]+")
+SETEXT_H1_UNDERLINE = re.compile(r"^=+[ \t]*$")
+INLINE_DESTINATION = re.compile(r"\]\((?:<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
+BARE_URL = re.compile(r"(?:https?|ftp)://[^\s<>]*|www\.[^\s<>]*")
+
+
+def reference_label(label):
+    """A reference label as markdown-it compares them (normalizeReference): trimmed, inner whitespace one space, case
+    folded."""
+    return " ".join(label.split()).casefold()
+
+
+def table_cells_at(line, start):
+    """[(begin, end)] of the cells of a table row (positions in line): split at each `|` neither escaped nor in a code
+    span, the outer pipes dropped."""
+    cells, at, ticks = [], line.index("|", start) + 1, 0
+    begin = at
+    while at < len(line):
+        char = line[at]
+        if char == "\\":
+            at += 2
+            continue
+        if char == "`":
+            run = len(line[at:]) - len(line[at:].lstrip("`"))
+            ticks = 0 if ticks == run else ticks or run
+            at += run
+            continue
+        if char == "|" and not ticks:
+            cells.append((begin, at))
+            begin = at + 1
+        at += 1
+    if line[begin:].strip():
+        cells.append((begin, len(line)))
+    return cells
+
+
+def inline_texts(text):
+    """The page's inline texts as the renderer splits them, for the bracket rule: (the reference labels defined on the
+    page, [[(line index, begin, end)]]). A paragraph or list item runs over its lines, a heading is one line, each table
+    cell is its own. Not inline text: front matter, the leading heading (the page's title), fenced and indented code,
+    HTML blocks and comments, reference and abbreviation definitions (a footnote's definition is: its text is). A
+    definition is one only where markdown-it reads one: not inside an open paragraph, and with nothing after its
+    destination but a title; under a list item it may be indented to the item's text, or be the item's first content."""
+    lines = text.split("\n")
+    first = 0
+    if lines and lines[0] == "---":
+        first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    # the title (storageFiles.ts takeLeadingH1 takes its text as written, from the trimmed body): an ATX H1, else a
+    # setext one, its text over a line of `=`
+    if first < len(lines) and LEADING_H1.match(lines[first].strip()):
+        first += 1
+    elif first + 1 < len(lines) and lines[first].strip() and SETEXT_H1_UNDERLINE.match(lines[first + 1]):
+        first += 2
+    labels, blocks, block = set(), [], []
+    fence, comment, html, code, depth_before, blank_before, item_indent = None, None, None, False, 0, True, None
+    skip = 0
+
+    def close():
+        if block:
+            blocks.append(list(block))
+            block.clear()
+
+    def definition_at(rest, number):
+        """The label when rest (the line from where a block may start) is a reference definition, else None."""
+        nonlocal skip
+        if block or not rest.startswith("["):  # a definition cannot interrupt a paragraph
+            return None
+        following = [rest]
+        for later in lines[number + 1:number + 12]:  # what a title may run over: up to a blank line
+            later = quoted(later)[1]
+            if not later.strip():
+                break
+            following.append(later)
+        found = DEFINITION.match("\n".join(following))
+        if not found or not found.group(1).strip() or found.group(1).startswith("^"):
+            return None
+        skip = found.group(0).rstrip("\n").count("\n")  # the lines after this one that the definition takes
+        return found.group(1)
+
+    for number in range(first, len(lines)):
+        raw = lines[number]
+        if skip:
+            skip -= 1
+            continue
+        depth, line = quoted(raw)
+        start = len(raw) - len(line)
+        if fence and depth < fence[1]:
+            fence = None
+        if fence:
+            opening = fence_opening(quoted(raw, fence[1])[1])
+            if opening and opening.group(1)[0] == fence[0][0] and len(opening.group(1)) >= len(fence[0]) and not opening.group(2).strip():
+                fence = None
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if comment:
+            if depth < comment[0] or (line.strip() and indent < comment[1]):
+                comment = None
+            else:
+                comment = None if "-->" in line else comment
+                continue
+        if html:  # an HTML block: raw text to its end (a blank line, or its end marker)
+            if html == "blank" and not line.strip():
+                html = None
+            else:
+                if html != "blank" and html in line.lower():
+                    html = None
+                continue
+        blank = not line.strip()
+        floor = 0 if item_indent is None else item_indent
+        if code and (blank or indent >= floor + 4):
+            continue
+        code = False
+        # indented code: four spaces past the container where no paragraph is open (after a blank line, or directly
+        # after a heading, a table, a fence, a definition or an HTML block, none of which a line can continue)
+        if not blank and (blank_before or not block) and indent >= floor + 4 and "\t" not in line[:indent + 1]:
+            close()
+            code = True
+            continue
+        if blank:
+            close()
+            blank_before = True
+            continue
+        if item_indent is not None and blank_before and indent < item_indent and not (indent < floor + 4 and LIST_ITEM.match(line[indent:])):
+            item_indent = None  # a block less indented than the item's text after a blank line ends the list
+            floor = 0
+        if indent >= floor + 4:  # not a block start: a paragraph's continuation
+            block.append((number, start + indent, len(raw)))
+            continue
+        rest = line[indent:]
+        if depth > depth_before:  # a blockquote's start interrupts the paragraph, before any other block test; a line
+            close()               # after a blockquote without its marker continues the quote's paragraph (lazy)
+        if HTML_COMMENT_BLOCK.match(rest):
+            close()
+            if "-->" not in rest[4:]:
+                comment = (depth, indent)
+            blank_before = False
+            continue
+        opening = fence_opening(rest)
+        if opening:
+            close()
+            fence = (opening.group(1), depth)
+            continue
+        raw_block = HTML_RAW_BLOCK.match(rest)
+        other = next((end for pattern, end in HTML_OTHER_BLOCKS if pattern.match(rest)), None)
+        if raw_block or other or HTML_BLOCK.match(rest) or (HTML_TAG_LINE.match(rest) and not block):
+            close()
+            end = f"</{raw_block.group(1).lower()}" if raw_block else other
+            if end is None:
+                html = "blank"
+            elif end not in rest.lower()[2:]:
+                html = end
+            blank_before = False
+            continue
+        label = definition_at(rest, number)
+        if label is not None or ABBREVIATION.match(rest):
+            close()
+            if label is not None:
+                labels.add(reference_label(label))
+            blank_before = False
+            continue
+        if depth != depth_before:
+            close()
+        depth_before, blank_before = depth, False
+        item, heading = LIST_ITEM.match(rest), HEADING_MARK.match(rest)
+        if TABLE_ROW.match(line):
+            close()
+            blocks.extend([[(number, start + begin, start + end)] for begin, end in table_cells_at(line, 0)])
+            continue
+        if heading:
+            close()
+            blocks.append([(number, start + indent + heading.end(), len(raw))])
+            continue
+        ordered = item and item.group(1)[:-1].isdigit()
+        if item and block and item_indent is None and ((ordered and int(item.group(1)[:-1]) != 1) or not item.group(2)):
+            item = None  # an ordered list not starting at 1, or an empty item, cannot interrupt a paragraph
+        if item:
+            close()
+            content = indent + item.end() if item.group(2) else indent + len(item.group(1)) + 1
+            item_indent = content
+            label = definition_at(line[content:], number)
+            if label is not None:  # a definition as the item's first content
+                labels.add(reference_label(label))
+                continue
+            block.append((number, start + indent + item.end(), len(raw)))
+            continue
+        footnote = FOOTNOTE_DEFINITION.match(rest)
+        if footnote:  # a footnote's definition: its text is inline text
+            close()
+            block.append((number, start + indent + footnote.end(), len(raw)))
+            continue
+        block.append((number, start + indent, len(raw)))
+    close()
+    return labels, blocks
+
+
+def bracket_pairs(s, labels):
+    """[(open, close or None)] for the brackets of one inline text s that the span rule takes (see above); None: no
+    `]` matches, and the span runs to the end of the text. One pass: a chain of references with undefined labels,
+    `[a][b]…[z]`, is followed to its end, whose fate decides the whole chain's."""
+    masked = BARE_URL.sub(lambda m: " " * len(m.group(0)),
+                          HTML_TAG.sub(lambda m: " " * len(m.group(0)), inline_code_and_comments(s)))
+
+    def match(start):  # MDC's own scan: depth counted, a backslash skips the next character
+        at, depth = start + 1, 0
+        while at < len(s):
+            if s[at] == "\\":
+                at += 2
+                continue
+            if s[at] == "[":
+                depth += 1
+            elif s[at] == "]":
+                if depth == 0:
+                    return at
+                depth -= 1
+            at += 1
+        return None
+
+    def opener(at):
+        """Whether the `[` at `at` is one the span rule (or a link) is offered: unescaped, outside code, HTML and bare
+        URLs, not a footnote (`[^`, `^[`), not a task marker."""
+        if at >= len(s) or s[at] != "[" or masked[at] != "[":
+            return False
+        escaped = len(s[:at]) - len(s[:at].rstrip("\\"))
+        if escaped % 2 or s.startswith("[^", at) or (at and s[at - 1] == "^"):
+            return False
+        # (the inline text is trimmed, as markdown-it trims it: `[x]` alone in a cell is no task marker)
+        return not (not s[:at].strip() and TASK_MARKER.match(s.strip()))
+
+    def fate(at):
+        """What the renderer makes of the `[` at `at`: ("link", end) a link (inline, or a defined reference) and where
+        scanning goes on, ("text", None) plain text, ("bare", close) a span (close None: unclosed). A pair followed by
+        another `[` whose reference is undefined is plain text while that `[` stays one; the export escapes the next
+        pair when it is bare, so a chain `[a][b]…[z]` takes its fate from its end, followed here to it in one pass."""
+        first, chained = at, False
+        while True:
+            close = match(at)
+            if close is None:
+                kind, where = "bare", None
+                break
+            label, after = s[at + 1:close], s[close + 1:close + 2]
+            if after == "(":
+                destination = INLINE_DESTINATION.match(s, close)
+                kind, where = "link", destination.end() if destination else close + 1
+                break
+            if after == "[":
+                second = match(close + 1)
+                if second is not None and reference_label(s[close + 2:second] or label) in labels:
+                    kind, where = "link", second + 1
+                    break
+                if not opener(close + 1):  # what follows stays a `[`: this one is plain text
+                    kind, where = "text", None
+                    break
+                chained, at = True, close + 1
+                continue
+            kind, where = ("link", close + 1) if label.strip() and reference_label(label) in labels else ("bare", close)
+            break
+        if not chained:
+            return kind, where
+        return ("bare", match(first)) if kind == "bare" else ("text", None)
+
+    pairs = []
+
+    def scan(at, end):
+        while at < end:
+            if s[at] == "\\":
+                at += 2
+                continue
+            if not opener(at):
+                at += 1
+                continue
+            kind, where = fate(at)
+            close = match(at)
+            if kind == "link":
+                scan(at + 1, close)
+                at = where
+            elif kind == "text":
+                at += 1
+            elif where is None:  # unclosed: the span runs to the end, only this bracket is lost
+                pairs.append((at, None))
+                at += 1
+            else:
+                pairs.append((at, close))
+                scan(at + 1, close)
+                at = close + 1
+
+    scan(0, len(s))
+    return sorted(pairs), masked
+
+
+def _bracket_blocks(text):
+    """(lines, [(inline text, [(offset in it, line index, begin)], pairs, masked)]) for the page's inline texts with
+    pairs."""
+    lines = text.split("\n")
+    labels, blocks = inline_texts(text)
+    out = []
+    for block in blocks:
+        s, starts = "", []
+        for number, begin, end in block:
+            starts.append((len(s), number, begin))
+            s += lines[number][begin:end] + "\n"
+        pairs, masked = bracket_pairs(s, labels)
+        if pairs:
+            out.append((s, starts, pairs, masked))
+    return lines, out
+
+
+def bare_brackets(text):
+    """[(line number, the pair as written)] for every bracket pair of this page that the span rule takes (see above):
+    the export escapes them, wiki-admin.py verify looks for each in the stored render."""
+    found = []
+    for s, starts, pairs, _ in _bracket_blocks(text)[1]:
+        for opening, closing in pairs:
+            number = max(n for offset, n, _ in starts if offset <= opening)
+            end = closing + 1 if closing is not None else s.index("\n", opening)
+            found.append((number + 1, s[opening:end]))
+    return found
+
+
+def escaped_brackets(text):
+    """[(line number, the pair as the render should show it)] for every escaped pair `\\[…\\]` in this page's inline
+    texts (what escape_brackets writes): wiki-admin.py verify checks that the render shows each with its brackets."""
+    lines = text.split("\n")
+    found = []
+    for block in inline_texts(text)[1]:
+        s, starts = "", []
+        for number, begin, end in block:
+            starts.append((len(s), number, begin))
+            s += lines[number][begin:end] + "\n"
+        masked = inline_code_and_comments(s)
+        opened = []
+        at = 0
+        while at < len(s):
+            if s[at] == "\\" and at + 1 < len(s) and masked[at] == "\\":
+                if s[at + 1] == "[":
+                    opened.append(at)
+                elif s[at + 1] == "]" and opened:
+                    begin = opened.pop()
+                    number = max(n for offset, n, _ in starts if offset <= begin)
+                    shown = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s[begin:at + 2])
+                    found.append((number + 1, shown))
+                at += 2
+                continue
+            at += 1
+    return sorted(found)
+
+
+def escape_brackets(text):
+    """text with a backslash before each bracket the span rule would take (see above), in one pass; nothing else
+    changed, and never a backslash inside code (a `]` inside a code span leaves the pair's `[` escaped alone)."""
+    lines, blocks = _bracket_blocks(text)
+    for s, starts, pairs, masked in reversed(blocks):  # right to left: an insertion never moves a later one
+        marks = sorted({at for pair in pairs for at in pair if at is not None and masked[at] == s[at]}, reverse=True)
+        for at in marks:
+            offset, number, begin = max(entry for entry in starts if entry[0] <= at)
+            column = begin + at - offset
+            lines[number] = lines[number][:column] + "\\" + lines[number][column:]
+    return "\n".join(lines)
+
+
 def check_sensitive(name, text):
     for what, pattern in SENSITIVE:
         if pattern.search(text):
@@ -738,8 +1394,20 @@ def fetch_repositories(work, entries, base=FORGEJO):
     return repositories
 
 
-def build(out, repositories=(), root=ROOT):
-    """Write the tree into out; repositories are SDK repositories already checked out (sdk_repository)."""
+def generated(site, home, indexed, root):
+    """The pages the export writes itself: folder indexes, domain pages, the domains index and the portal."""
+    written = {f"{folder.lower()}.md": index(folder, site, home, indexed) for folder in indexed}
+    members = domain_members(site)
+    for slug, items in members.items():
+        written[f"domains/{slug}.md"] = domain_page(slug, site, items)
+    written["domains.md"] = domains_index(members)
+    written["README.md"] = portal(site, home, members, registry_status(root))
+    return written
+
+
+def build(out, repositories=(), root=ROOT, warnings=None):
+    """Write the tree into out; repositories are SDK repositories already checked out (sdk_repository). warnings, a list,
+    receives one line per text in braces of an SDK repository's page (check_braces), which is published unchanged."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for entry in out.iterdir():
@@ -757,15 +1425,18 @@ def build(out, repositories=(), root=ROOT):
     written = {}
     for repository, source, _, _ in site.documents:
         written[f"{site.pages[(repository.name, source)]}.md"] = render(site, repository, source, set(indexed) if repository is home else set())
-    for folder in indexed:
-        written[f"{folder.lower()}.md"] = index(folder, site, home, indexed)
-    members = domain_members(site)
-    for slug, items in members.items():
-        written[f"domains/{slug}.md"] = domain_page(slug, site, items)
-    written["domains.md"] = domains_index(members)
-    written["README.md"] = portal(site, home, members, registry_status(root))
+    written.update(generated(site, home, indexed, root))
+    written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
+    origins = {f"{site.pages[(repository.name, source)]}.md": (repository.name, repository.root, source, repository is not home)
+               for repository, source, _, _ in site.documents}
+    own = None
+    if repositories:  # the generated pages as this repository alone writes them: what they hold besides is the SDKs'
+        alone = Site([home])
+        alone.on_forgejo = {key: value for key, value in records(root).items() if key not in alone.by_id}
+        own = {name: for_the_wiki(text) for name, text in generated(alone, home, indexed, root).items()}
+    check_braces(written, origins, warnings, own)
     written[MANIFEST] = json.dumps({
         "generator": "scripts/wiki-export.py", "pages": len(written),
         "repositories": [{"repository": r.name, "ref": r.ref, "commit": r.commit, "documents": len(r.documents)} for r in site.repositories],
@@ -818,6 +1489,11 @@ def on_remote_main(root, remote, commit, env):
     return main
 
 
+def braces(warnings):
+    """The summary line's count of the SDK pages' texts in braces (published unchanged, see check_braces)."""
+    return f"; {len(warnings)} text(s) in braces in SDK pages, published unchanged (warnings above)" if warnings else ""
+
+
 def publish(remote, with_repositories=True, root=ROOT):
     """Push the export of HEAD unless the branch already holds the export of a commit HEAD does not contain. Returns
     True when the branch holds this export afterwards (pushed or unchanged), False when a newer one was left alone."""
@@ -845,17 +1521,18 @@ def publish(remote, with_repositories=True, root=ROOT):
                 print(f"wiki-export: the branch {BRANCH} holds the export of {previous}, which {commit} does not "
                       "contain (a newer main or an old job run again): nothing pushed")
                 return False
-            files = build(work, repositories, root)
+            warnings = []
+            files = build(work, repositories, root, warnings)
             git(work, "add", "--all")
             if not git(work, "status", "--porcelain", capture=True).stdout.strip():
-                print(f"wiki-export: {len(files)} files, nothing changed since the last export")
+                print(f"wiki-export: {len(files)} files, nothing changed since the last export{braces(warnings)}")
                 return True
             identity = ["-c", "user.name=homelab-iac wiki export", "-c", "user.email=wiki-export@doku-lab.net"]
             git(work, *identity, "commit", "--quiet", "-m", f"docs: export of {commit}")
             pushed = subprocess.run(["git", "-C", str(work), "push", "--quiet", remote, f"HEAD:refs/heads/{BRANCH}"],
                                     env=push_env, capture_output=True, text=True)
             if pushed.returncode == 0:
-                print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]})")
+                print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]}){braces(warnings)}")
                 return True
             if attempt == 2:
                 raise RuntimeError(f"the push to {BRANCH} was refused twice: {pushed.stderr.strip()[-300:]}")
@@ -877,10 +1554,11 @@ def main():
     else:
         with tempfile.TemporaryDirectory(prefix="wiki-export-") as directory:
             repositories = [] if args.no_repositories else fetch_repositories(directory, registry())
-            files = build(args.out, repositories)
+            warnings = []
+            files = build(args.out, repositories, warnings=warnings)
         for name, reason in ([] if args.no_repositories else read_registry()[1]):
             print(f"wiki-export: registry row {name} not published: {reason}")
-        print(f"wiki-export: {len(files)} files written to {args.out}")
+        print(f"wiki-export: {len(files)} files written to {args.out}{braces(warnings)}")
 
 
 if __name__ == "__main__":

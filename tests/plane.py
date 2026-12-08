@@ -19,6 +19,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.append(str(Path(__file__).resolve().parent / "fixtures"))  # last: nothing there shadows another module
+import make_refusal  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/plane"
 HOST = "plane.doku-lab.net"
@@ -220,7 +223,9 @@ def rendered_position(position, result, docs):
         pod = workload["spec"]["template"]["spec"]
         for container in pod.get("initContainers", []) + pod["containers"]:
             image = container["image"]
-            assert re.search(r":(v?\d+\.\d+\.\d+|RELEASE\.[0-9TZ-]+|\d+\.\d+\.\d+-[a-z0-9.-]+)$", image), f"{name}: {image} is not pinned"
+            # a version tag, optionally with its digest (Renovate pins the bucket Job's busybox as tag@sha256)
+            assert re.search(r":(v?\d+\.\d+\.\d+|RELEASE\.[0-9TZ-]+|\d+\.\d+\.\d+-[a-z0-9.-]+)(@sha256:[0-9a-f]{64})?$", image), \
+                f"{name}: {image} is not pinned"
             if "makeplane" in image:
                 assert image.endswith(f":{VERSION}") and container["imagePullPolicy"] == "IfNotPresent", image
             resources = container.get("resources", {})
@@ -442,12 +447,18 @@ else:
 '''
 
 
+def refused(target, guard):
+    """`make <target>` is refused by its approval check and runs nothing, whatever approves it around this test
+    (tests/fixtures/make_refusal.py: the guard empty on the command line, an environment built from scratch, stubs
+    that leave a marker; TASK-134 review, B5)."""
+    make_refusal.refused(ROOT, target, guard)
+
+
 def make_targets():
     for target, guard in (("plane-secrets", "PLANE_SECRETS_APPROVED"), ("plane-secrets-init", "PLANE_SECRETS_INIT_APPROVED"),
                           ("plane-deploy", "PLANE_DEPLOY_APPROVED")):
         assert f'test "$({guard})" = yes' in recipe(target), target
-        refused = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env={**os.environ, guard: ""})
-        assert refused.returncode != 0 and "Approve" in refused.stderr, target
+        refused(target, guard)
     assert "scripts/ensure-secrets.py /plane" in recipe("plane-secrets-init") and "PG_APP_PLANE_PASSWORD" in recipe("plane-secrets-init")
     assert "apply -f services/argocd/apps/plane.yaml" in recipe("plane-deploy") and "helm " not in recipe("plane-deploy")
     assert "tests/plane.py" in recipe("plane-check")
@@ -593,7 +604,9 @@ def documentation():
 def main():
     pins()
     missing = [tool for tool in ("helm", "kubectl") if not shutil.which(tool)]
-    if missing:
+    if missing:  # a chart that cannot be downloaded fails below either way: this test has no download SKIPPED
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", \
+            f"{' and '.join(missing)} not installed, and CHART_RENDER_REQUIRED=1 requires the rendering"  # tests/chart_render.py
         # Everything rendered needs both: the chart's own envFrom for plane-minio-wl and plane-minio-bucket-1, both
         # positions of the switch, the CronJobs, the store variables and the explicit-secrets render.
         print(f"SKIPPED rendered, explicit_secrets: {' and '.join(missing)} not installed (chart render and kustomize)")
