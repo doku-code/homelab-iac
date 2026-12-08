@@ -22,8 +22,9 @@ related_implementations: [services/homepage/config/services.yaml, services/homep
 
 ## Purpose
 
-The dashboard's live values come from its own sidecar (`services/homepage/metrics/server.py`), which holds only
-read-only credentials (a PVEAuditor token, the qBittorrent and Plex logins, a Jellyfin key). A native widget runs in
+The dashboard's live values come from its own sidecar (`services/homepage/metrics/server.py`), which holds a
+PVEAuditor token (read-only) and, outside that, the qBittorrent login (full control), the Plex token and a Jellyfin
+key (server-wide): only the Proxmox token is read-only. A native widget runs in
 the Homepage container and needs its credential there. This page records, per service on the dashboard, whether a
 native widget exists in v2.8.0 and what it needs, so that a widget is added only where its credential is not an
 administrator's. Read from the documentation tree of the tag v2.8.0 and, for Grafana, the widget's source.

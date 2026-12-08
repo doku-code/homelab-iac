@@ -33,12 +33,14 @@ verification_commands:
 - .venv/bin/python tests/homepage.py
 evidence:
 - '2026-12-08 worker (offline): cards corrected in cc1cbdc0, tests/homepage-k3s.py added to Validate in d3590384; service-integration, homepage-k3s and homepage tests pass; no link was requested, the list to check is in the task body'
+- '2026-12-08 04:38Z read live by the lead: adguard.doku-lab.net answers 302 to its login page; pve-compute.doku-lab.net 200; the Grafana dashboard link redirects to Grafana''s sign-in; the wiki answers 404 to an anonymous request for any page (guests are denied by design; docs/guides/garage is in the export); the Hubble query returns hubble-relay and hubble-ui ready; AdGuard on 192.168.0.71 answers, 192.168.0.70 did not (its host node was down, so 1 of 2 was the truth)'
+- '2026-12-08 worker round 2 (review of a0c61855): PENDING static, wiki pages by the exporter''s rules, node facts compared tolerant of wording, resolver pair tied to the internal_resolvers role, claims narrowed; offline tests pass'
 program:
   repo: homelab-iac
   stage: implementation
   agent: 'claude-worker session, claude-opus-5-5 at medium, 2026-12-08'
   workspace: ''
-  branch: task/task-133-homepage-audit
+  branch: worktree-task-133-homepage-audit
   pr: ''
   ci: none
   artifacts: []
@@ -70,7 +72,7 @@ backend does not answer, and native widgets only where they need no administrato
   PBS card (TASK-127).
 - [x] Proxmox node descriptions match NetBox's record; AdGuard covers both resolvers; OpenProject checked.
 - [x] Every card: icon of the dashboard-icons PNG family (Remote desktop group excepted), HTTPS link by name with a
-  DNS answer (AdGuard: plain HTTP, recorded), no API path, a status line that stops claiming a state after 2 min.
+  DNS answer (AdGuard: plain HTTP, recorded), no API path, a service status line (HEALTH_CARDS) that stops claiming a state after 2 min.
 - [x] `tests/service-integration.py` fails for each class of defect fixed; `tests/homepage-k3s.py` runs in Validate.
 - [ ] The lead checks the links listed below from the LAN and the new status lines on the live dashboard.
 
@@ -108,14 +110,24 @@ backend does not answer, and native widgets only where they need no administrato
 
 Status lines (custom.js): an HTTP check is red on no answer, 404 or 5xx; 401/403 count as answering (login pages).
 New: when the services collector's data is older than 120 s, or the page has had no snapshot for 120 s (sidecar down,
-or an expired sign-in answering the login page), every line reads "No fresh data · checked N min ago" in red instead
-of keeping its last colour.
+or an expired sign-in answering the login page), every service status line (the cards of HEALTH_CARDS) reads "No
+fresh data · checked N min ago" in red instead of keeping its last colour.
+
+Still open (review of a0c61855, finding 2): the widgets keep their last state when the snapshot stops or their own
+collector stalls: the Proxmox node cards (online/offline and figures), the k3s, PostgreSQL and TrueNAS widgets and the
+Remote desktop running dots. The age check reads `updated_at.services` only. Each of these widgets draws its own figures
+and colours in its own function, so the same rule means one age per collector (`proxmox`, `k3s`, `postgres`, `truenas`)
+and a stale state in each renderer: a change of the widgets' code rather than of the cards, left for a follow-up so this
+change stays a reconciliation of the cards. It shows no false green that was not there before.
 
 Links for the lead to check from the LAN: http://adguard.doku-lab.net, https://wiki.doku-lab.net/docs/guides/garage,
 https://pve-compute.doku-lab.net (Remote Desktop header),
 https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01. On the live page: the AdGuard line
 ("2 of 2 answering"), the Hubble line ("2 of 2 ready"), the CI runners line ("1 of 1 reporting"), the Router and
 Workstation icons.
+
+AdGuard opens AdGuard Home's own sign-in over plain HTTP, as the raw address did (review finding 9): the
+"authentication behaviour" item stays open for this card; HTTPS needs an edge route and a DNS change for the name.
 
 Not done, for the lead: the sidecar still collects Plex every 10 s although no card draws it; credentials for the
 optional widgets above (Argo CD read-only account, Forgejo read-only bot token, Nextcloud NC-Token).
@@ -132,7 +144,7 @@ optional widgets above (Argo CD read-only account, Forgejo read-only bot token, 
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/service-integration.py | `card_content`: raw address, no DNS answer, plain HTTP, API path, unpublished wiki page, icon family, placeholder or dated text, machine names, retired services, node descriptions against NetBox, machines of an uncompleted task; `members_status`: kinds `urls` and `deployments`, the stale rule in custom.js | `.venv/bin/python tests/service-integration.py` | PASS; on main's cards the new check reports 19 failures, one per defect above |
+| tests/service-integration.py | `card_content`: raw address, no DNS answer, plain HTTP, API path, a wiki page the exporter does not publish (scripts/wiki-export.py rules), icon family, placeholder or dated text, machine names, retired services, node facts (sizes, models) against NetBox's record, non-empty and tolerant of wording, machines of the static PENDING table; `members_status`: kinds `urls` and `deployments`, the resolver pair against ansible/roles/internal_resolvers, the stale rule in custom.js | `.venv/bin/python tests/service-integration.py` | PASS; on main's cards the new check reports 14 failures covering every defect above |
 | tests/homepage-k3s.py | config digest; cards, widgets and sources agree; now a Validate step | `.venv/bin/python tests/homepage-k3s.py` | PASS |
 
 ## Evidence
