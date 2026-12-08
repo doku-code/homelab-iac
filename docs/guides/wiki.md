@@ -178,6 +178,8 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `mermaid-not-drawn` | a Mermaid fence outside a diagram block, or the block's markers shown as text. The diagram itself is drawn in the reader's browser, so this proves the block form is stored, not the drawing |
 | `unresolved-link` | a link in the render that leads to no page of the wiki |
 | `text-lost` | a text in braces of the stored source is not in the render's text (outside code): taken by the renderer, see below; the literal text is searched, so another copy hides a loss and Markdown inside the braces reads as lost |
+| `brackets-lost` | a bare `[text]` in the stored source whose text the render shows without its brackets (an inline span): a page exported before the export escaped them. It sees only bare pairs, never an escaped one; Markdown inside the brackets, or another copy, hides a loss |
+| `escape-not-shown` | an escaped `\[text\]` in the stored source (as the export writes it) whose text the render shows without its brackets: the escape did not render; bounded as `brackets-lost` |
 
 The defect kinds are those the export can produce; it writes no image and no admonition, and `tests/wiki.py` fails
 when an exported page holds one, so that a kind is added with it.
@@ -218,6 +220,14 @@ repository's Markdown stays GFM for Forgejo):
 renders `truenas_info`: [reference](../reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md)),
 so the export stops at every `{` outside a code span or fenced block, naming `file:line`: write the expression as code,
 fenced rather than indented. An SDK repository's page only warns (repository, file, line) and is published unchanged.
+**Square brackets are escaped by the export.** The same renderer shows a bare `[text]` as a span without its brackets;
+the export writes such pairs `\[text\]` (links, references, footnotes, task lists and code untouched): write them plainly in Git.
+
+After publication (the lead), the escaped form, which only the source proves:
+
+- (a) an escaped pair in a paragraph, a table cell, link text and emphasis shows its brackets;
+- (b) a heading with an escaped pair: its anchor, and the page title;
+- (c) a bare URL with brackets still links.
 
 The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
 `^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with

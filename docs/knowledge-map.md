@@ -325,7 +325,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it | api-reference | current | Wiki.js 3.8.1 (frontend/package.json pins the three packages above) | [Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs](reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md) |
+| REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it | api-reference | current | Wiki.js 3.8.1 (frontend/package.json pins the three packages above) | [Wiki.js 3.8.1: text in braces and square brackets, markdown-it-mdc and markdown-it-attrs](reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md) |
 
 ### Windmill (Community Edition), VictoriaMetrics
 

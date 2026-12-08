@@ -1108,6 +1108,19 @@ VERIFY_CASES = {
                        '<ul><li>the metric <span instance="a">node_load1</span> reports</li></ul>'), {"text-lost"}),
     "docs/bracekept": ("Reports `truenas_info{version}`; a {{ b }} c; an escaped \\{x}.\n\n```\na{b}\n```", ("Bracekept", None,
                        "<p>Reports <code>truenas_info{version}</code>; a {{ b }} c; an escaped {x}.</p><pre><code>a{b}\n</code></pre>"), set()),
+    # Bare square brackets, as markdown-it-mdc's inline span stores them (the live finding of 2026-12-08): reported; the
+    # export's escaped form, rendered with its brackets, is not.
+    "docs/bracketlost": ("A claim [verified: source] here.", ("Bracketlost", None,
+                         "<p>A claim <span>verified: source</span> here.</p>"), {"brackets-lost"}),
+    "docs/bracketkept": (export.for_the_wiki("A claim [verified: source] here, [x](/docs/a) a link."), ("Bracketkept", None,
+                         '<p>A claim [verified: source] here, <a href="/docs/a">x</a> a link.</p>'), set()),
+    # The export's escaped pair, rendered without its brackets (an escape that failed): reported as such.
+    "docs/escapelost": (export.for_the_wiki("A claim [verified: source] here."), ("Escapelost", None,
+                        "<p>A claim <span>verified: source</span> here.</p>"), {"escape-not-shown"}),
+    # A rendered table whose cell holds code spans apart by escaped pipes (the Renovate report reference): no pipe row.
+    "docs/pipecell": ("| A | B |\n|---|---|\n| `logging` \\| `file` \\| `s3` | x |", ("Pipecell", None,
+                      "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>logging</code> | "
+                      "<code>file</code> | <code>s3</code></td><td>x</td></tr></tbody></table>"), set()),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1154,11 +1167,11 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 11, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 13, "only reads; the tree is paged until a short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "15 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "17 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
@@ -1170,6 +1183,28 @@ def verify_command():
         assert twice == [{"line": 7, "text": "{b}"}], twice
         assert admin.source_offset("---\nt: x\n---\n\n# T\n\nbody", "body") == 6
         assert "another copy of it elsewhere hides a loss" in admin.KINDS["text-lost"]
+        lost = next(d["detail"] for d in report["differences"] if d["path"] == "docs/bracketlost" and d["kind"] == "brackets-lost")
+        heading = export.front_matter("Bracketlost", "", [], {}).count("\n") + 1
+        assert lost == [{"line": heading + 2, "text": "[verified: source]"}], ("the export file's line", lost)
+        render = admin.Render("<p>a <span>b</span> and [b] c, <span><em>d</em></span></p>")
+        assert admin.lost_brackets("a [b] and [b] c, [*d*]", render) == [{"line": 1, "text": "[b]"}], "counted; Markdown inside hides"
+        assert admin.lost_brackets("a \\[b\\] c", admin.Render("<p>a [b] c</p>")) == []
+        assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"]
+        assert "never an escaped one" in admin.KINDS["brackets-lost"] and "escape" not in admin.KINDS["brackets-lost"].split("(")[0]
+        # The verifier's rule on the line that only looks like a definition (wiki-js-3-5 reference, line 77): both lost.
+        source = "- item text\n" + LINE_77 + "\n\nLater [unverified] here."
+        render = admin.Render("<ul><li>item text <span>unverified</span>: check it under Administration → Navigation.</li></ul>"
+                              "<p>Later <span>unverified</span> here.</p>")
+        assert admin.lost_brackets(source, render) == [{"line": 2, "text": "[unverified]"}, {"line": 4, "text": "[unverified]"}]
+        escaped = export.for_the_wiki("a [b] c and [b] d")
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and [b] d</p>")) == []
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and <span>b</span> d</p>"), 3) == [{"line": 4, "text": "[b]"}]
+        # A pair holding Markdown is never found as text: silent, shown or lost, as KINDS says (never a false report).
+        marked = export.for_the_wiki("a [*b*] c")
+        assert marked == "a \\[*b*\\] c"
+        assert admin.unshown_escapes(marked, admin.Render("<p>a [<em>b</em>] c</p>")) == []
+        assert admin.unshown_escapes(marked, admin.Render("<p>a <span><em>b</em></span> c</p>")) == []
+        assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"] and "Markdown inside the pair" in admin.KINDS["escape-not-shown"]
         stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
         assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
 
@@ -1235,6 +1270,141 @@ def wiki_forms():
             raise AssertionError("an exported image was not refused")
         except AssertionError as refused:
             assert "an image, admonition or block" in str(refused), refused
+
+
+# docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md line 77 (export of a78a0e75): a list
+# item's continuation that only looks like a reference definition.
+LINE_77 = "  [unverified]: check it under Administration → Navigation."
+
+
+def bracket_rule():
+    """A bare pair of square brackets (markdown-it-mdc's inline span takes it from the wiki's render, Wiki.js 3.8.1 lets
+    footnotes, task markers and defined shortcut references go): the export writes it escaped, and nothing else."""
+    form = export.for_the_wiki
+    converted = {
+        "paragraph": ("A claim [verified: source] here.", "A claim \\[verified: source\\] here."),
+        "line start": ("[inferred] at the start", "\\[inferred\\] at the start"),
+        "after a code span": ("`a` then [x] b", "`a` then \\[x\\] b"),
+        "heading": ("## Heading [unverified live]", "## Heading \\[unverified live\\]"),
+        "table cells": ("| A | B |\n|---|---|\n| [x] | `a\\|b` [y] |", "| A | B |\n|---|---|\n| \\[x\\] | <code>a&#124;b</code> \\[y\\] |"),
+        "list item": ("- an item [z]", "- an item \\[z\\]"),
+        "blockquote": ("> quoted [q]", "> quoted \\[q\\]"),
+        "reference without definition": ("[missing] has none", "\\[missing\\] has none"),
+        # escaping [missing] leaves [a] followed by a backslash: a span of its own, so it is escaped too
+        "full reference without definition": ("[a][missing]", "\\[a\\]\\[missing\\]"),
+        "nested": ("nested [a [b] c] pair", "nested \\[a \\[b\\] c\\] pair"),
+        "empty and stuck": ("list[str] and []", "list\\[str\\] and \\[\\]"),
+        "unclosed": ("an unclosed [ bracket", "an unclosed \\[ bracket"),
+        "in a link's text": ("[see [x]](/docs/a)", "[see \\[x\\]](/docs/a)"),
+        "a footnote's text": ("a[^1]\n\n[^1]: note [n]", "a[^1]\n\n[^1]: note \\[n\\]"),
+        "over two lines": ("a [b\nc] d", "a \\[b\nc\\] d"),
+        "after a task marker": ("- [x] done [z]", "- [x] done \\[z\\]"),
+        "after an HTML code element": ("<code>&#91;x&#93;</code> [after]", "<code>&#91;x&#93;</code> \\[after\\]"),
+        # A definition only where markdown-it reads one: not inside an open paragraph, nothing after the destination.
+        "a continuation that looks like a definition": ("- item text\n" + LINE_77 + "\n\nLater [unverified] here.",
+                                                        "- item text\n  \\[unverified\\]: check it under Administration → "
+                                                        "Navigation.\n\nLater \\[unverified\\] here."),
+        "text after the destination": ("[r]: /docs/a trailing text\n\n[r] here", "\\[r\\]: /docs/a trailing text\n\n\\[r\\] here"),
+        "an empty label is no definition": ("[ ]: /docs/a\n\nsee [ ] here", "\\[ \\]: /docs/a\n\nsee \\[ \\] here"),
+        "an ordered list not starting at 1 does not interrupt a paragraph": ("text\n2. [ ] y", "text\n2. \\[ \\] y"),
+        "a title followed by text: no definition": ("[r]: /docs/a \"t\" junk\n\n[r] here", "\\[r\\]: /docs/a \"t\" junk\n\n\\[r\\] here"),
+        "a definition-like line inside a paragraph":("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A line after a blockquote without its marker continues the quote's paragraph: it defines nothing.
+        "a definition-like line continuing a blockquote": ("> quote\n[r]: /docs/a\n\n[r] here", "> quote\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A chain of undefined references: escaping the last makes the one before it a span, and so on, in one pass.
+        "a chain of twelve": ("a" + "".join(f"[{i}]" for i in range(12)), "a" + "".join(f"\\[{i}\\]" for i in range(12))),
+        # A `]` inside a code span closes the span rule's pair; no backslash goes inside code: the `[` alone is escaped.
+        "a closing bracket inside code": ("[a `x]` b]", "\\[a `x]` b]"),
+        "an inline footnote's text": ("a note^[inline [n]] here", "a note^[inline \\[n\\]] here"),
+    }
+    kept = {
+        "inline link": "[link](/docs/a) and [b](</c d> \"t\")",
+        "image": "![alt](/i.png)",
+        "full and collapsed reference": "[text][r] and [r][]\n\n[r]: /docs/a",
+        "shortcut reference with a definition": "[R] here\n\n[r]: /docs/a",
+        "footnote reference": "a claim[^1]\n\n[^1]: the note",
+        "task list": "- [ ] open\n- [x] done\n- [X] also",
+        "code span": "`[x]` and ``a [b] c``",
+        "fenced block": "```\n[code]\n```",
+        "fence in a blockquote": "> ```\n> [code]\n> ```",
+        "indented code": "text\n\n    [code]",
+        "indented code in a list item": "- item\n\n      [code]",
+        "HTML block": "<div>\n[html]\n</div>",
+        "HTML comment": "<!-- [x] -->\n\na <!-- [y] --> b",
+        "tag attribute": "<span title=\"[x]\">y</span>",
+        "front matter": "---\ntitle: \"[x]\"\n---\n\n# T",
+        "definition": "[r]: /docs/a \"[t]\"",
+        "table separator": "[//]: # (end of table)",
+        "escaped already": "already \\[escaped] and \\[both\\]",
+        "diagram block": "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::",
+        "table code element": "| <code>&#91;c&#93;</code> |",
+        "nested task item at four spaces": "1. Parent\n    - [ ] child\n    - [x] done",
+        "definition indented under a list item": "- item\n\n    [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition as an item's first content": "- [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition with its destination on the next line": "[r]:\n/docs/a\n\n[r] here",
+        "a chain ending in a link": "a" + "".join(f"[{i}]" for i in range(12)) + "(/docs/a)",
+        "inline footnote": "a note^[the note] here",
+        "bare URL with brackets": "see https://example.org/?a[0]=1 and www.example.org/b[1]",
+        "processing instruction": "<?php [x] ?>",
+        "declaration": "<!DOCTYPE html [x]>",
+        "CDATA": "<![CDATA[ [x]\n]]>",
+        "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
+        # A blockquote interrupts a paragraph: the definition it opens with counts, the links that use it stay links.
+        "definition opening a blockquote after a paragraph": "para\n> [r]: /docs/a\n\nUse [r] and [t][r].",
+        # Definitions as markdown-it reads them: a title on the next line, with an escaped quote, over several lines.
+        "definition, title on the next line": "[r]: /docs/a\n\"the [title]\"\n\nUse [r] and [t][r].",
+        "definition, title with an escaped quote": "[r]: /docs/a \"a \\\" [b]\"\n\nUse [r] and [t][r].",
+        "definition, title over two lines": "[r]: /docs/a \"a\n[b] c\"\n\nUse [r] and [t][r].",
+        "definition, destination and title on their own lines": "[r]:\n/docs/a\n'title'\n\nUse [r] and [t][r].",
+        "ordered list starting at 1 interrupting a paragraph": "text\n1. [ ] y",
+        "ordered list's second item": "1. a\n2. [ ] b",
+        # Definitions after a block that leaves no paragraph open, and each title style.
+        "definition after a table": "| A |\n|---|\n| 1 |\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a heading": "## H\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a fence": "```\nx\n```\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition, double-quoted title": "[r]: /docs/a \"t\"\n\nUse [r] and [t][r].",
+        "definition, single-quoted title": "[r]: /docs/a 't'\n\nUse [r] and [t][r].",
+        "definition, parenthesised title": "[r]: /docs/a (t)\n\nUse [r] and [t][r].",
+        "definition, angle-bracket destination": "[r]: </docs/a b> \"t\"\n\nUse [r] and [t][r].",
+        # An indented line right after a block no line continues is indented code, blank line or not.
+        "indented code after a heading": "## H\n    [code]",
+        "indented code after a table": "| A |\n|---|\n| 1 |\n    [code]",
+        "indented code after a fence": "```\nx\n```\n    [code]",
+        "indented code after a definition": "[r]: /docs/a\n    [code]",
+        "indented code after an HTML block": "<?php x ?>\n    [code]",
+    }
+    for name, (text, written) in converted.items():
+        assert form(text) == written, (name, form(text))
+        assert export.bare_brackets(form(text)) == [], (name, "escaped once: nothing bare is left")
+        assert form(form(text)) == form(text), (name, "not escaped twice")
+    for name, text in kept.items():  # the bracket step alone: for_the_wiki would wrap the diagram block again
+        assert export.escape_brackets(text) == text, (name, export.escape_brackets(text))
+        assert export.bare_brackets(text) == [], (name, export.bare_brackets(text))
+    assert form("```mermaid\nflowchart TB\n  a[x] --> b\n```\n\n[y]") == "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::\n\n\\[y\\]"
+    assert export.bare_brackets("x\n\na [b] c [d\ne] f") == [(3, "[b]"), (3, "[d\ne]")]
+    assert export.bare_brackets("an unclosed [ bracket") == [(1, "[ bracket")]
+    assert export.bare_brackets("- item text\n" + LINE_77) == [(2, "[unverified]")], "the verifier's rule sees it too"
+    # The page title: Wiki.js's import takes the leading heading's raw text (storageFiles.ts takeLeadingH1); a later
+    # heading is a section and is escaped.
+    assert form("# T [x]\n\n## S [y]") == "# T [x]\n\n## S \\[y\\]"
+    # A setext H1 is the title too (takeLeadingH1 tries it after the ATX form), on both sides; a later one is a section.
+    assert form("---\ntitle: T\n---\n\nT [x]\n===\n\nbody [y]") == "---\ntitle: T\n---\n\nT [x]\n===\n\nbody \\[y\\]"
+    assert form("# T\n\nS [x]\n===") == "# T\n\nS \\[x\\]\n==="
+    assert admin.expected("---\ntitle: \"other\"\n---\n\nT [x]\n===\n\nbody [y]") == ("T [x]", "body [y]")
+    assert admin.expected("---\ntitle: \"other\"\n---\n\n# T [x]\n\nbody") == ("T [x]", "body")
+    assert export.escaped_brackets(form("a [b] and `\\[c\\]`, [d [e]]")) == [(1, "[b]"), (1, "[d [e]]"), (1, "[e]")]
+    # Nothing in this step stops the export: a chain of any length takes one pass, no pass limit to reach.
+    long_chain = "a" + "".join(f"[{i}]" for i in range(200))
+    assert export.bare_brackets(form(long_chain)) == []
+    # The page as the wiki receives it: written escaped in the export, the source in Git unchanged.
+    with tempfile.TemporaryDirectory(prefix="wiki-bracket-test-") as directory:
+        root = fixture(directory)
+        commit(root, {"docs/b.md": "# B\n\nA claim [verified: source] and [a link](a.md).\n"}, 1_700_000_300)
+        out = Path(directory) / "out"
+        export.build(out, root=root)
+        page = (out / "docs/b.md").read_text()
+        assert "A claim \\[verified: source\\] and [a link](/docs/a)." in page, page
+        assert "[verified: source]" in (root / "docs/b.md").read_text()
 
 
 def brace_rule():
@@ -1422,6 +1592,7 @@ def main():
     theme_configuration()
     wiki_forms()
     brace_rule()
+    bracket_rule()
     verify_command()
     documentation_maps()
     forgejo_wiki_retired()
@@ -1433,7 +1604,7 @@ def main():
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
           "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept, the theme from the shared "
           "tokens planned, applied and read back; the export in the forms the wiki renders (Mermaid in a diagram "
-          "block, tables kept apart, pipes in code cells), text in braces outside code refused with its own source line (an SDK page warned and published), blockquoted and commented code kept; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
+          "block, tables kept apart, pipes in code cells), bare square brackets written escaped (links, references, footnotes, task lists and code kept), text in braces outside code refused with its own source line (an SDK page warned and published), blockquoted and commented code kept; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
 
