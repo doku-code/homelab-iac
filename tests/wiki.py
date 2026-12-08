@@ -8,6 +8,7 @@ no workflow publishes the Forgejo built-in wiki again.
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -797,7 +798,11 @@ class FakeWiki(admin.Wiki):
         super().__init__("https://wiki.test")
         self.site = "site-1"
         self.writes = []
-        self.site_settings = {"title": "Default Site", "description": ""}
+        # A new site's editors (backend/models/sites.ts createSite, 3.8.1): the Markdown options as the live site has them.
+        self.site_settings = {"title": "Default Site", "description": "", "editors": {"markdown": {"isActive": True, "config": {
+            "allowHTML": True, "cjkFriendly": True, "lineBreaks": True, "linkify": True, "multimdTable": True, "quotes": "english",
+            "tabWidth": 2, "minimap": False, "typographer": False, "underline": True, "wikiLinks": True, "inlineMath": "katex"}},
+            "asciidoc": {"isActive": True, "config": {"math": "katex", "minimap": False}}}}
         self.storage = {"localePrefix": True, "stripLeadingH1": False, "mapReadmeToHome": False, "syncInterval": "5m"}
         self.target = {"id": "git-1", "module": "git", "isEnabled": False, "config": {"authType": "ssh", "repoUrl": "", "syncMode": "sync"},
                        "contentTypes": {"activeTypes": ["pages", "images"]}}
@@ -828,7 +833,14 @@ class FakeWiki(admin.Wiki):
             self.theme.update(body)
             return {"ok": True, "message": "Site theme updated successfully."}
         if path == "/_api/sites/site-1" and method == "PUT":
-            self.site_settings.update(body)
+            # The config blob is merged, not assigned (models/sites.ts updateSite: lodash mergeWith, arrays replaced).
+            def merge(into, patch):
+                for key, value in patch.items():
+                    if isinstance(value, dict) and isinstance(into.get(key), dict):
+                        merge(into[key], value)
+                    else:
+                        into[key] = copy.deepcopy(value)
+            merge(self.site_settings, body)
             return {"ok": True}
         if path == "/_api/sites/site-1/storage" and method == "GET":
             return {**self.storage, "targets": [dict(self.target)]}
@@ -941,10 +953,72 @@ def theme_configuration():
     # An unknown version gets no version-bound setting; configure applies the theme before the pull.
     assert "underlineLinks" not in admin.theme(admin.version_of("unknown")) and admin.version_of("v3.8.1-rc.1") == (3, 8, 1)
     text = (ROOT / "scripts/wiki-admin.py").read_text()
-    assert "configure_theme, pull):" in text
+    assert "configure_theme, configure_markdown, pull):" in text
     assert admin.main(["theme", "--force"]) == 2 and admin.main(["status", "--apply"]) == 2
     assert 'test "$(WIKI_THEME_APPROVED)" = yes' in recipe("wiki-theme-apply") and "wiki-admin.py theme --apply" in recipe("wiki-theme-apply")
     assert "wiki-admin.py theme" in recipe("wiki-theme") and "--apply" not in recipe("wiki-theme")
+
+
+def markdown_configuration():
+    """The site's Markdown options read the repository's Markdown as Forgejo does (a single newline is a space): planned
+    without writing, applied as a partial update of editors.markdown.config, read back, idempotent; then every page
+    rendered again through the render queue."""
+    assert admin.MARKDOWN["lineBreaks"] is False and admin.MARKDOWN["underline"] is False and admin.MARKDOWN["wikiLinks"] is False
+    assert admin.MARKDOWN["allowHTML"] is True, "the export writes a table cell's code as an HTML <code> element"
+    wiki = FakeWiki()
+    wiki.read_only = True
+    plan = admin.configure_markdown(wiki, apply=False)
+    assert plan == "markdown: would update lineBreaks=False, underline=False, wikiLinks=False" and wiki.writes == [], plan
+    wiki.read_only = False
+    done = admin.configure_markdown(wiki)
+    assert done.startswith("markdown: updated lineBreaks, underline, wikiLinks, read back") and "rerender" in done, done
+    ((method, path, body),) = wiki.writes
+    assert (method, path, body) == ("PUT", "/_api/sites/site-1", {"editors": {"markdown": {"config": {
+        "lineBreaks": False, "underline": False, "wikiLinks": False}}}}), "only the options that differ, as a partial update"
+    config = wiki.site_settings["editors"]["markdown"]["config"]
+    assert config["multimdTable"] is True and config["inlineMath"] == "katex" and wiki.site_settings["editors"]["markdown"]["isActive"]
+    assert wiki.site_settings["editors"]["asciidoc"]["config"]["math"] == "katex", "the rest of the site's settings kept"
+    wiki.writes.clear()
+    assert admin.configure_markdown(wiki) == f"markdown: unchanged ({len(admin.MARKDOWN)} options)" and wiki.writes == []
+    # A wiki that does not keep an option fails, rather than rewriting it on every run.
+    wiki = FakeWiki()
+    original = wiki.send
+    wiki.send = lambda m, p, b=None, e=(200,): {"ok": True} if m == "PUT" else original(m, p, b, e)
+    try:
+        admin.configure_markdown(wiki)
+        raise AssertionError("an option not read back must fail")
+    except admin.Stop as stop:
+        assert "did not keep lineBreaks, underline, wikiLinks" in str(stop)
+    # status names the jobs the wiki runs (the render queue's drain among them): the re-render is done when none runs.
+    wiki = RenderedWiki({"home": {"title": "Home", "content": "x", "render": "<p>x</p>"}})
+    wiki.active = 2
+    wiki.target["isEnabled"] = True
+    original = wiki.send
+    answers = {"/_api/sites/site-1/storage/status": {"targets": [{"id": "git-1", "state": {"status": "ok"}}]},
+               "/_api/system/metrics": {"isEnabled": True, "path": "/metrics"}}
+    wiki.send = lambda m, p, b=None, e=(200,): answers[p] if p in answers else original(m, p, b, e)
+    with mock.patch.object(admin, "exported", lambda: None):
+        assert "\njobs running: 2\n" in admin.status(wiki)
+    # rerender: counts, then queues one render per page of the tree (paged), and stops clearly without Puppeteer.
+    with mock.patch.object(admin, "TREE_LIMIT", 2):
+        wiki = RenderedWiki({p: {"title": p, "content": "x", "render": "<p>x</p>"} for p in ("home", "docs", "docs/a", "docs/b", "docs/c")})
+        wiki.read_only = True
+        assert admin.rerender(wiki, apply=False) == "rerender: would queue 5 page(s)" and wiki.queued == []
+        wiki.read_only = False
+        assert admin.rerender(wiki).startswith("rerender: 5 page(s) queued") and wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-docs/c", "id-home"]
+        wiki.no_puppeteer = True
+        try:
+            admin.rerender(wiki)
+            raise AssertionError("a wiki without Puppeteer must stop the run")
+        except admin.Stop as stop:
+            assert "0 of 5 page(s) queued" in str(stop) and "Rerender All Pages" in str(stop), stop
+    text = (ROOT / "scripts/wiki-admin.py").read_text()
+    assert "configure_theme, configure_markdown, pull):" in text, "configure sets the options before the pull"
+    with mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": ""}), contextlib.redirect_stderr(io.StringIO()):
+        assert admin.main(["markdown", "--force"]) == 2 and admin.main(["rerender", "--json"]) == 2
+    for target, flag in (("wiki-markdown-apply", "WIKI_MARKDOWN_APPROVED"), ("wiki-rerender-apply", "WIKI_RERENDER_APPROVED")):
+        assert f'test "$({flag})" = yes' in recipe(target) and "--apply" in recipe(target), target
+    assert "--apply" not in recipe("wiki-markdown") and "--apply" not in recipe("wiki-rerender") and "APPROVED" not in recipe("wiki-rerender")
 
 
 def documentation_maps():
@@ -1059,6 +1133,7 @@ class RenderedWiki(FakeWiki):
         self.reads = []
         self.active = 0  # jobs the wiki runs (the render queue's drain among them)
         self.left_behind = {}  # folder -> entries: folders an earlier import left, with no page of their own
+        self.queued = []  # pages asked to be rendered again
 
     def folders(self):
         """The folders of the tree: every folder above a held page, and those left behind."""
@@ -1085,6 +1160,14 @@ class RenderedWiki(FakeWiki):
             start = int(query["offset"])
             self.reads.append("tree" if query["types"] == "page" else "folders")
             return items[start:start + int(query["limit"])]
+        rendered = re.fullmatch(r"/_api/sites/site-1/pages/(id-.+)/render", path)  # the fake's ids hold the path
+        if method == "POST" and rendered:
+            # 202: the page joins the render queue (api/pages.ts, RE-RENDER PAGE); 503 without the Puppeteer extension.
+            if getattr(self, "no_puppeteer", False):
+                raise admin.Stop(f"{method} {path}: HTTP 503 Rendering needs the Puppeteer extension")
+            assert 202 in expect
+            self.queued.append(rendered.group(1))
+            return {"ok": True, "message": "Page queued for rendering."}
         if method == "GET" and path.startswith("/_api/sites/site-1/pages/"):
             hashed, query = path[len("/_api/sites/site-1/pages/"):].split("?", 1)
             assert "withContent=true" in query.split("&") and 404 in expect
@@ -1633,6 +1716,7 @@ def main():
     windmill_freshness()
     configuration()
     theme_configuration()
+    markdown_configuration()
     wiki_forms()
     brace_rule()
     bracket_rule()

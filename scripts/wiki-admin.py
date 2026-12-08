@@ -7,6 +7,12 @@
   wiki-admin.py theme [--apply]
                             the site's theme (Charcoal Titanium, TASK-129) against what the wiki holds: without --apply only
                             reads and prints what would change; with it, writes what differs and reads it back
+  wiki-admin.py markdown [--apply]
+                            the site's Markdown options (MARKDOWN) against what the wiki holds: without --apply only reads
+                            and prints what would change; with it, writes what differs and reads it back
+  wiki-admin.py rerender [--apply]
+                            every page of the wiki rendered again from its stored source (after the Markdown options
+                            changed): without --apply only counts them; with it, queues one render per page
   wiki-admin.py sync        asks the wiki to pull now instead of at its next interval
   wiki-admin.py status      what the wiki holds against what the last export published, how its storage is doing (read-only)
   wiki-admin.py verify [--json] [--tree DIR]
@@ -76,6 +82,20 @@ THEME_SETTINGS = {"dark": True, "codeBlocksTheme": "", "baseFont": "inter", "con
 # Settings a version does not have: sent only from the first version they were read in (the schema of 3.5.0 has no
 # underlineLinks; a key it does not know would be stored but never read back, so every run would rewrite it).
 THEME_SINCE = {"underlineLinks": ((3, 8, 1), True)}
+# The site's Markdown options (editors.markdown.config, merged onto what is stored by PUT /_api/sites/{site}; the
+# renderer reads them in frontend/src/renderers/markdown.js of Wiki.js 3.8.1). The repository's Markdown is written for
+# CommonMark/GFM as Forgejo reads it; each option below is the value that reads it the same way, with what the source
+# says the other value does (docs/guides/wiki.md, "Markdown options"):
+# - lineBreaks: markdown-it's `breaks`, a single newline inside a paragraph becomes <br>. Git and Forgejo read it as a
+#   space; the sources wrap at about 120 columns, so on, every wrap showed as a break.
+# - underline: modules/markdown-it-underline.js renders emphasis written `_text_` as <u> instead of <em>.
+# - wikiLinks: modules/markdown-it-wikilinks.js takes `[[Page]]` as a link to /page; Forgejo shows the text.
+# - typographer: off as by default; on, it rewrites quotes and dashes (`--` to an en dash) that Git shows as written.
+# - allowHTML, linkify: on as by default, and kept on: the export writes a table cell's code as an HTML <code> element
+#   (for_the_wiki), and a bare URL is a link on Forgejo too (GFM autolinks).
+# Left to the site: multimdTable (guide, "Verifying the rendered pages": no exported page depends on it), quotes (used
+# only by the typographer), tabWidth and minimap (the editor), cjkFriendly and inlineMath (syntax the sources do not use).
+MARKDOWN = {"lineBreaks": False, "underline": False, "wikiLinks": False, "typographer": False, "allowHTML": True, "linkify": True}
 SSO_NAME = "Authentik"
 SSO_GROUP = "Administrators"  # Authentik lets only homelab-admins in; whoever signs in administers the wiki
 
@@ -186,6 +206,51 @@ def configure_theme(wiki, apply=True):
     return f"theme: updated {', '.join(sorted(change))}, read back{note}"
 
 
+def markdown_options(site):
+    return (((site or {}).get("editors") or {}).get("markdown") or {}).get("config") or {}
+
+
+def configure_markdown(wiki, apply=True):
+    """The site's Markdown options as MARKDOWN says: a partial update of editors.markdown.config (the server merges it
+    onto what is stored), then read back. A stored render keeps the options it was made with: `rerender` after a change."""
+    change = differs(markdown_options(wiki.call("GET", f"/_api/sites/{wiki.site}")), MARKDOWN)
+    if not change:
+        return f"markdown: unchanged ({len(MARKDOWN)} options)"
+    shown = ", ".join(f"{k}={v!r}" for k, v in sorted(change.items()))
+    if not apply:
+        return f"markdown: would update {shown}"
+    wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": {"markdown": {"config": change}}})
+    left = differs(markdown_options(wiki.call("GET", f"/_api/sites/{wiki.site}")), MARKDOWN)
+    if left:
+        raise Stop(f"markdown: the wiki did not keep {', '.join(sorted(left))} (read back after the update)")
+    return (f"markdown: updated {', '.join(sorted(change))}, read back; the stored renders still have the old options: "
+            "run `wiki-admin.py rerender --apply` (make wiki-rerender-apply)")
+
+
+def rerender(wiki, apply=True):
+    """Every page of the tree rendered again from its stored source, through the wiki's render queue (POST
+    /_api/sites/{site}/pages/{id}/render: 202, one page at a time through the headless browser; the administrator's
+    manage:system is exempt from its rate limit). Without the Puppeteer extension the wiki answers 503: then the
+    admin area's Rerender All Pages (Administration → Utilities), which renders in the administrator's own browser."""
+    pages, offset = [], 0
+    while True:
+        items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=page&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
+        pages += [item["id"] for item in items if item.get("type", "page") == "page" and item.get("id")]
+        if len(items) < TREE_LIMIT:
+            break
+        offset += TREE_LIMIT
+    if not apply:
+        return f"rerender: would queue {len(pages)} page(s)"
+    for number, page in enumerate(pages, 1):
+        try:
+            wiki.call("POST", f"/_api/sites/{wiki.site}/pages/{page}/render", expect=(202,))
+        except Stop as stop:
+            raise Stop(f"rerender: {number - 1} of {len(pages)} page(s) queued, then {stop}; without the Puppeteer extension "
+                       "(HTTP 503) use Administration → Utilities → Rerender All Pages") from None
+    return (f"rerender: {len(pages)} page(s) queued; the queue renders one page at a time: run `make wiki-verify` once "
+            "`make wiki-status` shows no job running")
+
+
 def configure_security(wiki):
     """Traefik ends TLS: the wiki must believe the forwarded scheme and address, or it builds http:// callback
     addresses and counts every visitor as the same client."""
@@ -271,7 +336,8 @@ def status(wiki):
         held = "the same" if pages == manifest["pages"] else "DIFFERENT: the pull is stale or failed, or pages were made in the wiki"
         pages = f"{pages}; the export of {commit} holds {manifest['pages']} ({held})"
     metrics = wiki.call("GET", "/_api/system/metrics") or {}
-    return (f"pages: {pages}\nmetrics endpoint: {'on at ' + str(metrics.get('path')) if metrics.get('isEnabled') else 'off'}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
+    jobs = int((wiki.call("GET", "/_api/system/info") or {}).get("activeWorkers") or 0)  # the render queue's drain among them
+    return (f"pages: {pages}\njobs running: {jobs}\nmetrics endpoint: {'on at ' + str(metrics.get('path')) if metrics.get('isEnabled') else 'off'}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
             f"{config.get('syncMode')} {config.get('branch')} every {storage.get('syncInterval')}\nsign-in: {', '.join(strategies)}")
 
 
@@ -773,8 +839,9 @@ def run_verify(wiki, args):
 
 def main(argv):
     options = argv[1:]
-    if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme") or (
-            options and not (argv[0] == "verify" and verify_options(options) or argv[0] == "theme" and options == ["--apply"])):
+    if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme", "markdown", "rerender") or (
+            options and not (argv[0] == "verify" and verify_options(options) or
+                             argv[0] in ("theme", "markdown", "rerender") and options == ["--apply"])):
         print(__doc__, file=sys.stderr)
         return 2
     password = os.environ.get("WIKI_ADMIN_PASSWORD")
@@ -787,15 +854,16 @@ def main(argv):
         wiki.sign_in(password)
         if argv[0] == "configure":
             for step in (configure_site, configure_security, configure_metrics, configure_storage, lambda w: configure_sso(w, secret),
-                         configure_theme, pull):
+                         configure_theme, configure_markdown, pull):
                 print(step(wiki))
         elif argv[0] == "sync":
             print(pull(wiki))
         elif argv[0] == "verify":
             return run_verify(wiki, options)
-        elif argv[0] == "theme":
+        elif argv[0] in ("theme", "markdown", "rerender"):
             wiki.read_only = options != ["--apply"]  # the plan only reads: anything but a GET is refused
-            print(configure_theme(wiki, apply=not wiki.read_only))
+            step = {"theme": configure_theme, "markdown": configure_markdown, "rerender": rerender}[argv[0]]
+            print(step(wiki, apply=not wiki.read_only))
         else:
             print(status(wiki))
     except Stop as stop:

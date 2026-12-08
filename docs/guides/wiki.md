@@ -235,6 +235,48 @@ The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdo
 the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's
 defaults) gives the old tree's 13 differences and none for the new one, with the setting on or off.
 
+## Markdown options
+
+The repository's Markdown is written for CommonMark and GFM, as Forgejo reads it. A new Wiki.js site reads it
+otherwise: the lead's browser check (2026-12-08) showed every wrapped source line as a line break ("… its one
+dependency, PyYAML, / comes / from PyPI:"), because the site's `editors.markdown.config` has `lineBreaks: true`. Those
+options are now owned by `scripts/wiki-admin.py` (`MARKDOWN`), planned and applied like the theme:
+`make wiki-markdown` reads and prints what would change, `make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes` writes
+what differs as a partial update of `editors.markdown.config` (the server merges it onto what is stored) and reads it
+back; `make wiki-configure` does the same as one of its steps.
+
+What each option does, read in Wiki.js 3.8.1's `frontend/src/renderers/markdown.js` and its modules, and the value set:
+
+| Option | What the renderer does with it | Set |
+|--------|--------------------------------|-----|
+| `lineBreaks` | markdown-it's `breaks`: a single newline inside a paragraph becomes `<br>`. Git and Forgejo read it as a space; the sources wrap at about 120 columns | `false` |
+| `underline` | `modules/markdown-it-underline.js` renders emphasis written `_text_` as `<u>` instead of `<em>` | `false` |
+| `wikiLinks` | `modules/markdown-it-wikilinks.js` takes a MediaWiki link (a page name in double square brackets) as a link to that page, or to a glossary term; Forgejo shows the text. The export escapes such pairs anyway | `false` |
+| `typographer` | off by default; on, markdown-it rewrites straight quotes and `--` that Git shows as written | `false` (as it is) |
+| `allowHTML` | raw HTML in Markdown is rendered (sanitized) | `true`: the export writes a table cell's code as an HTML `<code>` element |
+| `linkify` | a bare URL becomes a link | `true`: GFM autolinks it too |
+
+Left to the site: `multimdTable` (see "Verifying the rendered pages": no exported page depends on it), `quotes` (used
+only by the typographer), `tabWidth` and `minimap` (the editor), `cjkFriendly` and `inlineMath` (syntax the sources
+do not use).
+
+**No source relies on a single newline showing as a break** (checked on the export of this change, 2026-12-08): a
+scan of every exported page's paragraphs, list items and blockquotes outside code for a short line without closing
+punctuation followed by another line found only prose wrapped at the column limit, lines before a list (which
+interrupts the paragraph either way) and continuation lines of list items; no paragraph of three or more short lines;
+the explicit breaks (two trailing spaces, a backslash) occur only inside code blocks. The SDK repositories' pages were
+not scanned offline (`make wiki-verify` reports them as `soft-break` until rendered again, see below).
+
+**The stored renders keep the options they were made with.** Wiki.js renders Markdown only in a browser: a page's
+HTML is stored when it is rendered, and an import renders a page only when its content changed. So after the options
+change, every page is rendered again through the wiki's supported route: `make wiki-rerender` counts the pages,
+`make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes` queues one render per page (`POST
+/_api/sites/{site}/pages/{id}/render`, answered 202; the queue renders one page at a time through the headless
+browser, up to 30 s a page; the administrator is exempt from the route's rate limit). Without the Puppeteer extension
+the wiki answers 503 and the command stops, naming the alternative: Administration → Utilities → Rerender All Pages,
+which renders in the administrator's own browser. When `make wiki-status` shows no job running, `make wiki-verify`
+reports no `soft-break`.
+
 ## Theme (TASK-129)
 
 The wiki wears the DokuLab design system, Charcoal Titanium ([tokens](../../services/_shared/theme/tokens.json)),

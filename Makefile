@@ -2678,7 +2678,7 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply wiki-markdown wiki-markdown-apply wiki-rerender wiki-rerender-apply
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
@@ -2900,6 +2900,28 @@ wiki-theme:
 wiki-theme-apply:
 	@test "$(WIKI_THEME_APPROVED)" = yes || (echo "Approve the update of the wiki's theme with WIKI_THEME_APPROVED=yes" >&2; exit 1)
 	$(VENV)/bin/python scripts/wiki-admin.py theme --apply
+
+# The site's Markdown options (TASK-111, docs/guides/wiki.md "Markdown options"): MARKDOWN in scripts/wiki-admin.py,
+# so that the wiki reads the repository's Markdown as Forgejo does (a single newline is a space). wiki-markdown only
+# reads and prints what would change; wiki-markdown-apply writes what differs and reads it back (wiki-configure does it
+# too). The stored renders keep the options they were made with: wiki-rerender counts the pages, wiki-rerender-apply
+# queues a render of each (the wiki's render queue; wiki-status shows when no job runs any more), then wiki-verify.
+#   scripts/secrets.py run /wiki -- make wiki-markdown
+#   scripts/secrets.py run /wiki -- make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes
+#   scripts/secrets.py run /wiki -- make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes
+wiki-markdown:
+	$(VENV)/bin/python scripts/wiki-admin.py markdown
+
+wiki-markdown-apply:
+	@test "$(WIKI_MARKDOWN_APPROVED)" = yes || (echo "Approve the update of the wiki's Markdown options with WIKI_MARKDOWN_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py markdown --apply
+
+wiki-rerender:
+	$(VENV)/bin/python scripts/wiki-admin.py rerender
+
+wiki-rerender-apply:
+	@test "$(WIKI_RERENDER_APPROVED)" = yes || (echo "Approve a new render of every page with WIKI_RERENDER_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py rerender --apply
 
 # Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
 # more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any
