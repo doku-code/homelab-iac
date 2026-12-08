@@ -9,13 +9,13 @@ tags:
 - k3s
 - argocd
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Plane Community Edition on k3s
 
-> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [43922bd7dc3b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/43922bd7dc3b08767809f5a8c231badf82f0f650/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
+> **ID:** GUIDE-plane · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [946060c0625b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/946060c0625b1439337376b5f13ea367711d4efd/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
 >
 > **Related:** [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Garage](/docs/guides/garage) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -459,6 +459,29 @@ Plane is the operational interface of the engineering program: the board people 
 decisions are taken. `tasks/` stays the record: definition, evidence and completion
 ([ADR-022](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d), proposed).
 Workers take part without any Plane credential, through the lead's broker (see "Worker operations").
+
+### The cutover switch (TASK-097)
+
+`writes:` in `services/plane/projects.yaml` is `enabled` until the cutover to OpenProject; the cutover commit changes
+that one line to `writes: disabled` ([ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g)).
+From then `make plane-sync-plan` and `make plane-migrate-plan` print `plane-sync: <reconcile|migrate> disabled: Plane
+takes no writes since the cutover to OpenProject (TASK-097, ADR-030): …; nothing read, nothing written` (exit 0, no
+report written), and every writer refuses with that sentence before contacting Plane or queueing anything:
+`plane-sync-apply` and `plane-migrate-apply` (exit 1, also the Windmill script, which runs `plane-sync.py` from main),
+`plane-broker` and its timer, every `plane-task.py` event, `replay`, `refresh` and `promote` (exit 3; so
+`agent-worker.sh start/stop --task` print their usual "Plane event … not applied" warning), `plane-views-apply` and
+`plane-pages-apply` (exit 2); `make plane-board` skips its broker run. Every worker command (`plane-task.py mine`,
+`backlog`, `show`, `comments`, `report …`) but `inbox` refuses too (exit 3), before the mirror is read or the spool
+written: a worker's assignment is the lead's brief and its report goes to the lead
+([worker rules](/docs/guides/agent-worker-rules)); `agent-worker.sh prepare` creates no `.plane/slug` and no spool directory and
+checks no relay. Reads keep working: `make plane-board`,
+`plane-cycle`, `plane-queue`, `plane-trusted-ids`, `plane-views-plan`, `plane-pages-plan` and `make plane-export`.
+`tests/plane-sync.py` (`test_cutover_switch`) and `tests/plane-broker.py` (`test_cutover_disabled`,
+`test_worker_commands`, `test_agent_worker_prepare`) prove it offline; the Plane tests pass with either committed
+value (their worlds force `writes: enabled` on a copy, `tests/fixtures/plane_writes.py`), so the cutover commit and
+its revert pass the merge gate. A Windmill run with `writes: disabled` on main ends with
+`{"plane_reconcile": {"mode": "disabled", …}}` (a dry run) or fails (an apply).
+Rollback: the same line back to `enabled` ([cutover runbook](/docs/guides/openproject-cutover-runbook#rollback)).
 
 ### Projects
 

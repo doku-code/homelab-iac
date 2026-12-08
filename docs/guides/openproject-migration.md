@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Migrating the task records into OpenProject
 
-> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [5f429b28183c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5f429b28183cbb073aada6eb2a4f8005db9394e9/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
+> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9e092f9293f4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9e092f9293f41d68826ebc62cd3c01bda6ff0726/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [Plane Community Edition on k3s](/docs/guides/plane) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -402,8 +402,8 @@ fields, labels and users are the instance's, shared with the real run; versions 
    <workspace>/<project>: 0 operations, 0 drift, 0 conflicts, 0 failed, 0 stale labels`: the migration copies no
    `repo:`/`stage:` label and no moved copy without comments because plane-sync owns them, and this is the proof it
    had nothing to change. The host and workspace are recorded in that statement but not compared, because the export
-does not carry them. The expected ownership is `git` (`SYNC_OWNERSHIP` in `scripts/openproject-migrate.py`) while
-ADR-022 is only proposed; if it is accepted before the migration, that constant changes with it. These checks catch a stale or mismatched report, not a hand edit by the lead itself:
+does not carry them. The expected ownership is `git` (`SYNC_OWNERSHIP` in `scripts/openproject-migrate.py`):
+ADR-022 was never accepted (superseded by ADR-030): plane-sync runs under `git` until the cutover. These checks catch a stale or mismatched report, not a hand edit by the lead itself:
    that would need a signed report, which plane-sync does not write. A scratch run needs no report. Commit
    `migration-manifest.json` and its `.sha256` with the approval.
 3. `make openproject-migrate-apply OPENPROJECT_MIGRATE_APPROVED=yes`: no flag accepts anything; a decision made
@@ -469,7 +469,8 @@ The tests run exactly this from the fake's state (`test_target_versions_rerun` i
 From the final export until TASK-097 switches the agents: nobody edits Plane (people leave it alone; stopping the
 scheduled `plane-sync` reconciliation is TASK-097's step), task records change only through Git, and nothing is written into OpenProject
 by hand. A change made in that window goes into the task record, then a new `plan` and `apply` carries it. TASK-097
-owns ending the freeze.
+owns ending the freeze: the [cutover runbook](/docs/guides/openproject-cutover-runbook) holds the ten steps, the rollback and the
+proof that no write reaches Plane.
 
 ## Not verified against a live instance
 

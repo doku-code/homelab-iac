@@ -4,22 +4,24 @@ description: 'Proposal: Plane owns the work state of program tasks under a guard
 published: true
 tags:
 - decision
-- proposed
+- superseded
 - plane
 - program
 - ownership
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-07T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)
 
-> **ID:** ADR-022 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [7a23eb6cf836](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7a23eb6cf83636b0f9849fe059e115c8b409e023/docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) · `docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md)
+> **ID:** ADR-022 · **Type:** decision · **Status:** superseded · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8d8c225515d2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d8c225515d2d8b60cab611f68765de81acd6d09/docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) · `docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md)
 >
-> **Related:** [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md)
+> **Related:** [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g)
 
 **Status: proposed.** The switch is the operator's decision; nothing changes until this record is accepted.
+
+**Superseded by [ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g)** (2026-12-07): never accepted; OpenProject replaces Plane (ADR-027) and ADR-030 records the ownership from the cutover.
 
 ## Context
 

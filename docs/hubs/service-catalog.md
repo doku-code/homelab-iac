@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Service catalog
 
-> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2596edfa4355](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2596edfa4355a27b7119d9364599981445fcf849/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
+> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [eda9645dc9de](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eda9645dc9dede072b252aa1115af010cf83903a/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -39,7 +39,7 @@ on <https://argocd.doku-lab.net>.
 | [renovate](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/) |  | `renovate` | manifests of this repository |  |  |
 | [scheduling](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/scheduling/) |  | `kube-system` | manifests of this repository |  |  |
 | [storage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/storage/) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
-| [wiki](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/wiki/) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.5.0 | Authentik (OpenID Connect) | shared PostgreSQL |
+| [wiki](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/wiki/) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.8.1 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [windmill](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/windmill/) | <https://windmill.doku-lab.net> | `windmill` | windmill 4.0.324 | Authentik (OpenID Connect) | shared PostgreSQL |
 <!-- map:services:end -->
 
