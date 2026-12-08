@@ -208,7 +208,7 @@ prometheus.relabel "probes" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds)"
+		regex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds|ssl_earliest_cert_expiry|http_redirects|failed_due_to_regex)"
 		action        = "keep"
 	}
 }

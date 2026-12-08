@@ -142,7 +142,7 @@ found" after the next pull.
 | Wiki's pull stale or failing | The wiki's own `/metrics` (turned on by `make wiki-configure`, anonymous from private addresses, scraped by Alloy from the Service; the route does not serve `/metrics`): `wiki_pages_total` against `homelab_wiki_export_pages` | `WikiPagesNotPulled` (different for an hour) |
 | Metrics endpoint off or refused (the rule above would be blind) | `up{job="wiki"}` | `WikiMetricsMissing` (0 or absent for 30 minutes) |
 | Wiki scheduler stopped (no pull at all) | `wiki_scheduler_healthy` | `WikiSchedulerStopped` |
-| Wiki down | blackbox probe `wiki` | `ServiceNotAnswering` (existing) |
+| Wiki down | access probe of `wiki.doku-lab.net` (TASK-104; the `web` probe `wiki` was retired with it) | `AccessNotAsDeclared` |
 
 No credential is added anywhere: the repository is public, VictoriaMetrics' import API and the wiki's metrics
 endpoint take anonymous requests from the cluster. A page edited by hand in the wiki is overwritten by the next change

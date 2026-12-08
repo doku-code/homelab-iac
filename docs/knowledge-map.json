@@ -4785,6 +4785,8 @@
       "applies_to": [],
       "source_paths": [
         "tests/service-integration.py",
+        "tests/access.py",
+        "ansible/vars/dns.yml",
         "tests/data-services.py",
         "services/data-services-exceptions.yaml",
         "services/homepage/config/services.yaml",
@@ -4816,6 +4818,7 @@
       "relations": {
         "related": [
           "TASK-062",
+          "TASK-104",
           "ADR-023",
           "ARCH-data-services",
           "ADR-011",
@@ -4826,6 +4829,8 @@
         ],
         "source_paths": [
           "tests/service-integration.py",
+          "tests/access.py",
+          "ansible/vars/dns.yml",
           "tests/data-services.py",
           "services/data-services-exceptions.yaml",
           "services/homepage/config/services.yaml",
@@ -4948,7 +4953,9 @@
         "ansible/roles/observability/templates/alertmanager.yml.j2",
         "services/observability/kube-state-metrics.yaml",
         "services/observability/infrastructure.alloy",
-        "ansible/roles/alloy_agent"
+        "ansible/roles/alloy_agent",
+        "scripts/access-probes.py",
+        "ansible/vars/dns.yml"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4973,6 +4980,7 @@
         "The outage of 2026-12-07 and what was missing",
         "The new alerts",
         "One cause, one alert",
+        "Accessibility (TASK-104)",
         "Kubernetes alerts with kube-state-metrics down",
         "Other gaps read during the review",
         "Collection and deployment",
@@ -4995,14 +5003,18 @@
       "relations": {
         "related": [
           "ADR-020",
-          "GUIDE-name-resolution-on-guests"
+          "GUIDE-name-resolution-on-guests",
+          "GUIDE-tracing-a-failed-request",
+          "TASK-104"
         ],
         "source_paths": [
           "services/observability/alerts.yml",
           "ansible/roles/observability/templates/alertmanager.yml.j2",
           "services/observability/kube-state-metrics.yaml",
           "services/observability/infrastructure.alloy",
-          "ansible/roles/alloy_agent"
+          "ansible/roles/alloy_agent",
+          "scripts/access-probes.py",
+          "ansible/vars/dns.yml"
         ]
       },
       "backrefs": []
@@ -7898,21 +7910,26 @@
     {
       "id": "GUIDE-tracing-a-failed-request",
       "title": "Tracing a failed request",
-      "summary": "From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.",
+      "summary": "How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is redacted before Loki.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "access-log",
         "redaction",
         "alloy",
-        "loki"
+        "loki",
+        "accessibility",
+        "blackbox"
       ],
       "applies_to": [],
       "source_paths": [
         "services/observability/redaction.alloy",
         "services/observability/cluster.alloy",
         "ansible/roles/alloy_agent",
-        "tests/log-redaction.py"
+        "tests/log-redaction.py",
+        "ansible/vars/dns.yml",
+        "scripts/access-probes.py",
+        "tests/access.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -7925,7 +7942,8 @@
         "loki",
         "logging",
         "traefik",
-        "authentik"
+        "authentik",
+        "probes"
       ],
       "component": null,
       "technology": null,
@@ -7935,12 +7953,14 @@
       "version": null,
       "headings": [
         "Tracing a failed request",
+        "Synthetic access checks (TASK-104)",
         "What never reaches Loki",
         "Rollout: the redaction alone (first step, before any new source)"
       ],
       "relations": {
         "related": [
           "TASK-103",
+          "TASK-104",
           "ADR-017",
           "ADR-020"
         ],
@@ -7948,10 +7968,18 @@
           "services/observability/redaction.alloy",
           "services/observability/cluster.alloy",
           "ansible/roles/alloy_agent",
-          "tests/log-redaction.py"
+          "tests/log-redaction.py",
+          "ansible/vars/dns.yml",
+          "scripts/access-probes.py",
+          "tests/access.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -11664,6 +11692,55 @@
           "field": "milestone"
         }
       ]
+    },
+    {
+      "id": "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
+      "title": "Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks",
+      "summary": "Alloy 1.22.0: a blackbox target block accepts labels (map, optional, since 1.0.0; exporter labels win, job is rewritten); alloy fmt checks syntax only, not unknown arguments.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh.md",
+      "tags": [
+        "reference",
+        "external",
+        "alloy",
+        "observability"
+      ],
+      "component": null,
+      "technology": "Grafana Alloy",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/alloy/blob/v1.22.0/internal/component/prometheus/exporter/blackbox/blackbox.go",
+      "version": "1.22.0 (package 1.22.0-1, alloy_agent_version of ansible/roles/alloy_agent)",
+      "headings": [
+        "Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "`alloy fmt`",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-104"
+        ],
+        "related_implementations": [
+          "scripts/access-probes.py",
+          "services/observability/infrastructure.alloy"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
@@ -20629,7 +20706,23 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "M026",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
           "field": "related_tasks"
         }
       ]
@@ -22488,6 +22581,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -22831,6 +22925,7 @@
       "TASK-104"
     ],
     "alloy": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "TASK-020",
       "TASK-120"
     ],
@@ -23117,6 +23212,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
@@ -23485,6 +23581,7 @@
       "GUIDE-operating-system-patching",
       "GUIDE-tracing-a-failed-request",
       "M026",
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "TASK-020",
       "TASK-031",
@@ -23655,6 +23752,7 @@
       "TASK-092"
     ],
     "probes": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-104"
     ],
     "processes": [
@@ -23783,6 +23881,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",

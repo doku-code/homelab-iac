@@ -7,11 +7,20 @@ below, so that a panel is one line to add. The JSON files are committed; Argo CD
 
 Hand-made dashboards (homelab-overview, switch, truenas, proxmox-hosts) are not touched.
 """
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "services/observability/dashboards"
+
+
+def access_probes():
+    """scripts/access-probes.py: the declared names (ansible/vars/dns.yml) the accessibility board describes."""
+    spec = importlib.util.spec_from_file_location("access_probes", Path(__file__).with_name("access-probes.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 DS = {"type": "prometheus", "uid": "prometheus"}
 GOOD_BAD = [("red", None), ("green", 1)]
 BAD_GOOD = [("green", None), ("red", 1)]
@@ -64,19 +73,19 @@ class Board:
                 "mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("text", None)])]}}, "overrides": []},
             "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": descending}]}})
 
-    def joined(self, title, targets, w=24, h=14, description="", overrides=(), renames=None):
-        """One row per component: instant queries in table format, joined on the label `component`."""
+    def joined(self, title, targets, w=24, h=14, description="", overrides=(), renames=None, by="component", hide=()):
+        """One row per value of the label `by` (component by default): instant queries in table format, joined on it."""
         refs = [chr(65 + i) for i in range(len(targets))]
-        hidden = {"Time": True, "__name__": True, **{f"Time {i}": True for i in range(1, len(targets) + 1)}}
+        hidden = {"Time": True, "__name__": True, **{f"Time {i}": True for i in range(1, len(targets) + 1)}, **{name: True for name in hide}}
         self.panels.append({
             "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
             "targets": [{"refId": ref, "expr": expr, "datasource": DS, "instant": True, "format": "table"} for ref, expr in zip(refs, targets)],
-            "transformations": [{"id": "joinByField", "options": {"byField": "component", "mode": "outer"}},
+            "transformations": [{"id": "joinByField", "options": {"byField": by, "mode": "outer"}},
                                 {"id": "organize", "options": {"excludeByName": hidden, "renameByName": dict(renames or {})}}],
             "fieldConfig": {"defaults": {"custom": {"filterable": True}}, "overrides": [
                 {"matcher": {"id": "byName", "options": name}, "properties": [{"id": key, "value": value} for key, value in props]}
                 for name, props in overrides]},
-            "options": {"showHeader": True, "sortBy": [{"displayName": "component", "desc": False}]}})
+            "options": {"showHeader": True, "sortBy": [{"displayName": by, "desc": False}]}})
 
     def text(self, title, content, w=24, h=5):
         self.panels.append({"id": len(self.panels) + 1, "type": "text", "title": title, "gridPos": self._place(w, h),
@@ -262,7 +271,7 @@ def services():
     b.stat("Availability, 7 days", f"100 * avg(avg_over_time(probe_success{{{web}}}[7d]))", "percent", [("red", None), ("yellow", 99), ("green", 99.9)], w=6)
     b.row("Each service")
     b.table("Answering now (1) or not (0), worst first", f'label_replace(probe_success{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', h=12, w=8,
-            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address.")
+            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).")
     b.table("Availability over 7 days, worst first", f'label_replace(100 * avg_over_time(probe_success{{{web}}}[7d]), "service", "$1", "job", "integrations/blackbox/(.+)")', "percent", h=12, w=8,
             steps=[("red", None), ("yellow", 99), ("green", 99.9)])
     b.table("Answer time now", f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "s", h=12, w=8,
@@ -555,8 +564,69 @@ def os_patching():
     return b
 
 
+def accessibility():
+    """Accessibility (TASK-104): each name as a person or a machine meets it, from the access probes that
+    scripts/access-probes.py writes from ansible/vars/dns.yml. One row per probe (a name, or one of its machine paths),
+    named after its job; the DNS answer joins on the name. Retired and not-operational names are listed, never probed."""
+    declared = access_probes().declarations()
+    b = Board("accessibility", "Accessibility: each name as a person meets it", ["accessibility", "probes", "services"])
+    b.links = [{"title": "The declaration (ansible/vars/dns.yml)", "type": "link", "targetBlank": True,
+                "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/dns.yml"},
+               {"title": "Tracing a failed request", "type": "link", "targetBlank": True,
+                "url": "https://wiki.doku-lab.net/docs/guides/tracing-a-failed-request"}]
+    http, dns = 'check="http"', 'check="dns"'
+
+    def named(expr, prefix="access"):
+        return f'label_replace({expr}, "name", "$1", "job", "integrations/blackbox/{prefix}-(.+)")'
+
+    skipped = "; ".join(f"`{n['host']}` ({n['access']}: {n['reason']})" for n in declared if n["access"] not in ("page", "sign-in", "refusal"))
+    b.text("How to read this", "Every name of `ansible/vars/dns.yml` declares what a person or a machine meets there; the observability VM "
+           "asks each one every minute through the LAN's DNS and the name's front door, the certificate verified. **page**: a page, "
+           "never Authentik's sign-in; **sign-in**: someone not signed in ends on Authentik's sign-in page; **refusal**: a machine "
+           "endpoint that refuses an anonymous request, never a redirect; **machine**: a path machines use answers itself (2xx, 401, "
+           "403), never a redirect. A healthy pod is not this evidence. Not probed and not presented as in service: " + skipped + ".", h=5)
+    b.row("Now")
+    # As declared over both kinds: the share of HTTP and DNS probes as declared, red below all of them, and red at
+    # 0 of 0 (no series is not a healthy platform: the share is then 0, never empty).
+    both = 'check=~"http|dns"'
+    b.stat("As declared (HTTP and DNS)", f"(sum(probe_success{{{both}}}) / count(probe_success{{{both}}})) or vector(0)", "percentunit",
+           GOOD_BAD, description="Probes as declared out of all probes, HTTP and DNS. Green only when every probe is as declared.")
+    b.stat("Not as declared", f"count(probe_success{{{http}}} == 0) or vector(0)", steps=BAD_GOOD, description="AccessNotAsDeclared after 5 minutes.")
+    b.stat("DNS answers not as declared", f"count(probe_success{{{dns}}} == 0) or vector(0)", steps=BAD_GOOD,
+           description="The LAN's shared DNS address asked for each name; AccessDnsAnswerChanged after 10 minutes.")
+    b.stat("Earliest certificate end", f"min(probe_ssl_earliest_cert_expiry{{{http}}}) - time()", "s",
+           [("red", None), ("yellow", 14 * 86400), ("green", 21 * 86400)], description="AccessCertificateExpiring under 14 days.")
+    b.stat("Slowest answer", f"max(probe_duration_seconds{{{http}}})", "s", [("green", None), ("yellow", 2), ("red", 3)])
+    b.stat("Front doors", 'probe_success{job=~"integrations/blackbox/(edge-shared-address|cluster-ingress)"}', steps=GOOD_BAD, legend="{{job}}",
+           description="The edge pair's address (EdgeDown) and k3s's ingress (ClusterIngressDown): a door down holds the alerts of its names.")
+    b.row("Each name")
+    mapping = [("mappings", [{"type": "value", "options": {"1": {"text": "as declared", "color": "green", "index": 0},
+                                                           "0": {"text": "not as declared", "color": "red", "index": 1}}}]),
+               ("custom.cellOptions", {"type": "color-text"})]
+    b.joined("Each name and machine path", [
+        named(f"probe_success{{{http}}}"),
+        f"max by (name) ({named(f'probe_http_status_code{{{http}}}')})",
+        f"max by (name) ({named(f'probe_http_redirects{{{http}}}')})",
+        f"max by (name) ({named(f'probe_duration_seconds{{{http}}}')})",
+        f"max by (name) ({named(f'(probe_ssl_earliest_cert_expiry{{{http}}} - time()) / 86400')})",
+        f"max by (name) ({named(f'probe_success{{{dns}}}', 'dns')})",
+        f"max by (name) ({named(f'avg_over_time(probe_success{{{http}}}[7d])')})"], h=22, by="name",
+        hide=("instance", "job", "check", "cluster"),
+        description="as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). "
+                    "DNS: the LAN's answer is exactly the declared one (the name's row only).",
+        renames={"Value #A": "now", "Value #B": "status", "Value #C": "redirects", "Value #D": "answer time", "Value #E": "certificate, days", "Value #F": "DNS",
+                 "Value #G": "7 days"},
+        overrides=[("now", mapping), ("DNS", mapping), ("answer time", [("unit", "s")]), ("certificate, days", [("decimals", 0)]),
+                   ("7 days", [("unit", "percentunit")])])
+    b.row("Over time")
+    b.graph("Probes not as declared", [(f'{named(f"probe_success{{{http}}} == 0")} + 1', "{{name}}")], w=12,
+            description="A line appears only while a probe is not as declared.")
+    b.graph("Answer time", [(named(f"probe_duration_seconds{{{http}}}"), "{{name}}")], "s", w=12)
+    return b
+
+
 BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
-          "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching}
+          "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility}
 
 
 def main():
