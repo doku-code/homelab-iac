@@ -123,6 +123,7 @@ gantt
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) |
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
 | TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
+| TASK-129 | medium | M026 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) |
 
 ### blocked
 
@@ -168,7 +169,6 @@ gantt
 | TASK-122 | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) |
 | TASK-124 | medium | M024 | [Merge gate units: the gate account's kernel keyrings outlive its units](../tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md) |
 | TASK-125 | medium | M027 | [Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured](../tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md) |
-| TASK-129 | medium | M026 | [Wiki.js in the DokuLab Charcoal/Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) |
 | TASK-131 | medium | M017 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](../tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) |
 | TASK-132 | medium | M027 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) |
 | TASK-133 | medium | M026 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](../tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) |

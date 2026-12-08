@@ -1,7 +1,7 @@
 ---
 id: GUIDE-wiki
 title: "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access"
-summary: "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup."
+summary: "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, the Charcoal Titanium theme, access and backup."
 type: guide
 status: current
 importance: 3
@@ -9,8 +9,8 @@ created: 2026-12-05
 updated: 2026-12-08
 tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
-source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, renovate.json, tests/renovate.py, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
-related: [ADR-029, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
+source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, services/wiki/theme.css, services/wiki/wiki-js-content-variables.txt, tests/theme.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py, renovate.json, tests/renovate.py]
+related: [ADR-029, TASK-129, TASK-039, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
 ---
 
 # Wiki.js documentation portal
@@ -217,6 +217,107 @@ The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdo
 `^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with
 the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's
 defaults) gives the old tree's 13 differences and none for the new one, with the setting on or off.
+
+## Theme (TASK-129)
+
+The wiki wears the DokuLab design system, Charcoal Titanium ([tokens](../../services/_shared/theme/tokens.json)),
+through Wiki.js's own theme configuration first and a small stylesheet for what that cannot reach. Both are data in
+this repository and are applied by `scripts/wiki-admin.py`. Nothing is clicked, and no upstream file is patched.
+The theme is stored with the site in the wiki's database, so it survives a restart, a rebuild of the pod and an
+upgrade. A rebuilt wiki gets it again from `make wiki-configure`.
+
+**Settings** (`PUT /_api/sites/{site}/theme`, read back from `GET /_api/sites/{site}`; `THEME_*` in
+`wiki-admin.py`). Every colour is named by its token, never typed:
+
+| Setting | Value | Why |
+|---|---|---|
+| `dark` | `true` | the site's default appearance; each reader can still choose (below) |
+| `colorHeader`, `colorSidebar` | `canvas`, `sidebar` | the system's chrome |
+| `colorPrimary` | `fg-disabled` | the primary colour is the fill of solid buttons, which carry a **white** label (frontend `WBtn.vue`), and the title and link colour in the light theme: a neutral grey reads at 5.8:1 in both roles. The system's own `action` (a near-white) would leave a white label unreadable. |
+| `colorSecondary` | `surface-active` | the fill of secondary buttons, also with a white label |
+| `colorAccent` | `warning` | a muted ochre for the few accents (highlight flash), no bright blue or orange |
+| `codeBlocksTheme` | `""` | no highlight.js theme: code takes the palette the stylesheet sets |
+| `baseFont`, `contentFont` | `inter` | Geist, the system's face, is not one Wiki.js offers; Inter is the next face of the tokens' stack |
+| `underlineLinks` | `true`, **3.8.1 and later only** | see links below; sent only when `/_api/system/info` reports 3.8.1 or later |
+| `injectCSS` | [`services/wiki/theme.css`](../../services/wiki/theme.css) | the adapter, below |
+
+Layout settings (`contentWidth`, `sidebarPosition`, `tocPosition`, `showPrintBtn`, …) and `injectHead`/`injectBody`
+are not sent, so they keep whatever the wiki has. The theme is merged onto what is stored, so a run writes only the
+settings that differ. The update is read back, and a setting the wiki does not keep stops the run.
+
+**Stylesheet** ([`services/wiki/theme.css`](../../services/wiki/theme.css), its tokens block generated by
+`scripts/theme.py` like the other adapters). Wiki.js adds it last in `<head>` on every page. It uses three selectors,
+all from `frontend/src/css/_page-contents.scss` and `frontend/src/App.vue` and identical at 3.5.0 and 3.8.1:
+
+| Selector | Upstream source | What it sets |
+|---|---|---|
+| `.body--dark .page-contents` (under `@media not print`) | `_page-contents.scss`: the dark block `@at-root .body--dark & { @media not print { … } }` of `.page-contents` (3.5.0 l. 301, 3.8.1 l. 350); `body--dark` is toggled by `App.vue` `applyTheme` | Wiki.js's own custom properties of page content, nothing else: text and rules, links, code surface and token colours (`--content-code-*`), tables (header, rows, rules), callouts and blockquotes (`--content-info…important`). Only names the upstream file declares, listed in [`wiki-js-content-variables.txt`](../../services/wiki/wiki-js-content-variables.txt) (60, the same at both tags). |
+| `.page-contents a` | `_page-contents.scss`, LINKS: `a { … text-decoration: none }` (3.5.0 l. 762, 3.8.1 l. 811) | Upstream's own declaration for the reader's Underline Links setting, at the same specificity and later. Links that upstream keeps plain on purpose through a more specific rule, such as a footnote number or the back reference, stay plain. |
+
+No JavaScript, nothing hidden or moved, no `!important`, and no `--q-*` brand variable is touched. `tests/theme.py`
+checks this and computes the contrast from the tokens. Body text, secondary text, links, code, each code token colour,
+the table header and the callouts all clear WCAG AA (4.5:1) on the surfaces the stylesheet gives them. The white
+label on the primary and secondary buttons does too.
+
+**Links.** In this system a link's colour (`series-1`) is too close to the text (2.1:1) to mark the link by colour
+alone, which WCAG 1.4.1 forbids. So every link in page content is underlined. On 3.8.1 the site setting
+`underlineLinks` does this as well, and also covers places outside page content. 3.5.0 has no such setting, only each
+reader's own setting, so there the stylesheet's rule does it.
+
+**The reader's appearance preference still works.** `App.vue` follows the reader's own Appearance setting (profile)
+before the site's: *Site* takes the site's `dark` (on), *Light* or *Dark* overrides it. The stylesheet themes page
+content only in the dark theme. A reader who chooses Light gets Wiki.js's light palette with the neutral grey primary
+for titles and links, readable on white. This was chosen over a second, light Charcoal palette, which the design
+system does not define. Print always uses the light palette, as upstream does. The reader's other accessibility
+settings are left alone: text size, reduced motion, Underline Links, and the colour-vision adjustment, which remaps
+the brand colours and switches code to the `github` style.
+
+**3.5.0 (live) and 3.8.1 (TASK-128).** The theme API, the 60 content properties, the dark block and the classes are
+the same. 3.8.1 adds the `underlineLinks` setting, and its `App.vue` turns `body--underline-links` on from either the
+reader's or the site's setting. `wiki-admin.py` sends that setting only to 3.8.1 or later, so after the upgrade
+`make wiki-theme` shows it as the one change to apply. Nothing else changes for this theme.
+
+**Run live** (the lead; nothing here needs a new secret):
+
+```bash
+scripts/secrets.py run /wiki -- make wiki-theme                               # reads only: what would change
+scripts/secrets.py run /wiki -- make wiki-theme-apply WIKI_THEME_APPROVED=yes # writes what differs, reads it back
+scripts/secrets.py run /wiki -- make wiki-theme                               # expect "theme: unchanged"
+```
+
+**Acceptance** (a browser, signed out, then signed in; dark unless stated):
+
+1. The landing page: the header and sidebar are charcoal, there is no blue bar, and the title and text are readable.
+2. Navigation: the sidebar tree, breadcrumbs and the table of contents. Upstream's dark ramp is expected here (below).
+3. An infrastructure page and an SDK page: links are underlined and pale steel, the page title is near-white,
+   rules are subtle.
+4. Search: type a term; the results panel is readable. Its surface is upstream's.
+5. A page with tables: the header is a step above the rows, rows alternate, the text is near-white.
+6. A page with Mermaid: the diagram is drawn in Mermaid's own dark theme and stays readable.
+7. A page with code: the surface is charcoal, the token colours are muted series colours, and there is no highlight.js theme.
+8. A narrow window (≈ 400 px): the layout reflows as upstream's does, nothing overflows, and tables scroll.
+9. The login page: forced dark, charcoal header, grey primary button with a white label, upstream background image.
+10. Profile → Appearance → Light: the page switches to the light palette and stays readable. Set it back to *Site*.
+
+**Not themed, and why:**
+
+- **The administration** (`/_admin`): `App.vue` gives it fixed brand colours (`ADMIN_COLORS`, a blue, a green and
+  an orange) whatever the site's theme says. There is no setting for them, and overriding `--q-*` would need
+  `!important` against an inline style. It is upstream's choice.
+- **The surfaces around page content** (page background, breadcrumbs, cards, dialogs, menus, the search panel):
+  Wiki.js's own dark ramp (`#0d1117`…, a cool near-black). Wiki.js exposes no setting or custom property for them.
+  Reaching them would take Quasar and Tailwind utility classes, which are not stable selectors. The contrast of the
+  themed content stays above AA on that ramp as well (`tests/theme.py` checks the page background `#0d1117` too).
+- **The version view's band** (a page's history): indigo on purpose upstream, to mark "this is a record".
+- **Mermaid drawings**: the `block-diagram` element draws in its own shadow root, with only a Mermaid theme *name*
+  (`auto` → `dark`/`default`). There is no theme variable a page's CSS can set, and a stylesheet cannot reach into a
+  shadow root.
+- **Logo and favicon**: there is no shared DokuLab mark in the repository. The only marks are Forgejo's Git mark,
+  which belongs to that service, and Homepage's and Authentik's upstream marks. Wiki.js's defaults stay. When a
+  DokuLab mark exists, it goes up through `PUT /_api/sites/{site}/images/{logo|favicon}` in the same tool.
+- **Fixed state colours** (`--q-positive`, `--q-negative`, used by notifications): fixed in `App.vue`, with no
+  setting for them.
+- **The font**: Geist is not shipped by Wiki.js and is not loaded from elsewhere, so Inter stands in.
 
 ## Read access and sensitive content
 

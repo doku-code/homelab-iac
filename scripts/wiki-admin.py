@@ -2,7 +2,11 @@
 """Configures the wiki through its API, so that nothing is clicked and a rebuilt wiki is the same (TASK-029).
 
   wiki-admin.py configure   site name, trust in the proxy's headers, the metrics endpoint, Git storage (pull-only from the branch
-                            written by wiki-export.py), sign-in through Authentik; then one sync and import of the whole tree
+                            written by wiki-export.py), sign-in through Authentik, the theme (as `theme --apply`); then one
+                            sync and import of the whole tree
+  wiki-admin.py theme [--apply]
+                            the site's theme (Charcoal Titanium, TASK-129) against what the wiki holds: without --apply only
+                            reads and prints what would change; with it, writes what differs and reads it back
   wiki-admin.py sync        asks the wiki to pull now instead of at its next interval
   wiki-admin.py status      what the wiki holds against what the last export published, how its storage is doing (read-only)
   wiki-admin.py verify [--json] [--tree DIR]
@@ -55,6 +59,22 @@ METRICS = {"isEnabled": True, "path": "/metrics", "allowAnonymousLocal": True, "
            "allowAnonymousExternal": False, "includeRuntime": False, "includeWiki": True}
 # What the last export published (scripts/wiki-export.py writes it to the branch the wiki pulls; read anonymously).
 EXPORT_MANIFEST = "https://git.doku-lab.net/Homelab/homelab-iac/raw/branch/wiki/.wiki-export.json"
+ROOT = Path(__file__).resolve().parent.parent
+# The site's theme (TASK-129, docs/guides/wiki.md "Theme"): Wiki.js's supported theme settings (PUT
+# /_api/sites/{site}/theme, merged onto what is stored), every colour taken from the shared tokens by name, and the
+# adapter services/wiki/theme.css (generated tokens block, scripts/theme.py) as injectCSS for what the settings
+# cannot reach. Solid buttons draw a white label on the primary and secondary colours (frontend WBtn.vue), so those two
+# are tones a white label reads on (tests/theme.py checks every pair); links and the page title in the dark theme come
+# from the adapter. No highlight.js theme: code takes the palette the adapter sets. Inter is the first face of the
+# tokens' sans stack that Wiki.js ships (Geist is not offered).
+THEME_TOKENS = ROOT / "services/_shared/theme/tokens.json"
+THEME_CSS = ROOT / "services/wiki/theme.css"
+THEME_COLORS = {"colorPrimary": "fg-disabled", "colorSecondary": "surface-active", "colorAccent": "warning",
+                "colorHeader": "canvas", "colorSidebar": "sidebar"}
+THEME_SETTINGS = {"dark": True, "codeBlocksTheme": "", "baseFont": "inter", "contentFont": "inter"}
+# Settings a version does not have: sent only from the first version they were read in (the schema of 3.5.0 has no
+# underlineLinks; a key it does not know would be stored but never read back, so every run would rewrite it).
+THEME_SINCE = {"underlineLinks": ((3, 8, 1), True)}
 SSO_NAME = "Authentik"
 SSO_GROUP = "Administrators"  # Authentik lets only homelab-admins in; whoever signs in administers the wiki
 
@@ -129,6 +149,40 @@ def configure_site(wiki):
     if change:
         wiki.call("PUT", f"/_api/sites/{wiki.site}", change)
     return f"site: {'updated ' + ', '.join(change) if change else 'unchanged'}"
+
+
+def version_of(text):
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", str(text or "").strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def theme(version):
+    """The theme the site should have, for a wiki of this version (None: unknown, so no version-bound setting)."""
+    color = json.loads(THEME_TOKENS.read_text())["color"]
+    wanted = {**THEME_SETTINGS, **{key: color[token] for key, token in THEME_COLORS.items()}, "injectCSS": THEME_CSS.read_text()}
+    for key, (since, value) in THEME_SINCE.items():
+        if version is not None and version >= since:
+            wanted[key] = value
+    return wanted
+
+
+def configure_theme(wiki, apply=True):
+    version = version_of((wiki.call("GET", "/_api/system/info") or {}).get("currentVersion"))
+    wanted = theme(version)
+    current = (wiki.call("GET", f"/_api/sites/{wiki.site}") or {}).get("theme") or {}
+    change = differs(current, wanted)
+    shown = ", ".join(f"{k} ({len(v)} bytes)" if k == "injectCSS" else f"{k}={v!r}" for k, v in sorted(change.items()))
+    skipped = [k for k in THEME_SINCE if k not in wanted]
+    note = f"; not on {'.'.join(map(str, version)) if version else 'an unknown version'}: {', '.join(skipped)}" if skipped else ""
+    if not change:
+        return f"theme: unchanged ({len(wanted)} settings{note})"
+    if not apply:
+        return f"theme: would update {shown}{note}"
+    wiki.call("PUT", f"/_api/sites/{wiki.site}/theme", change)
+    left = differs((wiki.call("GET", f"/_api/sites/{wiki.site}") or {}).get("theme") or {}, wanted)
+    if left:
+        raise Stop(f"theme: the wiki did not keep {', '.join(sorted(left))} (read back after the update)")
+    return f"theme: updated {', '.join(sorted(change))}, read back{note}"
 
 
 def configure_security(wiki):
@@ -597,8 +651,8 @@ def run_verify(wiki, args):
 
 def main(argv):
     options = argv[1:]
-    if not argv or argv[0] not in ("configure", "sync", "status", "verify") or (
-            options and (argv[0] != "verify" or not verify_options(options))):
+    if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme") or (
+            options and not (argv[0] == "verify" and verify_options(options) or argv[0] == "theme" and options == ["--apply"])):
         print(__doc__, file=sys.stderr)
         return 2
     password = os.environ.get("WIKI_ADMIN_PASSWORD")
@@ -610,12 +664,16 @@ def main(argv):
     try:
         wiki.sign_in(password)
         if argv[0] == "configure":
-            for step in (configure_site, configure_security, configure_metrics, configure_storage, lambda w: configure_sso(w, secret), pull):
+            for step in (configure_site, configure_security, configure_metrics, configure_storage, lambda w: configure_sso(w, secret),
+                         configure_theme, pull):
                 print(step(wiki))
         elif argv[0] == "sync":
             print(pull(wiki))
         elif argv[0] == "verify":
             return run_verify(wiki, options)
+        elif argv[0] == "theme":
+            wiki.read_only = options != ["--apply"]  # the plan only reads: anything but a GET is refused
+            print(configure_theme(wiki, apply=not wiki.read_only))
         else:
             print(status(wiki))
     except Stop as stop:
