@@ -379,6 +379,10 @@ KINDS = {
     "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
+    "soft-break": "the stored render's paragraphs hold more line breaks (<br>) than the stored source asks for (a line "
+                  "ending in two spaces or a backslash, or a <br> tag, outside tables and code): a plain newline rendered "
+                  "as a break, the site's Markdown option lineBreaks on (or the render made while it was). Counted per "
+                  "page, not placed: the detail gives both counts",
     "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
                  "take `{...}`; the export refuses them in this repository's pages, so this is an SDK page, a page that slipped "
                  "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
@@ -500,6 +504,7 @@ class Render(html.parser.HTMLParser):
         self.stack, self.capture = [], None
         self.items = {"headings": [], "cells": [], "code": [], "links": set()}
         self.hrefs, self.outside, self.prose, self.mermaid = [], [], [], []
+        self.breaks = 0  # <br> inside a paragraph, outside tables and code: what a soft line break renders as with lineBreaks
         self.feed(text)
         self.close()
 
@@ -508,6 +513,8 @@ class Render(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "br" and self.inside("p") and not self.inside("table", "pre", "code"):
+            self.breaks += 1
         if tag in self.BLOCK:
             self.outside.append("\n")
             self.prose.append("\n")
@@ -646,6 +653,32 @@ def link_target(page, href):
     return path or "home"
 
 
+HARD_BREAK = re.compile(r"(?: {2,}|\\)$")
+
+
+def hard_breaks(source):
+    """The line breaks a Markdown source asks for outside tables and code (fenced or in a code span): a line ending in two
+    spaces or a backslash with text on the next line, and each <br> tag. What a render may show as <br> whatever the
+    lineBreaks option; any other <br> in a paragraph is a plain newline rendered as a break."""
+    count, fence, lines = 0, None, source.split("\n")
+    for number, line in enumerate(lines):
+        opening = FENCE.match(line)
+        if fence:
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not line.strip(" `~"):
+                fence = None
+            continue
+        if opening:
+            fence = opening.group(1)
+            continue
+        if PIPE_ROW.match(line):
+            continue
+        text = re.sub(r"(`+)[^`]*?\1", "", line)
+        count += len(re.findall(r"<br\s*/?>", text, re.I))
+        if HARD_BREAK.search(line) and number + 1 < len(lines) and lines[number + 1].strip():
+            count += 1
+    return count
+
+
 def defects(path, render, pages):
     found = []
     text = render.text()
@@ -765,6 +798,9 @@ def compare(path, raw, page, pages):
     lost = unshown_escapes(source, render, source_offset(raw, source))
     if lost:
         out.append(("escape-not-shown", lost))
+    asked = hard_breaks(source)
+    if render.breaks > asked:
+        out.append(("soft-break", {"breaks": render.breaks, "asked": asked}))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out
