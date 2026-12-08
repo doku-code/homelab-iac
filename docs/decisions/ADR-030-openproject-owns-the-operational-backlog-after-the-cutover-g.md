@@ -3,10 +3,10 @@ id: ADR-030
 title: OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence
 summary: From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022
 type: decision
-status: accepted
+status: proposed
 importance: 4
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - openproject
 - plane
@@ -39,6 +39,12 @@ Keep it short: a reader should understand the tradeoff in under two minutes.
 # OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence
 
 ## Context
+
+**Status.** The cutover itself is ordered by the operator's directive of 2026-12-07, quoted in TASK-097 (Context:
+the cutover order and the ownership after it). This record states that ownership table for the operator's acceptance;
+it is `proposed` until the operator accepts it, at the latest at the cutover's step 6, and says so here with the date.
+What it adds to the directive and ADR-027 (the switch's mechanism, the export's token scope, the lead's choice for
+`tasks/`) is the engineering's proposal within them.
 
 [ADR-027](ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) (accepted, the operator's decision
 of 2026-12-05) replaces Plane with OpenProject Community Edition and says that ADR-022's ownership table is rewritten
@@ -75,9 +81,10 @@ From the cutover (TASK-097, the step "switch the orchestration provider") the ow
   no write after the cutover: its synchronization, broker, pages, views and migration are switched off by one
   setting in the repository (`writes: disabled` in `services/plane/projects.yaml`); its reads and `make
   plane-export` stay for history. Plane, its data and the doku-plane repository are kept as ADR-027 says.
-- The task records in `tasks/` are history from the cutover: nobody edits them by hand as a second backlog. What
-  becomes of them and of `harness status` beyond that is the lead's decision among the options written in the
-  [cutover runbook](../guides/openproject-cutover-runbook.md#tasks-and-harness-status-after-the-cutover); evidence
+- The task records in `tasks/` and `milestones/` are history from the cutover: nobody edits them by hand as a second
+  backlog. The lead chose option A of the
+  [cutover runbook](../guides/openproject-cutover-runbook.md#tasks-and-harness-status-after-the-cutover) (2026-12-08):
+  they stay frozen as they stood; the cutover's closing commit (the runbook's step 10) is their last edit; evidence
   under source control stays in Git.
 - `make openproject-export` (read-only, the lead's or the reader's token) replaces `make plane-export` as the durable
   copy of the work packages readable without OpenProject.
@@ -94,6 +101,16 @@ From the cutover (TASK-097, the step "switch the orchestration provider") the ow
 ## Consequences
 
 - ADR-022 is superseded by this record; its fallback (`PLANE_OWNERSHIP=git`) no longer applies after the cutover.
+- **Backups.** From the cutover the only authority for new work is OpenProject's database, which is not yet backed up
+  as an OpenProject concern: it lives on the shared PostgreSQL cluster, whose pgBackRest backups run daily into Garage
+  since 2026-12-07 with a restore drill passed, while TASK-070 is still open (point-in-time restore, the key recovery
+  from the recovery bundle, the bundle's copy outside the homelab; Garage itself is one copy on one disk). The
+  attachments are in the Garage bucket `openproject-attachments`, which nothing backs up yet; nothing
+  OpenProject-specific is scheduled ([OpenProject guide](../guides/openproject.md#backup)). Until TASK-070 closes,
+  `make openproject-export` is part of the lead's loop: `make openproject-cycle` prints a `warning:` line when the
+  newest export under `.local/openproject-export/` is older than 24 hours or missing (no timer, no new service). The
+  export is a readable record, not a backup: it holds no journals (who changed which field when), no attachment
+  contents (names, sizes and digests only), no notifications, watchers or saved-query changes.
 - The rollback to Plane is the cutover runbook's, not ADR-022's: it carries work packages and comments created after
   the cutover back by hand, from `make openproject-export`.
 - AGENTS.md, CLAUDE.md, the orchestration guide, the program document and the handoff describe this state from the
