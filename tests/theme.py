@@ -165,6 +165,11 @@ def main():
     for ground in (color["canvas"], "#0d1117"):
         for name in ("ink", "ink-muted", "link", "info", "success", "warning", "danger", "important"):
             assert contrast(palette[value[name]], ground) >= 4.5, (name, ground)
+    # Code blocks: no highlight.js theme (codeBlocksTheme empty), so upstream's fallback palette paints every token
+    # class from the --content-code-* properties, all of them set here (App.vue applyCodeBlocksTheme, 3.8.1); any theme
+    # name would be injected over them. Table heads: one bar on `thead`; its cells are transparent upstream.
+    assert {f"code-{t}" for t in ("comment", "meta", "keyword", "string", "number", "type", "title", "attr", "addition", "deletion")} <= set(value)
+    assert value["table-head"] == value["table-head-grade"], "the head is one tone (upstream draws a gradient between the two)"
     # The link colour is too close to the text to mark a link alone (WCAG 1.4.1): so every link is underlined.
     assert contrast(palette[value["link"]], palette[value["ink"]]) < 3 and "text-decoration: underline;" in own
 
