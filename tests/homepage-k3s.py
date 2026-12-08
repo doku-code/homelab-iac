@@ -79,6 +79,12 @@ def manifests():
     # Homepage itself holds one credential, by its key from its own Secret (not the widget API's), optional (TASK-127).
     assert "envFrom" not in homepage and [e for e in homepage["env"] if "valueFrom" in e] == [
         {"name": "HOMEPAGE_VAR_PBS_TOKEN", "valueFrom": {"secretKeyRef": {"name": "homepage-widgets", "key": "PBS_TOKEN", "optional": True}}}]
+    # ...and nothing else does: no other container (env, envFrom, any field) and no volume names that Secret.
+    for name, container in containers.items():
+        if name != "homepage":
+            assert "homepage-widgets" not in json.dumps(container), f"{name}: the PBS token's Secret is Homepage's alone"
+    assert "homepage-widgets" not in json.dumps(pod["volumes"]), "the PBS token's Secret is never mounted"
+    assert json.dumps(homepage).count("homepage-widgets") == 1
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert volumes["personal"]["secret"] == {"secretName": "homepage-personal", "optional": True}
     expected = config_digest()
@@ -181,6 +187,13 @@ def pbs_widget(objects):
                       "username": f"{role['pbs_dashboard_user']}!{role['pbs_dashboard_token']}",
                       "password": "{{HOMEPAGE_VAR_PBS_TOKEN}}", "datastore": pbs["datastore"],
                       "fields": sorted(PBS_WIDGET_FIELDS, key=["datastore_usage", "failed_tasks_24h", "cpu_usage", "memory_usage"].index)}, widget
+    # Homepage substitutes {{HOMEPAGE_VAR_…}} and {{HOMEPAGE_FILE_…}} anywhere in its configuration files, so such a
+    # name in a field it sends to the browser (href, description, widgets.yaml, …) would hand it the secret: they appear
+    # only as a widget's password, key or token, and nowhere else under config/, comments included.
+    placed = [str((spec.get("widget") or {}).get(key)) for spec in cards.values() for key in ("password", "key", "token")
+              if (spec.get("widget") or {}).get(key) is not None]
+    mentions = [m for path in sorted((DIR / "config").iterdir()) for m in re.findall(r"HOMEPAGE_(?:VAR|FILE)_[A-Z0-9_]*", path.read_text())]
+    assert sorted(mentions) == sorted(m for value in placed for m in re.findall(r"HOMEPAGE_(?:VAR|FILE)_[A-Z0-9_]*", value)), mentions
     # Every credential of a native widget is a variable Homepage substitutes on its server, and the container has it.
     names = {e["name"] for e in homepage["env"]}
     for card_id, spec in cards.items():
