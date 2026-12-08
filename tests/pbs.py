@@ -343,6 +343,12 @@ def role():
     assert defaults["pbs_namespace_prune"] == [{"id": "k3s", "namespace": "doku-lab/k3s", "prune": {"keep-last": 2}}]
     assert defaults["pbs_gc_schedule"].split()[0] in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "weekly"
     assert defaults["pbs_verify"]["schedule"] and defaults["pbs_verify"]["outdated-after"] == 30
+    # A calendar event is a keyword alone ("daily" = 00:00) or weekdays and a time: the server refused
+    # "daily 04:30" live (2026-12-08); a time alone means every day (the server's own calendar-events page).
+    keywords = {"minutely", "hourly", "daily", "weekly", "monthly", "yearly", "annually", "quarterly", "semiannually", "semi-annually"}
+    for schedule in (defaults["pbs_prune"]["schedule"], defaults["pbs_verify"]["schedule"], defaults["pbs_gc_schedule"]):
+        words = schedule.split()
+        assert words and not (words[0] in keywords and len(words) > 1), f"a keyword takes no time: {schedule!r}"
     # The disk: formatted only when blkid finds nothing; refused when it is the system disk, too small, or carries
     # anything but our own filesystem; mounted by UUID; the mount point immutable while empty.
     mkfs = by_name["Create the datastore filesystem on the empty disk"]
@@ -473,8 +479,8 @@ def role():
     # restore test's namespace below it with only its last backup.
     assert identities["prune_jobs"] == [
         dict({"id": "main-doku-lab", "store": "main", "ns": "doku-lab", "max-depth": 0}, **defaults["pbs_prune"]),
-        {"id": "main-restore-test", "store": "main", "ns": "doku-lab/restore-test", "schedule": "daily 04:30", "keep-last": 1},
-        {"id": "main-k3s", "store": "main", "ns": "doku-lab/k3s", "max-depth": 0, "schedule": "daily 04:30", "keep-last": 2}]
+        {"id": "main-restore-test", "store": "main", "ns": "doku-lab/restore-test", "schedule": "04:30", "keep-last": 1},
+        {"id": "main-k3s", "store": "main", "ns": "doku-lab/k3s", "max-depth": 0, "schedule": "04:30", "keep-last": 2}]
     # No ACL on a namespace below a client's: the client's DatastoreBackup propagates (acl update's default), and
     # nothing grants more than DatastoreBackup to a client, anywhere.
     client_paths = {f"/datastore/main/{c['namespace']}" for c in SETTINGS["clients"]}
@@ -631,7 +637,7 @@ def helper():
     assert again == {"changed": False, "actions": [], "secrets": {}}, again
     # A changed schedule is an update of that key only.
     changed = copy.deepcopy(description)
-    changed["prune_jobs"][0]["schedule"] = "daily 05:00"
+    changed["prune_jobs"][0]["schedule"] = "05:00"
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(changed)
     assert again["actions"] == ["update prune-job main-doku-lab: schedule"]
     # A token whose secret the store lacks (said explicitly: stored false) is replaced, and its rights granted again

@@ -38,14 +38,16 @@ pbs_gc_schedule: "sun 05:30"
 # longest history whose modelled worst day at 2%/day stays under the 80% alert for the measured use of 2026-12-05
 # (202.9 GiB), with at least keep-daily 7 and keep-weekly 2; at equal modelled size and history, the fewest daily-spaced
 # snapshots (the lead's decision, 2026-12-05): 14 snapshots (10 daily-spaced), the oldest about 61 days old, 398.9 GiB.
+# Schedules are Proxmox calendar events: a time alone is every day at that time; "daily" is a keyword of its own
+# (00:00) and takes no time after it.
 pbs_prune:
-  schedule: "daily 04:30"
+  schedule: "04:30"
   keep-last: 3
   keep-daily: 7
   keep-weekly: 3
   keep-monthly: 1
 pbs_verify:
-  schedule: "daily 06:00"
+  schedule: "06:00"
   ignore-verified: true
   outdated-after: 30
 # The restore test's backups (scripts/pbs-restore-test.py): a namespace below the cluster's (its identity's rights

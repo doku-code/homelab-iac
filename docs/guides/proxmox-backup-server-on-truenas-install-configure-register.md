@@ -164,9 +164,9 @@ first), before the VM starts again, and the local prepared ISO and answer file a
   `lost+found` in the datastore directory, and `mkfs` finishes at once where ext4's lazy initialisation keeps writing to
   the single USB disk for hours; PBS supports ext4, XFS and ZFS alike (ZFS inside a zvol would be copy-on-write twice).
 - **Datastore `main`**: garbage collection `sun 05:30`; one namespace per client (`doku-lab`) with its prune job
-  (`main-doku-lab`, `daily 04:30`, keep-last 3, daily 7, weekly 4, monthly 3, that namespace only); namespace
+  (`main-doku-lab`, `04:30` every day, keep-last 3, daily 7, weekly 4, monthly 3, that namespace only); namespace
   `doku-lab/restore-test` with its own prune (keep-last 1); verify job
-  `main-verify` `daily 06:00`, new snapshots and every snapshot older than 30 days. A reinstalled server finding chunks
+  `main-verify` `06:00` every day, new snapshots and every snapshot older than 30 days. A reinstalled server finding chunks
   on the disk takes the datastore over (`--reuse-datastore`), it never empties it.
 - **Identities** (one per client, *Clients* below): `doku-lab@pbs` and its token `doku-lab@pbs!pve`, `DatastoreBackup`
   on `/datastore/main/doku-lab` for both (a token's rights are the intersection; it covers the restore test's namespace
