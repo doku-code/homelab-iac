@@ -7105,7 +7105,10 @@
         "services/observability/log-alerts.yml",
         "tests/pbs.py",
         "tests/truenas-vms.py",
-        "Makefile"
+        "Makefile",
+        "services/homepage/config/services.yaml",
+        "services/observability/alerts.yml",
+        "scripts/grafana-dashboards.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -7329,12 +7332,21 @@
         "lab-disp-01 tagged disposable, already has a lock, or its NetBox lease is another run's (the target reads",
         "disposable-vm.py list with /netbox). Exit 3 \"VM 901 IS STILL LOCKED …: unlock it by hand: ssh",
         "root@192.168.0.16 qm unlock 901\": do that before anything else. Check Discord for both, then:",
-        "13. Edge route (LAN only) and Homepage card; the sign-in check; a first real backup by hand (or wait for 01:30).",
+        "13. Edge route (LAN only) and Homepage card (its widget's token first: after step 7, the role made homepage@pbs);",
+        "the sign-in check; a first real backup by hand (or wait for 01:30).",
+        "prints: \"generate token homepage@pbs!dashboard\" and six \"grant … (propagate false)\", then \"HOMEPAGE_PBS_TOKEN stored",
+        "under /homepage; run make homepage-deploy\"; again: \"HOMEPAGE_PBS_TOKEN is already in the store: nothing created\"",
+        "homepage@pbs and homepage@pbs!dashboard: DatastoreAudit on /datastore/main, Audit on /system/status and",
+        "/system/tasks, propagate 0, nothing else",
+        "the card: datastore use, failed tasks (24 h), CPU, memory; an API error instead means the token or a right is",
+        "missing (Homepage's log names the HTTP status). Record what it showed in TASK-127.",
         "Optional, once that backup exists: the same key check against the newest backup in storage pbs (namespace doku-lab)",
         "prints: \"storage\": \"pbs\", the snapshot of VM 309, the same fingerprints, \"key_data_equal\": true",
         "14. NetBox: in services/netbox/inventory.yaml set the VM pbs to status active, address_status active and a new",
         "description; run `.venv/bin/python scripts/netbox-sync.py doku-config`, update the two lines of tests/netbox.py",
-        "that expect \"offline\"/\"reserved\"; then plan and apply.",
+        "that expect \"offline\"/\"reserved\"; in the same change drop \"· being installed\" from the PBS card's description",
+        "(services/homepage/config/services.yaml; tests/homepage-k3s.py requires both together, and the config-digest it",
+        "names); then plan and apply, and make homepage-deploy.",
         "15. After the first Sunday (02:30): the weekly job's backups are in doku-lab/k3s, and the exporter labels them so.",
         "the first lists vm/310, vm/311 and vm/312 from that night; the second prints \"none in doku-lab\" (the k3s images are",
         "not under the daily retention). Then in Grafana (Explore, VictoriaMetrics):",
@@ -7378,7 +7390,10 @@
           "services/observability/log-alerts.yml",
           "tests/pbs.py",
           "tests/truenas-vms.py",
-          "Makefile"
+          "Makefile",
+          "services/homepage/config/services.yaml",
+          "services/observability/alerts.yml",
+          "scripts/grafana-dashboards.py"
         ]
       },
       "backrefs": []
