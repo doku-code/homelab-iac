@@ -20,10 +20,13 @@ every ASCII punctuation character of one-line values and writes descriptions and
 nothing from the instance renders as Markdown or HTML.
 
 Output: `openproject-export-<UTC>.json` (complete) and `.md` (for a person, without OpenProject) under `--out`
-(default `.local/openproject-export/`, git-ignored: comments are people's text and are not published from here).
-Never overwritten. The last line counts the requests by kind (a retried request counts in its kind).
+(default `.local/openproject-export/`, git-ignored: comments are people's text and are not published from here;
+an `--out` outside `.local/` is refused). Both files or neither: written under temporary names and linked to their
+final names only when both are complete; never overwritten; a directory it creates is 0700, an existing one keeps its
+mode. The last line counts the requests by kind (a retried request counts in its kind).
 
-Exit 0 written; 1 incomplete, refused or an error answer; 2 a configuration error; 3 OpenProject did not answer.
+Exit 0 written; 1 incomplete, refused, an error answer or a write that failed; 2 a configuration error (an `--out`
+outside `.local/` included); 3 OpenProject did not answer.
 This is a readable record, not a backup: OpenProject's database, bucket and secret key base belong to its backup.
 """
 from __future__ import annotations
@@ -45,7 +48,8 @@ import openproject_config as oc  # noqa: E402
 import openproject_ready as rd  # noqa: E402
 
 ROOT = HERE.parent
-OUT = ROOT / ".local/openproject-export"
+LOCAL = ROOT / ".local"   # --out lies under it
+OUT = LOCAL / "openproject-export"
 FORMAT = "homelab-iac-openproject-export/1"
 ROLES = {"lead": "OPENPROJECT_LEAD_TOKEN", "reader": "OPENPROJECT_READER_TOKEN"}
 PAGE_SIZE = 100
@@ -302,14 +306,45 @@ def markdown(data: dict) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def out_refusal(out_dir: Path) -> str | None:
+    """--out must lie under the repository's .local/ (git-ignored; people's text is never published from here)."""
+    local = LOCAL.resolve()
+    target = out_dir.resolve()
+    if target != local and local not in target.parents:
+        return f"--out {out_dir} is outside {local}: refused"
+    return None
+
+
 def write(out_dir: Path, data: dict, when: datetime.datetime) -> tuple[Path, Path]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(out_dir, 0o700)   # people's text: the account's only, as plane-export's
+    """Both files or neither: each is written under a temporary name (O_EXCL, 0600) and linked to its final name only
+    when both are complete; a final name that exists is never overwritten (link refuses it). A directory this creates
+    is 0700 (people's text, as plane-export's); an existing one keeps its mode."""
+    if not out_dir.exists():
+        out_dir.mkdir(parents=True, mode=0o700)
+        os.chmod(out_dir, 0o700)   # mkdir's mode is masked by the umask
     stamp = when.strftime("%Y%m%dT%H%M%SZ")
     json_path, md_path = out_dir / f"openproject-export-{stamp}.json", out_dir / f"openproject-export-{stamp}.md"
-    for path, body in ((json_path, json.dumps(data, ensure_ascii=False, indent=1) + "\n"), (md_path, markdown(data))):
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
-            handle.write(body)   # O_EXCL: never overwritten
+    bodies = ((json_path, json.dumps(data, ensure_ascii=False, indent=1) + "\n"), (md_path, markdown(data)))
+    temporary: list[Path] = []
+    final: list[Path] = []
+    try:
+        for path, body in bodies:
+            part = path.with_name(f".{path.name}.{os.getpid()}.part")
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+                temporary.append(part)
+                handle.write(body)
+                handle.flush()
+                os.fsync(handle.fileno())
+        for part, (path, _) in zip(temporary, bodies):
+            os.link(part, path)   # refuses an existing name: never overwritten
+            final.append(path)
+    except BaseException:
+        for path in final:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for part in temporary:
+            part.unlink(missing_ok=True)
     return json_path, md_path
 
 
@@ -321,6 +356,10 @@ def main(argv: list[str] | None = None, client: op.Client | None = None, out=Non
     ap.add_argument("--prefix", help="the scratch hierarchy (scratch-)")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args(argv)
+    refusal = out_refusal(args.out)
+    if refusal:
+        print(f"openproject-export: {refusal}; nothing written", file=out)
+        return 2
     try:
         config = oc.with_prefix(oc.load(), args.prefix)
     except oc.ConfigError as error:
@@ -351,7 +390,7 @@ def main(argv: list[str] | None = None, client: op.Client | None = None, out=Non
     try:
         paths = write(args.out, data, when)
     except OSError as error:
-        print(f"openproject-export: {type(error).__name__}: {error}", file=out)
+        print(f"openproject-export: {type(error).__name__}: {error}; nothing written", file=out)
         return 1
     counts = data["counts"]
     print(f"openproject-export: {paths[0]} (and {paths[1].name})", file=out)

@@ -59,9 +59,10 @@ def world(prefix=None):
     return fake, clients, wp
 
 
-def export(client, tmp, *argv):
+def export(client, tmp, *argv, now=None):
+    ex.LOCAL = Path(st.scratch.install())   # the test's .local/: --out must lie under it
     out = io.StringIO()
-    code = ex.main(["--out", str(tmp), *argv], client=client, out=out, now=NOW)
+    code = ex.main(["--out", str(tmp), *argv], client=client, out=out, now=now or NOW)
     return code, out.getvalue()
 
 
@@ -118,9 +119,28 @@ def test_export():
     assert last.startswith(f"openproject-export: {len(by_id)} work package(s) in {len(data['projects'])} project(s)"), last
     assert f"; {len(fake.log)} request(s) = 1 users/me + 1 projects + 3 names + " in last and sum(data["requests"].values()) == len(fake.log), last
     assert data["requests"]["activities"] == data["requests"]["attachments"] == len(by_id), "one read each per work package"
-    # Never overwritten: a second run in the same second refuses.
+    # Never overwritten: a second run in the same second refuses, and leaves the first run's files as they were.
+    before = {name: (tmp / name).read_bytes() for name in written(tmp)}
     code, out = export(clients["lead"], tmp)
-    assert code == 1 and "FileExistsError" in out, out
+    assert code == 1 and "FileExistsError" in out and out.rstrip().endswith("nothing written"), out
+    assert {name: (tmp / name).read_bytes() for name in written(tmp)} == before, "nothing overwritten, no part file left"
+    # Both files or neither: the Markdown's name taken, the JSON is not left behind either.
+    later = NOW + datetime.timedelta(seconds=1)
+    (tmp / "openproject-export-20261208T060001Z.md").write_text("someone else's\n")
+    code, out = export(clients["lead"], tmp, now=later)
+    assert code == 1 and "nothing written" in out, out
+    assert not (tmp / "openproject-export-20261208T060001Z.json").exists(), "the JSON is removed when the Markdown fails"
+    assert (tmp / "openproject-export-20261208T060001Z.md").read_text() == "someone else's\n"
+    assert not [n for n in written(tmp) if n.endswith(".part")], written(tmp)
+    # An existing directory keeps its mode; one outside .local/ is refused before anything is read.
+    shared = Path(st.scratch.install()) / "shared"
+    shared.mkdir(mode=0o750)
+    shared.chmod(0o750)
+    code, out = export(clients["lead"], shared, now=later)
+    assert code == 0 and shared.stat().st_mode & 0o777 == 0o750, (code, oct(shared.stat().st_mode))
+    calls = len(fake.log)
+    code, out = export(clients["lead"], ROOT / "docs", now=later)
+    assert code == 2 and "is outside" in out and out.rstrip().endswith("nothing written") and len(fake.log) == calls, out
 
 
 def test_scratch_and_reader():
