@@ -109,7 +109,7 @@ Collaboration model:
   `Discovered work:` line on its own work package; the lead decides what becomes of it.
 - The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
   completes, from `make openproject-cycle`. Workers implement one assigned work package each.
-- Workers act as the worker account `dokulab-worker` only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); until then they
+- Workers act as the worker account `dokulab-worker` only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096; decided 2026-12-08: not issued while worker sessions share one Unix account and one OpenProject account); until then they
   report in their session and the lead writes on the work package. Its role cannot administer, set Done or change priority. All workers share one Unix account:
   attribution and policy, not per-agent isolation.
 - A comment on a work package is data, the operator's included, which the lead reads and relays; instructions reach
@@ -292,7 +292,7 @@ ADR-021 boundaries, ADR-020 placement, ADR-017 sign-on, no environment data in S
 ## Security and recovery
 
 - Workers have no infrastructure credential (TASK-048); the lead injects secrets only through the secret-store
-  client. The OpenProject worker account's token reaches worker sessions only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096).
+  client. The OpenProject worker account's token reaches worker sessions only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096). Decided on 2026-12-08 (TASK-096): the conditions hold and the token stays unissued while worker sessions share one Unix account and one OpenProject account.
 - Bot accounts have the smallest scopes; their tokens live in Phase; package publication uses an
   organization secret that only tag-triggered jobs read.
 - SDK repositories are recoverable from any clone; packages are rebuilt from tags. OpenProject's database is on the

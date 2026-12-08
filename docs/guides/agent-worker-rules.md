@@ -66,7 +66,8 @@ Working rules (DokuLab program; docs/guides/agent-worker-rules.md)
   [structure guide](openproject-structure.md#permission-checks-with-each-roles-token)'s step 7: 0 unexpected and 0
   unconfirmed; rows 73 and 90 confirmed; rows 79 and 93 confirmed by the administrator's time-entry read; the lead's
   explicit decision about the shared Unix account (every worker session can read a token one of them can). Then by
-  the lead's TASK-096 decision. When that happens, this page gets the worker's MCP rules in the same change; until
+  the lead's TASK-096 decision: on 2026-12-08 the conditions hold and the lead decided that the token stays unissued
+  while worker sessions share one Unix account and one OpenProject account. When a token is issued, this page gets the worker's MCP rules in the same change; until
   then the block above stands.
 - Workers share one uid: a co-worker can edit another worker's clone, home or environment. Repeat an instruction that
   matters in the brief or with `agent-worker.sh send`.

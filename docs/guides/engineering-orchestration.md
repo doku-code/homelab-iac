@@ -307,7 +307,7 @@ goal, the repository and the files or directories it may touch, acceptance crite
 not to do (no edits of other work packages, no network calls to homelab services, no credentials), and the report
 format (changed files, tests and observed results, open points). It names the commit convention: Conventional
 Commits, no co-author trailer. Every brief includes the [worker rules](agent-worker-rules.md) (or links them) and
-the work package's content. A worker reaches OpenProject itself, as the worker account `dokulab-worker` over MCP, only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); until then it holds no
+the work package's content. A worker reaches OpenProject itself, as the worker account `dokulab-worker` over MCP, only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096; decided 2026-12-08: not issued while worker sessions share one Unix account and one OpenProject account); until then it holds no
 OpenProject credential, reports in its session, and the lead writes its reports on the work package. A discovery
 never pulls the worker off its assignment (it reports it in its session as a `Discovered work: …` line, which the lead
 posts on the work package).
@@ -991,7 +991,7 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
   home (SSH keys, kubeconfig, Phase and Infisical logins, Forgejo credentials, Claude credentials), `.local/`,
   OpenTofu state, the lead's processes or runtime directory, the Docker socket, `/root` or `/etc/shadow`; it has
   no sudo right and no privileged group; its clones have no remote. It holds no OpenProject credential: the worker account's token reaches worker sessions
-  only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); that account's role cannot administer,
+  only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096; decided 2026-12-08: not issued while worker sessions share one Unix account and one OpenProject account); that account's role cannot administer,
   set Done or change priority, and every worker would share it and one uid: attribution and policy, not isolation
   between workers. The Claude permission profile
   (`.claude/worker-settings.json`, installed as the worker's user settings) is a second layer only.

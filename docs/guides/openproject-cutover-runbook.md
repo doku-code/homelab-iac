@@ -174,6 +174,9 @@ For each line `<TASK> <slug> <branch>` of step 2, its work package number from `
 make openproject-assign WP=<n> SESSION=<slug> BRANCH=<branch>   # last line: assigned #<n> to the worker account #<id>: Implementation; dokulab-cycle: assign session=<slug> …
 ```
 
+A refusal `#<n> is not ready (…)` (an open blocker): leave the session stopped at its checkpoint and the
+work package as it is; it is scheduled like any other. Stop on any other refusal.
+
 Then, to each session kept across the cutover, `scripts/agent-worker.sh send <slug> "<message>"` with this message
 (`<n>` and `<branch>` filled in; the working rules are the [worker rules](agent-worker-rules.md)' block, verbatim,
 and replace the Plane rules of the session's original brief). Its clone was prepared before step 8, so its
@@ -217,12 +220,12 @@ Working rules (DokuLab program; docs/guides/agent-worker-rules.md)
 - If something blocks you, commit what is sound and state the blocker precisely: what you need decided, and by whom.
 ````
 
-Worker sessions get
-no OpenProject token at the cutover: only after the permission boundary is verified (the
+Worker sessions get no OpenProject token at the cutover: only after the permission boundary is verified (the
 [structure guide](openproject-structure.md#permission-checks-with-each-roles-token)'s step 7: 0 unexpected and 0
 unconfirmed; rows 73 and 90 confirmed; rows 79 and 93 confirmed by the administrator's time-entry read; the lead's
-explicit decision about the shared Unix account) and then by the lead's TASK-096 decision. A refusal `#<n> is not ready (…)` (an open blocker): leave the session stopped at its checkpoint and the
-work package as it is; it is scheduled like any other. Stop on any other refusal.
+explicit decision about the shared Unix account) and then by the lead's TASK-096 decision. That decision was taken on
+2026-12-08: the conditions hold, and the token stays unissued while worker sessions share one Unix account and one
+OpenProject account.
 
 ### 8. Disable Plane's write synchronization and broker
 
