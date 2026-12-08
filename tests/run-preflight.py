@@ -204,8 +204,13 @@ def scenarios():
         (alert("PostgresMemberMissing", "warning", "postgresql-02"), 0, "alert PostgresMemberMissing postgresql-02 (warning, active): noted"),
         # The host scope: pve-management runs no k3s server (its standing memory alerts, live 2026-12-08).
         (alert("MemoryAvailableLow", "warning", "pve-management"), 0, "alert MemoryAvailableLow pve-management (warning, active): noted"),
-        (alert("MemoryAvailableCritical", "critical", "pve-management", silenced=True), 0, "noted (critical, silenced)"),
-        (alert("MemoryAvailableCritical", "critical", "pve-management"), 1, "MemoryAvailableCritical pve-management firing (critical)"),
+        # Its critical form too, silenced or not: a capacity alert outside its scope measures a machine the run puts
+        # no load on, and must not block a run in k3s (operator, 2026-12-08; it refused as "critical" before).
+        (alert("MemoryAvailableCritical", "critical", "pve-management", silenced=True), 0, "noted (outside the run's scope)"),
+        (alert("MemoryAvailableCritical", "critical", "pve-management"), 0, "noted (outside the run's scope)"),
+        (alert("DiskAlmostFull", "warning", "pve-core"), 0, "noted (outside the run's scope)"),      # scope "nodes": a host is outside
+        (alert("MemoryAvailableCritical", "critical", "pve-core"), 1, "MemoryAvailableCritical pve-core firing (capacity)"),
+        (alert("CpuSaturated", "critical", "pve-management"), 1, "CpuSaturated pve-management firing (critical)"),   # not a scoped alert: rule (b) stands
         (alert("MemoryAvailableLow", "warning", "pve-lab"), 1, "MemoryAvailableLow pve-lab firing (capacity)"),
         (alert("SwapFilling", "warning", "pve-core"), 1, "SwapFilling pve-core firing (capacity)"),
         (alert("DiskAlmostFull", "warning", "k3s-server-02"), 1, "DiskAlmostFull k3s-server-02 firing (capacity)"),

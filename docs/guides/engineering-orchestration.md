@@ -1198,9 +1198,13 @@ read from its manifest (`services/renovate/cronjob.yaml`, `services/openproject/
     condition): `CAPACITY_ALERTS` in the script, nodes not ready or lost, etcd members, a Proxmox host silent,
     memory and swap pressure on a k3s node or on a Proxmox host that runs one, k3s not active, a k3s node's disk.
     The scope comes from the k3s root's declaration (`terraform/stacks/k3s/terraform.tfvars.example`): pve-compute,
-    pve-core and pve-lab, never pve-management, whose standing memory alerts are not the cluster's;
+    pve-core and pve-lab, never pve-management, whose standing memory alerts are not the cluster's. One of these
+    alerts on a machine outside its scope is printed as `noted (outside the run's scope)` and does not refuse,
+    critical or not: it measures a machine the run puts no load on (until 2026-12-08 pve-management's critical
+    memory alert refused every run in k3s through the next rule);
   - any other critical alert unless a person silenced it (`silencedBy`): an inhibition is only the rule set's
-    de-duplication and still refuses. A standing critical condition elsewhere refuses until it is silenced or fixed;
+    de-duplication and still refuses. A standing critical condition of another kind refuses until it is silenced
+    or fixed;
   - any node not Ready; no schedulable node with available memory of at least the request plus the margin
     (MemoryAvailableLow's 15 % of that node's memory, read from `alerts.yml`: the run must not put its node under the
     warning) and with that much allocatable memory unrequested; for a CronJob, a node running a pod its required
