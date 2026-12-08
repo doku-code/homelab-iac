@@ -109,6 +109,18 @@ def misspelt_dep(rows, facts):
     assert missing(coverage.snapshot_gaps(facts, [typo], fresh_extraction=False)) == []
 
 
+def template_images():
+    """An image written literally into an Ansible template needs a row, with or without a trailing comment; one taken
+    from a variable does not (its variable is pinned in the defaults or vars)."""
+    (content,) = [c for manager, _, c in coverage.MANAGED if manager.startswith("no manager (Ansible template)")]
+    literal = ["    image: docker.io/library/redis:8.2.3", "    image: docker.io/library/redis:8.2.3  # the cache",
+               '    image: "ghcr.io/example/app:1.0@sha256:' + "0" * 64 + '" # pinned', "  - image: quay.io/x/y:v1"]
+    variable = ["    image: {{ phase_redis_image }}", "    image: ghcr.io/goauthentik/server:{{ authentik_version }}",
+                "    image: {{ observability_images['loki'] }}  # from defaults", "    # image: docker.io/old/app:1.0"]
+    assert all(re.search(content, line) for line in literal), [line for line in literal if not re.search(content, line)]
+    assert not any(re.search(content, line) for line in variable), [line for line in variable if re.search(content, line)]
+
+
 def main():
     rows = coverage.load_rows()
     data = yaml.safe_load((ROOT / coverage.DATA).read_text())
@@ -153,6 +165,7 @@ def main():
     moved_pin(rows, extraction["deps"])
     unrelated_changes(rows)
     misspelt_dep(rows, facts)
+    template_images()
     assert all(image["namespace"] for image in facts["live"]["images"]), "a live image without a namespace"
 
     # Every Argo CD application.

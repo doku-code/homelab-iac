@@ -101,7 +101,8 @@ snapshot it replaces.
 What stays open: the check is per file, so a second image added to a file that already has an entry (a second
 container in a manifest) shows only at the next refresh, as an extracted dependency without an entry; an image
 written into a file no pattern names (a manifest outside `services/`, where the kubernetes manager does not look, a
-shell script, a template with another extension) is found by no check.
+shell script, a template with another extension, a literal image in a role's tasks or a playbook) is found by no
+check.
 
 **Who refreshes, when:** the lead, weekly as a step of its loop and after every new service, on a branch of its own.
 A Renovate pull request needs no refresh, and nobody commits to Renovate's branches (Renovate stops updating a branch

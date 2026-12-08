@@ -70,7 +70,7 @@ MANAGED = [
     # Read by no manager: an image written literally into a template of a role (a Compose file, a static pod) still
     # needs its row; one taken from a variable is pinned in the defaults or vars (the Ansible check of the test).
     ("no manager (Ansible template)", ["/^ansible/.+\\.ya?ml\\.j2$/"],
-     r"^\s*(?:-\s*)?image:\s*[\"']?[^\s{\"'#]+[:@][^\s{]+\s*$"),
+     r"^\s*(?:-\s*)?image:\s*[\"']?[^\s{\"'#]+[:@][^\s{]+(?:\s+#.*)?\s*$"),
 ]
 # The preset's config:best-practices extends :ignoreModulesAndTests: Renovate reads nothing under these directories.
 IGNORED = re.compile(r"(^|/)(node_modules|bower_components|vendor|examples|__tests__|test|tests|__fixtures__)/")
