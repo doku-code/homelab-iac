@@ -3342,10 +3342,11 @@ openproject-deploy:
 	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
 	  [[ "$$repos" == *" $(OPENPROJECT_REPO) "* && "$$spaces" == *" openproject "* ]] || { \
 	    echo "Argo CD's project platform does not allow $(OPENPROJECT_REPO) and the namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
-	@$(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory
-	@$(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
-	kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml
-	$(call ARGOCD_WAIT,openproject)
+	@set -euo pipefail; $(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory; \
+	  $(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes; \
+	  echo "kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml"; \
+	  kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml; \
+	  $(call ARGOCD_WAIT,openproject)
 
 # Read-only: Argo CD's view, the workloads and their resource use, the health check, and /mcp refusing a call without
 # a token (expected: HTTP 401). No credential is read.

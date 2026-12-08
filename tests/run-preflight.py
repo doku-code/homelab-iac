@@ -120,6 +120,16 @@ def definitions():
         raise AssertionError("an empty declaration must refuse")
     except ValueError:
         pass
+    # An entry whose first key is not node, or a name of another shape: refused, naming the file and the entry.
+    original = P.CLUSTER_DECLARATION.read_text()
+    for changed in (original.replace('"k3s-server-02" = { node = "pve-core", vm_id = 311,', '"k3s-server-02" = { vm_id = 311, node = "pve-core",'),
+                    original.replace('"k3s-server-02" = {', '"K3s-Server-02" = {')):
+        assert changed != original
+        try:
+            P.cluster_hosts(changed)
+            raise AssertionError("an entry not read must refuse, not drop the server")
+        except ValueError as error:
+            assert P.DECLARATION in str(error) and "-02" in str(error), error
     # The needs.
     assert P.pod_request(CRONJOB) == 1536 * MIB, "Renovate's init container: 1536Mi (versions, 32Mi, runs after it)"
     bigger = copy.deepcopy(CRONJOB)
@@ -143,7 +153,17 @@ def definitions():
                         (lambda s: s["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0].update({"topologyKey": "topology.kubernetes.io/zone"}), "topologyKey"),
                         (lambda s: s["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0].update({"namespaceSelector": {}}), "namespaceSelector"),
                         (lambda s: s.update({"nodeSelector": {"disk": "ssd"}}), "nodeSelector"),
-                        (lambda s: s["affinity"].update({"podAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [{"topologyKey": "kubernetes.io/hostname"}]}}), "required pod affinity")):
+                        (lambda s: s["affinity"].update({"podAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [{"topologyKey": "kubernetes.io/hostname"}]}}), "required pod affinity"),
+                        (lambda s: s["affinity"].update({"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+                            {"matchExpressions": [{"key": "disk", "operator": "In", "values": ["ssd"]}]}]}}}), "required node affinity"),
+                        (lambda s: s.update({"nodeName": "k3s-server-02"}), "nodeName"),
+                        (lambda s: s.update({"topologySpreadConstraints": [{"maxSkew": 1, "topologyKey": "kubernetes.io/hostname", "whenUnsatisfiable": "DoNotSchedule"}]}),
+                         "topologySpreadConstraints"),
+                        (lambda s: s["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0].pop("labelSelector"), "without labelSelector"),
+                        (lambda s: s["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0].update({"matchLabelKeys": ["pod-template-hash"]}),
+                         "matchLabelKeys"),
+                        (lambda s: s["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][0]["labelSelector"].update({"matchFields": {}}),
+                         "selector fields ['matchFields']")):
         changed = copy.deepcopy(CRONJOB)
         change(pod_spec(changed))
         try:
@@ -230,7 +250,15 @@ def scenarios():
                           "status": {"phase": "Running"}})
     code, lines = run(pods=pods)
     assert code == 1 and any("node k3s-server-02" in l and "unrequested 665 MiB" in l for l in lines), lines
-    # Finished and unplaced pods are not counted; a need nothing has.
+    # Finished pods are not counted: a Failed and a Succeeded pod on k3s-server-02 leave its figure as it was.
+    pods = copy.deepcopy(PODS)
+    for phase in ("Failed", "Succeeded"):
+        pods["items"].append({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": f"done-{phase.lower()}", "namespace": "x", "labels": {}},
+                              "spec": {"nodeName": "k3s-server-02", "containers": [{"name": "main", "resources": {"requests": {"memory": "4Gi"}}}]},
+                              "status": {"phase": phase}})
+    code, lines = run(pods=pods)
+    assert code == 0 and any("node k3s-server-02" in l and "unrequested 5785 MiB" in l for l in lines), lines
+    # A need nothing has.
     assert run(need=8 * 1024 * MIB)[0] == 1
     # A node without memory metrics does not count (never assumed to have room).
     metrics = copy.deepcopy(METRICS)
@@ -251,6 +279,28 @@ def scenarios():
         code, lines = run(nodes=nodes)
         assert code == 2 and "unexpected node names" in lines[-1], (name, lines)
     assert run(alerts={"data": []})[0] == 2, "an answer that is not a list of alerts"
+    # A Ready node the declaration does not name: refused (its Proxmox host would fall out of the scope); NotReady,
+    # it refuses as NotReady only.
+    nodes = copy.deepcopy(NODES)
+    extra = copy.deepcopy(nodes["items"][0])
+    extra["metadata"]["name"] = "k3s-agent-01"
+    nodes["items"].append(extra)
+    code, lines = run(nodes=nodes)
+    assert code == 2 and "scope unreadable" in lines[-1] and f"not declared in {P.DECLARATION}: k3s-agent-01" in lines[-1], lines
+    extra["status"]["conditions"][-1]["status"] = "False"
+    code, lines = run(nodes=nodes)
+    assert code == 1 and lines[-1].startswith("preflight: refused: k3s-agent-01 NotReady"), lines
+    # The declaration missing or not read: "scope unreadable", never reported as the alerts.
+    saved = P.CLUSTER_DECLARATION
+    empty = TMP / "declaration.tfvars"
+    empty.write_text("nodes = {}\n")
+    try:
+        for path in (TMP / "absent.tfvars", empty):
+            P.CLUSTER_DECLARATION = path
+            code, lines = run()
+            assert code == 2 and "scope unreadable" in lines[-1] and "alerts unreadable" not in lines[-1], (path, lines)
+    finally:
+        P.CLUSTER_DECLARATION = saved
     assert run(nodes={"items": []})[0] == 1, "no node listed is no room"
 
 
@@ -283,16 +333,19 @@ def make_target():
     (bindir / "kubectl").write_text('#!/bin/sh\necho "kubectl $*" >> "$STUB_CALLS"\ncase "$*" in\n'
                                     f'  *"get nodes -o json"*) cat "{FIXTURES / "nodes.json"}" ;;\n'
                                     f'  *"get pods -o json -A"*) cat "{FIXTURES / "pods.json"}" ;;\n'
-                                    '  *"get jobs"*) printf "%s" "$STUB_ACTIVE" ;;\nesac\n')
+                                    '  *"get jobs"*) printf "%s" "$STUB_ACTIVE" ;;\n'
+                                    '  *"get appproject platform"*sourceRepos*) echo "https://charts.openproject.org" ;;\n'
+                                    '  *"get appproject platform"*destinations*) echo "openproject" ;;\nesac\n')
     (bindir / "kubectl").chmod(0o755)
     stub = TMP / "preflight-stub"
     stub.write_text('#!/bin/sh\necho "preflight $*" >> "$STUB_CALLS"\necho "preflight: stubbed, exit $STUB_EXIT"\nexit "$STUB_EXIT"\n')
     stub.chmod(0o755)
     venv = Path(sys.executable).parent.parent
 
-    def make(preflight, active="", exit_code="0", *flags):
+    def make(preflight, active="", exit_code="0", *flags, target="renovate-run"):
         calls.write_text("")
-        result = reaper.run(["make", "--no-print-directory", *flags, "-C", str(ROOT), "renovate-run", f"VENV={venv}", f"RUN_PREFLIGHT={preflight}"],
+        result = reaper.run(["make", "--no-print-directory", *flags, "-C", str(ROOT), target, f"VENV={venv}", f"RUN_PREFLIGHT={preflight}",
+                             "OPENPROJECT_DEPLOY_APPROVED=yes"],
                                 capture_output=True, text=True, timeout=120,
                                 env={"PATH": f"{bindir}:/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_ACTIVE": active, "STUB_EXIT": exit_code,
                                      "TMPDIR": str(TMP), "HOME": str(TMP)})
@@ -315,6 +368,11 @@ def make_target():
             result, made = make(str(stub), "", code, *flags)
             assert "get jobs" not in made and "create job" not in made, (code, flags, made)
             assert flags == ("-i",) or result.returncode != 0, (code, flags)
+            # openproject-deploy: the project check, the preflight, then nothing (no Secret, no application, no wait).
+            result, made = make(str(stub), "", code, *flags, target="openproject-deploy")
+            assert "preflight --values services/openproject/values.yaml --key resources.requests.memory" in made, (code, flags, made)
+            assert " apply " not in made and " create " not in made and " wait " not in made, (code, flags, made)
+            assert flags == ("-i",) or result.returncode != 0, (code, flags)
     # The real script, both addresses replaced: nothing leaves this machine (VictoriaMetrics' default is a homelab
     # address, so the command line names a file URL that does not exist: unreadable, refused).
     served = TMP / "alertmanager/api/v2"
@@ -334,7 +392,9 @@ def make_target():
     assert recipe.index("--cronjob") < recipe.index("get jobs") < recipe.index("create job --from=cronjob/renovate")
     assert "1536" not in recipe, "the memory comes from cronjob.yaml"
     deploy = re.search(r"^openproject-deploy:\n((?:\t.*\n)+)", makefile, re.M).group(1)
-    assert deploy.index("$(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory") < deploy.index("apply -f services/argocd/apps/openproject.yaml")
+    deploy = deploy[deploy.index("\t@set -euo pipefail; $(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory; \\\n"):]
+    assert all(line.endswith("\\") for line in deploy.rstrip("\n").split("\n")[:-1]), "one logical shell line from the preflight to the wait"
+    assert deploy.index("openproject-secrets") < deploy.index("apply -f services/argocd/apps/openproject.yaml") < deploy.index("ARGOCD_WAIT,openproject")
     assert makefile.count("http://192.168.0.55:9093") == 1 and "PBS_ALERTMANAGER := $(ALERTMANAGER_URL)" in makefile
     # The guides name the target, never the bare kubectl line.
     for path in ("services/renovate/cronjob.yaml", "services/renovate/README.md"):

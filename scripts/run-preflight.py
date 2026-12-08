@@ -14,7 +14,8 @@ Read-only, no credential of its own (kubectl's context). Two sources:
                 statement that the condition is known; an inhibition is only the rule set's de-duplication and still
                 refuses. A missing status, `unprocessed`, or `suppressed` with both lists empty count as active.
             Scopes: the k3s nodes, and the Proxmox hosts that run them, both from the k3s root's declaration
-            (terraform/stacks/k3s/terraform.tfvars.example, CLUSTER_DECLARATION) and the nodes the API lists.
+            (terraform/stacks/k3s/terraform.tfvars.example, CLUSTER_DECLARATION) and the nodes the API lists; an entry
+            not read or a Ready node not declared refuses (exit 2, "scope unreadable").
   capacity  from the Kubernetes API: the nodes (Ready, cordoned, NoSchedule taints, allocatable) and the pods (Pending
             and Running with a node: each pod's effective memory request, init containers included); from
             VictoriaMetrics (scripts/job_metrics.py's address) each node's available memory
@@ -48,7 +49,8 @@ ALERTS_FILE = ROOT / "services/observability/alerts.yml"
 # Where the k3s servers run: the k3s root's declaration (name = { node = "<Proxmox host>", ... }). Its real tfvars is
 # the workstation's (git-ignored); the example is the tracked copy of the allocation (tests/run-preflight.py ties it to
 # the node names the API reports in the recorded node list and to the k3s alerts' names).
-CLUSTER_DECLARATION = ROOT / "terraform/stacks/k3s/terraform.tfvars.example"
+DECLARATION = "terraform/stacks/k3s/terraform.tfvars.example"
+CLUSTER_DECLARATION = ROOT / DECLARATION
 # Alerts that say the cluster has less room than it should, refused whatever their severity and silence. Scope:
 # "any" wherever it fires; "cluster" the k3s nodes and the Proxmox hosts that run them; "nodes" the k3s nodes alone.
 CAPACITY_ALERTS = {
@@ -108,11 +110,19 @@ def margin_share(text: str | None = None) -> float:
 
 
 def cluster_hosts(text: str | None = None) -> dict:
-    """k3s server -> the Proxmox host that runs it, from the k3s root's declaration."""
+    """k3s server -> the Proxmox host that runs it, from the k3s root's declaration. An entry this does not read (node
+    not its first key, a name of another shape) refuses: a server dropped silently would take its host out of scope."""
     text = text if text is not None else CLUSTER_DECLARATION.read_text()
-    found = dict(re.findall(r'^\s*"([a-z0-9-]+)"\s*=\s*\{\s*node\s*=\s*"([a-z0-9-]+)"', text, re.M))
+    found = {}
+    for line in text.splitlines():
+        if not re.match(r'\s*"[^"]*"\s*=\s*\{', line):
+            continue
+        entry = re.match(r'\s*"([a-z0-9-]+)"\s*=\s*\{\s*node\s*=\s*"([a-z0-9-]+)"', line)
+        if not entry:
+            raise ValueError(f"{DECLARATION}: an entry not read (node must be its first key): {line.strip()[:80]}")
+        found[entry.group(1)] = entry.group(2)
     if not found:
-        raise ValueError(f"no k3s server declared in {CLUSTER_DECLARATION.relative_to(ROOT)}")
+        raise ValueError(f"no k3s server declared in {DECLARATION}")
     return found
 
 
@@ -315,8 +325,17 @@ def preflight(need: int, alertmanager: str, context: str, metrics: str, readers=
     except Exception as error:  # noqa: BLE001 - any failure to read refuses
         failed.append(f"nodes unreadable ({type(error).__name__}: {error})")
         nodes = None
+    declared = {}
     try:
         declared = cluster_hosts()
+        # A Ready node the declaration does not name: its Proxmox host would fall out of the scope.
+        undeclared = [n["metadata"]["name"] for n in (nodes or {}).get("items", []) if n["metadata"]["name"] not in declared and any(
+            c.get("type") == "Ready" and c.get("status") == "True" for c in n.get("status", {}).get("conditions", []))]
+        if undeclared:
+            raise ValueError(f"Ready in the API, not declared in {DECLARATION}: {', '.join(undeclared)}")
+    except Exception as error:  # noqa: BLE001
+        failed.append(f"scope unreadable ({type(error).__name__}: {error})")
+    try:
         k3s_nodes, hosts = set(declared) | set(names), set(declared.values())
         alert_lines, alert_refusals = judge_alerts(readers["alerts"](alertmanager), k3s_nodes, hosts)
         lines += alert_lines or ["alerts: none firing"]
