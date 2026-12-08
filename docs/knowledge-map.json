@@ -21000,7 +21000,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "in-progress",
+      "status": "completed",
       "path": "tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md",
       "tags": [
         "observability",
@@ -21224,7 +21224,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "completed",
       "path": "tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md",
       "tags": [],
       "component": null,
@@ -21248,6 +21248,15 @@
           "TASK-118",
           "TASK-064"
         ],
+        "related_implementations": [
+          "scripts/lead-integrate.sh",
+          "ansible/roles/agent_worker/tasks/merge_gate.yml",
+          "docs/guides/engineering-orchestration.md"
+        ],
+        "related_tests": [
+          "tests/merge-gate.py",
+          "tests/agent-worker.py"
+        ],
         "milestone": [
           "M024"
         ]
@@ -21266,7 +21275,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "completed",
       "path": "tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md",
       "tags": [],
       "component": null,
@@ -21290,6 +21299,16 @@
           "TASK-120",
           "TASK-121",
           "TASK-116"
+        ],
+        "related_implementations": [
+          "services/observability/alerts.yml",
+          "ansible/roles/alloy_agent/templates/config.alloy.j2",
+          "docs/guides/alerts.md"
+        ],
+        "related_tests": [
+          "tests/observability.py",
+          "tests/workstation-agent.py",
+          "tests/pve-media.py"
         ],
         "milestone": [
           "M027"

@@ -21,6 +21,7 @@ tests_justification: ""
 verification_commands: []
 evidence:
 - '2026-12-08 01:02Z (lead): the Plane card, its status source (metrics/sources.json) and its entry in custom.js are removed from the Homepage configuration; plane.doku-lab.net is exempt by name in tests/service-integration.py with the reason and this task; the OpenProject card no longer says ''being deployed''. tests/service-integration.py: PASS, 35 routed names, 39 cards, 8 exemptions; tests/homepage.py: PASS. Not yet live: lands with the next candidate, then Argo CD. The decommissioning itself waits for TASK-097''s verified cutover and the directive''s nine prerequisites.'
+- '2026-12-08 02:23Z (lead), LIVE: Argo CD synced the Homepage at 196e734a but the pod kept the old cards: the card commit had not moved config-digest in services/homepage/deployment.yaml, and tests/homepage-k3s.py, which asserts it, is not run by validate.yml (nor are argocd, headlamp, ingress, media-audit, mgmt-control, phase-vm, program-board, recovery-kit, tailscale-auth, workstation-headless; garage-backend is a live evaluation against a guest that no longer exists). kubectl rollout restart deploy/homepage at 02:23:44Z: the running services.yaml has no Plane card and holds the OpenProject card; the page answers. Digest corrected in 104a9c22.'
 program:
   repo: homelab-iac
   stage: planned

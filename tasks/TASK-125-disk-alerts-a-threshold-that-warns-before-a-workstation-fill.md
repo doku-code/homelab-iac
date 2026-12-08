@@ -3,7 +3,7 @@ id: TASK-125
 title: "Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured"
 summary: "DiskAlmostFull fires above 85 % for 15 min: the fill of 2026-12-07 (76 %, 28 GB free) would not have alerted, and /tmp on tmpfs is never measured"
 type: task
-status: planned
+status: completed
 priority: medium
 milestone: M027
 created: 2026-12-07
@@ -15,15 +15,16 @@ related:
 - TASK-121
 - TASK-116
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations: [services/observability/alerts.yml, ansible/roles/alloy_agent/templates/config.alloy.j2, docs/guides/alerts.md]
+related_tests: [tests/observability.py, tests/workstation-agent.py, tests/pve-media.py]
 tests_justification: ""
 verification_commands: []
 evidence:
 - '2026-12-08: worker/task-125-disk-alerts 9974b8eb: DiskFillingUp (over 75 %, or over 60 % and full within 4 days by predict_linear over 1d; for 1h), chosen from 30 days of 39 filesystems read from VictoriaMetrics (36 never above 50 %, none reached 85 %); DiskAlmostFull unchanged; the workstation''s tmpfs /tmp measured (no other tmpfs) with TmpfsFilling; the runbook text names make lead-cleanup on mgmt-control-01. Replay in tests/observability.py (disk_rules): a 3-day fill from 53 % warns at 69.3 %, a 6-day fill at 75.0 %, the flat k3s roots and pve-compute''s emptied disk stay silent; tests/workstation-agent.py test_workstation_tmpfs. Both PASS, also under the gate units'' /proc view. NOT applied live.'
+- '2026-12-08 02:25Z (lead), LIVE: observability-configure in its role-only form rc=0 (changed=5: dashboards, vmalert and Alertmanager restarted); vmalert holds 114 rules with DiskAlmostFull and DiskFillingUp; firing before and after: MemoryAvailableLow (k3s-server-03, pve-management), PBSDown, TrueNASPoolFilling; no disk alert fires.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: done
   agent: none
   workspace: ''
   branch: ''
@@ -70,10 +71,10 @@ Found on 2026-12-07 (TASK-120's read of the alert rules, the lead's cleanup of t
 
 ## Acceptance criteria
 
-- [ ] a warning that leaves time to act (a lower threshold, or a time-to-full prediction over days), chosen from the hosts' measured fill levels, with the reason; the critical alert unchanged or justified
-- [ ] tmpfs mounts that sessions write to (`/tmp` on the workstation) are measured and alert, or the reason they are not
-- [ ] the alert's runbook line names `make lead-cleanup` for the workstation
-- [ ] the rules' test replays the workstation's figures of 2026-12-07
+- [x] a warning that leaves time to act (a lower threshold, or a time-to-full prediction over days), chosen from the hosts' measured fill levels, with the reason; the critical alert unchanged or justified
+- [x] tmpfs mounts that sessions write to (`/tmp` on the workstation) are measured and alert, or the reason they are not
+- [x] the alert's runbook line names `make lead-cleanup` for the workstation
+- [x] the rules' test replays the workstation's figures of 2026-12-07
 
 ## Verification
 
@@ -98,4 +99,4 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 ## Completion summary
 
-_Not completed._
+DiskFillingUp warns days before a disk fills, DiskAlmostFull keeps the hard threshold, TmpfsFilling measures /tmp on the workstation; the runbook lines name make lead-cleanup; the rules' test replays the workstation's fill of 2026-12-07. Deployed to vmalert on 2026-12-08 (114 rules), no disk alert firing.
