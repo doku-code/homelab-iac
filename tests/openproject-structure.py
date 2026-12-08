@@ -2048,6 +2048,12 @@ def test_cycle_ack():
     assert posts == [f"/api/v3/notifications/{lead_ids[3]}/read_ian", f"/api/v3/notifications/{lead_ids[0]}/read_ian"], posts
     gets = [u.split(URL, 1)[1] for m, u, _ in fake.log if m == "GET"]
     assert gets.count(f"/api/v3/notifications/{lead_ids[0]}") == 2, "read back"
+    # the acknowledgement travels as JSON (18.0.1 refuses it otherwise: 406, live 2026-12-08), and the fake refuses a bare one
+    assert all(h.get("Content-Type") == "application/json" for m, u, h in fake.log if m == "POST" and u.endswith("/read_ian"))
+    bare = clients["lead"].transport("POST", f"{URL}/api/v3/notifications/{lead_ids[1]}/read_ian",
+                                     {k: v for k, v in next(h for m, u, h in fake.log if m == "POST" and u.endswith("/read_ian")).items()
+                                      if k != "Content-Type"}, None, 5)
+    assert bare[0] == 406 and not fake.notifications[lead_ids[1]]["readIAN"], bare[0]
     activity = fake.notifications[lead_ids[0]]["_activity"]
     state = json.loads((cy.STATE_DIR / "cycle-state.json").read_text())
     assert state["work_packages"][str(wp["first"])]["acked"] == [activity], state
