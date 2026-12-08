@@ -46,6 +46,11 @@ SCHEMA = 1
 # A slower step or run is reported when it is both this much slower in percent and in seconds than the previous
 # passing run.
 WARN_PERCENT, WARN_SECONDS = 20.0, 30.0
+# A step is also reported when it took MEDIAN_FACTOR times its median over the last MEDIAN_RUNS passing runs (of other
+# commits) and MEDIAN_SECONDS more, once it has at least MEDIAN_MIN of them (TASK-112): one slow previous run hides
+# nothing and one fast one raises no false alarm. The alert on the pushed step times (CiGateStepSlower) uses the same
+# factor over days; this line is the same signal in the report of the run itself.
+MEDIAN_FACTOR, MEDIAN_SECONDS, MEDIAN_RUNS, MEDIAN_MIN = 1.5, 30.0, 10, 3
 MAX_STEPS, MAX_TEXT = 500, 300
 # A unit throttled by its CPU quota in more than this share of its scheduling periods (cpu.stat nr_throttled /
 # nr_periods): the budget is the bottleneck (TASK-118). throttled_usec itself is summed over the CPUs the unit's
@@ -272,6 +277,62 @@ def previous_pass(directory: Path, current_sha: str) -> dict | None:
     return best
 
 
+def recent_passes(directory: Path, current_sha: str, count: int = MEDIAN_RUNS) -> list[dict]:
+    """The `count` newest reports (by finished time) of passing runs of other commits."""
+    found = []
+    for path in directory.glob("*.report.json"):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if (isinstance(data, dict) and data.get("schema") == SCHEMA and data.get("result") == "pass"
+                and data.get("sha") != current_sha and isinstance(data.get("finished"), (int, float))):
+            found.append(data)
+    return sorted(found, key=lambda d: d["finished"])[-count:]
+
+
+def against_median(report: dict, passes: list[dict]) -> dict | None:
+    """Each step that passed against its median over `passes`; a warning for one MEDIAN_FACTOR times its median and
+    MEDIAN_SECONDS more. None without passes."""
+    if not passes:
+        return None
+    history: dict = {}
+    for data in passes:
+        try:  # one malformed report in the window must not keep this run's report from being written
+            steps = main_steps(data)
+        except (KeyError, TypeError, AttributeError):
+            continue
+        for key, seconds in steps.items():
+            history.setdefault(key, []).append(seconds)
+    rows, warnings = [], []
+    for key, seconds in main_steps(report).items():
+        values = sorted(history.get(key, []))
+        if len(values) < MEDIAN_MIN:
+            continue
+        middle = len(values) // 2
+        median = values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+        if median > 0 and seconds >= MEDIAN_FACTOR * median and seconds - median > MEDIAN_SECONDS:
+            rows.append({"workflow": key[0], "name": key[1], "seconds": seconds, "median": round(median, 1),
+                         "runs": len(values)})
+            warnings.append(f"step '{key[0]}: {key[1]}' took {seconds:.0f}s, {seconds / median:.1f} times its median "
+                            f"{median:.0f}s over the last {len(values)} passing runs")
+    return {"runs": len(passes), "first_sha": passes[0]["sha"], "last_sha": passes[-1]["sha"], "slower": rows,
+            "warnings": warnings}
+
+
+def throughput_line(report: dict) -> str:
+    """The gate's throughput, apart from its CPU containment (resources_line): what got done per minute of wall time."""
+    timing = (main_unit(report) or {}).get("timing") or {}
+    wall, summed = timing.get("wall_seconds"), timing.get("summed_seconds")
+    steps = len(main_steps(report))  # of the main steps unit, as the wall time is: the totals count every unit
+    if not isinstance(wall, (int, float)) or wall <= 0:
+        return "not reported"
+    line = f"{steps} steps ok in {wall:.0f}s of the main steps unit, {steps / wall * 60:.1f} steps per minute"
+    if isinstance(summed, (int, float)):
+        line += f", {summed:.0f}s summed: {summed / wall:.1f} steps at once on average"
+    return line
+
+
 def slower(before: float, after: float) -> bool:
     return after - before > WARN_SECONDS and before > 0 and (after - before) / before * 100 > WARN_PERCENT
 
@@ -357,7 +418,8 @@ def markdown(report: dict) -> str:
                                                     if report.get("memory_peak_bytes") is not None else
                                                     "not reported (systemd-run prints it from systemd 256 on)"),
              "- memory.events of the steps unit: " + memory_line(report),
-             "- resources of the steps units (the lead's): " + resources_line(report)]
+             "- resources of the steps units (the lead's): " + resources_line(report),
+             "- throughput: " + throughput_line(report)]
     scans = report.get("scans") or []
     if scans:
         full = [x["seconds"] for x in scans if x["kind"] == "full"]
@@ -368,7 +430,8 @@ def markdown(report: dict) -> str:
         lines.append(f"- candidate gate: {cell(report['candidate_gate'])}")
     lines.append("")
     comparison = report.get("comparison")
-    for warning in (comparison or {}).get("warnings", []) + report.get("warnings", []):
+    for warning in (comparison or {}).get("warnings", []) + (report.get("median") or {}).get("warnings", []) \
+            + report.get("warnings", []):
         lines.insert(2, f"**WARNING** {cell(warning)}")
 
     def figure(value, form="{}") -> str:
@@ -412,6 +475,19 @@ def markdown(report: dict) -> str:
             lines += [f"| {cell(r['workflow'])}: {cell(r['name'])} | {r['before']:.1f} | {r['after']:.1f} | "
                       f"{r['delta']:+.1f}s" + (f" ({r['percent']:+.0f} %)" if r["percent"] is not None else "") + " |"
                       for r in changed]
+    median = report.get("median")
+    lines += ["", "## Against the median of the recent passing runs", ""]
+    if not median:
+        lines.append("No earlier passing report in this directory.")
+    else:
+        lines.append(f"{median['runs']} passing runs, `{median['first_sha'][:12]}` to `{median['last_sha'][:12]}`: "
+                     + (f"{len(median['slower'])} step(s) took {MEDIAN_FACTOR} times their median or more."
+                        if median["slower"] else "no step took {MEDIAN_FACTOR} times its median or more.".format(
+                            MEDIAN_FACTOR=MEDIAN_FACTOR)))
+        if median["slower"]:
+            lines += ["", "| Step | Seconds | Median | Runs |", "|---|---|---|---|"]
+            lines += [f"| {cell(r['workflow'])}: {cell(r['name'])} | {r['seconds']:.1f} | {r['median']:.1f} | {r['runs']} |"
+                      for r in median["slower"]]
     return "\n".join(lines) + "\n"
 
 
@@ -512,6 +588,7 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log, l
 
 def write(report: dict, directory: Path, push: bool) -> int:
     report["comparison"] = compare(report, previous_pass(directory, report["sha"]))
+    report["median"] = against_median(report, recent_passes(directory, report["sha"]))
     directory.mkdir(parents=True, exist_ok=True)
     stem = directory / f"{report['sha']}.report"
     for suffix, content in ((".json", json.dumps(report, indent=1, sort_keys=True) + "\n"), (".md", markdown(report))):
@@ -520,7 +597,8 @@ def write(report: dict, directory: Path, push: bool) -> int:
         os.replace(tmp, stem.with_name(stem.name + suffix))
     print(f"merge-gate-report: {stem}.json and .md: {report['result']}, gate {report['gate_seconds']:.0f}s, "
           f"{report['totals']['steps_ok']} steps ok")
-    for warning in (report["comparison"] or {}).get("warnings", []) + report.get("warnings", []):
+    for warning in (report["comparison"] or {}).get("warnings", []) + (report["median"] or {}).get("warnings", []) \
+            + report.get("warnings", []):
         print(f"merge-gate-report: WARNING {warning}")
     if push:
         try:

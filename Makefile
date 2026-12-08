@@ -18,6 +18,11 @@ VENV := .venv
 # CI supplies an explicit standalone interpreter; local setup keeps its default.
 CONTROLLER_PYTHON ?= python3
 ANSIBLE := $(VENV)/bin/ansible-playbook
+# Alertmanager on infra-observability-01, no credential (its firewall admits the workstation): one definition.
+ALERTMANAGER_URL := http://192.168.0.55:9093
+# The preflight before a memory-heavy manual run in k3s (TASK-130, scripts/run-preflight.py): refused on a critical or a
+# capacity alert, a node not Ready, or no schedulable node with room; exit 1 refused, 2 unreadable. No override.
+RUN_PREFLIGHT = $(VENV)/bin/python scripts/run-preflight.py --alertmanager "$(ALERTMANAGER_URL)"
 INFISICAL_ENV ?= dev
 INFISICAL_DOMAIN ?= https://secrets.doku-lab.net
 INFISICAL_PROJECT_ID ?= $(shell python3 -c 'import json; print(json.load(open(".infisical.json"))["workspaceId"])')
@@ -1629,7 +1634,7 @@ postgresql-upgrade:
 # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on pg-01..03 into the Garage
 # bucket doku-pg-backup, encrypted on the members. Every target that reaches the members uses the access of
 # postgresql-configure (the OpenTofu inventory, SSH as the members' administrator, sudo): no root SSH, no new client.
-.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
+.PHONY: postgresql-backup-check postgresql-backup-syntax-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
 POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 # `scripts/secrets.py run /postgresql` exports the whole path (superuser and replication passwords, the write key): the
@@ -1642,13 +1647,16 @@ POSTGRESQL_DRILL_ENV_FILTER = keep=" $(POSTGRESQL_DRILL_KEEP_ENV) $(POSTGRESQL_D
 POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
 
-# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax.
-postgresql-backup-check:
+# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax. The
+# validation runs the syntax checks and each part of the test (POSTGRESQL_BACKUP_PART) as steps of their own (TASK-112).
+postgresql-backup-check: postgresql-backup-syntax-check
+	$(VENV)/bin/python tests/postgresql-backup.py
+
+postgresql-backup-syntax-check:
 	$(ANSIBLE) ansible/playbooks/configure-postgresql-backup.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restart-postgresql-pending.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restore-drill-postgresql.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/postgresql-backup-members.yml --syntax-check -i ansible/inventories/homelab.yml
-	$(VENV)/bin/python tests/postgresql-backup.py
 
 # The repository's encryption passphrase, made once (never replaced, never printed): store path /postgresql, a
 # bootstrap path of the recovery bundle. Export the bundle again afterwards (the guide's key custody).
@@ -2494,7 +2502,7 @@ pbs-restore-test:
 # /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
 # proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
 #   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
-PBS_ALERTMANAGER := http://192.168.0.55:9093
+PBS_ALERTMANAGER := $(ALERTMANAGER_URL)
 pbs-alert-check:
 	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
@@ -2748,7 +2756,7 @@ wiki-deploy:
 # services/renovate/README.md.
 # ─────────────────────────────────────────────
 
-.PHONY: renovate-check renovate-secret renovate-deploy
+.PHONY: renovate-check renovate-secret renovate-deploy renovate-run
 
 # Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
 renovate-check:
@@ -2772,6 +2780,18 @@ renovate-coverage-refresh:
 	  --as-of "$$(date -u +%Y-%m-%dT%H:%MZ)"
 	$(MAKE) docs-maps
 	$(VENV)/bin/python tests/renovate-coverage.py
+
+# One run now, by hand (TASK-130): the preflight first, with the CronJob's own memory request and required
+# anti-affinity (read from cronjob.yaml), then no other Renovate run active (concurrencyPolicy does not cover a Job
+# created by hand), then the Job from the CronJob. One shell line: make -i or -k cannot reach the create after a
+# refusal. Refused (preflight exit 1 or 2, or a run active): nothing is created; wait, or the operator decides.
+renovate-run:
+	@set -euo pipefail; $(RUN_PREFLIGHT) --cronjob services/renovate/cronjob.yaml; \
+	  k="kubectl --context doku-lab -n renovate"; \
+	  active="$$($$k get jobs -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{" "}{end}')"; \
+	  [ -z "$$active" ] || { echo "a Renovate run is active ($$active): wait for it to end" >&2; exit 1; }; \
+	  name="renovate-manual-$$(date +%s)"; $$k create job --from=cronjob/renovate "$$name"; \
+	  echo "follow it: $$k logs -f job/$$name -c renovate   (then -c versions)"
 
 # Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
 # doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.
@@ -3325,9 +3345,11 @@ openproject-deploy:
 	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
 	  [[ "$$repos" == *" $(OPENPROJECT_REPO) "* && "$$spaces" == *" openproject "* ]] || { \
 	    echo "Argo CD's project platform does not allow $(OPENPROJECT_REPO) and the namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
-	@$(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
-	kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml
-	$(call ARGOCD_WAIT,openproject)
+	@set -euo pipefail; $(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory; \
+	  $(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes; \
+	  echo "kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml"; \
+	  kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml; \
+	  $(call ARGOCD_WAIT,openproject)
 
 # Read-only: Argo CD's view, the workloads and their resource use, the health check, and /mcp refusing a call without
 # a token (expected: HTTP 401). No credential is read.

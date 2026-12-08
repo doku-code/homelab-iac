@@ -2169,15 +2169,47 @@ def run_group(group):
         return group.__name__, time.monotonic() - started, traceback.format_exc()
 
 
+# The parts the validation runs as separate steps (TASK-112): POSTGRESQL_BACKUP_PART=<part> runs that part's groups;
+# unset, all of them, as before. Balanced from measured seconds with one worker (2026-12-08: test_restart_pending 335,
+# drill_and_gates 169, the other five 78 together). Every group is in exactly one part and validate.yml runs each part
+# once, as its own step (check_parts).
+PARTS = {
+    "restart": ("test_restart_pending",),
+    "drill": ("drill_and_gates",),
+    "rest": ("test_archive_switch", "test_role", "test_package_simulation", "test_rebuilt_member", "script_and_alerts"),
+}
+PART_STEP = re.compile(r"^POSTGRESQL_BACKUP_PART=([a-z0-9-]+) \.venv/bin/python tests/postgresql-backup\.py$")
+
+
+def check_parts():
+    listed = [name for names in PARTS.values() for name in names]
+    groups = [group.__name__ for group in GROUPS]
+    assert sorted(listed) == sorted(groups) and len(set(listed)) == len(listed), \
+        f"parts and groups differ: {sorted(set(listed) ^ set(groups))} (each group in exactly one part)"
+    validate = yaml.safe_load((ROOT / ".forgejo/workflows/validate.yml").read_text())
+    runs = [line.strip() for job in validate["jobs"].values() for step in job["steps"]
+            for line in str(step.get("run") or "").splitlines() if "tests/postgresql-backup.py" in line]
+    found = [m.group(1) for m in map(PART_STEP.match, runs) if m]
+    assert len(found) == len(runs) and sorted(found) == sorted(PARTS), \
+        f"validate.yml must run each part of tests/postgresql-backup.py once, as `POSTGRESQL_BACKUP_PART=<part> .venv/bin/python tests/postgresql-backup.py`: {runs}"
+    steps = [str(step.get("run") or "").strip() for job in validate["jobs"].values() for step in job["steps"]]
+    assert "make postgresql-backup-syntax-check" in steps, "validate.yml runs the playbooks' syntax checks"
+
+
 def main():
-    jobs = min(len(GROUPS), parallel_jobs())
+    check_parts()
+    part = os.environ.get("POSTGRESQL_BACKUP_PART", "")
+    if part and part not in PARTS:
+        sys.exit(f"postgresql-backup: POSTGRESQL_BACKUP_PART={part!r} is not one of {', '.join(PARTS)}")
+    groups = [group for group in GROUPS if not part or group.__name__ in PARTS[part]]
+    jobs = min(len(groups), parallel_jobs())
     if jobs == 1:
-        results = [run_group(group) for group in GROUPS]
+        results = [run_group(group) for group in groups]
     else:
         import multiprocessing
         # fork: the children start from this module as loaded (no forkserver socket in TMPDIR).
         with concurrent.futures.ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("fork")) as pool:
-            results = list(pool.map(run_group, GROUPS))
+            results = list(pool.map(run_group, groups))
     for name, seconds, error in results:
         print(f"{'FAIL' if error else 'ok  '} {name} ({seconds:.1f}s)")
     failed = [(name, error) for name, _, error in results if error]
@@ -2185,6 +2217,9 @@ def main():
         print(f"--- {name} ---\n{error}", file=sys.stderr)
     if failed:
         sys.exit(f"postgresql-backup: {len(failed)} group(s) failed: {', '.join(name for name, _ in failed)}")
+    if part:
+        print(f"PASS: part {part} ({', '.join(PARTS[part])}), {len(groups)} of {len(GROUPS)} groups")
+        return
     print("PASS: WAL-archiving switch (off, pgbackrest, retiring) in the Patroni settings with its guard; pgBackRest role "
           "(encrypted S3 repository in Garage, secrets apart and unlogged, nothing of PostgreSQL restarted or opened); "
           "scheduled runs on the primary only with a marker; alerts on metrics the script writes and on its failure line; "
