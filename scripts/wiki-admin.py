@@ -298,6 +298,10 @@ PIPE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 KINDS = {
     "missing": "an exported page the wiki does not have",
     "extra": "a wiki page outside the export",
+    "folder-without-page": "a folder of the wiki's tree with no page at its own path: the menu links a folder to that path "
+                           "(navigationAutomation.ts, folderCreated), so the folder's entry answers \"This page does not exist "
+                           "yet\". The export writes an index for every folder it creates (folder_indexes), so this is a folder "
+                           "an earlier export left behind (its pages gone, the folder and its menu item kept)",
     "manifest": "the export's manifest does not count the files of the branch",
     "title": "the title differs from the export's",
     "source": "the stored source differs from the export (the pull did not apply)",
@@ -545,6 +549,20 @@ def wiki_pages(wiki):
         offset += TREE_LIMIT
 
 
+def wiki_folders(wiki):
+    """Every folder path the tree lists, with the number of entries it holds (childrenCount; None when not given)."""
+    folders, offset = {}, 0
+    while True:
+        items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=folder&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
+        for item in items:
+            if item.get("type") == "folder":
+                path = "/".join(part for part in (item.get("folderPath") or "", item["fileName"]) if part)
+                folders[path] = item.get("childrenCount")
+        if len(items) < TREE_LIMIT:
+            return folders
+        offset += TREE_LIMIT
+
+
 def page_of(wiki, path):
     query = urllib.parse.urlencode({"withContent": "true", "path": path})
     return wiki.call("GET", f"/_api/sites/{wiki.site}/pages/{path_hash(path or 'home')}?{query}", expect=(200, 404))
@@ -707,6 +725,8 @@ def verify(wiki, tree):
     for path, page in found.items():
         differences += [(path, kind, detail) for kind, detail in compare(path, exported_pages[path], page, held)]
     differences += [(path, "extra", None) for path in sorted(listed - set(exported_pages))]
+    differences += [(folder, "folder-without-page", {"entries": entries}) for folder, entries in sorted(wiki_folders(wiki).items())
+                    if folder not in held]
     order = list(KINDS)
     differences.sort(key=lambda d: (order.index(d[1]), d[0]))
     commit = next((r["commit"][:12] for r in (manifest or {}).get("repositories", []) if r.get("repository") == "Homelab/homelab-iac"), "?")

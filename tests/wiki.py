@@ -1058,17 +1058,32 @@ class RenderedWiki(FakeWiki):
         self.held = pages  # path -> {"title", "content", "render"}
         self.reads = []
         self.active = 0  # jobs the wiki runs (the render queue's drain among them)
+        self.left_behind = {}  # folder -> entries: folders an earlier import left, with no page of their own
+
+    def folders(self):
+        """The folders of the tree: every folder above a held page, and those left behind."""
+        found = dict(self.left_behind)
+        for p in self.held:
+            for depth in range(1, p.count("/") + 1):
+                folder = "/".join(p.split("/")[:depth])
+                found[folder] = sum(1 for q in self.held if posixpath.dirname(q) == folder) + sum(
+                    1 for f in found if posixpath.dirname(f) == folder)
+        return found
 
     def send(self, method, path, body=None, expect=(200,)):
         if method == "GET" and path == "/_api/system/info":
             return {"pagesTotal": len(self.held), "activeWorkers": self.active}
         if method == "GET" and path.startswith("/_api/sites/site-1/tree?"):
             query = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
-            assert query["types"] == "page" and int(query["depth"]) == admin.TREE_DEPTH
-            items = [{"id": f"id-{p}", "type": "page", "folderPath": posixpath.dirname(p), "fileName": posixpath.basename(p),
-                      "title": page["title"]} for p, page in sorted(self.held.items())]
+            assert query["types"] in ("page", "folder") and int(query["depth"]) == admin.TREE_DEPTH
+            if query["types"] == "page":
+                items = [{"id": f"id-{p}", "type": "page", "folderPath": posixpath.dirname(p), "fileName": posixpath.basename(p),
+                          "title": page["title"]} for p, page in sorted(self.held.items())]
+            else:
+                items = [{"id": f"folder-{f}", "type": "folder", "folderPath": posixpath.dirname(f), "fileName": posixpath.basename(f),
+                          "childrenCount": n} for f, n in sorted(self.folders().items())]
             start = int(query["offset"])
-            self.reads.append("tree")
+            self.reads.append("tree" if query["types"] == "page" else "folders")
             return items[start:start + int(query["limit"])]
         if method == "GET" and path.startswith("/_api/sites/site-1/pages/"):
             hashed, query = path[len("/_api/sites/site-1/pages/"):].split("?", 1)
@@ -1089,6 +1104,9 @@ CLEAN_RENDER = ('<h2 id="section">Section</h2><table><thead><tr><th>A</th><th>B<
 # path -> (export body, what the wiki holds: (title, stored source, stored render) or None, expected kinds)
 VERIFY_CASES = {
     "home": (CLEAN_SOURCE, ("Home", CLEAN_SOURCE, CLEAN_RENDER), set()),
+    "docs": ("Index.", ("Docs", "Index.", "<p>Index.</p>"), set()),  # the index page of the folder docs
+    # A folder an earlier import left behind, without a page at its path (the live /tasks and /milestones): reported.
+    "tasks": (None, None, {"folder-without-page"}),
     "docs/a": ("Text with a [link](/home).", ("A", "Text with a [link](/home).", '<p>Text with a <a href="/home">link</a>.</p>'), set()),
     "docs/table": ("| A | B |\n|---|---|\n| 1 | 2 |", ("Table", "| A | B |\n|---|---|\n| 1 | 2 |", "<p>| A | B |\n|---|---|\n| 1 | 2 |</p>"),
                    {"render", "table-as-text"}),
@@ -1174,15 +1192,16 @@ def verify_command():
     held = lambda cases: {p: dict(zip(("title", "content", "render"), (w[0], b if w[1] is None else w[1], w[2])))  # noqa: E731
                           for p, (b, w, _) in cases.items() if w}
     with mock.patch.object(admin, "TREE_LIMIT", 2), tempfile.TemporaryDirectory(prefix="wiki-verify-test-") as directory:
-        clean = {p: VERIFY_CASES[p] for p in ("home", "docs/a")}
+        clean = {p: VERIFY_CASES[p] for p in ("home", "docs", "docs/a")}
         verify_tree(Path(directory) / "clean", clean)
         wiki = RenderedWiki(held(clean))
         summary, differences = admin.verify(wiki, Path(directory) / "clean")
-        assert differences == [] and "2 pages, the wiki lists 2" in summary and "no difference" in summary, (summary, differences)
+        assert differences == [] and "3 pages, the wiki lists 3" in summary and "no difference" in summary, (summary, differences)
         assert "not a browser view" in summary and wiki.writes == []
 
         verify_tree(Path(directory) / "all", VERIFY_CASES)
         wiki = RenderedWiki(held(VERIFY_CASES))
+        wiki.left_behind = {p: 0 for p, (b, w, _) in VERIFY_CASES.items() if b is None and w is None}
         summary, differences = admin.verify(wiki, Path(directory) / "all")
         found = {}
         for path, kind, _ in differences:
@@ -1190,11 +1209,12 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 13, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 14, "only reads; the tree is paged until a short answer"
+        assert wiki.reads.count("folders") == 2, "the folders too: 2 folders in pages of 2, then the short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "17 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "18 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
@@ -1238,8 +1258,8 @@ def verify_command():
         wiki.active = 1
         assert "queued" not in admin.verify(wiki, Path(directory) / "clean")[0], "said only when a render differs"
 
-        verify_tree(Path(directory) / "count", clean, count=3)
-        assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 3, "files": 2})]
+        verify_tree(Path(directory) / "count", clean, count=4)
+        assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 4, "files": 3})]
     # Read-only: once verify has begun, anything but a GET is refused before it reaches the wiki.
     wiki.writes.clear()
     for method in ("PUT", "POST", "DELETE", "PATCH"):

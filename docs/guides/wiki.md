@@ -170,6 +170,7 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `manifest` | `.wiki-export.json` does not count the branch's pages |
 | `missing` | an exported page the wiki does not have |
 | `extra` | a wiki page outside the export (made by hand, or left by a pull: see "Removed and renamed pages") |
+| `folder-without-page` | a folder of the wiki's tree with no page at its own path, so its menu entry answers "This page does not exist yet" (the menu links a folder to the page at its path). The export writes an index for every folder it creates, so this is a folder an earlier export left behind with its menu item, such as `/tasks` and `/milestones` since task records stay on Forgejo. The detail gives the entries it still holds; one that holds none is removed in the wiki (its file manager, or Administration → Navigation for the menu item): Git holds nothing of it |
 | `title` | the title differs from the export's heading |
 | `source` | the stored source differs from the export: the pull did not apply |
 | `not-rendered` | the page has no stored render |
