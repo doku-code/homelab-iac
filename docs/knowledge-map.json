@@ -702,6 +702,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
           "field": "related"
         },
@@ -2570,6 +2574,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
           "field": "related"
         },
@@ -3247,6 +3255,10 @@
         },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
           "field": "related"
         },
         {
@@ -5188,6 +5200,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
           "from": "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
           "field": "related"
         },
@@ -5413,6 +5429,10 @@
         },
         {
           "from": "GUIDE-plane",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
           "field": "related"
         },
         {
@@ -6933,6 +6953,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
           "from": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
           "field": "related"
         },
@@ -8057,6 +8081,79 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+      "title": "Validation guest: the merge gate's steps units on pve-compute",
+      "summary": "Plan, apply and configure validation-01 (VM 305), the credential-free guest where the lead runs the gate's steps units over SSH; first run, rebuild, removal and the packet filter's rules.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "validation-guest",
+        "merge-gate",
+        "remote-execution",
+        "packet-filter"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/validation-guest",
+        "ansible/roles/validation_guest",
+        "ansible/playbooks/configure-validation-guest.yml",
+        "ansible/roles/agent_worker/tasks/merge_gate.yml",
+        "scripts/ci-runner-pool-preflight.py",
+        "tests/validation-guest.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "draft",
+      "path": "docs/guides/validation-guest.md",
+      "tags": [
+        "guide",
+        "merge-gate",
+        "ci",
+        "pve-compute"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Validation guest: the merge gate's steps units on pve-compute",
+        "Allocation and size",
+        "The capacity guard",
+        "Plan, apply, host key",
+        "Configure",
+        "Check it by hand once",
+        "The first run",
+        "The driving account and its sudo rule",
+        "Packet filter",
+        "Patching and monitoring",
+        "Rebuild from nothing",
+        "Removal"
+      ],
+      "relations": {
+        "related": [
+          "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "GUIDE-operating-system-patching",
+          "ADR-008",
+          "ADR-021",
+          "ADR-025"
+        ],
+        "source_paths": [
+          "terraform/stacks/validation-guest",
+          "ansible/roles/validation_guest",
+          "ansible/playbooks/configure-validation-guest.yml",
+          "ansible/roles/agent_worker/tasks/merge_gate.yml",
+          "scripts/ci-runner-pool-preflight.py",
+          "tests/validation-guest.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-wiki",
@@ -9204,7 +9301,12 @@
           "services/ci-images/base/Dockerfile"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -22737,6 +22839,7 @@
       "GUIDE-proxmox-installation-media",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
       "GUIDE-wiki"
     ],
     "investigation": [
@@ -23096,6 +23199,7 @@
       "ADR-028",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-map-ci-cd",
+      "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
       "GUIDE-wiki",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
@@ -23372,6 +23476,7 @@
       "GUIDE-proxmox-installation-media",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+      "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
       "GUIDE-wiki"
     ],
     "handoff": [
@@ -23574,6 +23679,7 @@
       "TASK-036"
     ],
     "merge-gate": [
+      "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "TASK-090",
       "TASK-118",
@@ -23887,6 +23993,9 @@
     ],
     "publication": [
       "ADR-029"
+    ],
+    "pve-compute": [
+      "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute"
     ],
     "pve-core": [
       "ADR-010",

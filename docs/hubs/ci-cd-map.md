@@ -55,6 +55,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `storage-check` | OpenTofu root storage (fmt, validate, mocked tofu test), playbook syntax, NFS role/StorageClass/Make guard tests; offline |
 | `postgresql-check` | OpenTofu root postgresql (fmt, validate, mocked tofu test), playbook syntax, Patroni role/access/Make guard tests; offline |
 | `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
+| `validation-guest-check` | OpenTofu root validation-guest (fmt, validate, mocked tofu test; fetches doku-tofu-modules v1.2.0), playbook syntax, rendered packet filter against the gate's network, sudo rule against lead-integrate.sh, integrations and Make guard tests; offline |
 | `dns-check` | OpenTofu root dns (fmt, validate, mocked tofu test), playbook syntax, AdGuard Home role/configuration/Make guard tests; offline |
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |
