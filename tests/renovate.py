@@ -229,6 +229,11 @@ def repository_config():
     match, make_form, image_form = manager["matchStrings"]
     match = re.compile(js_to_python_regex(match))
     image_form = re.compile(js_to_python_regex(image_form))
+    # The image form ends at the end of the value: a tag followed by a digest is not read as a tag (Renovate would
+    # write a new tag next to the old digest).
+    fixture = "# renovate: datasource=docker\nx_image: \"ghcr.io/o/x:1.2{}\"\n"
+    assert image_form.search(fixture.format(""))["currentValue"] == "1.2"
+    assert not image_form.search(fixture.format("@sha256:" + "0" * 64)) and not image_form.search(fixture.format("-rc1@x"))
     assert not match.search((ROOT / "Makefile").read_text()) and not re.search(js_to_python_regex(make_form), (ROOT / "ansible/roles/k3s/defaults/main.yml").read_text()), \
         "each form reads its own kind of file only"
     found = {}
