@@ -671,12 +671,13 @@ components:
   file: services/ci-images/base/Dockerfile
   pin: 'FROM docker\.io/library/node:\S+-(?P<version>bookworm)'
   class: intentionally pinned
-  reason: unversioned apt packages of the base image's Debian release; they move with the base image's digest
+  reason: >-
+    unversioned apt packages of the base image's Debian release (python3, age and the rest of its install line);
+    they move with the base image's digest
 - component: CI base image (helm)
   runs: CI
   file: services/ci-images/base/Dockerfile
   pin: 'ARG HELM_VERSION=(?P<version>\S+)'
-  dep: helm/helm
   class: missing coverage
   reason: >-
     a build argument with its sha256 beside it (TASK-134): no manager reads the Dockerfile's ARG pins, and an update
