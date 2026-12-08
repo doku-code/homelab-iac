@@ -156,6 +156,10 @@
     loop_var: agent_gate_tool
     label: "{{ agent_gate_tool.key }} {{ agent_gate_tool.value.version }}"
 
+# The providers the steps' inits install, for exactly the versions the lock files name (TASK-119).
+- name: Install the gate's provider mirror
+  ansible.builtin.import_tasks: merge_gate_providers.yml
+
 - name: Read the gate's groups
   ansible.builtin.command:
     argv: [id, -nG, "{{ agent_gate_user }}"]

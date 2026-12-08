@@ -1,0 +1,130 @@
+---
+# The merge gate's provider mirror (TASK-119, docs/guides/engineering-orchestration.md "The gate's provider mirror").
+# The steps' `tofu`/`terraform init -lockfile=readonly` install providers only from here: scripts/merge-gate.sh points
+# TF_CLI_CONFIG_FILE at <tools>/providers.tfrc (a filesystem mirror, no `direct` block) and refuses a run whose lock
+# files name a version this mirror lacks, naming `make agent-worker-configure`.
+#
+# The versions are not listed in the role: they are the ones the lock files below agent_gate_provider_lock_roots name,
+# read as data by the gate's own parser (scripts/merge-gate-steps.py --provider-locks, which accepts only
+# registry.opentofu.org and registry.terraform.io and plain names and versions). For each one the registry's download
+# API names the zip and its published SHA-256; that sum must be one of the lock files' zh: hashes (the official zips'
+# SHA-256, recorded when the lock file was written), and get_url checks the download against it. No signature is
+# checked, as for the gate's tools. Zips no lock file names are removed: the mirror holds exactly the list.
+
+- name: List the providers the lock files name (the gate's parser, on the controller)
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -I
+      - -B
+      - "{{ role_path }}/../../../scripts/merge-gate-steps.py"
+      - --provider-locks
+      - "{{ item }}"
+  loop: "{{ agent_gate_provider_lock_roots }}"
+  register: agent_gate_provider_lists
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  check_mode: false
+
+- name: Collect the providers of every lock root
+  ansible.builtin.set_fact:
+    agent_gate_providers: "{{ agent_gate_provider_lists.results | map(attribute='stdout') | map('from_json') | flatten | unique }}"
+
+- name: Read each registry's provider API (service discovery)
+  ansible.builtin.uri:
+    url: "https://{{ item }}/.well-known/terraform.json"
+    return_content: true
+  loop: "{{ agent_gate_providers | map(attribute='host') | unique }}"
+  register: agent_gate_registry_discovery
+  check_mode: false
+
+# registry.opentofu.org answers JSON as application/octet-stream: the content is parsed here, never `json`.
+- name: Ask the registry for the zip of each provider version and its published SHA-256
+  ansible.builtin.uri:
+    url: "https://{{ item.host }}{{ agent_gate_registry_api[item.host] }}{{ item.namespace }}/{{ item.type }}/{{ item.version }}/download/{{ item.platform | replace('_', '/') }}"
+    return_content: true
+  loop: "{{ agent_gate_providers }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: agent_gate_provider_downloads
+  check_mode: false
+  vars:
+    agent_gate_registry_api: "{{ dict(agent_gate_registry_discovery.results | map(attribute='item')
+      | zip(agent_gate_registry_discovery.results | map(attribute='content') | map('from_json') | map('dict2items')
+      | map('selectattr', 'key', 'equalto', 'providers.v1') | map('first') | map(attribute='value'))) }}"
+
+- name: Require the registry's published SHA-256 to be one of the lock files' zh hashes
+  ansible.builtin.assert:
+    that:
+      - (item.content | from_json).shasum in item.item.zh
+      - (item.content | from_json).filename == item.item.zip
+      - (item.content | from_json).download_url is match('https://')
+    fail_msg: >-
+      {{ item.item.path }}: the registry publishes {{ (item.content | from_json).filename | default('?') }}
+      sha256:{{ (item.content | from_json).shasum | default('?') }}, which none of {{ item.item.files | join(', ') }} lists as zh: refusing to
+      mirror it
+    quiet: true
+  loop: "{{ agent_gate_provider_downloads.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+- name: Create the mirror's directories (root-owned, read-only for the gate)
+  ansible.builtin.file:
+    path: "{{ agent_gate_tools_dir }}/providers/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ ([''] + (agent_gate_providers | map(attribute='host') | list)
+    + (agent_gate_providers | map(attribute='path') | map('dirname') | map('dirname') | list)
+    + (agent_gate_providers | map(attribute='path') | map('dirname') | list)) | unique }}"
+
+- name: Look for the mirror directory (check mode creates none, and get_url needs it)
+  ansible.builtin.stat:
+    path: "{{ agent_gate_tools_dir }}/providers"
+  register: agent_gate_providers_dir
+
+- name: Download each provider zip, checked against the registry's published SHA-256
+  ansible.builtin.get_url:
+    url: "{{ (item.content | from_json).download_url }}"
+    dest: "{{ agent_gate_tools_dir }}/providers/{{ item.item.path }}"
+    checksum: "sha256:{{ (item.content | from_json).shasum }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ agent_gate_provider_downloads.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when: not ansible_check_mode or agent_gate_providers_dir.stat.exists
+
+- name: Find what the mirror holds
+  ansible.builtin.find:
+    paths: "{{ agent_gate_tools_dir }}/providers"
+    recurse: true
+    file_type: any
+    hidden: true
+  register: agent_gate_provider_files
+  when: agent_gate_providers_dir.stat.exists or not ansible_check_mode
+
+- name: Remove every file no lock file names (a version Renovate replaced, anything else)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ agent_gate_provider_files.files | default([]) | rejectattr('isdir') | map(attribute='path')
+    | difference(agent_gate_providers | map(attribute='path') | map('regex_replace', '^', agent_gate_tools_dir ~ '/providers/')) }}"
+
+- name: Write the gate's CLI configuration (filesystem mirror only, no `direct`; merge-gate.sh points TF_CLI_CONFIG_FILE here)
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (agent_worker, TASK-119): the merge gate's providers come only from this mirror.
+      provider_installation {
+        filesystem_mirror {
+          path = "{{ agent_gate_tools_dir }}/providers"
+        }
+      }
+    dest: "{{ agent_gate_tools_dir }}/providers.tfrc"
+    owner: root
+    group: root
+    mode: "0644"

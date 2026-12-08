@@ -1173,7 +1173,8 @@ def main() -> int:
         if problems:
             return 1
         print(json.dumps([{"host": h, "namespace": n, "type": t, "version": v, "zip": provider_zip(t, v),
-                           "platform": PROVIDER_PLATFORM, "zh": e["zh"], "files": e["files"]}
+                           "platform": PROVIDER_PLATFORM, "path": f"{h}/{n}/{t}/{provider_zip(t, v)}",
+                           "zh": e["zh"], "files": e["files"]}
                           for (h, n, t, v), e in sorted(locks.items())]))
         return 0
     if args.check_providers:

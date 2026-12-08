@@ -461,6 +461,51 @@ def check_real_workflows():
         assert role[name]["url"].startswith("https://") and pin["version"] in role[name]["url"], name
 
 
+def check_role_providers(defaults, gate_tasks):
+    """TASK-119: the role's provider mirror. The list comes from the gate's parser over the lock files, never from the
+    role; each zip is the registry's, its published SHA-256 one of the lock files' zh hashes; everything is root-owned
+    and read-only; the configuration is exactly what merge-gate.sh checks; what no lock file names is removed."""
+    names = [t["name"] for t in gate_tasks]
+    imported = next(t for t in gate_tasks if t.get("ansible.builtin.import_tasks") == "merge_gate_providers.yml")
+    assert names.index(imported["name"]) == names.index("Install the gate's tools") + 1
+    assert defaults["agent_gate_provider_lock_roots"] == ["{{ role_path }}/../../.."]
+    assert (ROOT / "ansible/roles/agent_worker").resolve().parents[2] == ROOT
+    tasks = yaml.safe_load((ROLE / "tasks/merge_gate_providers.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    listing = by_name["List the providers the lock files name (the gate's parser, on the controller)"]
+    assert listing["ansible.builtin.command"]["argv"] == [
+        "{{ ansible_playbook_python }}", "-I", "-B", "{{ role_path }}/../../../scripts/merge-gate-steps.py",
+        "--provider-locks", "{{ item }}"]
+    assert listing["loop"] == "{{ agent_gate_provider_lock_roots }}" and listing["delegate_to"] == "localhost"
+    assert "agent_gate_providers:" not in (ROLE / "defaults/main.yml").read_text(), "no version list in the role"
+    ask = by_name["Ask the registry for the zip of each provider version and its published SHA-256"]["ansible.builtin.uri"]
+    assert ask["url"].startswith("https://{{ item.host }}") and ask["url"].endswith(
+        "{{ item.namespace }}/{{ item.type }}/{{ item.version }}/download/{{ item.platform | replace('_', '/') }}")
+    bound = by_name["Require the registry's published SHA-256 to be one of the lock files' zh hashes"]["ansible.builtin.assert"]
+    assert bound["that"] == ["(item.content | from_json).shasum in item.item.zh",
+                             "(item.content | from_json).filename == item.item.zip",
+                             "(item.content | from_json).download_url is match('https://')"]
+    order = [t["name"] for t in tasks]
+    download = by_name["Download each provider zip, checked against the registry's published SHA-256"]
+    assert order.index("Require the registry's published SHA-256 to be one of the lock files' zh hashes") < order.index(download["name"])
+    assert download["ansible.builtin.get_url"]["checksum"] == "sha256:{{ (item.content | from_json).shasum }}"
+    assert download["ansible.builtin.get_url"]["dest"] == "{{ agent_gate_tools_dir }}/providers/{{ item.item.path }}"
+    assert "ansible_check_mode" in download["when"]
+    for task in tasks:
+        for module in ("ansible.builtin.file", "ansible.builtin.get_url", "ansible.builtin.copy"):
+            spec = task.get(module)
+            if spec and spec.get("state") != "absent":
+                assert spec["owner"] == "root" and spec["group"] == "root" and spec["mode"] in ("0755", "0644"), task["name"]
+    prune = by_name["Remove every file no lock file names (a version Renovate replaced, anything else)"]
+    assert prune["ansible.builtin.file"]["state"] == "absent" and "difference(agent_gate_providers" in prune["loop"]
+    config = by_name["Write the gate's CLI configuration (filesystem mirror only, no `direct`; merge-gate.sh points "
+                     "TF_CLI_CONFIG_FILE here)"]["ansible.builtin.copy"]
+    assert config["dest"] == "{{ agent_gate_tools_dir }}/" + M.PROVIDERS_CONFIG
+    tools_dir = defaults["agent_gate_tools_dir"]
+    assert config["content"].replace("{{ agent_gate_tools_dir }}", tools_dir) == M.providers_config(
+        Path(tools_dir) / M.PROVIDERS_DIR), "the role writes exactly the text merge-gate.sh accepts"
+
+
 def check_role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     main_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -498,6 +543,7 @@ def check_role():
     at = by_name["Deny the gate at jobs"]["ansible.builtin.lineinfile"]
     assert at["create"] is False and "owner" not in at and "mode" not in at
     assert "creates:" not in tool_text and "versions/{{ agent_gate_tool.key }}" in tool_text
+    check_role_providers(defaults, gate_tasks)
     integrate = INTEGRATE.read_text()
     for default in ("${MERGE_GATE_USER:-claude-gate}", "${MERGE_GATE_ROOT:-/srv/merge-gate}",
                     f"${{MERGE_GATE_TOOLS:-{defaults['agent_gate_tools_dir']}}}", "gate_runs=$gate_root/runs"):
@@ -1002,7 +1048,8 @@ def check_providers(tmp: Path):
     assert {k[0] for k in locks} <= set(M.PROVIDER_HOSTS) and all(len(e["zh"]) >= 1 for e in locks.values())
     listed = json.loads(run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(ROOT)], tmp, os.environ).stdout)
     assert {(e["host"], e["namespace"], e["type"], e["version"]) for e in listed} == set(locks)
-    assert all(e["zip"] == M.provider_zip(e["type"], e["version"]) and e["platform"] == "linux_amd64" for e in listed)
+    assert all(e["zip"] == M.provider_zip(e["type"], e["version"]) and e["platform"] == "linux_amd64"
+               and e["path"] == f"{e['host']}/{e['namespace']}/{e['type']}/{e['zip']}" for e in listed)
 
     # A toy repository and the mirror as the role installs it (owned by this uid instead of root).
     repo, tools = tmp / "repo", tmp / "tools"
