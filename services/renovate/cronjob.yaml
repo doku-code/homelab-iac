@@ -11,7 +11,12 @@
 # Failed, so RenovateRunStale and the Homepage card report them as Renovate's run; kubectl -n renovate describe pod
 # shows which container failed. Renovate's work (pull requests) is then already done: do not rerun to repair it.
 # The bot token comes from the Secret renovate-token (key RENOVATE_TOKEN), written by make renovate-deploy
-# from the secret store (path /renovate). Run once by hand:
+# from the secret store (path /renovate).
+# Placement (2026-12-08): a run needs more than a gigabyte. One started beside OpenProject's web pod exhausted an
+# 8 GB server: node-wide OOM, k3s restarted on both remaining servers, the API away for three minutes. The pod is
+# therefore never placed on the node that runs that pod, and its request is what a run really takes, so the
+# scheduler counts it. A run that fits nowhere stays Pending until activeDeadlineSeconds (RenovateRunStale).
+# Run once by hand (a full run with the same needs: read the nodes' free memory first, never on a degraded cluster):
 #   kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renovate-manual-$(date +%s)
 #   kubectl --context doku-lab -n renovate logs -f job/<name> -c renovate   (then -c versions)
 apiVersion: batch/v1
@@ -39,6 +44,15 @@ spec:
             app.kubernetes.io/name: renovate
         spec:
           restartPolicy: Never
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  namespaces: [openproject]
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: openproject
+                      app.kubernetes.io/component: web
           automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
@@ -64,7 +78,7 @@ spec:
               resources:
                 requests:
                   cpu: 250m
-                  memory: 768Mi
+                  memory: 1536Mi
                 limits:
                   memory: 2Gi
               securityContext:

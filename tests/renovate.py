@@ -67,6 +67,16 @@ def cronjob():
     assert not security.get("privileged")
     resources = container["resources"]
     assert resources["requests"]["cpu"] and resources["requests"]["memory"] and resources["limits"]["memory"]
+    # Placement (2026-12-08): the request is what a run takes (the scheduler counts it), and the pod never shares a
+    # node with OpenProject's web pod, by a required rule whose selector names that pod in its own namespace.
+    mebibytes = {"Mi": 1, "Gi": 1024}
+    request, limit = (int(v[:-2]) * mebibytes[v[-2:]] for v in (resources["requests"]["memory"], resources["limits"]["memory"]))
+    assert 1280 <= request <= limit, "the memory request covers a real run (more than a gigabyte)"
+    (term,) = pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+    assert term["topologyKey"] == "kubernetes.io/hostname" and term["namespaces"] == ["openproject"], term
+    assert term["labelSelector"] == {"matchLabels": {"app.kubernetes.io/name": "openproject",
+                                                      "app.kubernetes.io/component": "web"}}, term
+    assert "preferredDuringSchedulingIgnoredDuringExecution" not in pod["affinity"]["podAntiAffinity"], "required, not preferred"
     env = {e["name"]: e["value"] for e in container["env"]}
     assert env["LOG_FORMAT"] == "json"
     assert container["envFrom"] == [{"secretRef": {"name": "renovate-token"}}], "the token comes only from the Secret"
