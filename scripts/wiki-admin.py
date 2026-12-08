@@ -9,10 +9,14 @@
                             reads and prints what would change; with it, writes what differs and reads it back
   wiki-admin.py markdown [--apply]
                             the site's Markdown options (MARKDOWN) against what the wiki holds: without --apply only reads
-                            and prints what would change; with it, writes what differs and reads it back
-  wiki-admin.py rerender [--apply]
-                            every page of the wiki rendered again from its stored source (after the Markdown options
-                            changed): without --apply only counts them; with it, queues one render per page
+                            and prints what would change; with it, saves the site's editors to .local/wiki-editors-*.json,
+                            sends them whole with the options changed, and requires to read back exactly that
+  wiki-admin.py markdown --restore FILE [--apply]
+                            puts back the editors such a file holds (plan without --apply), saved and read back the same way
+  wiki-admin.py rerender [--apply] [--all] [--tree DIR]
+                            the export's pages (the branch `wiki`, or the tree in DIR; --all: every page of the wiki)
+                            rendered again from their stored source after the Markdown options changed: without --apply
+                            only counts them; with it, queues one render per page
   wiki-admin.py sync        asks the wiki to pull now instead of at its next interval
   wiki-admin.py status      what the wiki holds against what the last export published, how its storage is doing (read-only)
   wiki-admin.py verify [--json] [--tree DIR]
@@ -206,48 +210,132 @@ def configure_theme(wiki, apply=True):
     return f"theme: updated {', '.join(sorted(change))}, read back{note}"
 
 
-def markdown_options(site):
-    return (((site or {}).get("editors") or {}).get("markdown") or {}).get("config") or {}
+def site_editors(wiki):
+    return (wiki.call("GET", f"/_api/sites/{wiki.site}") or {}).get("editors") or {}
+
+
+def first_change(held, sent, at="editors"):
+    """The first key (dotted, in sorted order) where two JSON values differ; None when they are equal."""
+    if isinstance(held, dict) and isinstance(sent, dict):
+        for key in sorted(set(held) | set(sent)):
+            if key not in held or key not in sent:
+                return f"{at}.{key}"
+            found = first_change(held[key], sent[key], f"{at}.{key}")
+            if found:
+                return found
+        return None
+    return None if held == sent else at
+
+
+def save_editors(wiki, editors):
+    """The site's `editors` as they were, to .local/ (mode 0600: site state, no secret), so that a change can be put
+    back with `markdown --restore <file> --apply`. Returns the path as printed."""
+    BACKUPS.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    for number in range(100):
+        path = BACKUPS / f"wiki-editors-{stamp}{'-' + str(number) if number else ''}.json"
+        try:
+            handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(handle, "w") as file:
+            json.dump({"site": wiki.site, "saved": stamp, "editors": editors}, file, indent=1, sort_keys=True)
+            file.write("\n")
+        return os.path.relpath(path) if Path.cwd() in path.parents else str(path)  # usable as given, from where it ran
+    raise Stop("markdown: no free name for the copy of the site's editors under .local/")
+
+
+def put_editors(wiki, editors, what):
+    """The whole `editors` object, saved first, then sent and read back: correct whether the server merges the update
+    onto what it holds (Wiki.js 3.8.1 models/sites.ts updateSite: lodash mergeWith, read in the source) or replaces it."""
+    saved = save_editors(wiki, site_editors(wiki))
+    wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": editors})
+    differing = first_change(site_editors(wiki), editors)
+    if differing:
+        raise Stop(f"{what}: the wiki holds other editors than sent, first at {differing} (read back after the update); "
+                   f"what it held before is in {saved}: wiki-admin.py markdown --restore {saved} --apply")
+    return saved
 
 
 def configure_markdown(wiki, apply=True):
-    """The site's Markdown options as MARKDOWN says: a partial update of editors.markdown.config (the server merges it
-    onto what is stored), then read back. A stored render keeps the options it was made with: `rerender` after a change."""
-    change = differs(markdown_options(wiki.call("GET", f"/_api/sites/{wiki.site}")), MARKDOWN)
+    """The site's Markdown options as MARKDOWN says. Reads the site's whole `editors`, changes only the keys of
+    editors.markdown.config that differ, sends the whole object back (after a copy of the old one to .local/) and
+    requires to read back exactly what it sent. A stored render keeps the options it was made with: `rerender`."""
+    held = site_editors(wiki)
+    wanted = json.loads(json.dumps(held))
+    config = wanted.setdefault("markdown", {}).setdefault("config", {})
+    change = differs(config, MARKDOWN)
     if not change:
         return f"markdown: unchanged ({len(MARKDOWN)} options)"
     shown = ", ".join(f"{k}={v!r}" for k, v in sorted(change.items()))
     if not apply:
         return f"markdown: would update {shown}"
-    wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": {"markdown": {"config": change}}})
-    left = differs(markdown_options(wiki.call("GET", f"/_api/sites/{wiki.site}")), MARKDOWN)
-    if left:
-        raise Stop(f"markdown: the wiki did not keep {', '.join(sorted(left))} (read back after the update)")
-    return (f"markdown: updated {', '.join(sorted(change))}, read back; the stored renders still have the old options: "
-            "run `wiki-admin.py rerender --apply` (make wiki-rerender-apply)")
+    config.update(change)
+    saved = put_editors(wiki, wanted, "markdown")
+    return (f"markdown: updated {', '.join(sorted(change))}, read back; the editors before are in {saved}; the stored renders "
+            "still have the old options: run `wiki-admin.py rerender --apply` (make wiki-rerender-apply)")
 
 
-def rerender(wiki, apply=True):
-    """Every page of the tree rendered again from its stored source, through the wiki's render queue (POST
-    /_api/sites/{site}/pages/{id}/render: 202, one page at a time through the headless browser; the administrator's
-    manage:system is exempt from its rate limit). Without the Puppeteer extension the wiki answers 503: then the
-    admin area's Rerender All Pages (Administration → Utilities), which renders in the administrator's own browser."""
-    pages, offset = [], 0
-    while True:
-        items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=page&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
-        pages += [item["id"] for item in items if item.get("type", "page") == "page" and item.get("id")]
-        if len(items) < TREE_LIMIT:
-            break
-        offset += TREE_LIMIT
+def restore_markdown(wiki, file, apply=True):
+    """Puts back the `editors` a Markdown update saved (its file under .local/), whole, read back like the update."""
+    try:
+        saved = json.loads(Path(file).read_text())
+        editors = saved["editors"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Stop(f"markdown: {file} is not a copy of the site's editors ({error.__class__.__name__})") from None
+    if not isinstance(editors, dict) or saved.get("site") != wiki.site:
+        raise Stop(f"markdown: {file} holds the editors of site {saved.get('site')!r}, this wiki's is {wiki.site!r}")
+    differing = first_change(site_editors(wiki), editors)
+    if not differing:
+        return f"markdown: the site's editors already are those of {file}"
     if not apply:
-        return f"rerender: would queue {len(pages)} page(s)"
-    for number, page in enumerate(pages, 1):
+        return f"markdown: would put back the editors of {file} (they differ first at {differing})"
+    before = put_editors(wiki, editors, "markdown")
+    return f"markdown: put back the editors of {file}, read back; the editors before are in {before}"
+
+
+RENDER_REFUSED = {
+    401: "the administrator's session was refused: sign in again",
+    403: "the administrator may not edit that page",
+    404: "the page is no longer in the wiki",
+    429: "the render route's rate limit: run again later (it queues every page again)",
+    503: "no Puppeteer extension: use Administration → Utilities → Rerender All Pages instead",
+}
+
+
+def rerender(wiki, apply=True, tree=None, every=False):
+    """The export's pages (or, with every=True, every page the tree lists) rendered again from their stored source,
+    through the wiki's render queue: POST /_api/sites/{site}/pages/{id}/render, one per page, which the source says
+    answers 202 and renders one page at a time in a headless browser (read in the 3.8.1 source, not observed)."""
+    if every:
+        ids, offset = [], 0
+        while True:
+            items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=page&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
+            ids += [item["id"] for item in items if item.get("type", "page") == "page" and item.get("id")]
+            if len(items) < TREE_LIMIT:
+                break
+            offset += TREE_LIMIT
+        which, absent = "page(s) of the wiki", 0
+    else:
+        exported_pages, _ = export_tree(tree)
+        ids, absent = [], 0
+        for path in sorted(exported_pages):
+            page = page_of(wiki, path)
+            if isinstance(page, dict) and page.get("id"):
+                ids.append(page["id"])
+            else:
+                absent += 1
+        which = "page(s) of the export" + (f" ({absent} not in the wiki: run `make wiki-sync` first)" if absent else "")
+    if not apply:
+        return f"rerender: would queue {len(ids)} {which}"
+    for number, page in enumerate(ids, 1):
         try:
             wiki.call("POST", f"/_api/sites/{wiki.site}/pages/{page}/render", expect=(202,))
         except Stop as stop:
-            raise Stop(f"rerender: {number - 1} of {len(pages)} page(s) queued, then {stop}; without the Puppeteer extension "
-                       "(HTTP 503) use Administration → Utilities → Rerender All Pages") from None
-    return (f"rerender: {len(pages)} page(s) queued; the queue renders one page at a time: run `make wiki-verify` once "
+            code = re.search(r"HTTP (\d+)", str(stop))
+            reason = RENDER_REFUSED.get(int(code.group(1)), "") if code else ""
+            raise Stop(f"rerender: {number - 1} of {len(ids)} page(s) queued, then {stop}" + (f": {reason}" if reason else "")) from None
+    return (f"rerender: {len(ids)} {which} queued; the queue renders one page at a time: run `make wiki-verify` once "
             "`make wiki-status` shows no job running")
 
 
@@ -351,6 +439,7 @@ def status(wiki):
 #   empty render until that runs, and a changed page keeps the previous render until then. `verify` checks that
 #   stored render; what a reader's browser draws from it (a diagram block, the page's scripts) is not checked.
 VERIFY_REPORT = Path(__file__).resolve().parent.parent / ".local/wiki-verify.json"
+BACKUPS = VERIFY_REPORT.parent  # .local/: the copies of the site's editors a Markdown update or restore saves first
 TREE_DEPTH, TREE_LIMIT = 10, 1000
 FRONT_MATTER = re.compile(r"\A---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)")
 LEADING_H1 = re.compile(r"\A#[ \t]+(.+?)[ \t#]*(?:\r?\n|\Z)")
@@ -854,6 +943,28 @@ def verify_options(options):
     return rest in ([], ["--json"])
 
 
+def valued(options, flag):
+    """options without `flag VALUE` (at most once, VALUE not an option); None when the flag has no value."""
+    rest = list(options)
+    if flag in rest:
+        at = rest.index(flag)
+        if at + 1 >= len(rest) or rest[at + 1].startswith("--"):
+            return None
+        del rest[at:at + 2]
+    return rest
+
+
+def markdown_options(options):
+    rest = valued(options, "--restore")
+    return rest in ([], ["--apply"])
+
+
+def rerender_options(options):
+    rest = valued(options, "--tree")
+    return rest is not None and len(set(rest)) == len(rest) and set(rest) <= {"--apply", "--all"} and not (
+        "--all" in rest and "--tree" in options)
+
+
 def run_verify(wiki, args):
     write_json = "--json" in args
     tree = args[args.index("--tree") + 1] if "--tree" in args else None
@@ -876,8 +987,8 @@ def run_verify(wiki, args):
 def main(argv):
     options = argv[1:]
     if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme", "markdown", "rerender") or (
-            options and not (argv[0] == "verify" and verify_options(options) or
-                             argv[0] in ("theme", "markdown", "rerender") and options == ["--apply"])):
+            options and not (argv[0] == "verify" and verify_options(options) or argv[0] == "theme" and options == ["--apply"] or
+                             argv[0] == "markdown" and markdown_options(options) or argv[0] == "rerender" and rerender_options(options))):
         print(__doc__, file=sys.stderr)
         return 2
     password = os.environ.get("WIKI_ADMIN_PASSWORD")
@@ -897,9 +1008,20 @@ def main(argv):
         elif argv[0] == "verify":
             return run_verify(wiki, options)
         elif argv[0] in ("theme", "markdown", "rerender"):
-            wiki.read_only = options != ["--apply"]  # the plan only reads: anything but a GET is refused
-            step = {"theme": configure_theme, "markdown": configure_markdown, "rerender": rerender}[argv[0]]
-            print(step(wiki, apply=not wiki.read_only))
+            wiki.read_only = "--apply" not in options  # the plan only reads: anything but a GET is refused
+            apply = not wiki.read_only
+            if argv[0] == "theme":
+                print(configure_theme(wiki, apply=apply))
+            elif argv[0] == "markdown":
+                restore = options[options.index("--restore") + 1] if "--restore" in options else None
+                print(restore_markdown(wiki, restore, apply=apply) if restore else configure_markdown(wiki, apply=apply))
+            else:
+                tree = options[options.index("--tree") + 1] if "--tree" in options else None
+                with tempfile.TemporaryDirectory(prefix="wiki-rerender-") as directory:
+                    if tree is None and "--all" not in options:
+                        tree = Path(directory) / "wiki"
+                        fetch_export(tree)
+                    print(rerender(wiki, apply=apply, tree=tree, every="--all" in options))
         else:
             print(status(wiki))
     except Stop as stop:

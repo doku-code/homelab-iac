@@ -285,9 +285,16 @@ The repository's Markdown is written for CommonMark and GFM, as Forgejo reads it
 otherwise: the lead's browser check (2026-12-08) showed every wrapped source line as a line break ("… its one
 dependency, PyYAML, / comes / from PyPI:"), because the site's `editors.markdown.config` has `lineBreaks: true`. Those
 options are now owned by `scripts/wiki-admin.py` (`MARKDOWN`), planned and applied like the theme:
-`make wiki-markdown` reads and prints what would change, `make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes` writes
-what differs as a partial update of `editors.markdown.config` (the server merges it onto what is stored) and reads it
-back; `make wiki-configure` does the same as one of its steps.
+`make wiki-markdown` reads and prints what would change. `make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes` (and
+`make wiki-configure`, as one of its steps) reads the site's whole `editors` object, writes a copy of it to
+`.local/wiki-editors-<time>.json` (mode 0600; site state, no secret; the path is printed), changes only the keys of
+`editors.markdown.config` that differ, sends the whole object back and requires to read back exactly what it sent,
+naming the first key that differs otherwise. Sending the whole object is right whether the server merges an update
+onto what it holds (what 3.8.1's `models/sites.ts` does, read in the source, not observed) or replaces it: the other
+editors and options (asciidoc, `isActive`, `multimdTable`, `quotes`, …) go back as they were. To put a copy back:
+`make wiki-markdown-restore WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json` (a plan), then the same with
+`WIKI_MARKDOWN_APPROVED=yes` (`wiki-admin.py markdown --restore <file> --apply`; it saves the current editors first and
+reads back the same way).
 
 What each option does, read in Wiki.js 3.8.1's `frontend/src/renderers/markdown.js` and its modules, and the value set:
 
@@ -309,17 +316,25 @@ scan of every exported page's paragraphs, list items and blockquotes outside cod
 punctuation followed by another line found only prose wrapped at the column limit, lines before a list (which
 interrupts the paragraph either way) and continuation lines of list items; no paragraph of three or more short lines;
 the explicit breaks (two trailing spaces, a backslash) occur only inside code blocks. The SDK repositories' pages were
-not scanned offline (`make wiki-verify` reports them as `soft-break` until rendered again, see below).
+not scanned offline (`make wiki-verify` reports a stale one as `soft-break`, see below).
 
 **The stored renders keep the options they were made with.** Wiki.js renders Markdown only in a browser: a page's
 HTML is stored when it is rendered, and an import renders a page only when its content changed. So after the options
-change, every page is rendered again through the wiki's supported route: `make wiki-rerender` counts the pages,
-`make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes` queues one render per page (`POST
-/_api/sites/{site}/pages/{id}/render`, answered 202; the queue renders one page at a time through the headless
-browser, up to 30 s a page; the administrator is exempt from the route's rate limit). Without the Puppeteer extension
-the wiki answers 503 and the command stops, naming the alternative: Administration → Utilities → Rerender All Pages,
-which renders in the administrator's own browser. When `make wiki-status` shows no job running, `make wiki-verify`
-reports no `soft-break`.
+change, the export's pages are rendered again through the wiki's route for it: `make wiki-rerender` counts them (the
+pages of the branch `wiki` the wiki holds, by path; one it does not hold yet is counted apart: `make wiki-sync`
+first), `make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes` queues one render per page (`POST
+/_api/sites/{site}/pages/{id}/render`). A page made by hand in the wiki is not ours and is left alone unless
+`WIKI_RERENDER_FLAGS=--all` asks for every page the tree lists. The command stops at the first refusal and names the
+status it got: 401 (the session), 403, 404, 429 (the route's rate limit: run again later, it queues every page again),
+503 (no Puppeteer extension: use Administration → Utilities → Rerender All Pages, which renders in the administrator's
+own browser). Then wait for `make wiki-status` to show `jobs running: 0`, and run `make wiki-verify`.
+
+**Read in the source, not observed** (Wiki.js 3.8.1, `api/pages.ts` RE-RENDER PAGE, `helpers/rateLimit.ts`,
+`models/rendering.ts`, `api/system.ts`; the lead corrects this paragraph once seen live): the route answers 202 and
+the queue renders one page at a time through one headless browser, up to 30 s a page; it answers 503 without the
+Puppeteer extension; the administrator (`manage:system`) is exempt from its rate limit; `activeWorkers` in
+`/_api/system/info`, which `wiki-status` prints as "jobs running", counts the render queue's drain among the wiki's
+jobs; and once it is 0 after a rerender, `make wiki-verify` reports no `soft-break`.
 
 ## Theme (TASK-129)
 

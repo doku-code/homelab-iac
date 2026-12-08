@@ -965,30 +965,85 @@ def markdown_configuration():
     rendered again through the render queue."""
     assert admin.MARKDOWN["lineBreaks"] is False and admin.MARKDOWN["underline"] is False and admin.MARKDOWN["wikiLinks"] is False
     assert admin.MARKDOWN["allowHTML"] is True, "the export writes a table cell's code as an HTML <code> element"
-    wiki = FakeWiki()
-    wiki.read_only = True
-    plan = admin.configure_markdown(wiki, apply=False)
-    assert plan == "markdown: would update lineBreaks=False, underline=False, wikiLinks=False" and wiki.writes == [], plan
-    wiki.read_only = False
-    done = admin.configure_markdown(wiki)
-    assert done.startswith("markdown: updated lineBreaks, underline, wikiLinks, read back") and "rerender" in done, done
-    ((method, path, body),) = wiki.writes
-    assert (method, path, body) == ("PUT", "/_api/sites/site-1", {"editors": {"markdown": {"config": {
-        "lineBreaks": False, "underline": False, "wikiLinks": False}}}}), "only the options that differ, as a partial update"
-    config = wiki.site_settings["editors"]["markdown"]["config"]
-    assert config["multimdTable"] is True and config["inlineMath"] == "katex" and wiki.site_settings["editors"]["markdown"]["isActive"]
-    assert wiki.site_settings["editors"]["asciidoc"]["config"]["math"] == "katex", "the rest of the site's settings kept"
-    wiki.writes.clear()
-    assert admin.configure_markdown(wiki) == f"markdown: unchanged ({len(admin.MARKDOWN)} options)" and wiki.writes == []
-    # A wiki that does not keep an option fails, rather than rewriting it on every run.
-    wiki = FakeWiki()
-    original = wiki.send
-    wiki.send = lambda m, p, b=None, e=(200,): {"ok": True} if m == "PUT" else original(m, p, b, e)
-    try:
+    backups_dir = tempfile.TemporaryDirectory(prefix="wiki-editors-")
+    backups = Path(backups_dir.name)
+    with mock.patch.object(admin, "BACKUPS", backups):
+        wiki = FakeWiki()
+        before = copy.deepcopy(wiki.site_settings["editors"])
+        wiki.read_only = True
+        plan = admin.configure_markdown(wiki, apply=False)
+        assert plan == "markdown: would update lineBreaks=False, underline=False, wikiLinks=False", plan
+        assert wiki.writes == [] and list(backups.iterdir()) == [], "the plan writes nothing, in the wiki or on disk"
+        wiki.read_only = False
+        done = admin.configure_markdown(wiki)
+        assert done.startswith("markdown: updated lineBreaks, underline, wikiLinks, read back; the editors before are in ") and "rerender" in done, done
+        ((method, path, body),) = wiki.writes
+        sent = copy.deepcopy(before)
+        sent["markdown"]["config"].update(lineBreaks=False, underline=False, wikiLinks=False)
+        assert (method, path, body) == ("PUT", "/_api/sites/site-1", {"editors": sent}), "the whole editors object, only three keys changed"
+        (saved,) = backups.iterdir()
+        assert saved.stat().st_mode & 0o777 == 0o600 and saved.name in done
+        assert json.loads(saved.read_text()) == {"site": "site-1", "saved": saved.name[13:-5], "editors": before}
+        wiki.writes.clear()
+        assert admin.configure_markdown(wiki) == f"markdown: unchanged ({len(admin.MARKDOWN)} options)" and wiki.writes == []
+        # Put back: planned without writing, then the saved editors whole (the current ones saved first), read back.
+        wiki.read_only = True
+        plan = admin.restore_markdown(wiki, saved, apply=False)
+        assert plan == f"markdown: would put back the editors of {saved} (they differ first at editors.markdown.config.lineBreaks)", plan
+        assert wiki.writes == [] and len(list(backups.iterdir())) == 1
+        wiki.read_only = False
+        assert admin.restore_markdown(wiki, saved).startswith(f"markdown: put back the editors of {saved}, read back")
+        assert wiki.site_settings["editors"] == before and len(list(backups.iterdir())) == 2
+        assert admin.restore_markdown(wiki, saved) == f"markdown: the site's editors already are those of {saved}"
+        other = backups / "other.json"
+        other.write_text(json.dumps({"site": "site-2", "editors": before}))
+        for bad, says in ((other, "holds the editors of site 'site-2'"), (backups / "none.json", "is not a copy of the site's editors")):
+            try:
+                admin.restore_markdown(wiki, bad)
+                raise AssertionError(f"{bad} must be refused")
+            except admin.Stop as stop:
+                assert says in str(stop), stop
+        other.unlink()
+
+        def server(wiki, keep):
+            """A wiki whose PUT /_api/sites/{id} replaces each top-level key it is given (no merge), then `keep` edits it."""
+            original = wiki.send
+
+            def send(method, path, body=None, expect=(200,)):
+                if method == "PUT" and path == "/_api/sites/site-1":
+                    wiki.writes.append((method, path, copy.deepcopy(body)))
+                    wiki.site_settings.update(copy.deepcopy(body))
+                    keep(wiki.site_settings)
+                    return {"ok": True}
+                return original(method, path, body, expect)
+            wiki.send = send
+            return wiki
+
+        # A server that replaces `editors` instead of merging loses nothing: the whole object is what is sent.
+        wiki = server(FakeWiki(), lambda site: None)
         admin.configure_markdown(wiki)
-        raise AssertionError("an option not read back must fail")
-    except admin.Stop as stop:
-        assert "did not keep lineBreaks, underline, wikiLinks" in str(stop)
+        assert wiki.site_settings["editors"]["asciidoc"] == before["asciidoc"] and wiki.site_settings["editors"]["markdown"]["isActive"]
+        assert {k: v for k, v in wiki.site_settings["editors"]["markdown"]["config"].items() if k not in admin.MARKDOWN} == {
+            k: v for k, v in before["markdown"]["config"].items() if k not in admin.MARKDOWN}
+        # One that drops a key fails the read-back, names the key, and says where the editors before are.
+        wiki = server(FakeWiki(), lambda site: site["editors"]["markdown"]["config"].pop("quotes"))
+        try:
+            admin.configure_markdown(wiki)
+            raise AssertionError("a key the wiki did not keep must fail the read-back")
+        except admin.Stop as stop:
+            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            assert "first at editors.markdown.config.quotes" in str(stop) and f"markdown --restore {newest} --apply" in str(stop), stop
+        # And one that drops another editor than Markdown's fails as well: the whole object is compared.
+        wiki = server(FakeWiki(), lambda site: site["editors"].pop("asciidoc"))
+        try:
+            admin.configure_markdown(wiki)
+            raise AssertionError("an editor the wiki did not keep must fail the read-back")
+        except admin.Stop as stop:
+            assert "first at editors.asciidoc" in str(stop), stop
+        # The first differing key, in sorted order, at any depth.
+        assert admin.first_change({"a": {"b": 1, "c": 2}}, {"a": {"b": 1, "c": 3}}) == "editors.a.c"
+        assert admin.first_change({"a": 1}, {"a": 1, "b": 2}) == "editors.b" and admin.first_change({"a": [1]}, {"a": [1]}) is None
+    backups_dir.cleanup()
     # status names the jobs the wiki runs (the render queue's drain among them): the re-render is done when none runs.
     wiki = RenderedWiki({"home": {"title": "Home", "content": "x", "render": "<p>x</p>"}})
     wiki.active = 2
@@ -999,19 +1054,42 @@ def markdown_configuration():
     wiki.send = lambda m, p, b=None, e=(200,): answers[p] if p in answers else original(m, p, b, e)
     with mock.patch.object(admin, "exported", lambda: None):
         assert "\njobs running: 2\n" in admin.status(wiki)
-    # rerender: counts, then queues one render per page of the tree (paged), and stops clearly without Puppeteer.
+    # rerender: the export's pages by default (a hand-made page is not ours), every page of the tree with --all (paged);
+    # it names the status a refusal had and stops there, saying how many were queued.
+    tree_dir = tempfile.TemporaryDirectory(prefix="wiki-rerender-")
+    tree = Path(tree_dir.name)
+    for name in ("README.md", "docs.md", "docs/a.md", "docs/b.md", "docs/new.md"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text("x\n")
     with mock.patch.object(admin, "TREE_LIMIT", 2):
         wiki = RenderedWiki({p: {"title": p, "content": "x", "render": "<p>x</p>"} for p in ("home", "docs", "docs/a", "docs/b", "docs/c")})
         wiki.read_only = True
-        assert admin.rerender(wiki, apply=False) == "rerender: would queue 5 page(s)" and wiki.queued == []
+        assert admin.rerender(wiki, apply=False, tree=tree) == \
+            "rerender: would queue 4 page(s) of the export (1 not in the wiki: run `make wiki-sync` first)" and wiki.queued == []
+        assert admin.rerender(wiki, apply=False, every=True) == "rerender: would queue 5 page(s) of the wiki" and wiki.queued == []
         wiki.read_only = False
-        assert admin.rerender(wiki).startswith("rerender: 5 page(s) queued") and wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-docs/c", "id-home"]
-        wiki.no_puppeteer = True
-        try:
-            admin.rerender(wiki)
-            raise AssertionError("a wiki without Puppeteer must stop the run")
-        except admin.Stop as stop:
-            assert "0 of 5 page(s) queued" in str(stop) and "Rerender All Pages" in str(stop), stop
+        assert admin.rerender(wiki, tree=tree).startswith("rerender: 4 page(s) of the export")
+        assert wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-home"], "only the export's pages"
+        wiki.queued.clear()
+        assert admin.rerender(wiki, every=True).startswith("rerender: 5 page(s) of the wiki queued")
+        assert wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-docs/c", "id-home"]
+        for status, message, says in ((503, "Rendering needs the Puppeteer extension", "Rerender All Pages"),
+                                      (429, "Too Many Requests", "rate limit"), (401, "Unauthorized", "session was refused")):
+            wiki.queued.clear()
+            wiki.render_refused = (status, message, 2)
+            try:
+                admin.rerender(wiki, tree=tree)
+                raise AssertionError(f"HTTP {status} must stop the run")
+            except admin.Stop as stop:
+                assert f"2 of 4 page(s) queued, then POST" in str(stop) and f"HTTP {status}" in str(stop) and says in str(stop), stop
+                assert status == 503 or "Puppeteer" not in str(stop), "only a 503 is blamed on Puppeteer"
+    tree_dir.cleanup()
+    for options, valid in ((["--apply"], True), (["--restore", "f.json"], True), (["--restore", "f.json", "--apply"], True),
+                           (["--restore"], False), (["--restore", "--apply"], False), (["--all"], False)):
+        assert bool(admin.markdown_options(options)) == valid, options
+    for options, valid in ((["--apply"], True), (["--all", "--apply"], True), (["--tree", "d"], True), (["--tree", "d", "--apply"], True),
+                           (["--tree", "d", "--all"], False), (["--tree"], False), (["--apply", "--apply"], False), (["--json"], False)):
+        assert bool(admin.rerender_options(options)) == valid, options
     text = (ROOT / "scripts/wiki-admin.py").read_text()
     assert "configure_theme, configure_markdown, pull):" in text, "configure sets the options before the pull"
     with mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": ""}), contextlib.redirect_stderr(io.StringIO()):
@@ -1019,6 +1097,7 @@ def markdown_configuration():
     for target, flag in (("wiki-markdown-apply", "WIKI_MARKDOWN_APPROVED"), ("wiki-rerender-apply", "WIKI_RERENDER_APPROVED")):
         assert f'test "$({flag})" = yes' in recipe(target) and "--apply" in recipe(target), target
     assert "--apply" not in recipe("wiki-markdown") and "--apply" not in recipe("wiki-rerender") and "APPROVED" not in recipe("wiki-rerender")
+    assert '--restore "$(WIKI_MARKDOWN_BACKUP)" $(if $(filter yes,$(WIKI_MARKDOWN_APPROVED)),--apply)' in recipe("wiki-markdown-restore")
 
 
 def documentation_maps():
@@ -1163,8 +1242,9 @@ class RenderedWiki(FakeWiki):
         rendered = re.fullmatch(r"/_api/sites/site-1/pages/(id-.+)/render", path)  # the fake's ids hold the path
         if method == "POST" and rendered:
             # 202: the page joins the render queue (api/pages.ts, RE-RENDER PAGE); 503 without the Puppeteer extension.
-            if getattr(self, "no_puppeteer", False):
-                raise admin.Stop(f"{method} {path}: HTTP 503 Rendering needs the Puppeteer extension")
+            refused = getattr(self, "render_refused", None)  # (status, message) the route answers instead
+            if refused and len(self.queued) >= refused[2]:
+                raise admin.Stop(f"{method} {path}: HTTP {refused[0]} {refused[1]}")
             assert 202 in expect
             self.queued.append(rendered.group(1))
             return {"ok": True, "message": "Page queued for rendering."}
