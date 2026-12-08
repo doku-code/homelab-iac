@@ -898,7 +898,15 @@ def homepage_card():
     check = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())["services"]["runners"]
     play = yaml.safe_load(PLAYBOOK.read_text())[0]
     hosts = {h for c in play["vars"]["ci_runner_connections"].values() for h in c["hosts"]}
-    assert check["kind"] == "hosts" and set(check["instances"]) == hosts, "the card lists every runner of the playbook"
+    # A runner the playbook names but nothing has deployed yet is not watched (tests/service-integration.py PENDING,
+    # TASK-133): the card lists every other runner, and the change that deploys one adds it in both places.
+    spec = importlib.util.spec_from_file_location("service_integration", ROOT / "tests/service-integration.py")
+    integration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(integration)
+    deployed = hosts - set(integration.PENDING)
+    assert check["kind"] == "hosts" and set(check["instances"]) == deployed, "the card lists every deployed runner of the playbook"
+    assert deployed, "no runner left on the card"
+    check = {**check, "instances": sorted(hosts)}  # the state function, with both runners whatever is deployed
     ok = server.hosts_state(check, {"ci-runner-01": 0.4, "ci-runner-02": 1.25})
     assert (ok["online"], ok["reporting"], ok["total"], ok["load"], ok["missing"]) == (True, 2, 2, 1.25, [])
     silent = server.hosts_state(check, {"ci-runner-01": 0.4})
