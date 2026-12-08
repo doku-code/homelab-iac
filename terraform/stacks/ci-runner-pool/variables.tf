@@ -8,8 +8,9 @@ variable "proxmox_endpoint" {
 }
 
 # The CI runner block (terraform/stacks/ci-runner/variables.tf): VMIDs 303-305 and 192.168.0.33-35, one VMID and
-# one address per name. 302/.32 is the deployment runner, 303/.33 is ci-runner-01 (its own root), so the pool has
-# ci-runner-02 (304, .34) and ci-runner-03 (305, .35). A fourth pool runner needs a new block, reserved in NetBox first.
+# one address per name. 302/.32 is the deployment runner, 303/.33 is ci-runner-01 (its own root), 305/.35 is the merge
+# gate's validation guest (terraform/stacks/validation-guest, TASK-118), so the pool has ci-runner-02 (304, .34). A
+# second pool runner (ADR-025's ci-runner-03) needs a new block, reserved in NetBox first.
 variable "runners" {
   description = "Pool runners by name: placement and size (ADR-025: slots follow from vCPU and memory)."
   type = map(object({
@@ -21,14 +22,14 @@ variable "runners" {
     disk_gb = number
   }))
   validation {
-    condition     = length(var.runners) > 0 && alltrue([for name, _ in var.runners : can(regex("^ci-runner-0[23]$", name))])
-    error_message = "Pool runners are ci-runner-02 and ci-runner-03 (ci-runner-01 has its own root)."
+    condition     = length(var.runners) > 0 && alltrue([for name, _ in var.runners : can(regex("^ci-runner-02$", name))])
+    error_message = "The pool runner is ci-runner-02 (ci-runner-01 has its own root; 305/.35 is the validation guest's)."
   }
   validation {
-    condition = alltrue([for name, r in var.runners : !can(regex("^ci-runner-0[23]$", name)) || (
+    condition = alltrue([for name, r in var.runners : !can(regex("^ci-runner-02$", name)) || (
       r.vm_id == 302 + tonumber(substr(name, 11, 1)) && r.ipv4 == "192.168.0.${32 + tonumber(substr(name, 11, 1))}/24"
     )])
-    error_message = "ci-runner-0N uses VMID 30(N+2) and 192.168.0.3(N+2)/24: ci-runner-02 is 304 at .34, ci-runner-03 is 305 at .35."
+    error_message = "ci-runner-02 is VMID 304 at 192.168.0.34/24."
   }
   validation {
     condition     = alltrue([for r in var.runners : contains(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"], r.node)])

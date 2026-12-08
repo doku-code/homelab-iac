@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored). Everything but the endpoint and the image has its decided default (TASK-118):
+# validation-01, VM 305 at 192.168.0.35/24 on pve-compute (lab-vms), 12 vCPUs, 4096 MiB without ballooning, 32 GB.
+# Reserve VMID 305 and 192.168.0.35 in NetBox before the first plan (the plan target's allocation check reads NetBox).
+#
+# available_mib is not set here: `make validation-guest-plan VALIDATION_GUEST_AVAILABLE_MIB=<n>` passes the fresh read
+# of pve-compute's MemAvailable (docs/guides/validation-guest.md), and the root refuses memory_mib + host_reserve_mib
+# above it.
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+# The Debian 13 cloud image already on pve-compute (deploy-runner downloaded it): pvesm list local --content import
+image_id = "local:import/<the debian-13-genericcloud-amd64 image on pve-compute>.qcow2"
