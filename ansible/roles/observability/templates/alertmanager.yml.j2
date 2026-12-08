@@ -18,6 +18,10 @@ route:
     - matchers: ['alertname=~"RenovateSuspended|VersionDrift|VersionApprovalPending"']
       receiver: discord
       repeat_interval: 24h
+    # Accessibility (TASK-104): an expiring certificate, a changed DNS answer and a slow name are warnings that last.
+    - matchers: ['alertname=~"AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow"']
+      receiver: discord
+      repeat_interval: 24h
     # Operating-system patching (TASK-132): from a daily report; a reminder a day is enough.
     - matchers: ['alertname=~"OsPatch.+"']
       receiver: discord
@@ -78,6 +82,18 @@ inhibit_rules:
   - source_matchers: ['alertname="PodRestarting"']
     target_matchers: ['alertname="PodContainerRestarted"']
     equal: [namespace, pod]
+  # Accessibility (TASK-104): a front door down, the LAN's DNS down or Authentik's sign-in page gone is one alert,
+  # not one per name behind it (the labels door and access come from ansible/vars/dns.yml).
+  - source_matchers: ['alertname="EdgeDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow|AuthentikSignInUnavailable"', 'door="edge"']
+  - source_matchers: ['alertname="ClusterIngressDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow"', 'door="cluster"']
+  - source_matchers: ['alertname="LanDnsDown"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessDnsAnswerChanged|AccessSlow|AuthentikSignInUnavailable"']
+  - source_matchers: ['alertname="AuthentikSignInUnavailable"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'access="sign-in"']
+  - source_matchers: ['alertname="EdgeCertificateExpiring"']
+    target_matchers: ['alertname="AccessCertificateExpiring"', 'door="edge"']
   - source_matchers: ['alertname="OpenProjectWorkerUnavailable"']
     target_matchers: ['alertname="WorkloadReplicasUnavailable"']
     equal: [namespace, deployment]

@@ -227,6 +227,11 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "192.168.0.21 accepts no connection for 2 minutes: the names outside k3s (Git, Proxmox, TrueNAS, media) do not answer"}
+      - alert: ClusterIngressDown
+        expr: 'probe_success{job="integrations/blackbox/cluster-ingress"} == 0'
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "192.168.0.45:443 accepts no connection for 2 minutes: the names of applications in k3s (Homepage, Argo CD, NetBox, the wiki, OpenProject) do not answer (kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik; kube-vip)"}
       - alert: EdgeNotRedundant
         expr: 'probe_success{job=~"integrations/blackbox/edge-0."} == 0 or up{job="edge"} == 0'
         for: 10m
@@ -250,6 +255,42 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }} has not resolved git.doku-lab.net to a LAN address for 5 minutes (no answer, no such name, or a public address): what it reaches by name fails, its services may still be up (resolvectl status on it; docs/guides/name-resolution-on-guests.md)"}
+  # The access probes (TASK-104): each name as a person or a machine meets it, written by scripts/access-probes.py
+  # from the declaration in ansible/vars/dns.yml (labels host, access, door, check, path). One cause behind many names
+  # is one alert: EdgeDown, ClusterIngressDown, LanDnsDown and the sign-in page of auth.doku-lab.net hold these
+  # (alertmanager.yml.j2). Never one per upstream release or per request: one series per name and path.
+  - name: accessibility
+    rules:
+      # The value is the last HTTP status: 0 is no answer (connection, TLS, DNS) or a redirect loop; 200 on a page means
+      # it ended on Authentik's sign-in, 200 on a sign-in name that it ended on another page; 30x on a machine path or a
+      # refusal is a redirect where none may be.
+      - alert: AccessNotAsDeclared
+        expr: 'probe_http_status_code{check="http"} and probe_success{check="http"} == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}{{ $labels.path }} (declared {{ $labels.access }}) has not answered as declared for 5 minutes: last status {{ $value }} (0: no answer, TLS, or a redirect loop; docs/guides/tracing-a-failed-request.md)"}
+      # Authentik's own sign-in page: without it nobody signs in anywhere, and every sign-in name fails with it (held).
+      - alert: AuthentikSignInUnavailable
+        expr: 'probe_success{check="http", host="auth.doku-lab.net", access="sign-in"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "https://auth.doku-lab.net does not lead to Authentik's sign-in page for 5 minutes: nobody can sign in to Homepage, Hubble, the media tools or the OpenID Connect applications"}
+      # One certificate per front door (the edge's and the cluster's wildcard): one alert each, not one per name.
+      - alert: AccessCertificateExpiring
+        expr: 'min by (door) (probe_ssl_earliest_cert_expiry{check="http"}) - time() < 14 * 86400'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "A certificate served through the {{ $labels.door }} front door ends in {{ $value | humanizeDuration }}: its renewal fails (edge: make edge-status; cluster: cert-manager's Certificate)"}
+      - alert: AccessDnsAnswerChanged
+        expr: 'probe_success{check="dns"} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "192.168.0.20 has not answered {{ $labels.host }} with exactly its declared address for 10 minutes (ansible/vars/dns.yml; make dns-configure, or a change made in AdGuard's interface)"}
+      - alert: AccessSlow
+        expr: 'avg_over_time(probe_duration_seconds{check="http"}[15m]) > 3 and probe_success{check="http"} == 1'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.host }}{{ $labels.path }} answers as declared but took {{ $value | humanizeDuration }} on average over 15 minutes"}
   - name: truenas
     rules:
       - alert: TrueNASSilent

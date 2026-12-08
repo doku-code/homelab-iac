@@ -161,6 +161,14 @@ prometheus.exporter.blackbox "net" {
 		module  = "tcp"
 	}
 
+	// The other front door (ADR-020): Traefik in k3s on the cluster's shared address, which every name of an
+	// application in k3s answers (TASK-104: its loss is one alert, ClusterIngressDown, not one per name).
+	target {
+		name    = "cluster-ingress"
+		address = "192.168.0.45:443"
+		module  = "tcp"
+	}
+
 	target {
 		name    = "k3s-api-vip"
 		address = "https://192.168.0.45:6443/readyz"
@@ -307,12 +315,14 @@ prometheus.scrape "probe_web" {
 	forward_to      = [prometheus.relabel.probes.receiver]
 }
 
+// One series per probe and measure. The access probes (TASK-104) add what a person meets: the certificate's end,
+// the redirects followed, and whether the body check (sign-in page or not) failed.
 prometheus.relabel "probes" {
 	forward_to = [prometheus.remote_write.default.receiver]
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds)"
+		regex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds|ssl_earliest_cert_expiry|http_redirects|failed_due_to_regex)"
 		action        = "keep"
 	}
 }
@@ -385,3 +395,649 @@ prometheus.relabel "pbs" {
 		action        = "keep"
 	}
 }
+
+// BEGIN access probes: written by scripts/access-probes.py from ansible/vars/dns.yml (TASK-104); do not edit here.
+// Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's
+// front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),
+// sign_in (ends on Authentik's sign-in page), refusal (4xx, no redirect), machine (the application answers, no
+// redirect). The DNS probes ask the LAN's shared address for each name and want exactly the declared answer.
+prometheus.exporter.blackbox "access" {
+	config = "{ modules: { page: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_matches_regexp: ['ak-flow-executor'] } }, sign_in: { prober: http, timeout: '15s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_not_matches_regexp: ['ak-flow-executor'] } }, refusal: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [400, 401, 403, 404, 405] } }, machine: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [200, 201, 202, 203, 204, 401, 403] } } } }"
+
+	target {
+		name    = "access-plex"
+		address = "https://plex.doku-lab.net/web/index.html"
+		module  = "page"
+		labels  = {host = "plex.doku-lab.net", door = "edge", check = "http", access = "page", path = "/web/index.html"}
+	}
+
+	target {
+		name    = "access-plex-identity"
+		address = "https://plex.doku-lab.net/identity"
+		module  = "machine"
+		labels  = {host = "plex.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/identity"}
+	}
+
+	target {
+		name    = "access-adguard"
+		address = "http://adguard.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "adguard.doku-lab.net", door = "direct", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-qbit"
+		address = "https://qbit.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "qbit.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-s3"
+		address = "https://s3.doku-lab.net/"
+		module  = "refusal"
+		labels  = {host = "s3.doku-lab.net", door = "edge", check = "http", access = "refusal", path = "/"}
+	}
+
+	target {
+		name    = "access-wiki"
+		address = "https://wiki.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "wiki.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-home"
+		address = "https://home.doku-lab.net/"
+		module  = "sign_in"
+		labels  = {host = "home.doku-lab.net", door = "cluster", check = "http", access = "sign-in", path = "/"}
+	}
+
+	target {
+		name    = "access-truenas"
+		address = "https://truenas.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "truenas.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-cloud"
+		address = "https://cloud.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "cloud.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-cloud-status-php"
+		address = "https://cloud.doku-lab.net/status.php"
+		module  = "machine"
+		labels  = {host = "cloud.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/status.php"}
+	}
+
+	target {
+		name    = "access-pve-lab"
+		address = "https://pve-lab.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pve-lab.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-pve-lab-api2-json-version"
+		address = "https://pve-lab.doku-lab.net/api2/json/version"
+		module  = "machine"
+		labels  = {host = "pve-lab.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api2/json/version"}
+	}
+
+	target {
+		name    = "access-vault"
+		address = "https://vault.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "vault.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-vault-alive"
+		address = "https://vault.doku-lab.net/alive"
+		module  = "machine"
+		labels  = {host = "vault.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/alive"}
+	}
+
+	target {
+		name    = "access-git"
+		address = "https://git.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "git.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-git-api-v1-version"
+		address = "https://git.doku-lab.net/api/v1/version"
+		module  = "machine"
+		labels  = {host = "git.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/v1/version"}
+	}
+
+	target {
+		name    = "access-git-v2"
+		address = "https://git.doku-lab.net/v2/"
+		module  = "machine"
+		labels  = {host = "git.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/v2/"}
+	}
+
+	target {
+		name    = "access-pfsense"
+		address = "https://pfsense.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pfsense.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-switch"
+		address = "https://switch.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "switch.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-homepage"
+		address = "https://homepage.doku-lab.net/"
+		module  = "sign_in"
+		labels  = {host = "homepage.doku-lab.net", door = "cluster", check = "http", access = "sign-in", path = "/"}
+	}
+
+	target {
+		name    = "access-phase"
+		address = "https://phase.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "phase.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-grafana"
+		address = "https://grafana.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "grafana.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-grafana-api-health"
+		address = "https://grafana.doku-lab.net/api/health"
+		module  = "machine"
+		labels  = {host = "grafana.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/health"}
+	}
+
+	target {
+		name    = "access-metrics"
+		address = "https://metrics.doku-lab.net/"
+		module  = "refusal"
+		labels  = {host = "metrics.doku-lab.net", door = "edge", check = "http", access = "refusal", path = "/"}
+	}
+
+	target {
+		name    = "access-logs"
+		address = "https://logs.doku-lab.net/"
+		module  = "refusal"
+		labels  = {host = "logs.doku-lab.net", door = "edge", check = "http", access = "refusal", path = "/"}
+	}
+
+	target {
+		name    = "access-headlamp"
+		address = "https://headlamp.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "headlamp.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-netbox"
+		address = "https://netbox.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "netbox.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-netbox-api"
+		address = "https://netbox.doku-lab.net/api/"
+		module  = "machine"
+		labels  = {host = "netbox.doku-lab.net", door = "cluster", check = "http", access = "machine", path = "/api/"}
+	}
+
+	target {
+		name    = "access-argocd"
+		address = "https://argocd.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "argocd.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-argocd-api-version"
+		address = "https://argocd.doku-lab.net/api/version"
+		module  = "machine"
+		labels  = {host = "argocd.doku-lab.net", door = "cluster", check = "http", access = "machine", path = "/api/version"}
+	}
+
+	target {
+		name    = "access-windmill"
+		address = "https://windmill.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "windmill.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-windmill-api-version"
+		address = "https://windmill.doku-lab.net/api/version"
+		module  = "machine"
+		labels  = {host = "windmill.doku-lab.net", door = "cluster", check = "http", access = "machine", path = "/api/version"}
+	}
+
+	target {
+		name    = "access-openproject"
+		address = "https://openproject.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "openproject.doku-lab.net", door = "cluster", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-openproject-api-v3"
+		address = "https://openproject.doku-lab.net/api/v3/"
+		module  = "machine"
+		labels  = {host = "openproject.doku-lab.net", door = "cluster", check = "http", access = "machine", path = "/api/v3/"}
+	}
+
+	target {
+		name    = "access-auth"
+		address = "https://auth.doku-lab.net/"
+		module  = "sign_in"
+		labels  = {host = "auth.doku-lab.net", door = "edge", check = "http", access = "sign-in", path = "/"}
+	}
+
+	target {
+		name    = "access-auth---health-ready"
+		address = "https://auth.doku-lab.net/-/health/ready/"
+		module  = "machine"
+		labels  = {host = "auth.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/-/health/ready/"}
+	}
+
+	target {
+		name    = "access-auth-application-o-grafana--well-known-openid-configuration"
+		address = "https://auth.doku-lab.net/application/o/grafana/.well-known/openid-configuration"
+		module  = "machine"
+		labels  = {host = "auth.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/application/o/grafana/.well-known/openid-configuration"}
+	}
+
+	target {
+		name    = "access-pve-management"
+		address = "https://pve-management.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pve-management.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-pve-management-api2-json-version"
+		address = "https://pve-management.doku-lab.net/api2/json/version"
+		module  = "machine"
+		labels  = {host = "pve-management.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api2/json/version"}
+	}
+
+	target {
+		name    = "access-pve-core"
+		address = "https://pve-core.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pve-core.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-pve-core-api2-json-version"
+		address = "https://pve-core.doku-lab.net/api2/json/version"
+		module  = "machine"
+		labels  = {host = "pve-core.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api2/json/version"}
+	}
+
+	target {
+		name    = "access-pve-infra"
+		address = "https://pve-infra.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pve-infra.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-pve-infra-api2-json-version"
+		address = "https://pve-infra.doku-lab.net/api2/json/version"
+		module  = "machine"
+		labels  = {host = "pve-infra.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api2/json/version"}
+	}
+
+	target {
+		name    = "access-pve-compute"
+		address = "https://pve-compute.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "pve-compute.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-pve-compute-api2-json-version"
+		address = "https://pve-compute.doku-lab.net/api2/json/version"
+		module  = "machine"
+		labels  = {host = "pve-compute.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api2/json/version"}
+	}
+
+	target {
+		name    = "access-jellyfin"
+		address = "https://jellyfin.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "jellyfin.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-jellyfin-health"
+		address = "https://jellyfin.doku-lab.net/health"
+		module  = "machine"
+		labels  = {host = "jellyfin.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/health"}
+	}
+
+	target {
+		name    = "access-seerr"
+		address = "https://seerr.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "seerr.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-seerr-api-v1-status"
+		address = "https://seerr.doku-lab.net/api/v1/status"
+		module  = "machine"
+		labels  = {host = "seerr.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/v1/status"}
+	}
+
+	target {
+		name    = "access-media"
+		address = "https://media.doku-lab.net/"
+		module  = "sign_in"
+		labels  = {host = "media.doku-lab.net", door = "cluster", check = "http", access = "sign-in", path = "/"}
+	}
+
+	target {
+		name    = "access-hubble"
+		address = "https://hubble.doku-lab.net/"
+		module  = "sign_in"
+		labels  = {host = "hubble.doku-lab.net", door = "cluster", check = "http", access = "sign-in", path = "/"}
+	}
+
+	target {
+		name    = "access-homeassistant"
+		address = "https://homeassistant.doku-lab.net/"
+		module  = "page"
+		labels  = {host = "homeassistant.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
+	}
+
+	target {
+		name    = "access-homeassistant-api"
+		address = "https://homeassistant.doku-lab.net/api/"
+		module  = "machine"
+		labels  = {host = "homeassistant.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/"}
+	}
+
+	target {
+		name    = "access-homeassistant-home-arpa"
+		address = "http://homeassistant.home.arpa/"
+		module  = "page"
+		labels  = {host = "homeassistant.home.arpa", door = "direct", check = "http", access = "page", path = "/"}
+	}
+}
+
+prometheus.exporter.blackbox "access_dns" {
+	config = "{ modules: { dns_plex: { prober: dns, timeout: '5s', dns: { query_name: 'plex.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_adguard: { prober: dns, timeout: '5s', dns: { query_name: 'adguard.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]20$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]20$'] } } }, dns_qbit: { prober: dns, timeout: '5s', dns: { query_name: 'qbit.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_s3: { prober: dns, timeout: '5s', dns: { query_name: 's3.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_wiki: { prober: dns, timeout: '5s', dns: { query_name: 'wiki.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_home: { prober: dns, timeout: '5s', dns: { query_name: 'home.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_truenas: { prober: dns, timeout: '5s', dns: { query_name: 'truenas.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_cloud: { prober: dns, timeout: '5s', dns: { query_name: 'cloud.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pve_lab: { prober: dns, timeout: '5s', dns: { query_name: 'pve-lab.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_vault: { prober: dns, timeout: '5s', dns: { query_name: 'vault.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_git: { prober: dns, timeout: '5s', dns: { query_name: 'git.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pfsense: { prober: dns, timeout: '5s', dns: { query_name: 'pfsense.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_switch: { prober: dns, timeout: '5s', dns: { query_name: 'switch.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_homepage: { prober: dns, timeout: '5s', dns: { query_name: 'homepage.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_phase: { prober: dns, timeout: '5s', dns: { query_name: 'phase.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_grafana: { prober: dns, timeout: '5s', dns: { query_name: 'grafana.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_metrics: { prober: dns, timeout: '5s', dns: { query_name: 'metrics.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_logs: { prober: dns, timeout: '5s', dns: { query_name: 'logs.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_headlamp: { prober: dns, timeout: '5s', dns: { query_name: 'headlamp.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_netbox: { prober: dns, timeout: '5s', dns: { query_name: 'netbox.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_argocd: { prober: dns, timeout: '5s', dns: { query_name: 'argocd.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_windmill: { prober: dns, timeout: '5s', dns: { query_name: 'windmill.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_openproject: { prober: dns, timeout: '5s', dns: { query_name: 'openproject.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_auth: { prober: dns, timeout: '5s', dns: { query_name: 'auth.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pve_management: { prober: dns, timeout: '5s', dns: { query_name: 'pve-management.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pve_core: { prober: dns, timeout: '5s', dns: { query_name: 'pve-core.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pve_infra: { prober: dns, timeout: '5s', dns: { query_name: 'pve-infra.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_pve_compute: { prober: dns, timeout: '5s', dns: { query_name: 'pve-compute.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_jellyfin: { prober: dns, timeout: '5s', dns: { query_name: 'jellyfin.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_seerr: { prober: dns, timeout: '5s', dns: { query_name: 'seerr.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_media: { prober: dns, timeout: '5s', dns: { query_name: 'media.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_hubble: { prober: dns, timeout: '5s', dns: { query_name: 'hubble.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]45$'] } } }, dns_homeassistant: { prober: dns, timeout: '5s', dns: { query_name: 'homeassistant.doku-lab.net', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]21$'] } } }, dns_homeassistant_home_arpa: { prober: dns, timeout: '5s', dns: { query_name: 'homeassistant.home.arpa', query_type: A, preferred_ip_protocol: ip4, validate_answer_rrs: { fail_if_none_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]91$'], fail_if_not_matches_regexp: ['IN[[:space:]]+A[[:space:]]+192[.]168[.]0[.]91$'] } } } } }"
+
+	target {
+		name    = "dns-plex"
+		address = "192.168.0.20:53"
+		module  = "dns_plex"
+		labels  = {host = "plex.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-adguard"
+		address = "192.168.0.20:53"
+		module  = "dns_adguard"
+		labels  = {host = "adguard.doku-lab.net", access = "page", door = "direct", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-qbit"
+		address = "192.168.0.20:53"
+		module  = "dns_qbit"
+		labels  = {host = "qbit.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-s3"
+		address = "192.168.0.20:53"
+		module  = "dns_s3"
+		labels  = {host = "s3.doku-lab.net", access = "refusal", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-wiki"
+		address = "192.168.0.20:53"
+		module  = "dns_wiki"
+		labels  = {host = "wiki.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-home"
+		address = "192.168.0.20:53"
+		module  = "dns_home"
+		labels  = {host = "home.doku-lab.net", access = "sign-in", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-truenas"
+		address = "192.168.0.20:53"
+		module  = "dns_truenas"
+		labels  = {host = "truenas.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-cloud"
+		address = "192.168.0.20:53"
+		module  = "dns_cloud"
+		labels  = {host = "cloud.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pve-lab"
+		address = "192.168.0.20:53"
+		module  = "dns_pve_lab"
+		labels  = {host = "pve-lab.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-vault"
+		address = "192.168.0.20:53"
+		module  = "dns_vault"
+		labels  = {host = "vault.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-git"
+		address = "192.168.0.20:53"
+		module  = "dns_git"
+		labels  = {host = "git.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pfsense"
+		address = "192.168.0.20:53"
+		module  = "dns_pfsense"
+		labels  = {host = "pfsense.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-switch"
+		address = "192.168.0.20:53"
+		module  = "dns_switch"
+		labels  = {host = "switch.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-homepage"
+		address = "192.168.0.20:53"
+		module  = "dns_homepage"
+		labels  = {host = "homepage.doku-lab.net", access = "sign-in", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-phase"
+		address = "192.168.0.20:53"
+		module  = "dns_phase"
+		labels  = {host = "phase.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-grafana"
+		address = "192.168.0.20:53"
+		module  = "dns_grafana"
+		labels  = {host = "grafana.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-metrics"
+		address = "192.168.0.20:53"
+		module  = "dns_metrics"
+		labels  = {host = "metrics.doku-lab.net", access = "refusal", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-logs"
+		address = "192.168.0.20:53"
+		module  = "dns_logs"
+		labels  = {host = "logs.doku-lab.net", access = "refusal", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-headlamp"
+		address = "192.168.0.20:53"
+		module  = "dns_headlamp"
+		labels  = {host = "headlamp.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-netbox"
+		address = "192.168.0.20:53"
+		module  = "dns_netbox"
+		labels  = {host = "netbox.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-argocd"
+		address = "192.168.0.20:53"
+		module  = "dns_argocd"
+		labels  = {host = "argocd.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-windmill"
+		address = "192.168.0.20:53"
+		module  = "dns_windmill"
+		labels  = {host = "windmill.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-openproject"
+		address = "192.168.0.20:53"
+		module  = "dns_openproject"
+		labels  = {host = "openproject.doku-lab.net", access = "page", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-auth"
+		address = "192.168.0.20:53"
+		module  = "dns_auth"
+		labels  = {host = "auth.doku-lab.net", access = "sign-in", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pve-management"
+		address = "192.168.0.20:53"
+		module  = "dns_pve_management"
+		labels  = {host = "pve-management.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pve-core"
+		address = "192.168.0.20:53"
+		module  = "dns_pve_core"
+		labels  = {host = "pve-core.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pve-infra"
+		address = "192.168.0.20:53"
+		module  = "dns_pve_infra"
+		labels  = {host = "pve-infra.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-pve-compute"
+		address = "192.168.0.20:53"
+		module  = "dns_pve_compute"
+		labels  = {host = "pve-compute.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-jellyfin"
+		address = "192.168.0.20:53"
+		module  = "dns_jellyfin"
+		labels  = {host = "jellyfin.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-seerr"
+		address = "192.168.0.20:53"
+		module  = "dns_seerr"
+		labels  = {host = "seerr.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-media"
+		address = "192.168.0.20:53"
+		module  = "dns_media"
+		labels  = {host = "media.doku-lab.net", access = "sign-in", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-hubble"
+		address = "192.168.0.20:53"
+		module  = "dns_hubble"
+		labels  = {host = "hubble.doku-lab.net", access = "sign-in", door = "cluster", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-homeassistant"
+		address = "192.168.0.20:53"
+		module  = "dns_homeassistant"
+		labels  = {host = "homeassistant.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+	}
+
+	target {
+		name    = "dns-homeassistant-home-arpa"
+		address = "192.168.0.20:53"
+		module  = "dns_homeassistant_home_arpa"
+		labels  = {host = "homeassistant.home.arpa", access = "page", door = "direct", check = "dns", path = ""}
+	}
+}
+
+prometheus.scrape "probe_access" {
+	targets         = prometheus.exporter.blackbox.access.targets
+	job_name        = "probe"
+	scrape_interval = "60s"
+	scrape_timeout  = "20s"
+	forward_to      = [prometheus.relabel.probes.receiver]
+}
+
+prometheus.scrape "probe_access_dns" {
+	targets         = prometheus.exporter.blackbox.access_dns.targets
+	job_name        = "probe"
+	scrape_interval = "60s"
+	scrape_timeout  = "10s"
+	forward_to      = [prometheus.relabel.probes.receiver]
+}
+// END access probes
