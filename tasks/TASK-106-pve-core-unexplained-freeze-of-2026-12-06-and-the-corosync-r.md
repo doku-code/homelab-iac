@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M023
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [proxmox, pve-core, reliability, corosync]
 depends_on: [TASK-105]
 related: [M023, GUIDE-proxmox-hosts]
@@ -18,6 +18,7 @@ tests_justification: ""
 verification_commands: []
 evidence:
 - '2026-12-07 the node froze again at 11:12:45Z (last journal line, corosync retransmission lists; no shutdown, panic or watchdog line) and stayed down until 13:38Z: the software watchdog and the panic settings did not reset it. Read after it came back: /sys/fs/pstore empty, no machine-check, EDAC or NVMe error line in either boot, both NVMe disks SMART PASSED with 0 media errors (the guests'' disk counts 9,607 error-log entries and 221 unsafe shutdowns, the system disk 626 and 60; not interpreted), kernel 7.0.14-30-pve, kernel.panic=10, hardlockup_panic=1, softlockup_panic=0. Who or what started it at 13:38Z is not known to the lead. Second unexplained stall in two days: the reset from outside the host (criterion 2) is what would have shortened it. What the platform did meanwhile is in the outage assessment (docs/investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md); the alerts it lacked are TASK-116.'
+- '2026-12-08 04:02:46Z (lead, read-only): pve-core left the cluster again, the fourth time (2026-12-06, 2026-12-07 11:12Z and 15:18Z, now). Verified: pve-management, pve-infra and pve-lab each logged ''host: 2 has no active links'' within one second of each other (04:02:46Z to 04:02:47Z) and a new membership without member 2 at 04:02:52Z; no ping, ''No route to host'' on ports 22 and 8006 at 04:11Z; quorum 4 of 5. Guests away: k3s-server-02, pg-01, dns-01, infra-edge-02, ts-router-01. Effects read at 04:12Z: k3s on servers 01 and 03 (2.3 and 1.4 GiB available, no memory pressure), every pod of server-02 rescheduled within about 5 minutes except Plane''s RabbitMQ (local volume), 8 pods Terminating on the lost node (left alone), PostgreSQL leader pg-03 with pg-02 streaming, every service name answered through infra-edge-01, ProxmoxHostSilent, KubernetesNodeNotReady and EtcdMembersMissing fired within 5 minutes (the alert path works this time). Nothing was touched on pve-core. A second, separate observation: between pve-core''s return (2026-12-07 20:58Z) and now, pve-management lost its corosync link for about 2 seconds 31 times, to every other host in turn (host 2: 12, host 4: 9, host 5: 6, host 3: 4), while pve-infra and pve-lab lost only their link to pve-management (4 and 7 times) and never to each other: the short link losses are on pve-management''s side, not pve-core''s. They are spread inside and outside the merge gate''s runs (5 in the 56 minutes without a gate from 00:52Z to 01:48Z), pve-management showed no memory, I/O or CPU pressure at 04:13Z, 293 MiB of swap in use, no interface errors. Not established: the cause of either; whether the two are related.'
 ---
 
 <!--
