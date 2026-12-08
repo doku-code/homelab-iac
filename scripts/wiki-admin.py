@@ -313,6 +313,11 @@ KINDS = {
                  "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
                  "copy of it elsewhere hides a loss, and Markdown inside the braces is not compared (reported though shown); "
                  "the line is the export file's",
+    "brackets-lost": "a bare pair of square brackets of the stored source is in the render's text without its brackets "
+                     "(markdown-it-mdc's inline span takes `[text]`; the export escapes such pairs, so this is a page "
+                     "exported before it or an escape that failed). Approximate: reported only when the render's text "
+                     "holds the pair's text but not `[text]` as often as the source holds the pair, so Markdown inside the "
+                     "brackets hides a loss, and so does a copy of `[text]` elsewhere; the line is the export file's",
 }
 
 
@@ -417,7 +422,7 @@ class Render(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.stack, self.capture = [], None
         self.items = {"headings": [], "cells": [], "code": [], "links": set()}
-        self.hrefs, self.outside, self.mermaid = [], [], []
+        self.hrefs, self.outside, self.prose, self.mermaid = [], [], [], []
         self.feed(text)
         self.close()
 
@@ -428,6 +433,7 @@ class Render(html.parser.HTMLParser):
         attrs = dict(attrs)
         if tag in self.BLOCK:
             self.outside.append("\n")
+            self.prose.append("\n")
         if tag == "a" and attrs.get("href"):
             self.hrefs.append(attrs["href"])
             self.items["links"].add(same_link(attrs["href"]))
@@ -450,6 +456,7 @@ class Render(html.parser.HTMLParser):
                 break
         if tag in self.BLOCK:
             self.outside.append("\n")
+            self.prose.append("\n")
         if self.capture and (tag == "pre" or tag in ("h1", "h2", "h3", "h4", "h5", "h6", "td", "th")) and not any(
                 c is self.capture for _, c in self.stack):
             kind, parts = self.capture
@@ -462,9 +469,17 @@ class Render(html.parser.HTMLParser):
             self.capture[1].append(data)
         if not self.inside("pre", "code", "script", "style"):
             self.outside.append(data)
+        if not self.inside("table", "pre", "script", "style"):
+            self.prose.append("c" if self.inside("code") else data)
 
     def text(self):
         return "".join(self.outside)
+
+    def prose_text(self):
+        """The text outside tables and code blocks, an inline code element as one letter: what a Markdown table left as
+        text would show its pipes in. A rendered table's cells are never read (a cell holding `a | b` is no pipe row),
+        and a code element does not leave its line's pipes looking bare."""
+        return "".join(self.prose)
 
 
 def expected(raw):
@@ -543,8 +558,7 @@ def link_target(page, href):
 def defects(path, render, pages):
     found = []
     text = render.text()
-    lines = text.split("\n")
-    if any(PIPE_ROW.match(line) and line.count("|") >= 2 for line in lines):
+    if any(PIPE_ROW.match(line) and line.count("|") >= 2 for line in render.prose_text().split("\n")):
         found.append("table-as-text")
     if "```" in text or re.search(r"(?m)^\s*~~~", text):
         found.append("fence-as-text")
@@ -588,6 +602,23 @@ def lost_braces(source, render, offset=0):
     return lost
 
 
+def lost_brackets(source, render, offset=0):
+    """The bare bracket pairs of the stored source (the export's own rule, bare_brackets) whose text the render's text
+    holds without the brackets, each with its line in the export's file. Bounded as KINDS says: a pair is looked for
+    literally (whitespace collapsed, entities and backslash escapes read as the render shows them), and only reported
+    when its inner text is shown, so a page whose pairs are all escaped is never reported."""
+    shown = " ".join(html.unescape(render.text()).split())
+    read = lambda text: " ".join(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(text)).split())  # noqa: E731
+    lost, wanted_so_far = [], {}
+    for number, pair in exporter().bare_brackets(source):
+        inner = read(pair[1:-1] if pair.endswith("]") else pair[1:])
+        wanted = read(pair)
+        wanted_so_far[wanted] = wanted_so_far.get(wanted, 0) + 1
+        if shown.count(wanted) < wanted_so_far[wanted] and inner and inner in shown:
+            lost.append({"line": number + offset, "text": pair})
+    return lost
+
+
 def source_offset(raw, source):
     """The number of lines of an export file before the source the wiki stores (front matter and leading heading)."""
     at = raw.find(source)
@@ -624,6 +655,9 @@ def compare(path, raw, page, pages):
     lost = lost_braces(source, render, source_offset(raw, source))
     if lost:
         out.append(("text-lost", lost))
+    lost = lost_brackets(source, render, source_offset(raw, source))
+    if lost:
+        out.append(("brackets-lost", lost))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out

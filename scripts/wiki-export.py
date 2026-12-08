@@ -642,7 +642,8 @@ def code_element(match):
 
 
 def for_the_wiki(text):
-    """A page's Markdown in the forms this wiki renders as meant (see above); fenced code is left as it is."""
+    """A page's Markdown in the forms this wiki renders as meant (see above, and escape_brackets); fenced code is left as
+    it is."""
     out, fence, block, last_row, opened = [], None, False, None, 0
     for line in text.split("\n"):
         opening = fence_opening(line)
@@ -674,7 +675,7 @@ def for_the_wiki(text):
         out.append(line)
     if block:  # a fence left open runs to the end of the page: a closing marker would land inside it, so no block
         del out[opened]
-    return "\n".join(out)
+    return escape_brackets("\n".join(out))
 
 # Text in braces outside code is dropped by the wiki's Markdown renderer (Wiki.js 3.8.1, frontend/src/renderers/
 # markdown.js; docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md), and Forgejo
@@ -864,6 +865,278 @@ def check_braces(written, origins=None, warnings=None, own=None):
     if problems:
         raise ValueError("text in braces outside code, which the wiki's renderer drops (markdown-it-mdc, markdown-it-attrs); "
                          "write it as code (`...`); nothing exported:\n  " + "\n  ".join(problems))
+
+
+# A bare pair of square brackets loses its brackets in the wiki's render: markdown-it-mdc 0.2.12's inline span rule,
+# registered before `link`, reads every `[` up to its matching `]` (or, with none, to the end of the inline text) as
+# `<span>` unless the character after that `]` is `(` or `[`, so `[verified: source]` is stored as
+# `<span>verified: source</span>`. Wiki.js 3.8.1 (frontend/src/renderers/markdown.js) wraps the rule: a footnote
+# reference `[^…`, a task-list marker `[ ] `/`[x] ` at the start of the inline text and a shortcut reference whose label
+# has a definition on the page are left to their own rules. markdown-it 15.0.3's `escape` rule runs before it, so a
+# backslash-escaped `\[` is plain text (read in the source; unverified live). The export therefore writes `\[` and `\]`
+# for every pair the span rule would take, outside code, and leaves links, references, footnotes, images, task lists,
+# definitions, HTML and front matter as they are; the Markdown in Git stays as Forgejo and editors read it.
+# docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md has the sources.
+DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:")
+ABBREVIATION = re.compile(r"^ {0,3}\*\[[^\]]+\]:")
+HTML_BLOCK_NAMES = ("address article aside base basefont blockquote body caption center col colgroup dd details dialog dir "
+                    "div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html "
+                    "iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary "
+                    "table tbody td tfoot th thead title tr track ul").split()
+HTML_BLOCK = re.compile(r"^ {0,3}</?(" + "|".join(HTML_BLOCK_NAMES) + r")(?:\s|/?>|$)", re.I)  # CommonMark type 6
+HTML_TAG_LINE = re.compile(r"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")                # type 7
+HTML_RAW_BLOCK = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.I)               # type 1
+LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
+TASK_MARKER = re.compile(r"\[[ xX]\] ")
+HEADING_MARK = re.compile(r"^ {0,3}#{1,6}(?: +|$)")
+INLINE_DESTINATION = re.compile(r"\]\((?:<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
+
+
+def reference_label(label):
+    """A reference label as markdown-it compares them (normalizeReference): trimmed, inner whitespace one space, case
+    folded."""
+    return " ".join(label.split()).casefold()
+
+
+def table_cells_at(line, start):
+    """[(begin, end)] of the cells of a table row (positions in line): split at each `|` neither escaped nor in a code
+    span, the outer pipes dropped."""
+    cells, at, ticks, begin = [], line.index("|", start) + 1, 0, None
+    begin = at
+    while at < len(line):
+        char = line[at]
+        if char == "\\":
+            at += 2
+            continue
+        if char == "`":
+            run = len(line[at:]) - len(line[at:].lstrip("`"))
+            ticks = 0 if ticks == run else ticks or run
+            at += run
+            continue
+        if char == "|" and not ticks:
+            cells.append((begin, at))
+            begin = at + 1
+        at += 1
+    if line[begin:].strip():
+        cells.append((begin, len(line)))
+    return cells
+
+
+def inline_texts(text):
+    """The page's inline texts as the renderer splits them, for the bracket rule: (the reference labels defined on the
+    page, [[(line index, begin, end)]]). A paragraph or list item runs over its lines, a heading is one line, each table
+    cell is its own. Not inline text: front matter, fenced and indented code, HTML blocks and comments, reference and
+    abbreviation definitions (a footnote's definition is: its text is)."""
+    lines = text.split("\n")
+    first = 0
+    if lines and lines[0] == "---":
+        first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
+    labels, blocks, block = set(), [], []
+    fence, comment, html, code, depth_before, blank_before, item_indent = None, None, None, False, 0, True, None
+
+    def close():
+        if block:
+            blocks.append(list(block))
+            block.clear()
+
+    for number in range(first, len(lines)):
+        raw = lines[number]
+        depth, line = quoted(raw)
+        start = len(raw) - len(line)
+        if fence and depth < fence[1]:
+            fence = None
+        if fence:
+            opening = fence_opening(quoted(raw, fence[1])[1])
+            if opening and opening.group(1)[0] == fence[0][0] and len(opening.group(1)) >= len(fence[0]) and not opening.group(2).strip():
+                fence = None
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if comment:
+            if depth < comment[0] or (line.strip() and indent < comment[1]):
+                comment = None
+            else:
+                comment = None if "-->" in line else comment
+                continue
+        if html:  # an HTML block: raw text to its end (a blank line, or the closing tag of <pre>, <script>, ...)
+            if html == "blank" and not line.strip():
+                html = None
+            else:
+                if html != "blank" and f"</{html}" in line.lower():
+                    html = None
+                continue
+        blank = not line.strip()
+        floor = 0 if item_indent is None else item_indent
+        if code and (blank or indent >= floor + 4):
+            continue
+        code = False
+        if not blank and blank_before and indent >= floor + 4 and "\t" not in line[:indent + 1]:  # indented code
+            close()
+            code = True
+            continue
+        if blank:
+            close()
+            blank_before = True
+            continue
+        if item_indent is not None and blank_before and indent < item_indent and not LIST_ITEM.match(line):
+            item_indent = None  # a block less indented than the item's text after a blank line ends the list
+        if HTML_COMMENT_BLOCK.match(line):
+            close()
+            if "-->" not in line[line.index("<!--") + 4:]:
+                comment = (depth, indent)
+            blank_before = False
+            continue
+        opening = fence_opening(line)
+        if opening:
+            close()
+            fence = (opening.group(1), depth)
+            continue
+        raw_block = HTML_RAW_BLOCK.match(line)
+        if raw_block or HTML_BLOCK.match(line) or (HTML_TAG_LINE.match(line) and not block):
+            close()
+            if not (raw_block and f"</{raw_block.group(1).lower()}" in line.lower()[raw_block.end():]):
+                html = raw_block.group(1).lower() if raw_block else "blank"
+            blank_before = False
+            continue
+        definition = DEFINITION.match(line)
+        if (definition and not definition.group(1).startswith("^")) or ABBREVIATION.match(line):
+            close()
+            if definition:
+                labels.add(reference_label(definition.group(1)))
+            blank_before = False
+            continue
+        if depth != depth_before:
+            close()
+        depth_before, blank_before = depth, False
+        item, heading = LIST_ITEM.match(line), HEADING_MARK.match(line)
+        if TABLE_ROW.match(line):
+            close()
+            blocks.extend([[(number, start + begin, start + end)] for begin, end in table_cells_at(line, 0)])
+            continue
+        if heading:
+            close()
+            blocks.append([(number, start + heading.end(), len(raw))])
+            continue
+        if item:
+            close()
+            item_indent = item.end() if item.group(2) else len(item.group(1)) + 1
+            block.append((number, start + item.end(), len(raw)))
+            continue
+        if definition:  # a footnote's definition: its text is inline text
+            close()
+            block.append((number, start + definition.end(), len(raw)))
+            continue
+        block.append((number, start + indent, len(raw)))
+    close()
+    return labels, blocks
+
+
+def bracket_pairs(s, labels):
+    """[(open, close or None)] for the brackets of one inline text s that the span rule takes (see above); None: no
+    `]` matches, and the span runs to the end of the text."""
+    masked = HTML_TAG.sub(lambda m: " " * len(m.group(0)), inline_code_and_comments(s))
+    pairs = []
+
+    def match(start):  # MDC's own scan: depth counted, a backslash skips the next character
+        at, depth = start + 1, 0
+        while at < len(s):
+            if s[at] == "\\":
+                at += 2
+                continue
+            if s[at] == "[":
+                depth += 1
+            elif s[at] == "]":
+                if depth == 0:
+                    return at
+                depth -= 1
+            at += 1
+        return None
+
+    def scan(at, end):
+        while at < end:
+            if s[at] == "\\":
+                at += 2
+                continue
+            if s[at] != "[" or masked[at] != "[":
+                at += 1
+                continue
+            # (the inline text is trimmed, as markdown-it trims it: `[x]` alone in a cell is no task marker)
+            if s.startswith("[^", at) or (not s[:at].strip() and TASK_MARKER.match(s.strip())):
+                at += 1
+                continue
+            close = match(at)
+            if close is None:
+                pairs.append((at, None))
+                at += 1
+                continue
+            label, after = s[at + 1:close], s[close + 1:close + 2]
+            if after == "(":  # an inline link or image: its label is inline text, its destination is not
+                scan(at + 1, close)
+                destination = INLINE_DESTINATION.match(s, close)
+                at = destination.end() if destination else close + 1
+                continue
+            if after == "[":  # a full or collapsed reference: a link when its label is defined, else plain text
+                second = match(close + 1)
+                if second is not None and reference_label(s[close + 2:second] or label) in labels:
+                    scan(at + 1, close)
+                    at = second + 1
+                else:
+                    at += 1
+                continue
+            if label.strip() and reference_label(label) in labels:  # a shortcut reference link (Wiki.js's guard)
+                scan(at + 1, close)
+                at = close + 1
+                continue
+            pairs.append((at, close))
+            scan(at + 1, close)
+            at = close + 1
+
+    scan(0, len(s))
+    return sorted(pairs)
+
+
+def _bracket_blocks(text):
+    """(lines, [(inline text, [(offset in it, line index, begin)], pairs)]) for the pages' inline texts with pairs."""
+    lines = text.split("\n")
+    labels, blocks = inline_texts(text)
+    out = []
+    for block in blocks:
+        s, starts = "", []
+        for number, begin, end in block:
+            starts.append((len(s), number, begin))
+            s += lines[number][begin:end] + "\n"
+        pairs = bracket_pairs(s, labels)
+        if pairs:
+            out.append((s, starts, pairs))
+    return lines, out
+
+
+def bare_brackets(text):
+    """[(line number, the pair as written)] for every bracket pair of this page that the span rule takes (see above):
+    the export escapes them, wiki-admin.py verify looks for each in the stored render."""
+    found = []
+    for s, starts, pairs in _bracket_blocks(text)[1]:
+        for opening, closing in pairs:
+            number = max(n for offset, n, _ in starts if offset <= opening)
+            end = closing + 1 if closing is not None else s.index("\n", opening)
+            found.append((number + 1, s[opening:end]))
+    return found
+
+
+def escape_brackets(text):
+    """text with a backslash before each bracket the span rule would take (see above); nothing else changed. Repeated
+    until no pair is left bare: escaping `[b]` in `[a][b]` makes `[a]`, plain text before, a span of its own."""
+    for _ in range(8):
+        lines, blocks = _bracket_blocks(text)
+        if not blocks:
+            return text
+        for s, starts, pairs in reversed(blocks):  # right to left: an insertion never moves a later one
+            marks = sorted({at for pair in pairs for at in pair if at is not None}, reverse=True)
+            for at in marks:
+                offset, number, begin = max(entry for entry in starts if entry[0] <= at)
+                column = begin + at - offset
+                lines[number] = lines[number][:column] + "\\" + lines[number][column:]
+        text = "\n".join(lines)
+    raise ValueError(f"square brackets still bare after 8 passes of escaping: {bare_brackets(text)[:3]}")
 
 
 def check_sensitive(name, text):
