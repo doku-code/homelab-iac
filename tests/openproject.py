@@ -357,6 +357,7 @@ def make_targets():
 def render_live():
     """The pinned chart rendered by helm with our values (raw text); None, with one SKIPPED line, without helm or download."""
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         print("SKIPPED: the live chart rendering (helm is not installed): the committed rendering "
               "(tests/fixtures/openproject/rendered.yaml) was checked instead; where helm is, it must equal the live one")
         return None

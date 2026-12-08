@@ -54,6 +54,7 @@ def render(release, chart, repo_var, version_var, values):
     version = make_var(version_var)
     assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{chart} chart is pinned"
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         raise ChartsUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", release, chart, "--repo", make_var(repo_var), "--version", version,
                              "--namespace", "monitoring", "-f", str(OBS / values)], capture_output=True, text=True)

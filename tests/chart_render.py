@@ -3,7 +3,11 @@
 ChartUnavailable is raised only when helm is not installed, or when the pinned chart cannot be downloaded on a machine
 that reaches nothing outside (the merge gate's steps unit). Any other helm error, or a download error where the
 Internet is reachable (a wrong repository name, say), fails the test.
+
+With CHART_RENDER_REQUIRED=1 in the environment (set where helm is part of the environment: the CI job, once its
+image carries helm, TASK-134), a missing helm is a failure too, never a SKIPPED; without it nothing changes.
 """
+import os
 import re
 import shutil
 import socket
@@ -28,6 +32,7 @@ def internet_reachable():
 def template(argv):
     """The output of `helm template <argv...>`."""
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"
         raise ChartUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", *argv], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr) and not internet_reachable():
