@@ -23,8 +23,8 @@ variable "profile" {
     error_message = "The CI runner runs on a node of the new cluster."
   }
   validation {
-    condition     = var.profile.vm_id >= 303 && var.profile.vm_id <= 305 && can(regex("^192\\.168\\.0\\.3[3-5]/24$", var.profile.ipv4))
-    error_message = "CI runners use VMIDs 303-305 and static 192.168.0.33-35/24 (302 and .32 are the deployment runner)."
+    condition     = var.profile.vm_id >= 303 && var.profile.vm_id <= 304 && can(regex("^192\\.168\\.0\\.3[34]/24$", var.profile.ipv4))
+    error_message = "CI runners use VMIDs 303-304 and static 192.168.0.33-34/24 (302 and .32 are the deployment runner, 305 and .35 the validation guest)."
   }
   validation {
     condition     = var.profile.cores >= 2 && var.profile.memory >= 4096 && var.profile.os_disk_gb >= 32

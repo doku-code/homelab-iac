@@ -49,7 +49,8 @@ address_roles:
 # Address plan as enforced by the variable validations of the OpenTofu roots (terraform/stacks/*/variables.tf).
 # "role" ties a range to the machines that use it (an IPAM role with the slug of the machine role).
 ranges:
-  - {start: 192.168.0.33, end: 192.168.0.35, role: ci-runner, description: "CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner; .34-.35 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)"}
+  - {start: 192.168.0.33, end: 192.168.0.34, role: ci-runner, description: "CI runners (VMIDs 303-304): .33 ci-runner-01, the trusted runner; .34 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)"}
+  - {start: 192.168.0.35, end: 192.168.0.35, role: validation-guest, description: "The merge gate's validation guest (VMID 305, root validation-guest, TASK-118, not applied yet): the CI block's last slot; no credential"}
   - {start: 192.168.0.40, end: 192.168.0.49, role: k3s-server, description: "k3s nodes (VMIDs 310-349)"}
   - {start: 192.168.0.50, end: 192.168.0.53, role: storage, description: "Storage VMs (VMIDs 350-353)"}
   - {start: 192.168.0.54, end: 192.168.0.59, description: "Infrastructure services outside k3s (ADR-020; VMIDs 354-359): .54 single sign-on, .55 observability"}
@@ -97,6 +98,7 @@ roles:
   - {name: Home automation, slug: home-assistant, color: 03a9f4}
   - {name: Deployment runner, slug: deploy-runner, color: ffc107}
   - {name: CI runner, slug: ci-runner, color: ffeb3b}
+  - {name: Validation guest, slug: validation-guest, color: 795548}
   - {name: Admin workstation, slug: admin-workstation, color: 00bcd4}
   - {name: Legacy service, slug: legacy-service, color: 9e9e9e}
   - {name: Tailscale router, slug: tailscale-router, color: 8bc34a}
@@ -444,6 +446,7 @@ iac_roots:
   - {root: deploy-runner, group: deploy_runner, role: deploy-runner, platform: debian-13}
   - {root: ci-runner, group: ci_runner, role: ci-runner, platform: debian-13}
   - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13, unapplied: true}
+  - {root: validation-guest, group: validation_guest, role: validation-guest, platform: debian-13, unapplied: true}
   - {root: k3s, group: k3s_cluster, role: k3s-server, platform: debian-13}
   - {root: storage, group: storage, role: storage, platform: debian-13}
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}
@@ -526,6 +529,16 @@ config_contexts:
         vmid_range: [372, 379]
         proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute, pve-management]
         minimum: {cores: 1, memory_mb: 256, disk_gb: 4}
+  - name: role-validation-guest
+    description: "Provisioning rules of the merge gate's validation guest (terraform/stacks/validation-guest)"
+    roles: [validation-guest]
+    data:
+      provisioning:
+        opentofu_root: terraform/stacks/validation-guest
+        ansible_group: validation_guest
+        vmid_range: [305, 305]
+        proxmox_hosts: [pve-compute]
+        minimum: {cores: 2, memory_mb: 4096, disk_gb: 32}
   - name: role-secrets
     description: "Provisioning rules of the secret store's VM (terraform/stacks/phase)"
     roles: [secrets]
