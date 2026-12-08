@@ -180,7 +180,7 @@ Applying them needs the metric names in `tests/observability.py`'s allow-lists a
 
 ## Open list: unmanaged or inconsistent, with the smallest correction
 
-Done in TASK-132 (changes no host): the inventory, this page, the report, the test, and item 7.
+Done in TASK-132 (changes no host): the inventory, this page, the report, the tests, and item 7.
 
 1. **Nothing configures automatic updates** on the Debian VMs, and whether the cloud image enables
    `unattended-upgrades` is assumed. Smallest correction: run the report once; then one small role (or a task in
@@ -204,15 +204,24 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
    nothing reporting it. Smallest correction: hold the PostgreSQL packages in role `patroni_postgresql` (as Alloy and
    Jellyfin are held) and move the minor version through the rolling procedure of
    `restart-postgresql-pending.yml`; a decision for the PostgreSQL owner.
-7. **Stale inventories that reach other machines.** `ansible/inventories/runner-migration.yml` named
-   `forgejo-runner-migration` at 192.168.0.31, which is `mgmt-vault-01` (CT 309) since the old host was emptied;
-   `make runner-configure` and `runner-migration-*` (no approval variable) would have configured the Vaultwarden
-   container as a runner. **Corrected**: the file holds no host, as `runner.yml` already does.
-   Still open, unchanged here because their state is not certain from the repository: `garage.yml` (.29) and
-   `tfstate.yml` (.30) name containers the handoff lists as removed; `homelab.yml`, the default inventory of
-   `ansible.cfg`, names `pve-lab` at 192.168.0.14, which is `pve-compute` now (`configure-workstation-host.yml`
-   targets `pve-lab` with it), and `deb13-monitoring`, deleted. Smallest correction: empty each like `runner.yml`
-   once the lead confirms nothing live uses them.
+7. **Stale inventories that reached other machines. Corrected**: each file is kept, lists no host and says why
+   (`runner.yml`'s form), so the targets that read it match nothing (Ansible stops at "no hosts matched").
+   - `runner-migration.yml`: `forgejo-runner-migration` at 192.168.0.31, which is `mgmt-vault-01` (CT 309). Through
+     it, `make runner-configure`, `runner-live-check`, `runner-migration-bootstrap` and `runner-migration-configure`
+     (none with an approval variable) reached the Vaultwarden container as a runner.
+   - `homelab.yml` (the default inventory of `ansible.cfg`): its `proxmox` group's `pve-lab` at 192.168.0.14, which
+     is `pve-compute`. Through it, `make workstations-check` and `workstations-verify` (no approval variable; the
+     latter's guard reads only tfvars) ran `configure-workstation-host.yml` in check mode as root against
+     `pve-compute`. `workstations-bootstrap` and `workstations-apply` need `WORKSTATIONS_HEADLESS_APPROVED`.
+     `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
+   - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
+     `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
+   - `garage.yml` (192.168.0.29) and `tfstate.yml` (192.168.0.30), used by `make garage-configure` and
+     `tfstate-configure` (no approval variable). The containers are gone and no current root or role assigns
+     those addresses.
+   Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
+   2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
+   current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.
 8. **Appliances report nothing**: TrueNAS's available system update is not exported (its exporter reports the
    version and apps' upgrades only), pfSense, the switch, the access point and Home Assistant OS report no version or
    pending update to the repository. Smallest correction: a `truenas_update_available` gauge in

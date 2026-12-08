@@ -12,8 +12,8 @@ tags: [patching, operations, observability, inventory]
 depends_on: []
 related: [GUIDE-operating-system-patching, TASK-131, TASK-130]
 related_decisions: []
-related_implementations: [services/os-patching/inventory.yaml, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml]
-related_tests: [tests/os-patching.py]
+related_implementations: [services/os-patching/inventory.yaml, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml, ansible/inventories/homelab.yml, ansible/inventories/runner-bootstrap.yml, ansible/inventories/garage.yml, ansible/inventories/tfstate.yml]
+related_tests: [tests/os-patching.py, tests/stage-a.py]
 tests_justification: ""
 verification_commands:
   - .venv/bin/python tests/os-patching.py
@@ -66,6 +66,10 @@ correction each (operator's directive of 2026-12-08, section 24).
 - [x] Proposed alerts, one per class: security upgrades pending for 7 days, reboot pending for 14 days, report stale.
 - [x] Open list with the smallest correction each; only corrections that change no host implemented
       (`runner-migration.yml` emptied: its 192.168.0.31 is mgmt-vault-01 now).
+- [x] Review round 1 (lead's brief of 2026-12-08): the Make target keeps the metrics of the hosts that answered and
+      fails with Ansible's code; no become and no apt cache write; the containers and Tailscale routers
+      `collected: false` with the reason; the kernel's ctime; the stale inventories homelab.yml (`pve-lab` .14),
+      runner-bootstrap.yml, garage.yml and tfstate.yml emptied, one commit each.
 - [ ] The lead runs the report once and records the observed state (a worker has no credentials).
 
 ## Verification
@@ -81,13 +85,16 @@ scripts/secrets.py run /netbox -- make os-patching-report        # the lead; liv
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/os-patching.py | classes complete; exactly-one membership; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only; probe and playbook run against the local machine | `.venv/bin/python tests/os-patching.py` | 8 tests passed (worker, 2026-12-08) |
+| tests/os-patching.py | classes complete (not_collected_because); exactly-one membership; play pattern matches `collected`; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only (no become, no apt cache file, ctime); version key never raises; probe and playbook run against the local machine; make target with a stand-in ansible-playbook (exit 4 keeps metrics and fails, no report means no metrics, exit 0 passes) | `.venv/bin/python tests/os-patching.py` | 11 tests passed (worker, 2026-12-08) |
+| tests/stage-a.py | the legacy `proxmox` group no longer resolves a node to 192.168.0.14 | `.venv/bin/python tests/stage-a.py` | not run whole: it first needs the doku.infra collection (homelab Forgejo); the changed block run alone with ansible-inventory passed |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| tests/os-patching.py | 8 tests passed | worker clone, TASK-132 branch | 2026-12-08 |
+| tests/os-patching.py | 8 tests passed | e1a14ea6 | 2026-12-08 |
+| tests/os-patching.py after review round 1 | 11 tests passed | worker branch worktree-task-132-os-patching | 2026-12-08 |
+| configure-workstation-host.yml `--list-hosts` with the default inventory | hosts (0) (was pve-lab at 192.168.0.14) | ff069f75 | 2026-12-08 |
 | playbook against the worker's own machine (local connection, unprivileged), normal and `--check` | host ok=2 changed=0; report.json written 0600; 9 measures plus the collection time, class from the test group | manual run in the job's scratch directory | 2026-12-08 |
 | live report on the homelab | not verified: needs the lead (NetBox token, SSH) | `make os-patching-report` | |
 
