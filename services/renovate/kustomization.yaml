@@ -1,5 +1,5 @@
 # What Argo CD applies for Renovate (services/argocd/apps/renovate.yaml, TASK-054): the namespace, the CronJob,
-# and config.js as a ConfigMap. The Secret renovate-token is not in Git: make renovate-deploy writes it.
+# and config.js (with versions.py and components.json, TASK-131) as a ConfigMap. The Secret renovate-token is not in Git: make renovate-deploy writes it.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -10,6 +10,9 @@ configMapGenerator:
     namespace: renovate
     files:
       - config.js
+      # The version metrics (TASK-131): the converter and the component list `make docs-maps` writes.
+      - versions.py
+      - components.json
 generatorOptions:
   # Stable name: nothing is pruned automatically, so hashed names would pile up. Every run is a new pod that
   # reads the current file, so no restart is needed after a change.

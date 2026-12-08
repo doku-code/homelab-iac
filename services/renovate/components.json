@@ -1,0 +1,1519 @@
+{
+ "components": [
+  {
+   "app": null,
+   "class": null,
+   "component": "Argo CD (chart argo-cd; server, repo server, controller, Redis)",
+   "constraint": true,
+   "deps": [
+    "argo-cd"
+   ],
+   "desired": "10.18.1",
+   "files": [
+    "Makefile"
+   ],
+   "id": "argo-cd-chart-argo-cd-server-repo-server-controller-redis",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "k3s (binary; with it CoreDNS, Traefik, metrics-server, local-path, ServiceLB)",
+   "constraint": false,
+   "deps": [
+    "k3s-io/k3s"
+   ],
+   "desired": "v1.35.8+k3s1",
+   "files": [
+    "ansible/roles/k3s/defaults/main.yml",
+    "ansible/vars/k3s-stage-a.yml"
+   ],
+   "id": "k3s-binary-with-it-coredns-traefik-metrics-server-local-path",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Cilium (pod network, Hubble)",
+   "constraint": true,
+   "deps": [
+    "cilium"
+   ],
+   "desired": "1.20.5",
+   "files": [
+    "ansible/roles/k3s/defaults/main.yml"
+   ],
+   "id": "cilium-pod-network-hubble",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "kube-vip (the cluster's shared address)",
+   "constraint": true,
+   "deps": [
+    "ghcr.io/kube-vip/kube-vip"
+   ],
+   "desired": "v1.3.2",
+   "files": [
+    "ansible/roles/k3s/defaults/main.yml"
+   ],
+   "id": "kube-vip-the-cluster-s-shared-address",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": "ingress",
+   "class": null,
+   "component": "cert-manager",
+   "constraint": false,
+   "deps": [
+    "cert-manager"
+   ],
+   "desired": "v1.21.3",
+   "files": [
+    "services/argocd/apps/ingress.yaml",
+    "Makefile"
+   ],
+   "id": "cert-manager",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": "storage",
+   "class": null,
+   "component": "csi-driver-nfs (NFS volumes, snapshots)",
+   "constraint": false,
+   "deps": [
+    "csi-driver-nfs"
+   ],
+   "desired": "4.13.6",
+   "files": [
+    "services/argocd/apps/storage.yaml",
+    "Makefile"
+   ],
+   "id": "csi-driver-nfs-nfs-volumes-snapshots",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": "headlamp",
+   "class": null,
+   "component": "Headlamp",
+   "constraint": false,
+   "deps": [
+    "headlamp"
+   ],
+   "desired": "0.46.0",
+   "files": [
+    "services/argocd/apps/headlamp.yaml",
+    "Makefile"
+   ],
+   "id": "headlamp",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "monitoring",
+   "class": null,
+   "component": "kube-state-metrics",
+   "constraint": false,
+   "deps": [
+    "kube-state-metrics"
+   ],
+   "desired": "9.1.1",
+   "files": [
+    "services/argocd/apps/monitoring.yaml",
+    "Makefile"
+   ],
+   "id": "kube-state-metrics",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "monitoring",
+   "class": null,
+   "component": "Alloy (cluster collector)",
+   "constraint": false,
+   "deps": [
+    "alloy"
+   ],
+   "desired": "1.16.0",
+   "files": [
+    "services/argocd/apps/monitoring.yaml",
+    "Makefile"
+   ],
+   "id": "alloy-cluster-collector",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "monitoring",
+   "class": null,
+   "component": "TrueNAS exporter (graphite-exporter)",
+   "constraint": false,
+   "deps": [
+    "quay.io/prometheus/graphite-exporter"
+   ],
+   "desired": "v0.17.0@sha256:c1a266f63a84fd11048ab6ad1552a4c497b14522d02823925247698e41eeac2b",
+   "files": [
+    "services/observability/truenas.yaml"
+   ],
+   "id": "truenas-exporter-graphite-exporter",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "monitoring",
+    "repository": "quay.io/prometheus/graphite-exporter"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "monitoring",
+   "class": null,
+   "component": "TrueNAS exporter (Python mapping script)",
+   "constraint": false,
+   "deps": [
+    "docker.io/library/python"
+   ],
+   "desired": "3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+   "files": [
+    "services/observability/truenas.yaml"
+   ],
+   "id": "truenas-exporter-python-mapping-script",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "monitoring",
+    "repository": "docker.io/library/python"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "homepage",
+   "class": null,
+   "component": "Homepage",
+   "constraint": false,
+   "deps": [
+    "ghcr.io/gethomepage/homepage"
+   ],
+   "desired": "v2.8.0@sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18",
+   "files": [
+    "services/homepage/deployment.yaml"
+   ],
+   "id": "homepage",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "homepage",
+    "repository": "ghcr.io/gethomepage/homepage"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "homepage",
+   "class": null,
+   "component": "Homepage (Python sidecars)",
+   "constraint": false,
+   "deps": [
+    "docker.io/library/python"
+   ],
+   "desired": "3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+   "files": [
+    "services/homepage/deployment.yaml"
+   ],
+   "id": "homepage-python-sidecars",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "homepage",
+    "repository": "docker.io/library/python"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "netbox",
+   "class": null,
+   "component": "NetBox (chart)",
+   "constraint": false,
+   "deps": [
+    "ghcr.io/netbox-community/netbox-chart/netbox"
+   ],
+   "desired": "8.3.107",
+   "files": [
+    "services/argocd/apps/netbox.yaml"
+   ],
+   "id": "netbox-chart",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "netbox",
+   "class": null,
+   "component": "NetBox (image)",
+   "constraint": false,
+   "deps": [
+    "ghcr.io/netbox-community/netbox"
+   ],
+   "desired": "v4.7.5",
+   "files": [
+    "services/netbox/values.yaml"
+   ],
+   "id": "netbox-image",
+   "image": {
+    "kind": "Helm values",
+    "namespace": "netbox",
+    "repository": "ghcr.io/netbox-community/netbox"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "netbox",
+   "class": null,
+   "component": "NetBox cache (Valkey)",
+   "constraint": false,
+   "deps": [
+    "docker.io/valkey/valkey"
+   ],
+   "desired": "9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b",
+   "files": [
+    "services/netbox/access.yaml"
+   ],
+   "id": "netbox-cache-valkey",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "netbox",
+    "repository": "docker.io/valkey/valkey"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "openproject",
+   "class": null,
+   "component": "OpenProject (chart)",
+   "constraint": false,
+   "deps": [
+    "openproject"
+   ],
+   "desired": "15.0.0",
+   "files": [
+    "services/argocd/apps/openproject.yaml",
+    "Makefile"
+   ],
+   "id": "openproject-chart",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "openproject",
+   "class": null,
+   "component": "OpenProject (image)",
+   "constraint": false,
+   "deps": [
+    "docker.io/openproject/openproject"
+   ],
+   "desired": "18.0.1-slim",
+   "files": [
+    "services/openproject/values.yaml"
+   ],
+   "id": "openproject-image",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "openproject",
+   "class": null,
+   "component": "OpenProject seeder (PostgreSQL client, pg_isready)",
+   "constraint": true,
+   "deps": [
+    "docker.io/postgres"
+   ],
+   "desired": "18.7-alpine",
+   "files": [
+    "services/openproject/values.yaml"
+   ],
+   "id": "openproject-seeder-postgresql-client-pg-isready",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": "openproject",
+   "class": null,
+   "component": "OpenProject cache (memcached)",
+   "constraint": false,
+   "deps": [
+    "docker.io/memcached"
+   ],
+   "desired": "1.6.45-alpine",
+   "files": [
+    "services/openproject/values.yaml"
+   ],
+   "id": "openproject-cache-memcached",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "plane",
+   "class": null,
+   "component": "Plane (chart plane-ce)",
+   "constraint": false,
+   "deps": [
+    "plane-ce"
+   ],
+   "desired": "1.9.2",
+   "files": [
+    "services/plane/kustomization.yaml",
+    "Makefile"
+   ],
+   "id": "plane-chart-plane-ce",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Plane (application images, planeVersion)",
+   "constraint": false,
+   "deps": [],
+   "desired": "v1.5.1",
+   "files": [
+    "services/plane/values.yaml"
+   ],
+   "id": "plane-application-images-planeversion",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "plane",
+   "class": null,
+   "component": "Plane bucket job (busybox)",
+   "constraint": false,
+   "deps": [
+    "docker.io/library/busybox"
+   ],
+   "desired": "1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
+   "files": [
+    "services/plane/values.yaml"
+   ],
+   "id": "plane-bucket-job-busybox",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "plane",
+   "class": null,
+   "component": "Plane attachment mirror (Python, suspended)",
+   "constraint": false,
+   "deps": [
+    "python"
+   ],
+   "desired": "3.13.18-alpine",
+   "files": [
+    "services/plane/mirror/cronjob.yaml",
+    "services/plane/mirror/verify.yaml"
+   ],
+   "id": "plane-attachment-mirror-python-suspended",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "plane",
+    "repository": "python"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "wiki",
+   "class": null,
+   "component": "Wiki.js (chart)",
+   "constraint": true,
+   "deps": [
+    "ghcr.io/requarks/charts/wiki"
+   ],
+   "desired": "3.8.1",
+   "files": [
+    "services/argocd/apps/wiki.yaml"
+   ],
+   "id": "wiki-js-chart",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "wiki",
+   "class": null,
+   "component": "Wiki.js (image)",
+   "constraint": true,
+   "deps": [
+    "ghcr.io/requarks/wiki"
+   ],
+   "desired": "3.8.1",
+   "files": [
+    "services/wiki/values.yaml"
+   ],
+   "id": "wiki-js-image",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "windmill",
+   "class": null,
+   "component": "Windmill",
+   "constraint": false,
+   "deps": [
+    "windmill"
+   ],
+   "desired": "4.0.324",
+   "files": [
+    "services/argocd/apps/windmill.yaml",
+    "Makefile"
+   ],
+   "id": "windmill",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "renovate",
+   "class": null,
+   "component": "Renovate",
+   "constraint": false,
+   "deps": [
+    "ghcr.io/renovatebot/renovate"
+   ],
+   "desired": "45.14.1",
+   "files": [
+    "services/renovate/cronjob.yaml"
+   ],
+   "id": "renovate",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "renovate",
+    "repository": "ghcr.io/renovatebot/renovate"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "renovate",
+   "class": null,
+   "component": "Renovate version metrics (Python)",
+   "constraint": false,
+   "deps": [
+    "docker.io/library/python"
+   ],
+   "desired": "3.13.18-alpine3.24",
+   "files": [
+    "services/renovate/cronjob.yaml"
+   ],
+   "id": "renovate-version-metrics-python",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "renovate",
+    "repository": "docker.io/library/python"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Release age of ghcr.io images (status renovate/stability-days)",
+   "constraint": false,
+   "deps": [],
+   "desired": "45.14.1",
+   "files": [
+    "services/renovate/cronjob.yaml"
+   ],
+   "id": "release-age-of-ghcr-io-images-status-renovate-stability-days",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Authentik",
+   "constraint": true,
+   "deps": [
+    "ghcr.io/goauthentik/server"
+   ],
+   "desired": "2026.8.5",
+   "files": [
+    "ansible/roles/authentik/defaults/main.yml"
+   ],
+   "id": "authentik",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Phase Console (backend, frontend)",
+   "constraint": true,
+   "deps": [
+    "docker.io/phasehq/backend"
+   ],
+   "desired": "v2.79.0",
+   "files": [
+    "ansible/roles/phase_console/defaults/main.yml"
+   ],
+   "id": "phase-console-backend-frontend",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Phase Console (Redis)",
+   "constraint": false,
+   "deps": [],
+   "desired": "alpine3.19",
+   "files": [
+    "ansible/roles/phase_console/defaults/main.yml"
+   ],
+   "id": "phase-console-redis",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Vaultwarden",
+   "constraint": true,
+   "deps": [
+    "docker.io/vaultwarden/server"
+   ],
+   "desired": "1.37.2",
+   "files": [
+    "ansible/roles/vaultwarden/defaults/main.yml"
+   ],
+   "id": "vaultwarden",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Observability VM (VictoriaMetrics)",
+   "constraint": true,
+   "deps": [
+    "docker.io/victoriametrics/victoria-metrics"
+   ],
+   "desired": "v1.157.0",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-victoriametrics",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Observability VM (vmalert)",
+   "constraint": true,
+   "deps": [
+    "docker.io/victoriametrics/vmalert"
+   ],
+   "desired": "v1.157.0",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-vmalert",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Observability VM (Alertmanager)",
+   "constraint": true,
+   "deps": [
+    "docker.io/prom/alertmanager"
+   ],
+   "desired": "v0.35.0",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-alertmanager",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Observability VM (Loki)",
+   "constraint": true,
+   "deps": [
+    "docker.io/grafana/loki"
+   ],
+   "desired": "3.6.11",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-loki",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Observability VM (Grafana)",
+   "constraint": true,
+   "deps": [
+    "docker.io/grafana/grafana"
+   ],
+   "desired": "13.3.1",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-grafana",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Alloy agent (every guest)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.22.0-1",
+   "files": [
+    "ansible/roles/alloy_agent/defaults/main.yml"
+   ],
+   "id": "alloy-agent-every-guest",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "PostgreSQL (Patroni cluster doku-pg), major version",
+   "constraint": false,
+   "deps": [],
+   "desired": "18",
+   "files": [
+    "ansible/roles/patroni_postgresql/defaults/main.yml"
+   ],
+   "id": "postgresql-patroni-cluster-doku-pg-major-version",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "pgBackRest",
+   "constraint": false,
+   "deps": [],
+   "desired": "2.60.1-1.pgdg13+1",
+   "files": [
+    "ansible/roles/pgbackrest/defaults/main.yml"
+   ],
+   "id": "pgbackrest",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "AdGuard Home",
+   "constraint": false,
+   "deps": [
+    "AdguardTeam/AdGuardHome"
+   ],
+   "desired": "v0.107.79",
+   "files": [
+    "ansible/roles/adguard_home/defaults/main.yml"
+   ],
+   "id": "adguard-home",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Edge proxy (Traefik)",
+   "constraint": false,
+   "deps": [
+    "traefik/traefik"
+   ],
+   "desired": "3.7.20",
+   "files": [
+    "ansible/roles/edge_proxy/defaults/main.yml"
+   ],
+   "id": "edge-proxy-traefik",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Edge proxy (cloudflared)",
+   "constraint": false,
+   "deps": [
+    "cloudflare/cloudflared"
+   ],
+   "desired": "2026.11.2",
+   "files": [
+    "ansible/roles/edge_proxy/defaults/main.yml"
+   ],
+   "id": "edge-proxy-cloudflared",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Forgejo runner (CI runner)",
+   "constraint": true,
+   "deps": [
+    "forgejo/runner"
+   ],
+   "desired": "13.0.0",
+   "files": [
+    "ansible/roles/forgejo_runner/defaults/main.yml"
+   ],
+   "id": "forgejo-runner-ci-runner",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Forgejo runner (deployment runner)",
+   "constraint": true,
+   "deps": [
+    "forgejo/runner"
+   ],
+   "desired": "13.0.0",
+   "files": [
+    "ansible/roles/deploy_runner/defaults/main.yml"
+   ],
+   "id": "forgejo-runner-deployment-runner",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "OpenTofu (deployment runner)",
+   "constraint": false,
+   "deps": [
+    "opentofu/opentofu"
+   ],
+   "desired": "1.13.9",
+   "files": [
+    "ansible/roles/deploy_runner/defaults/main.yml"
+   ],
+   "id": "opentofu-deployment-runner",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "OpenTofu and SOPS (operator workstation)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.13.9",
+   "files": [
+    "ansible/playbooks/configure-mgmt-control.yml"
+   ],
+   "id": "opentofu-and-sops-operator-workstation",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "CI runner images (labels homelab-iac, forgejo-theme)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.0.0",
+   "files": [
+    "ansible/roles/forgejo_runner/defaults/main.yml"
+   ],
+   "id": "ci-runner-images-labels-homelab-iac-forgejo-theme",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "CI runner image (label cem)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.0.3",
+   "files": [
+    "ansible/roles/forgejo_runner/defaults/main.yml"
+   ],
+   "id": "ci-runner-image-label-cem",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Proxmox Backup Server, major version",
+   "constraint": false,
+   "deps": [],
+   "desired": "4",
+   "files": [
+    "ansible/roles/pbs/defaults/main.yml"
+   ],
+   "id": "proxmox-backup-server-major-version",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "PBS exporter",
+   "constraint": false,
+   "deps": [
+    "natrontech/pbs-exporter"
+   ],
+   "desired": "0.11.0",
+   "files": [
+    "ansible/roles/pbs/defaults/main.yml"
+   ],
+   "id": "pbs-exporter",
+   "image": null,
+   "risk": "platform-base"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Tailscale subnet routers",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.102.4",
+   "files": [
+    "ansible/roles/tailscale_subnet_router/defaults/main.yml"
+   ],
+   "id": "tailscale-subnet-routers",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Garage (role for VM guests)",
+   "constraint": false,
+   "deps": [],
+   "desired": "2.4.1",
+   "files": [
+    "ansible/roles/garage/defaults/main.yml"
+   ],
+   "id": "garage-role-for-vm-guests",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Jellyfin",
+   "constraint": false,
+   "deps": [],
+   "desired": "12.4+deb13",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "jellyfin",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Seerr",
+   "constraint": false,
+   "deps": [
+    "seerr-team/seerr"
+   ],
+   "desired": "v3.5.2",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "seerr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Node.js (for Seerr)",
+   "constraint": true,
+   "deps": [
+    "node"
+   ],
+   "desired": "22.23.5",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "node-js-for-seerr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Radarr",
+   "constraint": false,
+   "deps": [
+    "Radarr/Radarr"
+   ],
+   "desired": "7.0.3.10918",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "radarr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Sonarr",
+   "constraint": false,
+   "deps": [
+    "Sonarr/Sonarr"
+   ],
+   "desired": "4.0.20.3014",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "sonarr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Prowlarr",
+   "constraint": false,
+   "deps": [
+    "Prowlarr/Prowlarr"
+   ],
+   "desired": "3.1.0.5799",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "prowlarr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "gitleaks",
+   "constraint": false,
+   "deps": [],
+   "desired": "8.30.1",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "gitleaks",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "docker-compose",
+   "constraint": false,
+   "deps": [],
+   "desired": "2.39.4",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "docker-compose",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Terraform (legacy roots' validation)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.16.1",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "terraform-legacy-roots-validation",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "OpenTofu (CI)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.13.9",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "opentofu-ci",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "kubectl (CI, kustomize)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.35.8",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "kubectl-ci-kustomize",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Python of the controller (CI)",
+   "constraint": false,
+   "deps": [],
+   "desired": "3.14.0",
+   "files": [
+    "ansible/roles/agent_worker/defaults/main.yml"
+   ],
+   "id": "python-of-the-controller-ci",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "not supported by Renovate",
+   "component": "Guest images (Debian cloud image, Debian LXC template) of the OpenTofu roots",
+   "constraint": false,
+   "deps": [],
+   "desired": "20261116-2664",
+   "files": [
+    "terraform/stacks/k3s/tests/k3s.tftest.hcl"
+   ],
+   "id": "guest-images-debian-cloud-image-debian-lxc-template-of-the-o",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Home Assistant OS",
+   "constraint": false,
+   "deps": [],
+   "desired": "18.4",
+   "files": [
+    "Makefile"
+   ],
+   "id": "home-assistant-os",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "bpg/proxmox provider (16 OpenTofu roots)",
+   "constraint": true,
+   "deps": [
+    "proxmox"
+   ],
+   "desired": "0.112.0",
+   "files": [
+    "terraform/stacks/k3s/versions.tf",
+    "terraform/stacks/authentik/versions.tf",
+    "terraform/stacks/ci-disposable/versions.tf",
+    "terraform/stacks/ci-runner/versions.tf",
+    "terraform/stacks/dns/versions.tf",
+    "terraform/stacks/edge/versions.tf",
+    "terraform/stacks/home-assistant/versions.tf",
+    "terraform/stacks/k3s/versions.tf",
+    "terraform/stacks/media/versions.tf",
+    "terraform/stacks/observability/versions.tf",
+    "terraform/stacks/phase/versions.tf",
+    "terraform/stacks/postgresql/versions.tf",
+    "terraform/stacks/pve-management-control/versions.tf",
+    "terraform/stacks/pve-media/versions.tf",
+    "terraform/stacks/pve-media-storage/versions.tf",
+    "terraform/stacks/storage/versions.tf",
+    "terraform/stacks/vaultwarden/versions.tf"
+   ],
+   "id": "bpg-proxmox-provider-16-opentofu-roots",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm) and its provider",
+   "constraint": false,
+   "deps": [
+    "git.doku-lab.net/doku-automation/doku-tofu-modules",
+    "proxmox"
+   ],
+   "desired": "v1.2.0",
+   "files": [
+    "terraform/stacks/deploy-runner/main.tf",
+    "terraform/stacks/ci-runner-pool/*.tf",
+    "terraform/stacks/disposable-vm/*.tf",
+    "terraform/stacks/deploy-runner/versions.tf"
+   ],
+   "id": "doku-tofu-modules-headless-vm-ci-runner-pool-deploy-runner-d",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Legacy Terraform roots (10), the example root and the local modules",
+   "constraint": false,
+   "deps": [
+    "proxmox"
+   ],
+   "desired": "0.112.0",
+   "files": [
+    "terraform/stacks/pve-core-garage/versions.tf",
+    "terraform/examples/cloud-image-vm/versions.tf",
+    "terraform/stacks/deb13-monitoring/versions.tf",
+    "terraform/stacks/pve-compute-forgejo-runner/versions.tf",
+    "terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf",
+    "terraform/stacks/pve-core-garage/versions.tf",
+    "terraform/stacks/pve-core-tfstate/versions.tf",
+    "terraform/stacks/pve-lab-controller/versions.tf",
+    "terraform/stacks/pve-lab-k3s/versions.tf",
+    "terraform/stacks/pve-lab-workstations/versions.tf",
+    "terraform/stacks/pve-tailscale-routers/versions.tf",
+    "terraform/stacks/pve-core-windmill/main.tf",
+    "terraform/modules/headless-vm/main.tf",
+    "terraform/modules/media-datastore/main.tf"
+   ],
+   "id": "legacy-terraform-roots-10-the-example-root-and-the-local-mod",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "not supported by Renovate",
+   "component": "Garage (S3)",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.3.0",
+   "files": [
+    "services/truenas/apps/garage.yaml"
+   ],
+   "id": "garage-s3",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "not supported by Renovate",
+   "component": "Plex",
+   "constraint": false,
+   "deps": [],
+   "desired": "1.3.25",
+   "files": [
+    "services/truenas/apps/plex.yaml"
+   ],
+   "id": "plex",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "qBittorrent behind Gluetun",
+   "constraint": false,
+   "deps": [],
+   "desired": "sha256:c2ee4191762f",
+   "files": [
+    "services/truenas/apps/qbit-vpn.yaml"
+   ],
+   "id": "qbittorrent-behind-gluetun",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "PBS installer assistant (Debian container that prepares the ISO)",
+   "constraint": false,
+   "deps": [],
+   "desired": "13-slim",
+   "files": [
+    "services/pbs/pbs.yaml"
+   ],
+   "id": "pbs-installer-assistant-debian-container-that-prepares-the-i",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "not supported by Renovate",
+   "component": "Proxmox Backup Server VM",
+   "constraint": false,
+   "deps": [],
+   "desired": "pbs",
+   "files": [
+    "services/truenas/vms/pbs.yaml"
+   ],
+   "id": "proxmox-backup-server-vm",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "unknown",
+   "component": "Forgejo, and the theme checked against its variables",
+   "constraint": false,
+   "deps": [],
+   "desired": "17.0.1",
+   "files": [
+    "services/forgejo/README.md"
+   ],
+   "id": "forgejo-and-the-theme-checked-against-its-variables",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Ansible (controller)",
+   "constraint": true,
+   "deps": [
+    "ansible"
+   ],
+   "desired": "14.4.0",
+   "files": [
+    "requirements-controller.txt"
+   ],
+   "id": "ansible-controller",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Python packages of the controller (paramiko, pytz)",
+   "constraint": false,
+   "deps": [
+    "paramiko",
+    "pytz"
+   ],
+   "desired": "4.0.0",
+   "files": [
+    "requirements-controller.txt"
+   ],
+   "id": "python-packages-of-the-controller-paramiko-pytz",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Infisical SDK and collection",
+   "constraint": false,
+   "deps": [
+    "infisicalsdk",
+    "infisical.vault"
+   ],
+   "desired": "1.0.16",
+   "files": [
+    "requirements-controller.txt",
+    "collections/requirements.yml"
+   ],
+   "id": "infisical-sdk-and-collection",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Ansible collections (third party)",
+   "constraint": false,
+   "deps": [
+    "ansible.posix",
+    "community.docker",
+    "community.proxmox",
+    "containers.podman",
+    "ansible.windows",
+    "netbox.netbox"
+   ],
+   "desired": "5.3.0",
+   "files": [
+    "collections/requirements.yml"
+   ],
+   "id": "ansible-collections-third-party",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "doku-infra collection (ours)",
+   "constraint": false,
+   "deps": [
+    "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz"
+   ],
+   "desired": "0.1.0",
+   "files": [
+    "ansible/requirements.yml"
+   ],
+   "id": "doku-infra-collection-ours",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "DokuLab SDKs (doku-secrets, doku-netbox, doku-plane)",
+   "constraint": false,
+   "deps": [
+    "doku-secrets",
+    "doku-netbox",
+    "doku-plane"
+   ],
+   "desired": "0.1.0",
+   "files": [
+    "requirements-doku.txt"
+   ],
+   "id": "dokulab-sdks-doku-secrets-doku-netbox-doku-plane",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "twine (SDK release upload)",
+   "constraint": false,
+   "deps": [],
+   "desired": "7.0.0",
+   "files": [
+    "requirements-sdk-upload.txt"
+   ],
+   "id": "twine-sdk-release-upload",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Agent harness (vendored)",
+   "constraint": false,
+   "deps": [
+    "PyYAML",
+    "pytest"
+   ],
+   "desired": ">=6.0",
+   "files": [
+    "tools/agent-harness/pyproject.toml",
+    "requirements-agents.txt"
+   ],
+   "id": "agent-harness-vendored",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "CI base image (node, publish-ci-base.yml)",
+   "constraint": true,
+   "deps": [
+    "docker.io/library/node"
+   ],
+   "desired": "22.23.5-bookworm",
+   "files": [
+    "services/ci-images/base/Dockerfile",
+    ".forgejo/workflows/publish-ci-base.yml"
+   ],
+   "id": "ci-base-image-node-publish-ci-base-yml",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "CI base image (Debian packages)",
+   "constraint": false,
+   "deps": [],
+   "desired": "bookworm",
+   "files": [
+    "services/ci-images/base/Dockerfile"
+   ],
+   "id": "ci-base-image-debian-packages",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "actions/checkout",
+   "constraint": false,
+   "deps": [
+    "https://code.forgejo.org/actions/checkout"
+   ],
+   "desired": "v6.0.0",
+   "files": [
+    ".forgejo/workflows/validate.yml",
+    ".forgejo/workflows/*.yml"
+   ],
+   "id": "actions-checkout",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Flux (Stage A demonstration)",
+   "constraint": false,
+   "deps": [
+    "fluxcd/flux2"
+   ],
+   "desired": "v2.9.5",
+   "files": [
+    "gitops/stage-a/bootstrap/gotk-components.yaml"
+   ],
+   "id": "flux-stage-a-demonstration",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "intentionally pinned",
+   "component": "Legacy Compose files (monitoring VM 208, Windmill CT210)",
+   "constraint": false,
+   "deps": [
+    "prom/prometheus",
+    "grafana/grafana",
+    "quay.io/prometheus/node-exporter",
+    "prompve/prometheus-pve-exporter",
+    "prom/alertmanager",
+    "prom/graphite-exporter",
+    "postgres",
+    "ghcr.io/windmill-labs/windmill"
+   ],
+   "desired": "v3.14.0",
+   "files": [
+    "services/monitoring/compose.yml",
+    "services/windmill/compose.yml"
+   ],
+   "id": "legacy-compose-files-monitoring-vm-208-windmill-ct210",
+   "image": null,
+   "risk": "ordinary"
+  }
+ ],
+ "repository": "Homelab/homelab-iac",
+ "rules": [
+  {
+   "description": "The OpenProject seeder's PostgreSQL image is a client (pg_isready) of the shared cluster: its major is the cluster's (ansible/roles/patroni_postgresql, patroni_postgresql_version), which moves by the major upgrade procedure, never by this pull request",
+   "enabled": false,
+   "matchFileNames": [
+    "services/openproject/values.yaml"
+   ],
+   "matchPackageNames": [
+    "docker.io/postgres"
+   ],
+   "matchUpdateTypes": [
+    "major"
+   ]
+  }
+ ]
+}
