@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
 source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
@@ -147,6 +147,54 @@ No credential is added anywhere: the repository is public, VictoriaMetrics' impo
 endpoint take anonymous requests from the cluster. A page edited by hand in the wiki is overwritten by the next change
 of its file. A page created by hand makes `WikiPagesNotPulled` fire. Both are intended.
 
+## Verifying the rendered pages
+
+`make wiki-status` and the alerts compare page counts: they prove that the publication ran, not that the
+documentation reads right. `make wiki-verify` (TASK-111) compares the pages themselves, read-only:
+
+```
+scripts/secrets.py run /wiki -- make wiki-verify                               # exit 1 on any difference
+scripts/secrets.py run /wiki -- make wiki-verify WIKI_VERIFY_FLAGS=--json      # details in .local/wiki-verify.json
+```
+
+It reads the branch `wiki` anonymously (a shallow clone without credentials: the tree the wiki pulls, with its
+`.wiki-export.json`), signs in as the local administrator (`WIKI_ADMIN_PASSWORD` from the environment, never an
+argument, never printed), and from then on sends only `GET`: `wiki-admin.py` refuses any other method once the
+comparison has begun. It lists the wiki's pages through the tree and reads each exported page by the hash of its path
+with its stored source and stored render ([Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md)).
+It prints one summary line, then one `path<TAB>kind` line per difference:
+
+| Kind | Meaning |
+|------|---------|
+| `manifest` | `.wiki-export.json` does not count the branch's pages |
+| `missing` | an exported page the wiki does not have |
+| `extra` | a wiki page outside the export (made by hand, or left by a pull: see "Removed and renamed pages") |
+| `title` | the title differs from the export's heading |
+| `source` | the stored source differs from the export: the pull did not apply |
+| `not-rendered` | the page has no stored render |
+| `render` | the stored render's headings, table cells (their words), code blocks (exact text) or link targets differ from the export: stale, or the Markdown rendered otherwise than meant |
+| `table-as-text`, `fence-as-text`, `frontmatter-as-text` | a table left as pipe text, a fenced block left as backticks, front matter shown as text |
+| `mermaid-not-drawn` | a Mermaid fence left as its source: Wiki.js draws one only inside a `::block-diagram` block, which the export does not write |
+| `unresolved-link` | a link in the render that leads to no page of the wiki |
+
+The defect kinds are those the export can produce; it writes no image and no admonition, and `tests/wiki.py` fails
+when an exported page holds one, so that a kind is added with it.
+
+**What it proves:** every exported page is in the wiki with the export's title and source, nothing else is, and the
+HTML the wiki stores for each page holds the export's headings, table cells, code and links without the listed
+defects.
+
+**What it does not prove:** what a reader's browser draws. Wiki.js renders Markdown only in a browser; a page imported
+from Git gets its HTML from a render queue that drives a headless browser (the Puppeteer extension), and has an empty
+render, or after a change the previous one, until that runs. `verify` checks that stored render, so on an instance
+without the extension it reports every page `not-rendered`: that is the finding, not a fault of the check. It does
+not check styling, the diagrams a block draws, the navigation or search, pages deeper than ten levels in the extra
+check (they are read by path but not listed), or access rights (it reads as the administrator; guests are denied).
+
+Seen by running this repository's export through markdown-it 14 (2026-12-08): with the site setting `multimdTable`,
+two tables separated by one blank line merge into one (3 pages); without it, a `|` inside a code span splits a cell
+(1 page). `verify` reports either as `render` on those pages.
+
 ## Read access and sensitive content
 
 - **Who can read**: only from the administration LAN and the cluster (`services/wiki/access.yaml`). Only signed-in
@@ -278,8 +326,9 @@ scripts/secrets.py run / /monitoring /postgresql /authentik -- make observabilit
 # 3. the freshness check: make windmill-push (publishes the check's code from this commit), one manual run of
 #    f/wiki/freshness, then enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again
 scripts/secrets.py run /windmill -- make windmill-push
-# 4. the wiki holds what the export published
+# 4. the wiki holds what the export published, and its pages read as exported
 scripts/secrets.py run /wiki -- make wiki-status
+scripts/secrets.py run /wiki -- make wiki-verify
 ```
 
 5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an

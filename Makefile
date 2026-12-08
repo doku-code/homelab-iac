@@ -2630,7 +2630,7 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
@@ -2821,6 +2821,13 @@ wiki-sync:
 
 wiki-status:
 	$(VENV)/bin/python scripts/wiki-admin.py status
+
+# Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
+# more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any
+# difference; WIKI_VERIFY_FLAGS=--json writes the details to .local/wiki-verify.json.
+#   scripts/secrets.py run /wiki -- make wiki-verify
+wiki-verify:
+	$(VENV)/bin/python scripts/wiki-admin.py verify $(WIKI_VERIFY_FLAGS)
 
 # ─────────────────────────────────────────────
 # OpenProject structure as code (TASK-094, docs/guides/openproject-structure.md): services/openproject/structure.yaml
