@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [483cedcb6790](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/483cedcb67904847a43d099897cd16ccec91c2b1/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [5277434ba28b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5277434ba28b9499d25d4d99f2d6a958468c8fa9/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -42,7 +42,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-043 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) | blocked | M015 | 2026-12-07 |
 | TASK-044 | [Vaultwarden in its own container: mgmt-vault-01 behind the edge pair](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-044-vaultwarden-in-its-own-container-mgmt-vault-01-behind-the-ed.md) | blocked | M015 | 2026-12-07 |
 | TASK-049 | [Forgejo program conventions: organization CI runners, branch protection, package and bot credentials](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-049-forgejo-program-conventions-organization-ci-runners-branch-p.md) | in-progress | M017 | 2026-12-04 |
-| TASK-054 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md) | in-progress | M017 | 2026-12-07 |
+| TASK-054 | [Renovate on k3s: scheduled CronJob, shared presets, explicit onboarding, pull requests only](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md) | in-progress | M017 | 2026-12-08 |
 | TASK-059 | [Independent sandbox consumer repository using only published artifacts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-059-independent-sandbox-consumer-repository-using-only-published.md) | planned | M020 | 2026-12-07 |
 | TASK-061 | [doku-netbox v0.2.0: disposable leases and plan-file allocation checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) | in-progress | M018 | 2026-12-07 |
 | TASK-064 | [Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) | in-progress | M016 | 2026-12-07 |
