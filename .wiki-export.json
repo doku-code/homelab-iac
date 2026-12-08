@@ -1,11 +1,11 @@
 {
   "generator": "scripts/wiki-export.py",
-  "pages": 162,
+  "pages": 166,
   "repositories": [
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "dedc551eb94ebf84e141cacebfc26ca9847e09bc",
+      "commit": "a24b9fd8456c1c7a018d17def694bfe380524a64",
       "documents": 116
     },
     {

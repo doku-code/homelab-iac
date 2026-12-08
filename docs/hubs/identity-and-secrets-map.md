@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [a331ad32c7f1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a331ad32c7f12ecf635fa51cb24da15a772d34e2/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [85e27b3439a7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85e27b3439a72bca463d6e74647a8b1a4a6d4941/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -85,7 +85,7 @@ The table lists paths, never values.
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan`, `make truenas-vms-plan` |
-| `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync`, `make wiki-theme`, `make wiki-theme-apply`, `make wiki-verify` |
+| `/wiki` | `make wiki-browser-check`, `make wiki-configure`, `make wiki-deploy`, `make wiki-markdown`, `make wiki-markdown-apply`, `make wiki-markdown-restore`, `make wiki-rerender-apply`, `make wiki-sync`, `make wiki-theme`, `make wiki-theme-apply`, `make wiki-verify` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |
 <!-- map:secret-paths:end -->
 

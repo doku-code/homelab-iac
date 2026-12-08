@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Wiki.js documentation portal
 
-> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [2eef1e1bcdd8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2eef1e1bcdd8ffd3234baa76fd1e363c5e610c64/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
+> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [f7e5605b6922](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f7e5605b692240b48081d80d3ce7974b67f4d8e7/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
 >
 > **Related:** [ADR-029 — Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) · [TASK-129 — Wiki.js in the Charcoal Titanium theme through its supported theme configuration](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) · [TASK-039 — Charcoal Titanium: one design system for the services' interfaces](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md) · [TASK-111 — Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) · [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) · [TASK-029 — Wiki.js 3 on k3s showing this repository's documentation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md) · [TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) · [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr)
 
@@ -175,6 +175,7 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `manifest` | `.wiki-export.json` does not count the branch's pages |
 | `missing` | an exported page the wiki does not have |
 | `extra` | a wiki page outside the export (made by hand, or left by a pull: see "Removed and renamed pages") |
+| `folder-without-page` | a folder of the wiki's tree with no page at its own path, so its menu entry answers "This page does not exist yet" (the menu links a folder to the page at its path). The export writes an index for every folder it creates, so this is a folder an earlier export left behind with its menu item, such as `/tasks` and `/milestones` since task records stay on Forgejo. The detail gives the entries it still holds; one that holds none is removed in the wiki (its file manager, or Administration → Navigation for the menu item): Git holds nothing of it |
 | `title` | the title differs from the export's heading |
 | `source` | the stored source differs from the export: the pull did not apply |
 | `not-rendered` | the page has no stored render |
@@ -182,6 +183,7 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `table-as-text`, `fence-as-text`, `frontmatter-as-text` | a table left as pipe text, a fenced block left as backticks, front matter shown as text |
 | `mermaid-not-drawn` | a Mermaid fence outside a diagram block, or the block's markers shown as text. The diagram itself is drawn in the reader's browser, so this proves the block form is stored, not the drawing |
 | `unresolved-link` | a link in the render that leads to no page of the wiki |
+| `soft-break` | the render's paragraphs or list items hold more `<br>` than the source asks for there (two trailing spaces, a backslash or a `<br>` tag, outside tables and code, indented code included): a plain newline shown as a line break, because the site's `lineBreaks` option was on when the page was rendered (see "Markdown options"). Counted per page and per kind of container, list items apart from other paragraphs, so that a break one asks for cannot hide another's; not placed: the detail gives the counts. A source's own breaks are not reported here; the browser check reports every one (below) |
 | `text-lost` | a text in braces of the stored source is not in the render's text (outside code): taken by the renderer, see below; the literal text is searched, so another copy hides a loss and Markdown inside the braces reads as lost |
 | `brackets-lost` | a bare `[text]` in the stored source whose text the render shows without its brackets (an inline span): a page exported before the export escaped them. It sees only bare pairs, never an escaped one; Markdown inside the brackets, or another copy, hides a loss |
 | `escape-not-shown` | an escaped `\[text\]` in the stored source (as the export writes it) whose text the render shows without its brackets: the escape did not render; bounded as `brackets-lost` |
@@ -234,10 +236,145 @@ After publication (the lead), the escaped form, which only the source proves:
 - (b) a heading with an escaped pair: its anchor, and the page title;
 - (c) a bare URL with brackets still links.
 
+### In a browser: `make wiki-browser-check`
+
+What `verify` cannot see, a reader's browser shows: `scripts/wiki-browser-check.py` drives a headless Firefox and reads
+each page after the wiki's scripts ran (TASK-111, TASK-129). Run on the operator workstation, where the Firefox snap
+and its `geckodriver` are installed:
+
+```
+scripts/secrets.py run /wiki -- make wiki-browser-check                                   # exit 1 on any failure
+scripts/secrets.py run /wiki -- make wiki-browser-check WIKI_BROWSER_PAGES="docs/guides/openproject"   # more pages
+```
+
+It visits, as a visitor without a session, the home page (it must show the sign-in) and the sign-in page, follows the
+Authentik control (it must reach `AUTHENTIK_URL`'s host, `auth.doku-lab.net`; nothing is entered), then signs in as
+the local administrator from the page, the one call that is not a `GET` (`PUT /_api/sites/{site}/auth/login`, as
+`wiki-admin.py` does; `WIKI_ADMIN_PASSWORD` from the environment, never an argument, never printed or written). It
+then reads the default pages (the portal, `docs/home`, `docs/hubs/architecture-map`, `docs/guides/wiki`: a diagram,
+tables, code and prose links between them) and those named, then every address of the side menu.
+
+- **Its own browser.** Firefox runs with a fresh profile in a directory of its own (`geckodriver --profile-root`, a
+  `wiki-browser-check-*` directory under `~/snap/firefox/common`, never the operator's profile). Geckodriver and
+  Firefox get only what they need of the environment (`PATH`, `HOME`, the locale, `XDG_*`, the display): none of the
+  values `secrets.py run` exports; the password reaches the page only as the sign-in script's argument.
+- **Its own driver.** Geckodriver listens on `127.0.0.1:4477`; when that port is taken the check stops (exit 2) and
+  says so. Before anything else is sent, the new session's `moz:profile` must lie under this run's profile directory
+  (compared by path components, so a sibling `<root>-x/…` is not under it): otherwise another account's or run's
+  geckodriver answered, and the check stops (exit 2) without sending the password or ending that session. This is a
+  collision guard, not proof against a hostile local process, which can answer with any profile path it likes.
+- **Cleaned up.** The browser is closed and the profile, with the session cookie, removed before the facts are
+  written, on a normal end, a failure, Ctrl-C, SIGTERM or SIGHUP. SIGKILL runs nothing: it leaves the profile
+  directory, a running geckodriver, which keeps the port (the next run stops on "port 4477 is taken"), and its
+  headless Firefox. End them as the account that ran the check, typed in its own shell (look first with `pgrep -a`
+  and the same arguments):
+
+  ```
+  pkill -u "$USER" -f '^[^ ]*geckodriver --port 4477 --profile-root [^ ]*/wiki-browser-check-[^ /]+$'
+  pkill -u "$USER" -f '^[^ ]*firefox[^ ]* .*-profile [^ ]*/wiki-browser-check-[^ /]+/'
+  ```
+
+  Both patterns are anchored at the start of the command line, so they cannot match a shell or `sudo` that runs
+  them (its command line starts with its own name), and the first names the port followed by `--profile-root`, so it
+  cannot match a geckodriver on 44770 or one started otherwise. Neither can match a person's own Firefox: that one is
+  not started with `-profile` under a `wiki-browser-check-*` directory (the snap's own profiles live in
+  `~/snap/firefox/common/.mozilla`), and `-u "$USER"` keeps to this account. Firefox's content processes carry no
+  profile path and end with their parent. The next run that finds the port free removes the
+  `wiki-browser-check-*` directories older than ten minutes, owned by this account and not links (no live run can
+  exist then); to do it at once: `rm -rf ~/snap/firefox/common/wiki-browser-check-*`.
+- **Its output.** Facts and full-page screenshots go to `.local/wiki-browser/` (`facts.json`, one PNG per page);
+  `wiki-browser-check.py --facts .local/wiki-browser/facts.json` evaluates a recorded run again without a browser,
+  and first prints that run's start time and address.
+
+One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the last line:
+
+| Kind | Fails when |
+|------|------------|
+| `unsettled` | the page's text kept changing or a spinner showed for 30 s (20 s for a menu address) |
+| `not-found` | a page or a menu address answers "This page does not exist": the sentence outside the page's content (`.page-contents`), where the wiki puts its own notice. A page that quotes the sentence, as this guide does, is not reported |
+| `no-content` | a page or a menu address whose content container (`.page-contents`) is absent or holds no text, whatever the wiki says: a missing page whose notice the check did not recognise (another wording, or a notice inside the container) still fails |
+| `diagram` | a `block-diagram` with no drawing in its shadow root (its error text in the detail), a Mermaid fence shown as code, or no diagram block at all on a page whose source in this repository has a Mermaid fence |
+| `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one (a list item's own code, nested lists and paragraphs are not its line) |
+| `empty-code` | a code block without text |
+| `backslash` | a visible backslash before a bracket, outside code |
+| `soft-break` | a `<br>` inside a paragraph or list item (tables and code apart): the site's `lineBreaks` on, or a render made while it was. It cannot tell a break the source asks for (two trailing spaces, a backslash, a `<br>` tag) from a soft one: the exported pages ask for none (see "Markdown options"); an SDK page that does fails here, and `wiki-verify` says whether it was asked for |
+| `colour` | the computed colour of the content text, a prose link, a code block or a table head (`thead`, the bar; its `th` cells are transparent upstream) differs from the palette (`tokens.json` through `theme.css`), or no page showed one |
+| `anonymous` | a visitor without a session is not sent to the sign-in |
+| `sso` | no Authentik control, or it leads elsewhere than the Authentik host |
+| `menu` | the side menu held no address |
+
+When the wiki reads as it should, the last line is `wiki-browser-check: PASS: <n> page(s), <m> menu address(es)`
+(exit 0); otherwise `wiki-browser-check: FAIL, <k> problem(s): …` (exit 1).
+
+**Live, first the negative control:** `scripts/secrets.py run /wiki -- make wiki-browser-check
+WIKI_BROWSER_PAGES=zz-no-such-page` must list `FAIL /zz-no-such-page: not-found: …` (or, if the notice is worded or
+placed otherwise, `FAIL /zz-no-such-page: no-content: …`) and end `wiki-browser-check: FAIL, …` with exit 1. A run
+that passes that page proves the check blind: stop and correct it before trusting a PASS. The evaluation is tested offline against
+recorded facts (`tests/wiki-browser.py`); the browser run itself needs the live wiki and is the lead's.
+
 The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
 `^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with
 the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's
 defaults) gives the old tree's 13 differences and none for the new one, with the setting on or off.
+
+## Markdown options
+
+The repository's Markdown is written for CommonMark and GFM, as Forgejo reads it. A new Wiki.js site reads it
+otherwise: the lead's browser check (2026-12-08) showed every wrapped source line as a line break ("… its one
+dependency, PyYAML, / comes / from PyPI:"), because the site's `editors.markdown.config` has `lineBreaks: true`. Those
+options are now owned by `scripts/wiki-admin.py` (`MARKDOWN`), planned and applied like the theme:
+`make wiki-markdown` reads and prints what would change. `make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes` (and
+`make wiki-configure`, as one of its steps) reads the site's whole `editors` object, writes a copy of it to
+`.local/wiki-editors-<time>.json` (mode 0600; site state, no secret; the path is printed), changes only the keys of
+`editors.markdown.config` that differ, sends the whole object back and requires to read back exactly what it sent,
+naming the first key that differs otherwise. Sending the whole object is right whether the server merges an update
+onto what it holds (what 3.8.1's `models/sites.ts` does, read in the source, not observed) or replaces it: the other
+editors and options (asciidoc, `isActive`, `multimdTable`, `quotes`, …) go back as they were. To put a copy back:
+`make wiki-markdown-restore WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json` (a plan), then the same with
+`WIKI_MARKDOWN_APPROVED=yes` (`wiki-admin.py markdown --restore <file> --apply`; it saves the current editors first and
+reads back the same way). It takes only such a copy: a file named `wiki-editors-*.json` directly in `.local/`, not a
+link. A site that answers no `editors.markdown.config` (another version, or an answer not the expected one) stops the
+update before anything is sent or saved; a PUT the wiki refuses names the copy saved just before it.
+
+What each option does, read in Wiki.js 3.8.1's `frontend/src/renderers/markdown.js` and its modules, and the value set:
+
+| Option | What the renderer does with it | Set |
+|--------|--------------------------------|-----|
+| `lineBreaks` | markdown-it's `breaks`: a single newline inside a paragraph becomes `<br>`. Git and Forgejo read it as a space; the sources wrap at about 120 columns | `false` |
+| `underline` | `modules/markdown-it-underline.js` renders emphasis written `_text_` as `<u>` instead of `<em>` | `false` |
+| `wikiLinks` | `modules/markdown-it-wikilinks.js` takes a MediaWiki link (a page name in double square brackets) as a link to that page, or to a glossary term; Forgejo shows the text. The export escapes such pairs anyway | `false` |
+| `typographer` | off by default; on, markdown-it rewrites straight quotes and `--` that Git shows as written | `false` (as it is) |
+| `allowHTML` | raw HTML in Markdown is rendered (sanitized) | `true`: the export writes a table cell's code as an HTML `<code>` element |
+| `linkify` | a bare URL becomes a link | `true`: GFM autolinks it too |
+
+Left to the site: `multimdTable` (see "Verifying the rendered pages": no exported page depends on it), `quotes` (used
+only by the typographer), `tabWidth` and `minimap` (the editor), `cjkFriendly` and `inlineMath` (syntax the sources
+do not use).
+
+**No source relies on a single newline showing as a break** (checked on the export of this change, 2026-12-08): a
+scan of every exported page's paragraphs, list items and blockquotes outside code for a short line without closing
+punctuation followed by another line found only prose wrapped at the column limit, lines before a list (which
+interrupts the paragraph either way) and continuation lines of list items; no paragraph of three or more short lines;
+the explicit breaks (two trailing spaces, a backslash) occur only inside code blocks. The SDK repositories' pages were
+not scanned offline (`make wiki-verify` reports a stale one as `soft-break`, see below).
+
+**The stored renders keep the options they were made with.** Wiki.js renders Markdown only in a browser: a page's
+HTML is stored when it is rendered, and an import renders a page only when its content changed. So after the options
+change, the export's pages are rendered again through the wiki's route for it: `make wiki-rerender` counts them (the
+pages of the branch `wiki` the wiki holds, by path; one it does not hold yet is counted apart: `make wiki-sync`
+first), `make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes` queues one render per page (`POST
+/_api/sites/{site}/pages/{id}/render`). A page made by hand in the wiki is not ours and is left alone unless
+`WIKI_RERENDER_FLAGS=--all` asks for every page the tree lists. The command stops at the first refusal and names the
+status it got: 401 (the session), 403, 404, 429 (the route's rate limit: run again later, it queues every page again),
+503 (no Puppeteer extension: use Administration → Utilities → Rerender All Pages, which renders in the administrator's
+own browser). Then wait for `make wiki-status` to show `jobs running: 0`, and run `make wiki-verify`.
+
+**Read in the source, not observed** (Wiki.js 3.8.1, `api/pages.ts` RE-RENDER PAGE, `helpers/rateLimit.ts`,
+`models/rendering.ts`, `api/system.ts`; the lead corrects this paragraph once seen live): the route answers 202 and
+the queue renders one page at a time through one headless browser, up to 30 s a page; it answers 503 without the
+Puppeteer extension; the administrator (`manage:system`) is exempt from its rate limit; `activeWorkers` in
+`/_api/system/info`, which `wiki-status` prints as "jobs running", counts the render queue's drain among the wiki's
+jobs; and once it is 0 after a rerender, `make wiki-verify` reports no `soft-break`.
 
 ## Theme (TASK-129)
 
@@ -320,6 +457,21 @@ scripts/secrets.py run /wiki -- make wiki-theme                               # 
 9. The login page: forced dark, charcoal header, grey primary button with a white label, upstream background image.
 10. Profile → Appearance → Light: the page switches to the light palette and stays readable. Set it back to *Site*.
 
+**Code blocks and table heads, as upstream draws them (checked in 3.8.1's `css/_page-contents.scss` and `App.vue`):**
+
+- `codeBlocksTheme` stays empty on purpose. With a name, `App.vue` (`applyCodeBlocksTheme`) injects that
+  highlight.js theme inside `.page-contents`, where it wins over the fallback palette by coming later. With none,
+  nothing is injected and the fallback palette paints the tokens (`.hljs-comment`, `.hljs-keyword`, … in
+  `_page-contents.scss`) from the `--content-code-*` properties the adapter sets from the tokens (`theme.css`:
+  comment and meta `fg-muted`, keyword `series-6`, string `series-3`, number and type `series-2`, title `series-4`,
+  attribute `series-1`, addition `success`). No highlight.js theme is the palette, so any name would replace it. A
+  reader with a colour-vision setting gets `github` whatever the site says (upstream, `App.vue`).
+- A table head's cells are transparent on purpose. `_page-contents.scss` paints the head as one bar on `thead`
+  (`--content-table-head`, a gradient to `--content-table-head-grade`) and sets `thead th { background-color:
+  transparent }` so that the cells do not tint over it, column by column. The adapter sets both to `surface-active`
+  and the head's text to `fg`. So `th` reads `rgba(0, 0, 0, 0)` and `thead` holds the colour; only a row header in the
+  body (HTML, which the export does not write) keeps a `th` wash of its own. `make wiki-browser-check` reads `thead`.
+
 **Not themed, and why:**
 
 - **The administration** (`/_admin`): `App.vue` gives it fixed brand colours (`ADMIN_COLORS`, a blue, a green and
@@ -338,6 +490,11 @@ scripts/secrets.py run /wiki -- make wiki-theme                               # 
   DokuLab mark exists, it goes up through `PUT /_api/sites/{site}/images/{logo|favicon}` in the same tool.
 - **Fixed state colours** (`--q-positive`, `--q-negative`, used by notifications): fixed in `App.vue`, with no
   setting for them.
+- **The top bar's icon buttons** (`components/HeaderNav.vue`, 3.8.1): each button names a Quasar colour in its
+  template: New page `la:plus-circle` `blue-4`, Library `mdi:museum-outline` `positive`, Inbox `mdi:inbox-full`
+  `amber` (its badge `negative`), Administration `la:tools` `pink`; search, appearance and sign-in are `white`. A
+  `color` prop is a Quasar class (`text-blue-4`, …), not a theme setting or a custom property, and those classes are
+  not stable selectors: upstream's choice, as for the administration.
 - **The font**: Geist is not shipped by Wiki.js and is not loaded from elsewhere, so Inter stands in.
 
 ## Read access and sensitive content
@@ -547,6 +704,9 @@ scripts/secrets.py run /windmill -- make windmill-push
 # 4. the wiki holds what the export published, and its pages read as exported
 scripts/secrets.py run /wiki -- make wiki-status
 scripts/secrets.py run /wiki -- make wiki-verify
+# 4b. what a reader's browser shows: the negative control first (it must FAIL on not-found), then the pages
+scripts/secrets.py run /wiki -- make wiki-browser-check WIKI_BROWSER_PAGES=zz-no-such-page
+scripts/secrets.py run /wiki -- make wiki-browser-check
 ```
 
 5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an
