@@ -80,7 +80,11 @@ REAPER_CHILD = r"""import concurrent.futures, multiprocessing, os, subprocess, s
 sys.path.append({fixtures!r})
 import reaper
 reaper.install()
-mode, run_dir = sys.argv[1], sys.argv[2]
+mode, run_dir, control_file = sys.argv[1], sys.argv[2], sys.argv[3]
+# A control that must survive: it carries the run's mark plus "0" (the mark's boundary), in a session of its own.
+control = subprocess.Popen(["sleep", "120"], env={{**os.environ, reaper.MARK: os.environ[reaper.MARK] + "0"}},
+                           start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(control_file, "w").write(str(control.pid))
 # Two grandchildren in sessions of their own that ignore TERM (their sleeps do not): one keeps the environment (and the
 # mark), one has none and lives in the run's directory, as a stub unit's process does.
 SPAWN = ("setsid sh -c 'trap \"\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 & "
@@ -122,11 +126,12 @@ with reaper.scope(run_dir):
 """
 
 
-def left_behind(case: str, run_dir: Path) -> list[str]:
-    """This account's processes with REAPER_CASE=<case> in their environment or their working directory in run_dir."""
+def left_behind(case: str, run_dir: Path, controls=()) -> list[str]:
+    """This account's processes with REAPER_CASE=<case> in their environment or their working directory in run_dir (the
+    controls aside)."""
     found = []
     for name in os.listdir("/proc"):
-        if not name.isdigit():
+        if not name.isdigit() or int(name) in controls:
             continue
         try:
             environ = Path(f"/proc/{name}/environ").read_bytes().split(b"\0")
@@ -139,16 +144,33 @@ def left_behind(case: str, run_dir: Path) -> list[str]:
     return found
 
 
-def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str]]:
-    """(exit status, stdout, stderr, processes left 1 s after the child's exit) of one run of REAPER_CHILD."""
+def running(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str], list[str]]:
+    """(exit status, stdout, stderr, processes left 1 s after the child's exit, controls that did not survive) of one
+    run of REAPER_CHILD. The reaper must also spare (TASK-122 review, major 3): a process whose working directory is a
+    sibling of the run's directory with a longer name (the "/" boundary), one in this test's own process group started
+    before the child (a process the run did not start), and one the child starts with its mark plus "0"."""
     run_dir = base / f"reaper-{mode}"
     run_dir.mkdir()
+    sibling = run_dir.with_name(run_dir.name + "0")
+    sibling.mkdir()
     case = f"{os.getpid()}-{mode}"
     env = {**os.environ, "REAPER_CASE": case}
     env.pop("TEST_PROCESS_MARK", None)
-    child = subprocess.Popen([sys.executable, str(base / "reaper_child.py"), mode, str(run_dir)], env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    plain = {k: v for k, v in os.environ.items() if k != "TEST_PROCESS_MARK"}
+    controls = {"sibling directory": subprocess.Popen(["sleep", "120"], cwd=sibling, env=plain),
+                "own group, started before": subprocess.Popen(["sleep", "120"], cwd=base, env=plain)}
+    control_file = base / f"reaper-{mode}.control"
+    child = subprocess.Popen([sys.executable, str(base / "reaper_child.py"), mode, str(run_dir), str(control_file)],
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     output = errors = ""
+    pids = {name: proc.pid for name, proc in controls.items()}
     try:
         if mode in ("term", "pool"):
             ready(child)
@@ -158,11 +180,16 @@ def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str]]:
         if child.poll() is None:
             child.kill()
         time.sleep(1)
-        left = left_behind(case, run_dir)
-        for line in left:  # never leave them for the next run, whatever this one asserts
+        if control_file.exists():
+            pids["mark plus 0"] = int(control_file.read_text())
+        dead = [name for name, pid in pids.items() if not running(pid)]
+        left = left_behind(case, run_dir, set(pids.values()))
+        for pid in [int(line.split()[0]) for line in left] + list(pids.values()):  # never leave one for the next run
             with contextlib.suppress(OSError):
-                os.kill(int(line.split()[0]), signal.SIGKILL)
-    return child.returncode, output, errors, left
+                os.kill(pid, signal.SIGKILL)
+        for proc in controls.values():
+            proc.wait()
+    return child.returncode, output, errors, left, dead
 
 
 def ready(child: subprocess.Popen) -> None:
@@ -230,8 +257,9 @@ def main():
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM)):
-            code, output, errors, left = reaper_case(base, mode)
+            code, output, errors, left, dead = reaper_case(base, mode)
             assert code == expected and left == [], (mode, code, left, output, errors[-2000:])
+            assert dead == [], f"{mode}: the reaper ended processes it must spare: {dead}"
             assert mode != "timeout" or output.strip() == "timed out 0", output
             assert mode != "fail" or "a failed check" in errors, errors[-2000:]
 

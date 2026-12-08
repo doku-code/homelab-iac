@@ -163,10 +163,15 @@ class Scope:
 
 
 def _children() -> set[int]:
+    """The children this process forked without exec (a process pool's workers: the same command line as this one).
+    A child that runs another program is found by its mark or not at all: the owner never ends a process only
+    because it started it."""
     me, found = os.getpid(), set()
+    own = Path("/proc/self/cmdline").read_bytes()
     for name in os.listdir("/proc"):
         with contextlib.suppress(OSError, ValueError, IndexError):
-            if name.isdigit() and int(Path(f"/proc/{name}/stat").read_text().rsplit(")", 1)[1].split()[1]) == me:
+            if name.isdigit() and int(Path(f"/proc/{name}/stat").read_text().rsplit(")", 1)[1].split()[1]) == me \
+                    and Path(f"/proc/{name}/cmdline").read_bytes() == own:
                 found.add(int(name))
     return found
 
