@@ -362,7 +362,9 @@ first), `make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes` queues one render 
 `WIKI_RERENDER_FLAGS=--all` asks for every page the tree lists. The command stops at the first refusal and names the
 status it got: 401 (the session), 403, 404, 429 (the route's rate limit: run again later, it queues every page again),
 503 (no Puppeteer extension: use Administration → Utilities → Rerender All Pages, which renders in the administrator's
-own browser). Then wait for `make wiki-status` to show `jobs running: 0`, and run `make wiki-verify`.
+own browser). Then wait for `make wiki-status` to show `jobs running: 0`, and run `make wiki-verify`. Ask at most
+once a minute: every `wiki-status` signs in, and the wiki's sign-in limit answered 429 for six minutes to a poll
+every 15 seconds (observed 2026-12-08; 166 pages were rendered in under ten minutes).
 
 **Read in the source, not observed** (Wiki.js 3.8.1, `api/pages.ts` RE-RENDER PAGE, `helpers/rateLimit.ts`,
 `models/rendering.ts`, `api/system.ts`; the lead corrects this paragraph once seen live): the route answers 202 and
