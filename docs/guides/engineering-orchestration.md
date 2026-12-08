@@ -1143,17 +1143,21 @@ that is a file or a link.
 Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
 `homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
 (TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column). This section
-describes what this repository's `renovate.json` does with the shared preset `#v1.1.0` it extends: one pull request
-per dependency and update (no patch group, no class groups: those are a proposal for preset v1.2.0, not in effect).
+describes what this repository's `renovate.json` does with the shared preset `#v1.2.0` it extends (adopted
+2026-12-08): the patches and digests of what Argo CD deploys on merge arrive as one pull request ("patch updates");
+the high-risk classes (control plane, Cilium, PostgreSQL, Authentik, backup tooling) each keep a branch of their own,
+minor and patch apart; everything else is one pull request per dependency and update. The gated packages no class
+takes (cert-manager, the CSI driver, Traefik) are kept out of the patch group by a rule of `renovate.json`.
 
-Renovate gives a vulnerability signal for PyPI pins only (OSV, when the preset enables it; v1.1.0 does not); images
-and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
+Renovate gives a vulnerability signal for PyPI pins only (OSV; preset v1.2.0 lists it on the Dependency Dashboard and
+opens no separate vulnerability pull requests); images and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
 whether the running version is vulnerable.
 
 1. **Class**, from `renovate.json` and the inventory row:
    - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
-     opened in the Monday window; a minor or patch after three days of release age, a digest or pin at once (the
-     preset gives them no release age: they carry no release of their own).
+     opened in the Monday window when it is a minor and in any night's window when it is a patch, a digest or a pin;
+     a minor or patch after three days of release age, a digest or pin at once (the preset gives them no release
+     age: they carry no release of their own).
    - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
      The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
      `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on

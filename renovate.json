@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "local>doku-platform/renovate-config#v1.1.0"
+    "local>doku-platform/renovate-config#v1.2.0"
   ],
   "argocd": {
     "managerFilePatterns": [
@@ -268,6 +268,16 @@
         "natrontech/pbs-exporter"
       ],
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "With preset v1.2.0: the gated packages that no high-risk class of the preset takes (cert-manager, the CSI driver, Traefik) stay out of its patch group: each update its own pull request, behind its approval, both halves of a chart pair on one branch (same depName, same version)",
+      "matchPackageNames": [
+        "cert-manager",
+        "csi-driver-nfs",
+        "traefik/traefik"
+      ],
+      "groupName": null,
+      "groupSlug": null
     }
   ]
 }

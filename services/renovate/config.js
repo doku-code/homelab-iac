@@ -23,7 +23,7 @@ module.exports = {
   requireConfig: 'required',
   onboardingConfig: {
     $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-    extends: ['local>doku-platform/renovate-config#v1.1.0'],
+    extends: ['local>doku-platform/renovate-config#v1.2.0'],
   },
 
   // Nothing from a repository is executed: no post-upgrade commands.

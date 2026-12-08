@@ -22,7 +22,7 @@ DIR = ROOT / "services/renovate"
 REPOSITORIES = ["Homelab/homelab-iac", "doku-automation/doku-secrets-sdk", "doku-automation/doku-netbox-sdk", "doku-automation/doku-plane-sdk",
                 "doku-platform/renovate-config"]
 # Pinned to a tag: a commit to the presets repository cannot change every repository at once (review-054).
-PRESET = "local>doku-platform/renovate-config#v1.1.0"
+PRESET = "local>doku-platform/renovate-config#v1.2.0"
 FORGEJO = "git.doku-lab.net"
 
 
@@ -407,7 +407,8 @@ GATED = {
 
 def approval(rules, package, update_type):
     """dependencyDashboardApproval after renovate.json's rules, for rules matching by exact package name and update
-    type (the only forms the test admits for a rule that sets it); the preset (v1.1.0) sets none."""
+    type (the only forms the test admits for a rule that sets it). The preset (v1.2.0) adds approvals of its own (every
+    major; a minor of the control plane, Cilium or Authentik): they only add to what is resolved here."""
     value = False
     for rule in rules:
         if "dependencyDashboardApproval" not in rule:
