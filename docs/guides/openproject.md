@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, openproject, k3s, argocd, postgresql, garage]
 topics: [openproject, project-management, k3s, argocd, postgresql, garage, s3, secrets, backup, mcp]
 source_paths: [services/openproject/values.yaml, services/openproject/access.yaml, services/argocd/apps/openproject.yaml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, ansible/roles/patroni_postgresql/tasks/apps.yml, scripts/garage-buckets.py, scripts/ensure-secrets.py, tests/openproject.py]
@@ -157,7 +157,7 @@ Run after the deployment; record the observed output in TASK-092. Steps 1 to 5, 
 |---|---|---|---|
 | 1 | Secrets in the store | `scripts/secrets.py run /openproject -- sh -c 'env \| cut -d= -f1 \| grep ^OPENPROJECT_'` and the same for `/postgresql` with `^PG_APP_OPENPROJECT` (key names only, never a value) | `/openproject`: `OPENPROJECT_SECRET_KEY_BASE`, `OPENPROJECT_ADMIN_PASSWORD`, `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY`; `/postgresql`: `PG_APP_OPENPROJECT_PASSWORD` |
 | 2 | Secrets in the cluster | `kubectl --context doku-lab -n openproject get secrets` | `openproject-secret-key-base`, `openproject-database`, `openproject-s3-credentials`, `openproject-seed-admin`, then the chart's `openproject-core`, `-s3`… after the sync (no value displayed) |
-| 3 | Database and extensions | on the leader as `postgres`: `psql -d openproject -Atc "select extname, extnamespace::regnamespace from pg_extension order by 1"` and `psql -Atc "select rolsuper from pg_roles where rolname='openproject'"` | `btree_gist|pg_catalog`, `pg_trgm|pg_catalog`, `plpgsql|pg_catalog`, `unaccent|pg_catalog`; `f` |
+| 3 | Database and extensions | on the leader as `postgres`: `psql -d openproject -Atc "select extname, extnamespace::regnamespace from pg_extension order by 1"` and `psql -Atc "select rolsuper from pg_roles where rolname='openproject'"` | `btree_gist\|pg_catalog`, `pg_trgm\|pg_catalog`, `plpgsql\|pg_catalog`, `unaccent\|pg_catalog`; `f` |
 | 4 | Bucket, quota, CORS | `make garage-buckets-plan` after the apply | `Garage matches services/garage/buckets.yaml` (exit 0); the plan before the apply listed `would set the quota` and `would set the CORS rules` |
 | 5 | First sync | `make openproject-status` | `application openproject: Synced Healthy`; web and worker `1/1`; seeder Job `Complete` (or already replaced); `health check: HTTP 200` |
 | 6 | Demo data replaced | **first** create the first real project (`make openproject-structure-apply` creates them all, [structure guide](openproject-structure.md#live-checklist-the-lead)), **then** delete the seeded demonstration projects: `make openproject-admin-demo-plan`, then `make openproject-admin-demo-apply OPENPROJECT_DEMO_REMOVAL_APPROVED=yes`. They delete `demo-project` and `your-scrum-project` by exact identifier, only once every DokuLab project exists, and list any other project as kept (by hand, the fallback: *Administration → Projects*). The seeder runs at every sync and seeds the demonstration projects whenever no project exists: deleted in the other order, the next sync (any change, a self-heal, a retry) brings them back | only the projects created on purpose remain, also after the next sync; deletion is a background job (a minute) |

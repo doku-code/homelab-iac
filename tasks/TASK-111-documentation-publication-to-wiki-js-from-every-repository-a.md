@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - wikijs
 - forgejo
@@ -27,6 +27,9 @@ evidence:
 - '2026-12-07 15:16Z the leftover page ''tasks'' removed: the wiki''s tree held a page and a folder entry of that name; as administrator the page was read by its id (path ''tasks'', no children) and deleted through the wiki''s API; wiki-status then: 150 pages, the export of 45aae7f7 holds 150 (the same). Why the pull left it is not established; the guide''s section on removed pages has the case'
 - '2026-12-07 plane-sync apply (15:13-15:40Z) ran into the second pve-core outage: Plane''s RabbitMQ and MinIO volumes are on k3s-server-02; 135 operations, 132 reported failed (HTTP 500 and rate limits), the plan afterwards still shows 39 operations. To run again (plan, apply, export, plan) once Plane is whole; the OpenProject migration''s plan waits on it'
 - '2026-12-07 22:13Z-22:16Z and 22:49Z, read live (lead): wiki-status: 153 pages = the export of 74a3349f, then 154 = the export of 87503b05 after the Wiki publication job of that commit succeeded; Git storage enabled and healthy; the wiki''s own checker GET /_api/system/page-problems: 153 scanned, 0 problems; an anonymous request for a page: 404 (login required). NOT verified: the text of a rendered page against Git (Wiki.js 3.5 has no API to read a page; it needs a signed-in browser).'
+- '2026-12-08 rendered-page check (worker, branch task/task-111-wiki-verify, not run live): `wiki-admin.py verify` / `make wiki-verify` compares every page of the branch wiki with the page the wiki stores (tree listing, page by path hash with source and stored render; read-only after the sign-in); Wiki.js 3.5.0 renders Markdown only in a browser, so the stored render is what is checked and an instance without the Puppeteer extension leaves imported pages unrendered. tests/wiki.py PASS (clean tree, every difference kind, missing, extra, manifest, only GET); the lead runs `scripts/secrets.py run /wiki -- make wiki-verify` and records its summary line here'
+- '2026-12-08 after the first live wiki-verify (13 differences: 10 Mermaid fences left as code, 3 pages with two tables merged by the multimdTable setting), the worker made the export write the wiki''s forms (for_the_wiki: Mermaid inside ::block-diagram, a reference definition between adjacent tables, pipes in code cells as an HTML code element) and fixed the bare pipes of docs/guides/openproject.md at the source; the wiki''s markdown pipeline run in Node gives the live run''s 13 differences for the old export and 0 for the new one with the setting on or off; tests/wiki.py PASS. Not verified live: the lead reruns make wiki-verify after the next export and pull (expected: no difference)'
+- '2026-12-08 00:10Z, read live (lead): make wiki-verify run from the branch: export of 815cf6bb, 154 pages, the wiki lists 154, every page has a stored render; 13 pages differ: 10 mermaid-not-drawn, 3 render (two adjacent tables merged). The export fix (bec268be) is NOT yet published; expected after the next export and pull: no difference once no wiki job runs. The check compares the stored render, not a browser view.'
 program:
   repo: homelab-iac
   stage: planned

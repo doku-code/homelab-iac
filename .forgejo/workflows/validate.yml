@@ -304,6 +304,11 @@ jobs:
       - name: Test the lead's cleanup command offline
         run: .venv/bin/python tests/lead-cleanup.py
 
+      # Offline: Ansible renders the role for every kind of host, at HEAD and at the commit before the workstation
+      # joined (full history, fetch-depth 0 above).
+      - name: Test the workstation's Alloy agent (journal allow-list, other hosts unchanged) offline
+        run: .venv/bin/python tests/workstation-agent.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline
@@ -311,6 +316,11 @@ jobs:
           set -euo pipefail
           .venv/bin/python tests/netbox.py
           .venv/bin/python tests/windmill-k3s.py
+
+      # Offline: an in-memory NetBox; the script before doku-netbox and today's both read the vendored inventory the
+      # golden file was written from, never services/netbox/inventory.yaml (TASK-123).
+      - name: Test netbox-sync.py against its golden results from before doku-netbox offline
+        run: .venv/bin/python tests/netbox-equivalence.py
 
       - name: Test runner configuration offline
         run: .venv/bin/python tests/runner-connections.py

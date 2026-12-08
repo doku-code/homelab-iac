@@ -7,7 +7,7 @@ status: planned
 priority: medium
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags: []
 depends_on: []
 related:
@@ -19,7 +19,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-08: worker/task-125-disk-alerts 9974b8eb: DiskFillingUp (over 75 %, or over 60 % and full within 4 days by predict_linear over 1d; for 1h), chosen from 30 days of 39 filesystems read from VictoriaMetrics (36 never above 50 %, none reached 85 %); DiskAlmostFull unchanged; the workstation''s tmpfs /tmp measured (no other tmpfs) with TmpfsFilling; the runbook text names make lead-cleanup on mgmt-control-01. Replay in tests/observability.py (disk_rules): a 3-day fill from 53 % warns at 69.3 %, a 6-day fill at 75.0 %, the flat k3s roots and pve-compute''s emptied disk stay silent; tests/workstation-agent.py test_workstation_tmpfs. Both PASS, also under the gate units'' /proc view. NOT applied live.'
 program:
   repo: homelab-iac
   stage: planned

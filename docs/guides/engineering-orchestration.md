@@ -533,6 +533,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
      -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes -p RemoveIPC=yes
      checks: -p RestrictSUIDSGID=yes   (steps: absent, they build the relay's setgid directories; refused unless
              /dev/shm is nosuid; the run directory is below runs/, 2750 for the lead and the gate's group only)
+     -p "SystemCallFilter=~add_key keyctl request_key" -p SystemCallErrorNumber=EPERM   (both units; TASK-124)
      -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid
      -p PrivatePIDs=yes   (the service manager, `systemctl show -p Version`, must be 257 or later: otherwise, or
                            unreadable, refused, unless MERGE_GATE_ALLOW_NO_PRIVATE_PIDS=1: then a NOTE and
@@ -551,7 +552,7 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
              -p BindReadOnlyPaths=<code>/net/resolv.conf:/etc/resolv.conf -p BindReadOnlyPaths=<code>/net/hosts:/etc/hosts
              -p Environment=MERGE_GATE_NO_LOOPBACK=1
      -p ReadWritePaths=/srv/merge-gate/runs/run.<sha>.<mode and gate letters>.<time>.<pid>   (short: a socket path in the steps' TMPDIR is limited to 107 bytes)
-     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=8G -p TasksMax=4096 -p UMask=0077
+     -p KillMode=control-group -p RuntimeMaxSec=2h -p MemoryMax=5G -p OOMPolicy=stop -p TasksMax=4096 -p UMask=0077
      -p WorkingDirectory=<run> -p Environment=PATH=/usr/bin:/bin -p Environment=HOME=<run>/home ...
      -p Environment=MERGE_GATE_...=... /bin/bash --noprofile --norc <code>/merge-gate.sh <candidates.git> <sha>
      </dev/null
@@ -560,7 +561,15 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    The unit's environment is exactly that list; nothing of the lead's session reaches it, not even stdin. Only its
    run directory (0700, the gate's) is writable; it cannot create setuid or setgid files, `/tmp` and `/dev` are
    private, other processes are invisible (and, with `PrivatePIDs=`, in another PID namespace), the D-Bus socket directory is inaccessible (`-`: no error where it does not
-   exist), IPC objects go with it, and the whole cgroup is killed when it ends. The Docker socket is not needed:
+   exist), IPC objects go with it, and the whole cgroup is killed when it ends. **Kernel keyrings:** each unit gets a session
+   keyring of its own (`KeyringMode=private`, systemd's default for a service), but the gate account's user keyring and
+   its persistent keyring are shared by all its units and no search below sees them; no step uses keyrings, so both
+   units refuse `add_key`, `keyctl` and `request_key` with `EPERM` (a `~` list denies only those calls, every other
+   call stays allowed; without `SystemCallErrorNumber=` a denied call would kill the process with SIGSYS), and the
+   stamp says so (`syscall_deny=`). A unit therefore cannot leave a key behind for a later candidate's unit.
+   **Memory:** past its `MemoryMax` the kernel kills a process of the unit, and `OOMPolicy=stop` (set on the unit, not
+   left to the manager's `DefaultOOMPolicy=`) then stops the whole unit, which fails: never only the killed process
+   with the steps going on, where a test waiting for a subprocess to fail could take the kill for the refusal it expects. The Docker socket is not needed:
    `docker compose config` works without the daemon. Before and after each unit, the gate is refused while a process
    of `claude-gate` runs or a file of `claude-gate` exists outside `/srv/merge-gate/runs` (`find / /tmp /var/tmp
    /dev/shm /run -xdev -user claude-gate`). **No run can read an earlier one**: each run directory is removed right
@@ -733,9 +742,9 @@ the checkout (read), the controller venv and collections (written only by barrie
 takes its own `mktemp`); each Make check target keeps its TF_DATA_DIR and provider cache under its own
 `.local/tofu-check/<name>`. `merge-gate-steps.py --list` marks them `[concurrent]`.
 
-The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=8G`
+The gate runs at most `MERGE_GATE_JOBS` at a time (default 4, fewer on fewer CPUs granted, see the execution budget below: the steps unit's `MemoryMax=5G`
 holds for all steps together, and the machine is shared with the lead and the workers; with 6 the whole machine reached
-7.9 of 9 GB, so the steps unit also gets `MemoryHigh=6G`, above which the kernel reclaims and slows the unit before
+7.9 of 9 GB, so the steps unit also gets `MemoryHigh=4G` (both from the measured peaks, below), above which the kernel reclaims and slows the unit before
 anything outside it runs short; `1` runs every step alone, exactly as before; `lead-integrate.sh` passes it into the steps unit when the lead sets it,
 and the stamp names it as an override). Each step's output goes to its own log; the `ok`, `skip`, `FAIL` and `cancel`
 lines are printed in the plan's order, whatever order the steps end in. **After a failure** nothing new starts, the
@@ -805,7 +814,8 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
 - `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
   name starts with `merge-gate-`: the units `lead-integrate.sh` starts, the role's probe unit, and any other unit
   given such a name (so no other unit is). Each gets `CPUQuota=500%`, `CPUWeight=30`, `IOWeight=30`, `Nice=10`. A candidate cannot change it.
-- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`.
+- `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`,
+  `MemoryMax=infinity` (no hard limit, on purpose: see the memory below).
   `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
   --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
   is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
@@ -864,12 +874,20 @@ throttled in more than 25 % of its periods: then the budget set the pace, not th
 exports them as `homelab_ci_gate_unit_*{repository,job="<label> <mode>"}` (the CI dashboard's row "The merge gate's
 budget"). Older reports and units files still read.
 
-**Memory, a proposal** (15.4 GiB now; not applied, the role's defaults keep the interim values). Keep about 3.5 GiB
-for the desktop, the lead's session and the system. The steps unit keeps `MemoryHigh=6G`, and `MemoryMax` drops from
-8G to 7G until the reports' peaks say otherwise. The workers' slice gets `MemoryHigh=5G` and `MemoryMax=6G`: four
-sessions of about 0.5 GiB and one test run of 1 to 2 GiB. That gives 6 + 5 = 11 GiB of high marks with 4.4 GiB left,
-and 7 + 6 = 13 GiB of hard limits with 2.4 GiB left before swap. The gate's values are in `lead-integrate.sh` (a gate
-change); the slice's are role variables.
+**Memory, from the measured peaks** (TASK-118, 2026-12-07; the workstation has 15.4 GiB). The steps unit's memory
+peak under the CPU budget (the manager's summary, page cache included, 4 jobs; the budget allows 5 at most) was 2.3,
+1.9 and 1.7 GiB. The steps unit gets `MemoryHigh=4G` (about 1.7 times the highest) and `MemoryMax=5G`; the checks
+unit `MemoryMax=5G`. Past its `MemoryMax` the kernel kills inside the unit and the unit fails: a failed gate run, main
+does not move, nothing else is touched. The workers' slice keeps `MemoryHigh=6G` (no measured figure says otherwise)
+and gets **no** `MemoryMax`: past a slice's `MemoryMax` the kernel's OOM killer picks the process with the highest
+score in the whole slice (the largest: often a session itself, not the test that grew), and with this machine's
+`DefaultOOMPolicy=stop` the manager then stops that process's whole scope, which can be a session with its running
+commands and uncommitted work, whichever worker caused the pressure. `MemoryHigh` only reclaims and slows; the
+kernel's global OOM killer stays the last resort. So 4 + 6 = 10 GiB of high marks leave 5.4 GiB for the desktop, the
+lead's session and the system. The gate's values are in `lead-integrate.sh` (a gate change, tested by
+`expected_unit_argv`); the slice's are the role's, read back by its proof (`memory.high`, and `memory.max` = `max`).
+A report with `memory_high` above 0 says the steps were throttled: lower the jobs, or raise `MemoryHigh` from the
+peaks.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
 unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so
@@ -908,10 +926,57 @@ compares in the reports the steps unit's memory peak, the wall time and the self
 jobs (and, if the peak leaves room, a run with `MERGE_GATE_JOBS=6`) before changing the default. `MemoryHigh` throttles
 and never kills, and the unit is collected before the lead could read it, so the gate prints its own cgroup's
 `memory.events` counters in the timing line (`memory_high=<n> memory_max=<n>`, or `memory_events=unavailable`) and the
-report keeps them: a peak near 6G with a long wall time, or `high` above 0, means the steps were throttled: lower the
+report keeps them: a peak near 4G (the steps unit's `MemoryHigh`) with a long wall time, or `high` above 0, means the steps were throttled: lower the
 jobs. Steps now start with SIGPIPE at its default (before, they inherited systemd's `IgnoreSIGPIPE=yes`), so a
 `producer | head` under `pipefail` can exit 141 where it used to pass: compare such a failure with CI before blaming the
 gate.
+
+**Accepting a change to the units' properties** (TASK-124). `gate_argv` is built by the `lead-integrate.sh` that
+runs, which is always the lead's checkout of main: the integration of a change to the units' properties (a sandbox
+setting, a memory limit, a system call filter) runs its units under **main's old properties**, and the first run under
+the new ones is the next integration, of another candidate. If the new properties break a step, that run and every
+later one fail, the revert's included, until someone steps in (closed: main never moves on a failed run). The lead
+never lets a candidate's `lead-integrate.sh` move the real main (the candidate would authorize itself); before such
+an integration it runs the candidate's script once in a **throwaway clone** instead, where it can only move the clone's
+`main`. The script needs nothing more: it accepts any main checkout on `main` with a clean tree, takes its remote from
+`LEAD_INTEGRATE_REMOTE` (`origin`, here the lead's checkout as a local path) and keeps its stamps, log, report,
+`gate-refs.tsv` and worktree in the clone's `.local/`. It uses the **real** gate root `/srv/merge-gate` (leave
+`MERGE_GATE_ROOT` unset): `candidates.git`, the runs directory, the units' record and its lock, so
+`another integration is using /srv/merge-gate` keeps one heavy validation at a time in both directions. As the lead,
+when no integration runs, with the candidate's branch in the lead's checkout (here `task/task-124-keyrings`):
+
+```bash
+d=$(mktemp -d ~/.cache/gate-accept.XXXXXX)
+git clone -q ~/homelab-iac "$d/repo"                      # origin = the lead's checkout; the clone is on main
+git -C "$d/repo" fetch -q origin task/task-124-keyrings:task/task-124-keyrings
+git -C "$d/repo" show task/task-124-keyrings:scripts/lead-integrate.sh > "$d/lead-integrate.sh"
+git -C ~/homelab-iac rev-parse main origin/main > "$d/before"
+(cd "$d/repo" && LEAD_INTEGRATE_REPORT_PUSH=0 bash "$d/lead-integrate.sh" task/task-124-keyrings \
+   --no-push --accept-gate-change)
+git -C ~/homelab-iac rev-parse main origin/main | diff - "$d/before" && echo "real main unchanged"
+```
+
+`--no-push` keeps the clone's `main` local (its pre-push hook never runs); `LEAD_INTEGRATE_REPORT_PUSH=0` keeps the
+rehearsal's figures out of the CI metrics. Both are named in the stamp (`env_override=`), which lives in the clone and
+names the clone's merge commit, never one the real `main` gets, so the real pre-push hook cannot take it. Read the
+candidate's script before running it: it runs as the lead with the lead's `sudo`, and the clone protects the real
+`main` from the script as written, not from a hostile one. The run must show, in its output and in
+`$d/repo/.local/merge-gate/<sha>.{ok,report.md}`:
+
+- every `sudo -n systemd-run` line (trusted checks and steps) carries the new properties (for TASK-124:
+  `SystemCallFilter=~add_key keyctl request_key`, `SystemCallErrorNumber=EPERM`, `MemoryMax=5G`, `OOMPolicy=stop`,
+  the steps unit's `MemoryHigh=4G`), and the stamp has `syscall_deny=`;
+- `PASS` for main's gate. The steps unit runs main's `merge-gate.sh`, every step. The candidate's own unit is skipped
+  (`executor identical`) when only the script changed;
+- the same step results as the last real report in `~/homelab-iac/.local/merge-gate/`, a memory peak below
+  `MemoryHigh` and `memory_high` 0 (the clone has no earlier reports to compare with: compare by hand);
+- `real main unchanged`.
+
+Then integrate the candidate as usual, from the real checkout with main's script; its stamp names a different merge
+commit. Afterwards `rm -rf "$d"`. A failed rehearsal leaves its integration worktree in the clone and its
+`refs/heads/gate/<sha>` in `/srv/merge-gate/candidates.git`, recorded only in the clone's `gate-refs.tsv`: remove it
+(`git --git-dir=/srv/merge-gate/candidates.git update-ref -d refs/heads/gate/<sha>`) before deleting the clone. A
+passing run removes it itself. No offline test can prove the rehearsal; the lead records its outcome in the task.
 
 **The gate's environment** (`ansible/roles/agent_worker`, `tasks/merge_gate.yml`): the system account `claude-gate`
 (own group only, not in `agent-work`, no sudo, password locked, no login shell, no cron or at job; where

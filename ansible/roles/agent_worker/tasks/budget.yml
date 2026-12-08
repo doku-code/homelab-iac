@@ -45,6 +45,7 @@
       CPUWeight={{ agent_worker_slice_cpu_weight }}
       IOWeight={{ agent_worker_slice_io_weight }}
       MemoryHigh={{ agent_worker_slice_memory_high }}
+      MemoryMax=infinity
   register: agent_budget_slice
 
 # Not a handler: the proofs below must see the new values, and handlers run at the end of the play.
@@ -86,7 +87,7 @@
         or agent_budget_gate_probe.stdout_lines != [agent_budget_gate_cpu_max, agent_gate_cpu_weight | string, agent_gate_nice | string]
 
     # A scope in the slice, started as scripts/agent-worker.sh starts every worker command: it prints its cgroup and its
-    # slice's cpu.max and memory.high (bytes).
+    # slice's cpu.max, memory.high (bytes) and memory.max ("max": throttled, never killed by the slice's limit).
     # --expand-environment=no: systemd-run expands ${...} in the command itself otherwise, and the shell's ${cg%/*}
     # became empty (first live apply, 2026-12-07: the proof read /sys/fs/cgroup/cpu.max and failed; the budget applied).
     - name: Start a scope in the workers' slice
@@ -95,12 +96,12 @@
       ansible.builtin.command:
         argv: [sudo, -n, systemd-run, --scope, --quiet, --expand-environment=no, "--slice={{ agent_worker_slice }}", --,
                /bin/sh, -c,
-               'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup${cg%/*}/cpu.max" "/sys/fs/cgroup${cg%/*}/memory.high"']
+               'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup${cg%/*}/cpu.max" "/sys/fs/cgroup${cg%/*}/memory.high" "/sys/fs/cgroup${cg%/*}/memory.max"']
         stdin: ""
       register: agent_budget_slice_probe
       changed_when: false
       failed_when: >-
         agent_budget_slice_probe.rc != 0
-        or (agent_budget_slice_probe.stdout_lines | length) != 3
+        or (agent_budget_slice_probe.stdout_lines | length) != 4
         or not (agent_budget_slice_probe.stdout_lines[0] | regex_search('^' ~ (agent_budget_slice_cgroup | trim | regex_escape) ~ '/[^/]+\.scope$'))
-        or agent_budget_slice_probe.stdout_lines[1:] != [agent_budget_slice_cpu_max, agent_worker_slice_memory_high | human_to_bytes | string]
+        or agent_budget_slice_probe.stdout_lines[1:] != [agent_budget_slice_cpu_max, agent_worker_slice_memory_high | human_to_bytes | string, 'max']

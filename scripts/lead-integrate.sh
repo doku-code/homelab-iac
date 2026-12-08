@@ -125,10 +125,21 @@ stray_prune=${MERGE_GATE_STRAY_PRUNE-/var/lib/containerd /var/lib/docker /var/li
 # these are searched; the full search runs before the first unit and after the last, before main moves.
 write_set=${MERGE_GATE_WRITE_SET:-/tmp /var/tmp /dev/shm}  # an override for the offline tests
 keep_days=${MERGE_GATE_KEEP_DAYS:-14}
-runtime_max=2h memory_max=8G tasks_max=4096
+runtime_max=2h memory_max=5G tasks_max=4096
+# The kernel keyrings (TASK-124): systemd's default KeyringMode=private gives each unit a session keyring of its own, but
+# the gate account's user keyring and persistent keyring are shared by all its units and no search between units sees
+# them. No step uses keyrings, so both units refuse the three calls that reach them (EPERM, not a SIGSYS kill): no unit
+# can leave a key there for a later one. A deny-list keeps every other call as it was (systemd.exec(5)).
+keyring_calls="add_key keyctl request_key"
 # The steps unit shares this machine with the lead and the workers: above MemoryHigh the kernel reclaims the unit's own
 # memory and slows it down, so the machine keeps room before the unit reaches MemoryMax (TASK-112, review round 1).
-memory_high=6G
+# From the measured peaks (TASK-118, 2026-12-07, the steps unit under the CPU budget: 2.3, 1.9 and 1.7 GiB, page cache
+# included, 4 jobs; the budget allows 5 at most): MemoryHigh about 1.7 times the highest, MemoryMax one more GiB. Past
+# MemoryMax the kernel kills inside the unit and OOMPolicy=stop (pinned below, not left to the manager's default) stops
+# the whole unit, which fails: a failed gate run, main does not move. Never just the killed process with the unit going
+# on, where a step waiting for a subprocess to fail could take the kill for the failure it expected. The workers'
+# slice (the agent_worker role) keeps MemoryHigh=6G: 4 + 6 GiB of high marks leave 5.4 of the workstation's 15.4 GiB.
+memory_high=4G
 # The units' resource figures for the report (TASK-118): the lead reads each unit's cgroup counters every few seconds
 # while it runs (sample_unit below); LEAD_INTEGRATE_CGROUP_ROOT exists for the offline tests' fake tree.
 sample_every=${LEAD_INTEGRATE_SAMPLE_SECONDS:-2}
@@ -919,9 +930,11 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   gate_argv=(systemd-run --wait --pipe --collect --expand-environment=no --unit="$unit"
     -p User="$gate_user" -p Group="$gate_group"
     -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes "${setid_props[@]}" -p RemoveIPC=yes
+    -p SystemCallFilter="~$keyring_calls" -p SystemCallErrorNumber=EPERM
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
-    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p TasksMax="$tasks_max"
+    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p OOMPolicy=stop
+    -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$gate_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
     -p Environment=TMPDIR="$run" -p Environment=MERGE_GATE_TMPDIR="$run" -p Environment=MERGE_GATE_MODE="$mode"
@@ -1162,6 +1175,7 @@ stamp=$stamps/$sha.ok
   [[ -z $no_loopback ]] || printf 'no_loopback_env=%s\n' "$no_loopback"
   printf '%s' "$skipped_cases"
   printf 'network_limit=%s\n' "$edge_limit"
+  printf 'syscall_deny=%s (EPERM, both units)\n' "$keyring_calls"
   [[ -z $pid_note ]] || printf 'private_pids=no (%s)\n' "$pid_note"
   [[ ${#env_overrides[@]} == 0 ]] || printf 'env_override=%s\n' "${env_overrides[@]}"
   printf '%s' "$maps_stat"

@@ -167,13 +167,22 @@ def test_tfvars_example_is_complete():
 def test_host_metrics_skip_the_media_mount():
     """A stalled NAS must not stall the hosts' collector: the filesystem collector never stats an NFS mount or a
     Proxmox storage mount (node_exporter filters by type and mount point before statfs)."""
+    import jinja2  # the controller environment's own (Ansible renders the role with it)
+
     template = (ROOT / "ansible/roles/alloy_agent/templates/config.alloy.j2").read_text()
-    block = template.split("filesystem {", 1)[1].split("}", 1)[0]
-    types = re.search(r'fs_types_exclude\s*=\s*"([^"]+)"', block).group(1)
-    points = re.search(r'mount_points_exclude\s*=\s*"([^"]+)"', block).group(1)
-    assert re.search(types, "nfs") and re.search(types, "nfs4") and not re.search(types, "ext4")
-    assert re.search(points, "/mnt/pve/media") and re.search(points, "/mnt/pve") and not re.search(points, "/")
-    assert not re.search(points, "/var/lib/vz") and not re.search(points, "/mnt/data")
+    defaults = yaml.safe_load((ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text())
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["bool"] = bool
+    # The two lines are rendered, not cut out of the text: they carry the workstation's variant (TASK-125) as Jinja
+    lines = {name: re.search(rf'^\s*{name}\s*=\s*(".*")\s*$', template, re.M).group(1) for name in ("fs_types_exclude", "mount_points_exclude")}
+    for workstation in (False, True):
+        types, points = (env.from_string(lines[name]).render(**{**defaults, "alloy_agent_workstation": workstation}).strip('"')
+                         for name in ("fs_types_exclude", "mount_points_exclude"))
+        assert re.search(types, "nfs") and re.search(types, "nfs4") and not re.search(types, "ext4"), (workstation, types)
+        assert bool(re.search(types, "tmpfs")) is not workstation, "tmpfs is measured on the workstation only"
+        assert re.search(points, "/mnt/pve/media") and re.search(points, "/mnt/pve") and not re.search(points, "/"), (workstation, points)
+        assert not re.search(points, "/var/lib/vz") and not re.search(points, "/mnt/data"), (workstation, points)
+        assert bool(re.search(points, "/srv/agent-work/x")) is workstation and bool(re.search(points, "/home/ubuntu")) is workstation
     assert "filesystem" in yaml.safe_load((ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text())["alloy_agent_collectors"]
 
 
