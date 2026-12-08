@@ -12,7 +12,7 @@ tags: [patching, operations, observability, inventory]
 depends_on: []
 related: [GUIDE-operating-system-patching, TASK-131, TASK-130]
 related_decisions: []
-related_implementations: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, services/observability/alerts.yml, services/observability/dashboards/os-patching.json, scripts/grafana-dashboards.py, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml, ansible/inventories/homelab.yml, ansible/inventories/runner-bootstrap.yml, ansible/inventories/garage.yml, ansible/inventories/tfstate.yml]
+related_implementations: [Makefile, services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, services/observability/alerts.yml, services/observability/dashboards/os-patching.json, scripts/grafana-dashboards.py, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml, ansible/inventories/homelab.yml, ansible/inventories/runner-bootstrap.yml, ansible/inventories/garage.yml, ansible/inventories/tfstate.yml]
 related_tests: [tests/os-patching.py, tests/observability.py, tests/stage-a.py]
 tests_justification: ""
 verification_commands:
@@ -80,7 +80,15 @@ correction each (operator's directive of 2026-12-08, section 24).
       `OS_PATCHING_PARTIAL_OK=yes` and its own freshness series; four warnings (report stale 36 h, host not collected
       3 days, security pending a week apart without automatic updates, reboot pending 14 days per class) repeated
       once a day; the Grafana dashboard `os-patching`; no Homepage card.
-- [ ] The lead installs the timer and deploys the rules and the dashboard; the first pushed report is read in Grafana.
+- [x] Timer round 2 (review of 1535d36d): an unparsable inventory source is fatal
+      (`ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED`, recorded in REF-ansible-core-2-21-inventory-sources-that-fail-to-parse);
+      no host collected, or none of a NetBox-supplied class while netbox.yml is a source, fails the unit and writes no
+      freshness; rules read the last sample of 60 hours (one missed day plus the timer's delay), the week-old value the
+      same window 7 days earlier; the not-collected rule needs a missing report 2 days old; the dashboard shows values
+      only for hosts collected at their last report; the unit's command is exact (`OS_PATCHING_ARGS=`, `UnsetEnvironment`);
+      the guide's deployment order.
+- [ ] The lead installs the timer, starts it once and checks the journal and the collected count, then deploys the
+      rules and the dashboard; the first pushed report is read in Grafana.
 
 ## Verification
 
@@ -96,7 +104,7 @@ make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes   # the lead; the
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/os-patching.py | classes complete (not_collected_because); exactly-one membership; play pattern matches `collected`; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only (no become, no apt cache file, ctime); version key never raises; probe and playbook run against the local machine; make target with a stand-in ansible-playbook (exit 4 keeps metrics and fails, no report means no metrics, exit 0 passes; with OS_PATCHING_PARTIAL_OK: 2 or 4 with a report succeed, no report, a failed push or exit 1/3/5/99/250 fail); the timer and service units; the four alerts on today's state (0 alerts on the first report, 5 after three, 9 after a week, 12 in 3 messages after 14 days) | `.venv/bin/python tests/os-patching.py` | 13 tests passed (worker, 2026-12-08) |
+| tests/os-patching.py | classes complete (not_collected_because); exactly-one membership; play pattern matches `collected`; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only (no become, no apt cache file, ctime); version key never raises; probe and playbook run against the local machine; make target with a stand-in ansible-playbook (exit 4 keeps metrics and fails, no report means no metrics, exit 0 passes; with OS_PATCHING_PARTIAL_OK: 2 or 4 with a report succeed, no report, a failed push or exit 1/3/5/99/250 fail); the timer and service units; the floor (no host, no NetBox host) and the unparsable source (stand-in and the real ansible-playbook); the static classes; the unit's exact command and systemd-analyze verify; the four alerts every 5 minutes over 16 days with the timer's delay and a missed day (day 1/3/8/15: 0/5/9/12 alerts, none flaps; the round-1 rules flapped 70 times); manual runs; the dashboard's host table on a host that stopped answering and a rebooted host | `.venv/bin/python tests/os-patching.py` | 15 tests passed (worker, timer round 2, 2026-12-08) |
 | tests/observability.py | the os-patching rules and dashboard ask only for series scripts/os-patching.py writes, with its labels; daily repeat on the default receiver; "not collected" is a value mapping, empty cells otherwise | `.venv/bin/python tests/observability.py` | passed (worker, 2026-12-08) |
 | tests/stage-a.py | the legacy `proxmox` group no longer resolves a node to 192.168.0.14 | `.venv/bin/python tests/stage-a.py` | not run whole: it first needs the doku.infra collection (homelab Forgejo); the changed block run alone with ansible-inventory passed |
 
@@ -110,6 +118,7 @@ make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes   # the lead; the
 | playbook against the worker's own machine (local connection, unprivileged), normal and `--check` | host ok=2 changed=0; report.json written 0600; 9 measures plus the collection time, class from the test group | manual run in the job's scratch directory | 2026-12-08 |
 | live report on the homelab, one host (the lead's observation) | exit 0; report.json and metrics.prom written | `make os-patching-report OS_PATCHING_ARGS='--limit pve-lab:localhost'` (the lead) | 2026-12-08 |
 | live report on the homelab, all hosts, no push (the lead's observation) | exit 2 in 28 s; 16 hosts collected; unreachable: pbs (stopped), pve-core (down since 04:02Z, hardware) and its guests dns-01, k3s-server-02, pg-01; nine hosts not collected by design (home_assistant, edge, vaultwarden, media); every collected Debian VM with unattended-upgrades enabled and upgraded that day; ten VMs reboot_required with a running kernel older than the newest installed; the four reachable Proxmox nodes 18-19 pending (3-4 security), no unattended-upgrades, last upgrade 11-12 days before; mgmt-control-01 (Ubuntu 26.04) 63 pending, 0 security | `make os-patching-report` (the lead) | 2026-12-08 |
+| timer round 2 offline checks | see the worker's report for timer round 2: tests/os-patching.py 15 passed, tests/observability.py passed, merge gate after the last commit | branch task/task-132-report-timer | 2026-12-08 |
 | round 3 offline checks | see the worker's report for round 3: tests/os-patching.py 13 passed, tests/observability.py passed, grafana-dashboards --check clean | branch task/task-132-report-timer | 2026-12-08 |
 | timer installed, alerts and dashboard deployed | not verified: the lead's (`make os-patching-report-install`, `make observability-configure`) | | |
 

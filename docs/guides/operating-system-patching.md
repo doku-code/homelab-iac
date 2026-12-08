@@ -10,7 +10,7 @@ updated: 2026-12-08
 tags: [guide, patching, operations, observability]
 topics: [unattended-upgrades, reboot-required, kernel, maintenance-window, patch-management, apt]
 source_paths: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, services/observability/alerts.yml, tests/os-patching.py]
-related: [TASK-132, TASK-131, TASK-130, GUIDE-proxmox-hosts, ADR-016, ADR-020]
+related: [TASK-132, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-131, TASK-130, GUIDE-proxmox-hosts, ADR-016, ADR-020]
 ---
 
 # Operating-system patching: how each class of host is patched, read and restarted
@@ -125,8 +125,10 @@ no host answered, no report is written and nothing is pushed. A failed push exit
 `netbox-autosync`) runs the report every day at 09:00 (up to 15 minutes later; `Persistent=true` catches up a day
 the workstation was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
 read-only NetBox token from the secret store when it runs (`scripts/secrets.py run /netbox`); no credential is in the
-unit or in Git. It runs `make os-patching-report OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`, and with
-`OS_PATCHING_PARTIAL_OK=yes` the exit code means:
+unit or in Git. It runs `make os-patching-report OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`
+and clears what make could otherwise take from the user manager's environment (`UnsetEnvironment`: the inventory,
+the output directory, the import address, make's flags), so the command is exact. With `OS_PATCHING_PARTIAL_OK=yes`
+the exit code means:
 
 | `ansible-playbook` | report written | push | unit |
 |---|---|---|---|
@@ -135,11 +137,38 @@ unit or in Git. It runs `make os-patching-report OS_PATCHING_PUSH=yes OS_PATCHIN
 | any | no | none | fails: nothing to read |
 | any | yes | failed | fails, with the push's error (never hidden behind a partial report) |
 | 1, 3, 5, 99, 250 (error, interrupted, options, internal) | yes | succeeded | fails with that code |
+| 1: an inventory source could not be parsed (NetBox down, a wrong token) | no | none | fails |
+| 2 or 4 | yes, but no host collected | not a report | fails (3) |
+| any | yes, netbox.yml a source, but no host of a class NetBox supplies collected | not a report | fails (3) |
+
+Three ways a broken run could otherwise look healthy, each a failure now:
+
+- **An unparsable source** only warns by default, and the run goes on with the static sources: every VM drops out
+  without a trace. The target sets `ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True`, so ansible-core 2.21 stops with
+  exit 1 ([reference](../reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse.md)).
+- **No host collected** (SSH not working in the unit: every host unreachable, exit 4).
+- **NetBox answered with no host** while the Proxmox nodes and PBS (the static sources) answered. The floor is one
+  collected host of a class NetBox supplies (every class but proxmox-ve and proxmox-backup-server): it catches an
+  empty answer without failing a day on which most VMs are down, which `OsPatchHostNotCollected` reports per host.
+
+Below the floor, `scripts/os-patching.py metrics` exits 3 after writing the series of the hosts that answered, without
+the run's series (so `OsPatchReportStale` counts it as no report) and without marking any host missing.
 
 The job's freshness is its own series, `homelab_os_patch_report_timestamp_seconds`, not
 `scripts/job-success-metric.py`: `AutomationJobStale` wants a success every 30 minutes and would fire after each
-daily run. Install (the lead, once): `make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes`; check with
-`systemctl --user list-timers os-patching-report.timer` and `journalctl --user -u os-patching-report`.
+daily run.
+
+Deployment order (the lead), so that no rule fires on a report that does not exist yet:
+
+1. `make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes` (installs and enables the timer).
+2. `systemctl --user start os-patching-report.service` once, then `systemctl --user status os-patching-report`
+   (succeeded) and `journalctl --user -u os-patching-report`: no "Failed to parse inventory" line, "Partial report"
+   at most, and `grep 'state="collected"' .local/os-patching/metrics.prom` about 16. This proves SSH and the secret
+   store work inside the unit.
+3. Only then the rules, the route and the dashboard: `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes`.
+   Deployed before a first pushed report, `OsPatchReportStale` fires at once.
+
+Later: `systemctl --user list-timers os-patching-report.timer`.
 
 Not reached, by design (each class says why, `not_collected_because`): the LXC containers (their roots sign in as
 root, `netbox.yml` gives every guest the image's user, and the report adds no access path), the Tailscale routers (in
@@ -175,27 +204,34 @@ within minutes of it).
 
 Four warnings in `services/observability/alerts.yml` (group `os-patching`), on the default receiver, repeated once a
 day (their route in `alertmanager.yml.j2`, as the CI regression warnings; warning is the lowest severity there is).
-Alerts of one name go out as one message:
+Alerts of one name go out as one message. A host's current value is the last sample of 60 hours: a day without a
+report puts 48 hours between two, the timer adds up to 15 minutes, and a margin; the week-old value is the same window
+7 days earlier. So neither the timer's delay nor a missed day makes a rule resolve and fire again. Each rule has
+`for: 1h`.
 
 | Alert | Fires when | Today's state, unchanged (`tests/os-patching.py`) |
 |---|---|---|
-| `OsPatchReportStale` | no full report for 36 hours, or none in 7 days (also: timer never installed) | 0 |
-| `OsPatchHostNotCollected` | a host whose class expects a result gave none at every report of the last 3 days, at least three: 3 days since it last answered | 0 on the first report; 5 (pbs, pve-core and its three guests) from the third |
-| `OsPatchSecurityPendingWithoutAutomaticUpdates` | security upgrades pending at the last report and at the report 7 days before, on a host with automatic updates off | 0 until a week of reports; then the 4 reachable Proxmox nodes |
-| `OsPatchRebootPendingLong` | one alert per class: its hosts whose reboot has been needed for more than 14 days | 0; after 14 days, 3 (debian-service-vms, k3s-servers, postgresql-members) for the ten VMs |
+| `OsPatchReportStale` | no full report for 36 hours (a missed day fires it once, until the next report: that is its purpose), or none in 7 days (also: timer never installed) | 0 |
+| `OsPatchHostNotCollected` | a host whose class expects a result is missing at its last report and at a report at least 2 days earlier, and gave no result for 3 days; manual runs with push hours apart cannot fire it | day 1: 0; day 3: 5 (pbs, pve-core and its three guests) |
+| `OsPatchSecurityPendingWithoutAutomaticUpdates` | security upgrades pending at the last report and at the last report of 7 to 9.5 days ago, on a host with automatic updates off | day 8: the 4 reachable Proxmox nodes |
+| `OsPatchRebootPendingLong` | one alert per class: its hosts whose last report still needs a reboot, needed for more than 14 days | day 15: 3 (debian-service-vms, k3s-servers, postgresql-members) for the ten VMs |
 
-So today gives no alert, and the state left as it is gives two messages a day after a week, three after 14 days.
+Today's state left as it is: 0 alerts on day 1, 5 on day 3 (one message a day), 9 on day 8 (two), 12 on day 15
+(three), on the assumption that the ten VMs' reboot need began on the day of the lead's report. `tests/os-patching.py`
+evaluates the rules every 5 minutes over 16 days of reports at 09:00 plus the timer's delay (alternating 09:01 and
+09:14), with and without a missed day: none resolves and fires again (the round-1 windows of one day did, 70 times).
 The probe cannot say when a pending security update appeared (apt's simulation has no date), so the security rule is
 "pending a week apart", not "one update pending for a week": two different updates a week apart also fire it. A host
-that answers again leaves `OsPatchHostNotCollected` with that report; a reboot ends its part of the reboot rule with
-the next report (the since series stops). `tests/os-patching.py` evaluates the four rules on these series with
-`tests/observability.py`'s evaluator; `tests/observability.py` checks they ask only for the report's series.
+that answers again leaves `OsPatchHostNotCollected` at that report; a rebooted host leaves its class's count at its
+next report. `tests/observability.py` checks that the rules and the dashboard ask only for the report's series.
 
 Dashboard: Grafana `os-patching` (generated by `scripts/grafana-dashboards.py`): the report's age and host counts,
 one row per host (OS, pending, security pending, reboot required and for how long, running and newest kernel,
-automatic updates, last upgrade, last collected), and the counts over time. A host that gave no result reads
-"not collected" in the Collected column and its other cells stay empty, never 0. No Homepage card is added; the
-natural place for a link is the existing Grafana card (`grafana-service` in `services/homepage/config/services.yaml`): the lead decides.
+automatic updates, last upgrade, last collected), and the counts over time. Values are shown only for a host its
+last report collected: a host that stopped answering reads "not collected", its value cells are empty (never its old
+values, never 0) except Last collected, which says when it last answered. "Reboot pending for" is empty once "Reboot
+required" is no. No Homepage card is added; the natural place for a link is the existing Grafana card
+(`grafana-service` in `services/homepage/config/services.yaml`): the lead decides.
 
 ## Open list: unmanaged or inconsistent, with the smallest correction
 
@@ -205,11 +241,9 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
    unattended-upgrades enabled on every collected Debian VM: the cloud image's default, not Git's. Proposed, not
    done: one small role (or a task in `doku.infra.headless_baseline`) that states the origins (security only),
    `Automatic-Reboot "false"` and the timers explicitly, so the behaviour is Git's and not the image's.
-2. **The daily report**: the lead applies the timer on the workstation (`make os-patching-report-install
-   OS_PATCHING_TIMER_APPROVED=yes`, then the rules, route and dashboard with `make observability-configure
-   OBSERVABILITY_CONFIGURE_APPROVED=yes`); until then
-   the report runs by hand and `OsPatchReportStale` fires once the rules are deployed. Alternative not taken:
-   the probe as a timer on each host writing a textfile for Alloy (a change on every host).
+2. **The daily report**: the lead applies the timer on the workstation, then the rules, in the order of "Deployment
+   order" above. Until then the report runs by hand. Alternative not taken: the probe as a timer on each host
+   writing a textfile for Alloy (a change on every host).
 3. **The LXC containers** (edge pair, Vaultwarden, media, the Tailscale routers) have no update mechanism at all, as
    far as the repository says. Smallest correction: the same role as item 1, applied to containers too.
 4. **No maintenance window is defined** for any class. Smallest correction: the operator picks the windows; the
