@@ -468,10 +468,10 @@ KINDS = {
     "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
-    "soft-break": "the stored render's paragraphs hold more line breaks (<br>) than the stored source asks for (a line "
-                  "ending in two spaces or a backslash, or a <br> tag, outside tables and code): a plain newline rendered "
-                  "as a break, the site's Markdown option lineBreaks on (or the render made while it was). Counted per "
-                  "page, not placed: the detail gives both counts",
+    "soft-break": "the stored render's paragraphs or list items hold more line breaks (<br>) than the stored source "
+                  "asks for there (a line ending in two spaces or a backslash, or a <br> tag, outside tables and code): a "
+                  "plain newline rendered as a break, the site's Markdown option lineBreaks on (or the render made while "
+                  "it was). Counted per page and kind of container (p, li), not placed: the detail gives both counts",
     "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
                  "take `{...}`; the export refuses them in this repository's pages, so this is an SDK page, a page that slipped "
                  "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
@@ -593,7 +593,9 @@ class Render(html.parser.HTMLParser):
         self.stack, self.capture = [], None
         self.items = {"headings": [], "cells": [], "code": [], "links": set()}
         self.hrefs, self.outside, self.prose, self.mermaid = [], [], [], []
-        self.breaks = 0  # <br> inside a paragraph, outside tables and code: what a soft line break renders as with lineBreaks
+        # <br> in a list item and in any other paragraph, outside tables and code: what a soft line break renders as with
+        # lineBreaks. Kept apart so that a break a list item asks for cannot hide a paragraph's unasked one, or back.
+        self.breaks = {"li": 0, "p": 0}
         self.feed(text)
         self.close()
 
@@ -602,8 +604,8 @@ class Render(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == "br" and self.inside("p") and not self.inside("table", "pre", "code"):
-            self.breaks += 1
+        if tag == "br" and self.inside("p", "li") and not self.inside("table", "pre", "code"):
+            self.breaks["li" if self.inside("li") else "p"] += 1
         if tag in self.BLOCK:
             self.outside.append("\n")
             self.prose.append("\n")
@@ -745,11 +747,16 @@ def link_target(page, href):
 HARD_BREAK = re.compile(r"(?: {2,}|\\)$")
 
 
+LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d{1,9}[.)])(?:\s+|$)")
+
+
 def hard_breaks(source):
-    """The line breaks a Markdown source asks for outside tables and code (fenced or in a code span): a line ending in two
+    """The line breaks a Markdown source asks for outside tables and code (fenced, indented or in a code span), per kind
+    of container as the render counts them ("li": inside a list item, "p": any other paragraph): a line ending in two
     spaces or a backslash with text on the next line, and each <br> tag. What a render may show as <br> whatever the
-    lineBreaks option; any other <br> in a paragraph is a plain newline rendered as a break."""
-    count, fence, lines = 0, None, source.split("\n")
+    lineBreaks option; any other <br> is a plain newline rendered as a break."""
+    count, fence, lines = {"li": 0, "p": 0}, None, source.split("\n")
+    in_list, indented_code, previous_blank = False, False, True
     for number, line in enumerate(lines):
         opening = FENCE.match(line)
         if fence:
@@ -759,12 +766,26 @@ def hard_breaks(source):
         if opening:
             fence = opening.group(1)
             continue
-        if PIPE_ROW.match(line):
+        blank = not line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        item = LIST_ITEM.match(line)
+        if item:
+            in_list = True
+        elif in_list and previous_blank and not blank and indent < 2:
+            in_list = False  # a paragraph after a blank line, not indented under the item: the list has ended
+        # An indented code block: four spaces after a blank line, outside a list; it goes on while indented or blank.
+        if not in_list and not blank and indent >= 4 and (previous_blank or indented_code):
+            indented_code = True
+        elif not blank:
+            indented_code = False
+        previous_blank = blank
+        if indented_code or blank or PIPE_ROW.match(line):
             continue
+        kind = "li" if in_list else "p"
         text = re.sub(r"(`+)[^`]*?\1", "", line)
-        count += len(re.findall(r"<br\s*/?>", text, re.I))
+        count[kind] += len(re.findall(r"<br\s*/?>", text, re.I))
         if HARD_BREAK.search(line) and number + 1 < len(lines) and lines[number + 1].strip():
-            count += 1
+            count[kind] += 1
     return count
 
 
@@ -888,8 +909,9 @@ def compare(path, raw, page, pages):
     if lost:
         out.append(("escape-not-shown", lost))
     asked = hard_breaks(source)
-    if render.breaks > asked:
-        out.append(("soft-break", {"breaks": render.breaks, "asked": asked}))
+    unasked = {kind: render.breaks[kind] - asked[kind] for kind in ("p", "li") if render.breaks[kind] > asked[kind]}
+    if unasked:
+        out.append(("soft-break", {"breaks": render.breaks, "asked": asked, "unasked": unasked}))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out

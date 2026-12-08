@@ -17,7 +17,7 @@ listens on a fixed loopback port (PORT): when that is taken the check stops and 
 
 FAILS (exit 1) on: a page that does not settle; "This page does not exist" on a page or a menu address; a Mermaid
 diagram without a drawing; a table whose rows show as pipe text; a code block without its text; a visible backslash
-before a bracket; a <br> in a paragraph (a soft line break shown as a break); the theme's four colours (text, link,
+before a bracket; a <br> in a paragraph or list item (a soft line break shown as a break); the theme's four colours (text, link,
 code block, table head) differing from the palette; an anonymous visitor not sent to the sign-in; the Authentik
 control not leading to the Authentik host. Exit 2: it could not run (no password, no geckodriver, port taken)."""
 import base64
@@ -156,7 +156,7 @@ return {
   code: code.length,
   emptyCode: code.filter(p => !p.textContent.trim()).length,
   backslashBrackets: (texts.join('\n').match(/\\[\[\]]/g) || []).length,
-  paragraphBreaks: all('p br').filter(b => !b.closest('table, pre, code')).length,
+  paragraphBreaks: all('p br, li br').filter(b => !b.closest('table, pre, code')).length,
   colours: {
     text: css(root, 'color'),
     link: css(prose.map(e => e.querySelector('a[href]')).find(a => a), 'color'),

@@ -82,6 +82,8 @@ def evaluation():
     assert kinds({**GOOD, "menu": {}}) == ["menu"]
     assert check.hex_colour("rgb(48, 48, 46)") == "#30302E" and check.hex_colour("rgba(0, 0, 0, 0)") is None
     assert check.hex_colour("rgba(48, 48, 46, 1)") == "#30302E" and check.hex_colour("transparent") is None
+    # The page script counts a <br> in a list item as in a paragraph (this repository wraps list items everywhere).
+    assert "all('p br, li br').filter(b => !b.closest('table, pre, code'))" in check.FACTS
     # The palette is the tokens through the adapter's mapping, not a copy of them.
     assert check.palette() == PALETTE, check.palette()
     tokens = json.loads((ROOT / "services/_shared/theme/tokens.json").read_text())

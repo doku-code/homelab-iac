@@ -1329,9 +1329,18 @@ VERIFY_CASES = {
     # breaks a source asks for (two spaces, a backslash, a <br> tag) and a <br> in a table cell are not.
     "docs/softbreak": ("Its one dependency, PyYAML,\ncomes from PyPI.", ("Softbreak", None,
                        "<p>Its one dependency, PyYAML,<br>\ncomes from PyPI.</p>"), {"soft-break"}),
-    "docs/hardbreak": ("Asked  \nfor\\\nhere<br>too.\n\n| A |\n|---|\n| a<br>b |\n\n- a\n  b", ("Hardbreak", None,
+    "docs/hardbreak": ("Asked  \nfor\\\nhere<br>too.\n\n| A |\n|---|\n| a<br>b |\n\n- a  \n  b", ("Hardbreak", None,
                        "<p>Asked<br>\nfor<br>\nhere<br>too.</p><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>a<br>b</td></tr>"
                        "</tbody></table><ul><li>a<br>\nb</li></ul>"), set()),
+    # A wrapped list item rendered with a break: reported (this repository wraps list items everywhere).
+    "docs/listbreak": ("- a wrapped\n  item", ("Listbreak", None, "<ul><li>a wrapped<br>\nitem</li></ul>"), {"soft-break"}),
+    # Two trailing spaces in an indented code block ask for nothing: they cannot hide a paragraph's break.
+    "docs/indentbreak": ("Para\nwrapped.\n\n    code  \n    more", ("Indentbreak", None,
+                         "<p>Para<br>\nwrapped.</p><pre><code>code  \nmore\n</code></pre>"), {"render", "soft-break"}),  # render: verify reads fenced code only
+    # A break a list item asks for that renders as none (before a nested list) does not cancel a paragraph's: counted
+    # per kind of container.
+    "docs/cancelbreak": ("Para\nwrapped.\n\n- a\\\n  - b", ("Cancelbreak", None,
+                         "<p>Para<br>\nwrapped.</p><ul><li>a\\<ul><li>b</li></ul></li></ul>"), {"soft-break"}),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1379,12 +1388,12 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 15, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 16, "only reads; the tree is paged until a short answer"
         assert wiki.reads.count("folders") == 2, "the folders too: 2 folders in pages of 2, then the short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "19 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "22 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}

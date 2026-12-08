@@ -178,7 +178,7 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `table-as-text`, `fence-as-text`, `frontmatter-as-text` | a table left as pipe text, a fenced block left as backticks, front matter shown as text |
 | `mermaid-not-drawn` | a Mermaid fence outside a diagram block, or the block's markers shown as text. The diagram itself is drawn in the reader's browser, so this proves the block form is stored, not the drawing |
 | `unresolved-link` | a link in the render that leads to no page of the wiki |
-| `soft-break` | the render's paragraphs hold more `<br>` than the source asks for (two trailing spaces, a backslash or a `<br>` tag, outside tables and code): a plain newline shown as a line break, because the site's `lineBreaks` option was on when the page was rendered (see "Markdown options"). Counted per page, not placed; the detail gives both counts |
+| `soft-break` | the render's paragraphs or list items hold more `<br>` than the source asks for there (two trailing spaces, a backslash or a `<br>` tag, outside tables and code, indented code included): a plain newline shown as a line break, because the site's `lineBreaks` option was on when the page was rendered (see "Markdown options"). Counted per page and per kind of container, list items apart from other paragraphs, so that a break one asks for cannot hide another's; not placed: the detail gives the counts. A source's own breaks are not reported here; the browser check reports every one (below) |
 | `text-lost` | a text in braces of the stored source is not in the render's text (outside code): taken by the renderer, see below; the literal text is searched, so another copy hides a loss and Markdown inside the braces reads as lost |
 | `brackets-lost` | a bare `[text]` in the stored source whose text the render shows without its brackets (an inline span): a page exported before the export escaped them. It sees only bare pairs, never an escaped one; Markdown inside the brackets, or another copy, hides a loss |
 | `escape-not-shown` | an escaped `\[text\]` in the stored source (as the export writes it) whose text the render shows without its brackets: the escape did not render; bounded as `brackets-lost` |
@@ -264,7 +264,7 @@ One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the
 | `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one |
 | `empty-code` | a code block without text |
 | `backslash` | a visible backslash before a bracket, outside code |
-| `soft-break` | a `<br>` inside a paragraph (tables and code apart): the site's `lineBreaks` on, or a render made while it was |
+| `soft-break` | a `<br>` inside a paragraph or list item (tables and code apart): the site's `lineBreaks` on, or a render made while it was. It cannot tell a break the source asks for (two trailing spaces, a backslash, a `<br>` tag) from a soft one: the exported pages ask for none (see "Markdown options"); an SDK page that does fails here, and `wiki-verify` says whether it was asked for |
 | `colour` | the computed colour of the content text, a prose link, a code block or a table head (`thead`, the bar; its `th` cells are transparent upstream) differs from the palette (`tokens.json` through `theme.css`), or no page showed one |
 | `anonymous` | a visitor without a session is not sent to the sign-in |
 | `sso` | no Authentik control, or it leads elsewhere than the Authentik host |
