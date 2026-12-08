@@ -24,8 +24,21 @@ DNS = ROOT / "ansible/vars/dns.yml"
 ALLOY = ROOT / "services/observability/infrastructure.alloy"
 BEGIN = "// BEGIN access probes: written by scripts/access-probes.py from ansible/vars/dns.yml (TASK-104); do not edit here.\n"
 END = "// END access probes\n"
-LAN_DNS = "192.168.0.20:53"
-DOORS = {"192.168.0.21": "edge", "192.168.0.45": "cluster"}  # the edge pair's shared address, k3s ingress (kube-vip)
+
+
+def edge_address():
+    """The edge pair's shared address: the default of the edge root's service_address (its one definition; the
+    inventory gets it from that root's output, ansible/vars/edge.yml names no address)."""
+    text = (ROOT / "terraform/stacks/edge/variables.tf").read_text()
+    block = re.search(r'variable "service_address" \{(.*?)\n\}', text, re.S).group(1)
+    return re.search(r'default\s*=\s*"([0-9.]+)"', block).group(1)
+
+
+# The LAN's shared DNS address (AdGuard Home), and the two front doors: the edge pair's shared address and k3s's
+# ingress (kube-vip's address, the role default docs-maps reads too). Read from the repository, never repeated here.
+LAN_DNS = f"{yaml.safe_load(DNS.read_text())['adguard_service_address']}:53"
+DOORS = {edge_address(): "edge",
+         yaml.safe_load((ROOT / "ansible/roles/k3s/defaults/main.yml").read_text())["k3s_vip"]: "cluster"}
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
 FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored"}

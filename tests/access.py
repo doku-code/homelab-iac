@@ -66,6 +66,9 @@ def counts_as_failed_sign_in(host, path):
 
 
 def declaration(names):
+    # The doors and the resolver come from the repository: the edge root's address, the k3s role's VIP, dns.yml's.
+    edge = load("edge_checks", ROOT / "tests/edge.py")
+    assert probes.DOORS == {edge.SHARED: "edge", "192.168.0.45": "cluster"} and probes.LAN_DNS == "192.168.0.20:53", (probes.DOORS, probes.LAN_DNS)
     rewrites = yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]
     assert [n["host"] for n in names] == [r["domain"] for r in rewrites], "one declaration per DNS answer, in its order"
     assert len({n["host"] for n in names}) == len(names)
