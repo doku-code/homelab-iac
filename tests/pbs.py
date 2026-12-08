@@ -540,7 +540,8 @@ class FakePBS:
         if verb == "generate-token":
             tokenid = f"{rest[0]}!{rest[1]}"
             assert tokenid not in self.tokens
-            self.tokens[tokenid] = f"synthetic-secret-{len(self.tokens)}"
+            self.generated = getattr(self, "generated", 0) + 1
+            self.tokens[tokenid] = f"5ec7e700-0000-4000-8000-{self.generated:012d}"  # a token secret's shape, synthetic
             return json.dumps({"tokenid": tokenid, "value": self.tokens[tokenid]})
         if verb == "delete-token":
             tokenid = f"{rest[0]}!{rest[1]}"
@@ -755,12 +756,41 @@ def dashboard_identity():
     assert f"PBS_DASHBOARD_DESCRIPTION := {defaults['pbs_dashboard_description']}" in makefile
     dry = subprocess.run(["make", "-n", "homepage-pbs-token", "HOMEPAGE_PBS_TOKEN_APPROVED=yes"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     program = next(p for p in re.findall(r"\.venv/bin/python -c '([^']+)'", dry) if "answer" in p)
+    uuid = "5ec7e700-0000-4000-8000-00000000abcd"
     for answer, out, code in (
-            ({"changed": True, "actions": ["generate token x"], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 0),
-            ({"failed": True, "msg": "boom", "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 1),
-            ({"changed": False, "actions": [], "secrets": {}}, "", 0)):
+            ({"changed": True, "actions": ["generate token x"], "secrets": {"HOMEPAGE_PBS_TOKEN": uuid}}, f"HOMEPAGE_PBS_TOKEN={uuid}\n", 0),
+            ({"failed": True, "msg": "boom", "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": uuid}}, f"HOMEPAGE_PBS_TOKEN={uuid}\n", 1),
+            ({"changed": False, "actions": [], "secrets": {}}, "", 0),
+            # Only HOMEPAGE_PBS_TOKEN, only a token secret's shape: another key, a second line, another shape are refused.
+            ({"changed": True, "actions": [], "secrets": {"HOMEPAGE_PVE_TOKEN": uuid}}, "", 1),
+            ({"changed": True, "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": uuid, "HOMEPAGE_PERSONAL_SERVICES_B64": uuid}},
+             f"HOMEPAGE_PBS_TOKEN={uuid}\n", 1),
+            ({"changed": True, "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": uuid + "\nHOMEPAGE_PVE_TOKEN=x"}}, "", 1),
+            ({"changed": True, "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": uuid.upper()}}, "", 1),
+            ({"changed": True, "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": ["x"]}}, "", 1)):
         ran = subprocess.run([sys.executable, "-c", program], input=json.dumps(answer), capture_output=True, text=True)
-        assert (ran.stdout, ran.returncode) == (out, code) and "synthetic" not in ran.stderr, (answer, ran)
+        assert (ran.stdout, ran.returncode) == (out, code) and uuid not in ran.stderr, (answer, ran)
+        assert ("refused, not stored" in ran.stderr) == (len(answer["secrets"]) > (1 if out else 0)), (answer, ran.stderr)
+    shaped = {"HOMEPAGE_PBS_TOKEN": "Synthetic-Value 9\n"}
+    ran = subprocess.run([sys.executable, "-c", program], input=json.dumps({"secrets": shaped}), capture_output=True, text=True)
+    assert ran.returncode == 1 and ran.stdout == "" and "Synthetic" not in ran.stderr and "Value" not in ran.stderr, ran.stderr
+    assert "refused, not stored: HOMEPAGE_PBS_TOKEN (length 18; a-f:4 g-z:8 A-Z:2 0-9:1 -:1 whitespace:2 other:0)" in ran.stderr, ran.stderr
+    assert "refused a second time the same way: the shape check is wrong: do not rotate again" in ran.stderr
+    ran = subprocess.run([sys.executable, "-c", program], input=json.dumps({"secrets": {"HOMEPAGE_PBS_TOKEN": ["x"]}}), capture_output=True, text=True)
+    assert "HOMEPAGE_PBS_TOKEN (not a string)" in ran.stderr, ran.stderr
+    describe = next(p for p in re.findall(r"\.venv/bin/python -c '([^']+)'", dry) if "description" in p and "answer" not in p)
+    good = {"users": [{"userid": "homepage@pbs"}], "acls": [{"path": "/system/status", "role": "Audit", "auth_id": "homepage@pbs!dashboard"}],
+            "tokens": [{"userid": "homepage@pbs", "name": "dashboard", "store_as": "HOMEPAGE_PBS_TOKEN"}]}
+    ran = subprocess.run([sys.executable, "-c", describe], input=json.dumps(good), capture_output=True, text=True, env=dict(os.environ, PBS_TOKEN_STORED="true"))
+    assert ran.returncode == 0 and json.loads(ran.stdout)["tokens"][0]["stored"] is True, ran
+    for bad in ({**good, "tokens": [dict(good["tokens"][0], store_as="HOMEPAGE_PVE_TOKEN")]},
+                {**good, "tokens": [dict(good["tokens"][0], name="other")]},
+                {**good, "tokens": [dict(good["tokens"][0], userid="root@pam")]},
+                {**good, "users": [{"userid": "doku-lab@pbs"}]},
+                {**good, "acls": [{"path": "/", "role": "Admin", "auth_id": "metrics@pbs"}]},
+                {**good, "datastores": [{"name": "main"}]}):
+        ran = subprocess.run([sys.executable, "-c", describe], input=json.dumps(bad), capture_output=True, text=True, env=dict(os.environ, PBS_TOKEN_STORED="true"))
+        assert ran.returncode != 0 and ran.stdout == "" and "refused" in ran.stderr, (bad, ran)
     ran = subprocess.run([sys.executable, "-c", program], input="ssh: connect refused", capture_output=True, text=True)
     assert ran.returncode == 1 and ran.stdout == "" and "no answer" in ran.stderr
 
@@ -776,6 +806,19 @@ with open(os.path.join(state_dir, "calls"), "a") as log:
 if command.startswith("cat "):
     sys.stdout.write(open(os.path.join(state_dir, "description.json")).read())
     sys.exit(0)
+saved = os.path.join(state_dir, "server.json")
+if command == "proxmox-backup-manager user list --output-format json":
+    users = json.load(open(saved))["state"]["user"] if os.path.exists(saved) else []
+    print(json.dumps(users))
+    sys.exit(0)
+if command.startswith("proxmox-backup-manager user list-tokens "):
+    assert command == "proxmox-backup-manager user list-tokens homepage@pbs --output-format json", command
+    if os.path.exists(os.path.join(state_dir, "fail-list-tokens")):
+        print("unable to acquire lock (synthetic)", file=sys.stderr)
+        sys.exit(255 if open(os.path.join(state_dir, "fail-list-tokens")).read() == "ssh" else 1)
+    tokens = json.load(open(saved))["tokens"]
+    print(json.dumps([{"tokenid": t} for t in tokens if t.startswith("homepage@pbs!")]))
+    sys.exit(0)
 assert command == "/usr/local/sbin/pbs-apply", command
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -786,10 +829,9 @@ root = os.environ["FAKE_ROOT"]
 tests = load("pbs_tests", os.path.join(root, "tests/pbs.py"))
 apply = load("pbs_apply", os.path.join(root, "ansible/roles/pbs/files/pbs-apply.py"))
 fake = tests.FakePBS()
-saved = os.path.join(state_dir, "server.json")
 if os.path.exists(saved):
     data = json.load(open(saved))
-    fake.state, fake.tokens = data["state"], data["tokens"]
+    fake.state, fake.tokens, fake.generated = data["state"], data["tokens"], data["generated"]
 fail = os.path.join(state_dir, "fail-token-acl")
 def runner(argv):
     if argv[1:3] == ["acl", "update"] and "!" in argv[argv.index("--auth-id") + 1] and os.path.exists(fail):
@@ -801,7 +843,11 @@ try:
     answer = server.apply(json.load(sys.stdin))
 except apply.Failure as error:
     answer = server.answer(str(error))
-json.dump({"state": fake.state, "tokens": fake.tokens}, open(saved, "w"))
+json.dump({"state": fake.state, "tokens": fake.tokens, "generated": getattr(fake, "generated", 0)}, open(saved, "w"))
+tamper = os.path.join(state_dir, "tamper.json")
+if os.path.exists(tamper):
+    answer["secrets"] = json.load(open(tamper))
+    os.remove(tamper)
 print(json.dumps(answer))
 sys.exit(1 if answer.get("failed") else 0)
 """
@@ -874,7 +920,9 @@ def token_target(tmp):
     # Fresh: generated, stored, deploy next.
     ran, calls, first = run()
     assert ran.returncode == 0 and first and "next: make homepage-deploy" in ran.stdout, (ran.stdout, ran.stderr)
-    assert calls == ["cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights
+    users = "proxmox-backup-manager user list --output-format json"
+    listed = "proxmox-backup-manager user list-tokens homepage@pbs --output-format json"
+    assert calls == [users, "cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights, calls
     # Again: kept, nothing generated, the propagate flag corrected when someone changed it.
     state = fake_state()
     for acl in state["state"]["acl"]:
@@ -902,23 +950,84 @@ def token_target(tmp):
     ran, _, rotated = run("HOMEPAGE_PBS_TOKEN_ROTATE=yes")
     assert ran.returncode == 0 and rotated == fake_state()["tokens"]["homepage@pbs!dashboard"] and rights() == token_rights, (ran.stdout, ran.stderr)
     assert "delete token homepage@pbs!dashboard" in ran.stderr and "generate token homepage@pbs!dashboard" in ran.stderr
+    # The store lost the key (another store selected, removed by hand) while the token exists: refused, nothing deleted.
+    values = json.loads(store.read_text())
+    store.write_text(json.dumps({k: v for k, v in values.items() if k != "HOMEPAGE_PBS_TOKEN"}))
+    before = fake_state()["tokens"]
+    ran, calls, none = run()
+    assert ran.returncode != 0 and none is None and calls == [users, listed] and fake_state()["tokens"] == before, (ran, calls)
+    assert "exists on 192.168.0.15 but /homepage holds no secret" in ran.stderr and "HOMEPAGE_PBS_TOKEN_ROTATE=yes" in ran.stderr
+    # The token list cannot be read (a lock, a PBM error, ssh failing): refused, nothing sent after it, the store unchanged;
+    # a failure is never read as "no token".
+    for how in ("pbm", "ssh"):
+        (server_dir / "fail-list-tokens").write_text(how)
+        ran, calls, none = run()
+        assert ran.returncode != 0 and none is None and calls == [users, listed] and fake_state()["tokens"] == before, (how, ran, calls)
+        assert "could not be read" in ran.stderr and "nothing done" in ran.stderr, ran.stderr
+        assert json.loads(store.read_text()) == {k: v for k, v in values.items() if k != "HOMEPAGE_PBS_TOKEN"}
+    (server_dir / "fail-list-tokens").unlink()
+    store.write_text(json.dumps(values))
+    # Only HOMEPAGE_PBS_TOKEN, only a token secret's shape, reaches the store: a value carrying a second line (another
+    # key) is refused whole; another key beside a good one is refused and the run fails.
+    good = "5ec7e700-0000-4000-8000-0000000000ff"
+    for tampered, kept in (({"HOMEPAGE_PBS_TOKEN": good + "\nHOMEPAGE_PERSONAL_SERVICES_B64=c3ludGhldGlj"}, False),
+                           ({"HOMEPAGE_PBS_TOKEN": "not-a-token"}, False),
+                           ({"HOMEPAGE_PBS_TOKEN": good, "HOMEPAGE_PVE_TOKEN": "synthetic"}, True)):
+        before = json.loads(store.read_text())
+        (server_dir / "tamper.json").write_text(json.dumps(tampered))
+        ran, _, after = run("HOMEPAGE_PBS_TOKEN_ROTATE=yes")
+        stored_now = json.loads(store.read_text())
+        assert ran.returncode != 0 and "refused, not stored" in ran.stderr and "homepage-deploy" not in ran.stdout, (tampered, ran)
+        assert "do not rotate again" in ran.stderr and not any(v and v in ran.stdout + ran.stderr for v in tampered.values()), ran.stderr
+        assert set(stored_now) == set(before) and "HOMEPAGE_PERSONAL_SERVICES_B64" not in stored_now, stored_now
+        assert stored_now["HOMEPAGE_PBS_TOKEN"] == (good if kept else before["HOMEPAGE_PBS_TOKEN"]), (tampered, stored_now)
+        assert stored_now.get("HOMEPAGE_PVE_TOKEN") == before.get("HOMEPAGE_PVE_TOKEN")
+    # A description that is not the dashboard token's (store_as changed, another identity granted): refused, no helper run.
+    for broken in (dict(description, tokens=[dict(description["tokens"][0], store_as="HOMEPAGE_PVE_TOKEN")]),
+                   dict(description, acls=description["acls"] + [{"path": "/", "role": "Admin", "auth_id": "someone@pam"}]),
+                   dict(description, users=description["users"] + [{"userid": "other@pbs"}]),
+                   dict(description, datastores=[{"name": "x"}])):
+        (server_dir / "description.json").write_text(json.dumps(broken))
+        ran, calls, _ = run()
+        assert ran.returncode != 0 and "/usr/local/sbin/pbs-apply" not in calls and "nothing done" in ran.stderr, (broken, ran)
+    (server_dir / "description.json").write_text(json.dumps(description))
     # The check of what the token reads: the secret only on curl's standard input, never in its arguments or the output;
     # one status per path, the system report among them; refused without the secret in the environment.
     curl = work / "bin/curl"
     curl.write_text(f"#!{sys.executable}\n" + """import json, os, sys
 with open(os.environ["FAKE_CURL_LOG"], "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
-sys.stdout.write("403" if sys.argv[-1].endswith("/report") else "200")
+body = os.environ.get("FAKE_REPORT", "") if sys.argv[-1].endswith("/report") else "{}"
+sys.stdout.write(body + "\\n200")
 """)
     curl.chmod(0o755)
     log = tmp / "curl.log"
-    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value")
-    ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True, env=env)
+    realm_key = "synthetic-realm-key-Zq9"
+    report = '{"data":"openid list: client-id pbs\\nclient-key ' + realm_key + '\\nclient-key again\\n/etc/hosts …"}'
+    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value",
+               FAKE_REPORT=report)
+    env.pop("SSO_PBS_CLIENT_SECRET", None)
+    check = ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"]
+    ran = subprocess.run(check, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert ran.returncode == 0 and "synthetic-token-value" not in ran.stdout + ran.stderr, ran
-    assert ran.stdout.splitlines()[-1] == "403 nodes/localhost/report" and len(ran.stdout.splitlines()) == len(calls) == 5, ran.stdout
+    lines = ran.stdout.splitlines()
+    assert lines[:4] == ["200 status/datastore-usage", "200 nodes/localhost/status", "200 nodes/localhost/tasks",
+                         "200 nodes/localhost/rrd?timeframe=hour&cf=AVERAGE"] and len(lines) == len(calls) == 5, ran.stdout
+    assert lines[4] == ('200 nodes/localhost/report (body not shown): "client-key" named 2 times; the realm\'s client key: '
+                        "not compared (SSO_PBS_CLIENT_SECRET not set: add /authentik)"), lines[4]
+    assert realm_key not in ran.stdout + ran.stderr and "/etc/hosts" not in ran.stdout, "the body is never shown"
+    for secret, verdict in ((realm_key, "PRESENT"), ("another-synthetic-key", "absent")):
+        log.unlink()
+        ran = subprocess.run(check, capture_output=True, text=True, env=dict(env, SSO_PBS_CLIENT_SECRET=secret))
+        assert ran.returncode == 0 and ran.stdout.splitlines()[4].endswith(f"the realm's client key: {verdict}"), ran.stdout
+        assert secret not in ran.stdout + ran.stderr and not any(secret in a for c in map(json.loads, log.read_text().splitlines()) for a in c["argv"])
+    log.unlink()
+    ran = subprocess.run(check, capture_output=True, text=True, env=env)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
     for call in calls:
         assert not any("synthetic-token-value" in a for a in call["argv"]) and "-H" in call["argv"] and "@-" in call["argv"], call
+        assert call["argv"][0] == "-q", "curl reads no curlrc (a verbose or trace line there would write the header)"
         assert call["stdin"] == "Authorization: PBSAPIToken=homepage@pbs!dashboard:synthetic-token-value\n", call
         assert call["argv"][-1].startswith("https://192.168.0.15:8007/api2/json/"), call
     without = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True,
@@ -970,7 +1079,7 @@ def failures_keep_secrets(apply, description):
         assert answer["secrets"] == {n: fake.tokens[t] for n, t in (("PBS_DOKU_LAB_TOKEN_SECRET", "doku-lab@pbs!pve"),
                                                                     ("PBS_EXPORTER_TOKEN", "metrics@pbs!exporter"))}
     code, answer = run_main(OtherField())
-    assert code == 1 and "no 'value'" in answer["msg"] and "synthetic-secret-0" in answer["secrets"]["PBS_DOKU_LAB_TOKEN_SECRET_UNPARSED"]
+    assert code == 1 and "no 'value'" in answer["msg"] and "5ec7e700-0000-4000-8000-000000000001" in answer["secrets"]["PBS_DOKU_LAB_TOKEN_SECRET_UNPARSED"]
 
 
 def coverage():

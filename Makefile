@@ -3634,56 +3634,101 @@ homepage-pve-token:
 # again and corrects their propagate flag. The token itself:
 #   - /homepage holds its secret: kept (stored: true). A token missing on the server (rebuilt) is generated anew and
 #     its new secret replaces the store's useless one; a token that exists is never rotated.
-#   - /homepage holds none, or HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
-# Refuses when /homepage cannot be read. A failed run says what was stored and exits 1; run it again (it repairs).
+#   - /homepage holds none: generated when the server has no such token; when it has one, refused (another store
+#     selected, a key removed by hand: the working token is not deleted) unless HOMEPAGE_PBS_TOKEN_ROTATE=yes. The
+#     user is looked up first (user list) and its tokens only when it exists; any failure to read either refuses.
+#   - HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
+# Only HOMEPAGE_PBS_TOKEN is ever written, and only a value of a PBS token secret's shape (a lowercase UUID: assumed,
+# unconfirmed on PBS 4.x, recorded in the PBS 4.2 reference under docs/reference/external); a refused value is reported
+# by length and character classes, never by content. The description is refused unless it names exactly this user and
+# token. Refuses when /homepage cannot be read. A failed run says what it
+# stored and exits 1; run it again (it repairs).
 #   scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes [HOMEPAGE_PBS_TOKEN_ROTATE=yes]
 PBS_DASHBOARD_DESCRIPTION := /etc/pbs-apply/dashboard-token.json
-# The description on stdin, its one token marked stored or not (PBS_TOKEN_STORED=true|false) on stdout.
+PBS_DASHBOARD_USER := homepage@pbs
+PBS_DASHBOARD_TOKEN_NAME := dashboard
+PBS_DASHBOARD_TOKENID := $(PBS_DASHBOARD_USER)!$(PBS_DASHBOARD_TOKEN_NAME)
+# The description on stdin, its one token marked stored or not (PBS_TOKEN_STORED=true|false) on stdout; refused unless
+# it is this user's and this token's only (a changed store_as or another identity would write elsewhere or grant others).
 PBS_DESCRIPTION_PY = import json, os, sys; \
 	description = json.load(sys.stdin); \
 	tokens = description.get("tokens", []); \
 	len(tokens) == 1 or sys.exit("the description on the server names %d tokens, not one: role pbs applied? make pbs-configure" % len(tokens)); \
+	expected = {"userid": "$(PBS_DASHBOARD_USER)", "name": "$(PBS_DASHBOARD_TOKEN_NAME)", "store_as": "HOMEPAGE_PBS_TOKEN"}; \
+	all(tokens[0].get(k) == v for k, v in expected.items()) or sys.exit("the description on the server is not that of the dashboard token (%s): refused" % sorted(expected.items())); \
+	{u.get("userid") for u in description.get("users", [])} <= {"$(PBS_DASHBOARD_USER)"} or sys.exit("the description on the server names other users: refused"); \
+	{a.get("auth_id") for a in description.get("acls", [])} <= {"$(PBS_DASHBOARD_USER)", "$(PBS_DASHBOARD_TOKENID)"} or sys.exit("the description on the server grants other identities: refused"); \
+	set(description) <= {"users", "tokens", "acls"} or sys.exit("the description on the server describes more than the dashboard identity: refused"); \
 	tokens[0]["stored"] = {"true": True, "false": False}[os.environ["PBS_TOKEN_STORED"]]; \
 	print(json.dumps(description))
-# The helper's JSON answer on stdin: its actions to stderr, its secrets as NAME=value lines to stdout (for the store
-# only), exit 1 when it failed or did not answer.
-PBS_ANSWER_PY = import json, sys; \
+# The helper's JSON answer on stdin: its actions to stderr; on stdout one line HOMEPAGE_PBS_TOKEN=<secret> for the store,
+# only that key and only a UUID-shaped value (a PBS token secret); anything else is reported (names only) and refused.
+# Exit 1 when the helper failed, did not answer or answered anything else.
+PBS_ANSWER_PY = import json, re, sys; \
 	text = sys.stdin.read(); \
 	answer = json.loads(text) if text.strip().startswith("{") else sys.exit("no answer from the server (role pbs applied? make pbs-configure)"); \
 	[print(action, file=sys.stderr) for action in answer.get("actions", [])]; \
-	[print("%s=%s" % item) for item in answer.get("secrets", {}).items()]; \
-	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else 0)
+	secrets = answer.get("secrets", {}); \
+	value = secrets.get("HOMEPAGE_PBS_TOKEN"); \
+	good = isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value) is not None; \
+	good and print("HOMEPAGE_PBS_TOKEN=" + value); \
+	refused = sorted(set(secrets) - ({"HOMEPAGE_PBS_TOKEN"} if good else set())); \
+	classes = {"a-f": "abcdef", "g-z": "ghijklmnopqrstuvwxyz", "A-Z": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0-9": "0123456789", "-": "-", "whitespace": " \t\r\n"}; \
+	shape = lambda v: "length %d; %s" % (len(v), " ".join("%s:%d" % (n, sum(c in chars for c in v)) for n, chars in classes.items()) + " other:%d" % sum(not any(c in chars for chars in classes.values()) for c in v)) if isinstance(v, str) else "not a string"; \
+	[print("refused, not stored: %s (%s)" % (name, shape(secrets[name])), file=sys.stderr) for name in refused]; \
+	refused and print("only HOMEPAGE_PBS_TOKEN shaped like a lowercase UUID is stored; that shape is an assumption not yet confirmed on PBS 4.x (docs/reference/external: the PBS 4.2 reference). The token on PBS now has no stored secret (an audit token nobody holds). Run this target once more with HOMEPAGE_PBS_TOKEN_ROTATE=yes; refused a second time the same way: the shape check is wrong: do not rotate again; correct PBS_ANSWER_PY from the length and classes above and record them in that reference", file=sys.stderr); \
+	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else (1 if refused else 0))
 PBS_SSH = ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST)
+# A JSON list of objects on stdin (proxmox-backup-manager ... --output-format json): exit 10 when one has PBS_LIST_KEY
+# equal to PBS_LIST_WANT, 0 when none has, 1 on anything else (empty, not JSON, not a list of objects).
+PBS_LISTED_PY = import json, os, sys; \
+	items = json.loads(sys.stdin.read()); \
+	isinstance(items, list) and all(isinstance(i, dict) for i in items) or sys.exit("not a list of objects"); \
+	sys.exit(10 if any(i.get(os.environ["PBS_LIST_KEY"]) == os.environ["PBS_LIST_WANT"] for i in items) else 0)
 homepage-pbs-token:
 	@test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes || (echo "Approve the dashboard's read-only token on Proxmox Backup Server with HOMEPAGE_PBS_TOKEN_APPROVED=yes" >&2; exit 1)
 	$(call PBS_WITH_KEY,rc=0; scripts/secrets.py run /homepage -- sh -c 'test -z "$${HOMEPAGE_PBS_TOKEN:-}" || exit 10' || rc=$$?; \
 	  if [ "$$rc" -eq 10 ]; then stored=true; elif [ "$$rc" -eq 0 ]; then stored=false; else echo "/homepage could not be read (exit $$rc): nothing done" >&2; exit 1; fi; \
 	  if [ "$(HOMEPAGE_PBS_TOKEN_ROTATE)" = yes ]; then stored=false; echo "HOMEPAGE_PBS_TOKEN_ROTATE=yes: the token is replaced"; \
-	  elif [ "$$stored" = true ]; then echo "HOMEPAGE_PBS_TOKEN is in the store: the token is not rotated; the user and the rights are checked"; fi; \
+	  elif [ "$$stored" = true ]; then echo "HOMEPAGE_PBS_TOKEN is in the store: the token is not rotated; the user and the rights are checked"; \
+	  else urc=0; $(PBS_SSH) 'proxmox-backup-manager user list --output-format json' \
+	    | PBS_LIST_KEY=userid PBS_LIST_WANT='$(PBS_DASHBOARD_USER)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || urc=$$?; \
+	    trc=0; if [ "$$urc" -eq 10 ]; then $(PBS_SSH) 'proxmox-backup-manager user list-tokens $(PBS_DASHBOARD_USER) --output-format json' \
+	      | PBS_LIST_KEY=tokenid PBS_LIST_WANT='$(PBS_DASHBOARD_TOKENID)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || trc=$$?; \
+	    elif [ "$$urc" -ne 0 ]; then echo "the server's users could not be read (exit $$urc): nothing done" >&2; exit 1; fi; \
+	    if [ "$$trc" -eq 10 ]; then echo "$(PBS_DASHBOARD_TOKENID) exists on $(PBS_HOST) but /homepage holds no secret for it: nothing done. Check the selected store (.local/secret-store) and the key; if the secret is really lost run again with HOMEPAGE_PBS_TOKEN_ROTATE=yes (then make homepage-deploy)" >&2; exit 1; \
+	    elif [ "$$trc" -ne 0 ]; then echo "the tokens of $(PBS_DASHBOARD_USER) could not be read (exit $$trc): nothing done" >&2; exit 1; fi; fi; \
 	  description="$$($(PBS_SSH) 'cat $(PBS_DASHBOARD_DESCRIPTION)' | PBS_TOKEN_STORED=$$stored $(VENV)/bin/python -c '$(PBS_DESCRIPTION_PY)')" \
 	    || { echo "no usable description at $(PBS_DASHBOARD_DESCRIPTION) on $(PBS_HOST): nothing done (role pbs applied? make pbs-configure)" >&2; exit 1; }; \
 	  answer="$$(printf '%s' "$$description" | $(PBS_SSH) /usr/local/sbin/pbs-apply)" || true; \
 	  prc=0; lines="$$(printf '%s' "$$answer" | $(VENV)/bin/python -c '$(PBS_ANSWER_PY)')" || prc=$$?; unset answer; \
 	  if [ -n "$$lines" ]; then printf '%s\n' "$$lines" | scripts/secrets.py set /homepage >/dev/null \
-	    || { echo "the new token's secret could not be stored: the token on PBS is useless; run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes" >&2; exit 1; }; \
+	    || { echo "the new token's secret could not be stored: the token on PBS is useless. Run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes (without it the run refuses or keeps the useless token)" >&2; exit 1; }; \
 	    echo "a new HOMEPAGE_PBS_TOKEN is stored under /homepage"; fi; \
-	  if [ "$$prc" -ne 0 ]; then echo "the run failed (above): run this target again; it repairs the user and the rights without rotating the token" >&2; exit $$prc; fi; \
+	  if [ "$$prc" -ne 0 ]; then echo "the run failed (above): run this target again; with the secret stored it repairs the user and the rights without rotating the token" >&2; exit $$prc; fi; \
 	  if [ -n "$$lines" ]; then echo "next: make homepage-deploy (the dashboard reads the new token at its start)"; else echo "token kept; user and rights as described"; fi)
 
 # What the dashboard's token can read beyond the widget's three paths (TASK-127 review): the HTTP status of each, with
 # the token from the store's /homepage in the environment, never on a command line or printed (curl reads the header on
 # stdin). 200 on nodes/localhost/report means the token reads PBS's system report (hosts, network, datastore, user and
-# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. TLS is not verified (-k),
-# as the widget's own requests are not (the certificate is self-signed).
-#   scripts/secrets.py run /homepage -- make homepage-pbs-token-check
+# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. For the report it also
+# says, without printing the body, how often the body names "client-key" and whether it holds the sign-in realm's
+# client key itself: SSO_PBS_CLIENT_SECRET (store path /authentik) reaches grep as a pattern file on a descriptor, never
+# on a command line. TLS is not verified (-k), as the widget's own requests are not (the certificate is self-signed).
+#   scripts/secrets.py run /homepage /authentik -- make homepage-pbs-token-check
 PBS_TOKEN_CHECK_PATHS := status/datastore-usage nodes/localhost/status nodes/localhost/tasks nodes/localhost/rrd?timeframe=hour&cf=AVERAGE nodes/localhost/report
 homepage-pbs-token-check:
 	@set -eu; : "$${HOMEPAGE_PBS_TOKEN:?run under scripts/secrets.py run /homepage -- make …}"; \
 	for path in $(foreach p,$(PBS_TOKEN_CHECK_PATHS),'$(p)'); do \
-	  code="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
-	    | curl -sk -o /dev/null -w '%{http_code}' --max-time 20 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
-	  printf '%s %s\n' "$$code" "$$path"; done
-PBS_DASHBOARD_TOKENID := homepage@pbs!dashboard
+	  body="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
+	    | curl -q -sk -w '\n%{http_code}' --max-time 30 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
+	  code="$${body##*$$'\n'}"; body="$${body%$$'\n'*}"; [ -n "$$code" ] || code=000; \
+	  if [ "$$path" != nodes/localhost/report ]; then printf '%s %s\n' "$$code" "$$path"; continue; fi; \
+	  named="$$(printf '%s' "$$body" | grep -o client-key | wc -l | tr -d ' ')"; \
+	  if [ -z "$${SSO_PBS_CLIENT_SECRET:-}" ]; then key="not compared (SSO_PBS_CLIENT_SECRET not set: add /authentik)"; \
+	  elif printf '%s' "$$body" | grep -qF -f <(printf '%s\n' "$$SSO_PBS_CLIENT_SECRET"); then key="PRESENT"; else key="absent"; fi; \
+	  printf '%s %s (body not shown): "client-key" named %s times; the realm'"'"'s client key: %s\n' "$$code" "$$path" "$$named" "$$key"; \
+	  unset body; done
 
 # The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
 # (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.

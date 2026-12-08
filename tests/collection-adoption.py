@@ -337,9 +337,10 @@ PROXMOX_CLIENTS = {
                                            "scripts/ is not on its path",
     "scripts/sso-check.py": "signs in to Proxmox's web interface through Authentik (OpenID login, a session cookie) to "
                             "prove SSO; not a token client",
-    "Makefile: | curl -sk -o /dev/null -w '%{http_code}' --max-time 20 -H @": "make homepage-pbs-token-check (TASK-127): "
-        "status codes of Proxmox Backup Server's API on port 8007 for the Homepage card's audit-only token, the token "
-        "on standard input; Backup Server, not a Proxmox VE node, which scripts/proxmox_read.py does not address",
+    "Makefile: | curl -q -sk -w '\\n%{http_code}' --max-time 30 -H @- \"https":
+        "make homepage-pbs-token-check (TASK-127): status codes of Proxmox Backup Server's API on port 8007 for the "
+        "Homepage card's audit-only token, the token on standard input; Backup Server, not a Proxmox VE node, which "
+        "scripts/proxmox_read.py does not address",
 }
 NETBOX_HTTP = {
     "scripts/netbox-sync.py": "reads through doku-netbox; raw HTTP only for token provisioning and the prune DELETE, "
