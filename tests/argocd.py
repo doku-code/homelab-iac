@@ -5,6 +5,7 @@ The chart rendering needs `helm` and the chart download: without them (the merge
 and the other checks run (tests/chart_render.py). No cluster access.
 """
 import base64
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -159,13 +160,25 @@ def access_and_applications(registries):
     assert not any(g["name"] == "grafana-dashboards" for g in generated) and list((ROOT / "services/observability/dashboards").glob("*.json"))
 
 
+def refused(target, guard):
+    """`make <target>` is refused by its approval check, whatever approves it around this test: the guard is set
+    empty on the make command line, which beats both the environment and a parent make's MAKEFLAGS (TASK-134 review,
+    B5). Run in a clean environment and in one that approves it both ways; the override is asserted before each run,
+    so the approving run never happens without it."""
+    argv = ["make", "-C", str(ROOT), target, f"{guard}="]
+    clean = {k: v for k, v in os.environ.items() if k not in (guard, "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    for env in (clean, {**clean, guard: "yes", "MAKEFLAGS": f"{guard}=yes"}):
+        assert argv[-1] == f"{guard}=", argv
+        result = subprocess.run(argv, capture_output=True, text=True, env=env)
+        assert result.returncode != 0 and "Approve" in result.stderr + result.stdout, (target, env.get(guard))
+
+
 def make_guards():
     make = (ROOT / "Makefile").read_text()
     for target, guard in (("argocd-deploy", "ARGOCD_DEPLOY_APPROVED"), ("argocd-password", "ARGOCD_PASSWORD_APPROVED")):
         recipe = re.search(rf"^{target}:.*?(?=^\S)", make, re.M | re.S).group(0)
         assert f'test "$({guard})" = yes' in recipe, target
-        refused = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True)
-        assert refused.returncode != 0 and "Approve" in refused.stderr + refused.stdout, target
+        refused(target, guard)
     password = re.search(r"^argocd-password:.*?(?=^\S)", make, re.M | re.S).group(0)
     assert "scripts/secrets.py set /argocd" in password and "echo \"$$(" not in password, "the password goes to the store, not the screen"
 

@@ -220,7 +220,9 @@ def rendered_position(position, result, docs):
         pod = workload["spec"]["template"]["spec"]
         for container in pod.get("initContainers", []) + pod["containers"]:
             image = container["image"]
-            assert re.search(r":(v?\d+\.\d+\.\d+|RELEASE\.[0-9TZ-]+|\d+\.\d+\.\d+-[a-z0-9.-]+)$", image), f"{name}: {image} is not pinned"
+            # a version tag, optionally with its digest (Renovate pins the bucket Job's busybox as tag@sha256)
+            assert re.search(r":(v?\d+\.\d+\.\d+|RELEASE\.[0-9TZ-]+|\d+\.\d+\.\d+-[a-z0-9.-]+)(@sha256:[0-9a-f]{64})?$", image), \
+                f"{name}: {image} is not pinned"
             if "makeplane" in image:
                 assert image.endswith(f":{VERSION}") and container["imagePullPolicy"] == "IfNotPresent", image
             resources = container.get("resources", {})
@@ -442,12 +444,24 @@ else:
 '''
 
 
+def refused(target, guard):
+    """`make <target>` is refused by its approval check, whatever approves it around this test: the guard is set
+    empty on the make command line, which beats both the environment and a parent make's MAKEFLAGS (TASK-134 review,
+    B5). Run in a clean environment and in one that approves it both ways; the override is asserted before each run,
+    so the approving run never happens without it."""
+    argv = ["make", "-C", str(ROOT), target, f"{guard}="]
+    clean = {k: v for k, v in os.environ.items() if k not in (guard, "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    for env in (clean, {**clean, guard: "yes", "MAKEFLAGS": f"{guard}=yes"}):
+        assert argv[-1] == f"{guard}=", argv
+        result = subprocess.run(argv, capture_output=True, text=True, env=env)
+        assert result.returncode != 0 and "Approve" in result.stderr + result.stdout, (target, env.get(guard))
+
+
 def make_targets():
     for target, guard in (("plane-secrets", "PLANE_SECRETS_APPROVED"), ("plane-secrets-init", "PLANE_SECRETS_INIT_APPROVED"),
                           ("plane-deploy", "PLANE_DEPLOY_APPROVED")):
         assert f'test "$({guard})" = yes' in recipe(target), target
-        refused = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env={**os.environ, guard: ""})
-        assert refused.returncode != 0 and "Approve" in refused.stderr, target
+        refused(target, guard)
     assert "scripts/ensure-secrets.py /plane" in recipe("plane-secrets-init") and "PG_APP_PLANE_PASSWORD" in recipe("plane-secrets-init")
     assert "apply -f services/argocd/apps/plane.yaml" in recipe("plane-deploy") and "helm " not in recipe("plane-deploy")
     assert "tests/plane.py" in recipe("plane-check")
