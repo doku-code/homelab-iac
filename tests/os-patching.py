@@ -29,6 +29,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
+
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORIES = ROOT / "ansible/inventories"
 PLAYBOOK = ROOT / "ansible/playbooks/report-os-patching.yml"
@@ -361,7 +364,7 @@ def test_make_target_keeps_metrics_and_exit_code():
         def run(rc, write):
             env = {"PATH": os.environ["PATH"], "HOME": directory, "FAKE_RC": str(rc), "FAKE_WRITE": write,
                    "FAKE_REPORT": report}
-            return subprocess.run(["make", "--no-print-directory", "os-patching-report", f"ANSIBLE={fake}",
+            return reaper.run(["make", "--no-print-directory", "os-patching-report", f"ANSIBLE={fake}",
                                    "OS_PATCHING_INVENTORY=-i none.yml", f"OS_PATCHING_DIR={out}", "OS_PATCHING_PUSH="],
                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, check=False)
 
