@@ -89,6 +89,14 @@ def now() -> int:
     return int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
 
 
+def _cgroup(pid) -> str | None:
+    """/proc/<pid>/cgroup ("self" for this process), None when unreadable. Readable under ProcSubset=pid."""
+    try:
+        return Path(f"/proc/{pid}/cgroup").read_text()
+    except OSError:
+        return None
+
+
 def _paths(pid: int):
     """The working directory and the open files of a process (a removed one keeps its path, with " (deleted)")."""
     with contextlib.suppress(OSError):
@@ -103,7 +111,8 @@ def _below(path: str, roots: list[str]) -> bool:
     return any(path == root or path.startswith(root + "/") or path == root + " (deleted)" for root in roots)
 
 
-def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | None = None) -> list[int]:
+def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | None = None,
+         cgroup: str | None = None) -> list[int]:
     """The processes of this account, this one and its ancestors aside, that carry MARK in the environment they were
     started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` ({pgid: the leader's start
     time when the group was adopted}: a group whose number now belongs to a leader with another start time is a new
@@ -115,7 +124,11 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     With `since` (now() when the scope opened), the pid, group and directory selectors match only a process that
     started at or after it (TASK-122 review, major 2): a shell, an editor or another session that was already in the
     directory or the group is never the run's. The mark needs no such filter: it is made of this run's pid and random
-    bytes when install() runs, so only a process started by the run after that can carry it."""
+    bytes when install() runs, so only a process started by the run after that can carry it.
+    With `cgroup` (/proc/self/cgroup when the scope opened), the same three selectors match only a process in that
+    control group (TASK-122 review round 2, minor 5): a process keeps its cgroup when it is reparented or starts a
+    session, so every process the run started is there, and one of another session or unit never is. A process whose
+    cgroup cannot be read does not match. The mark is not bound: a marked process the run moved elsewhere is still its."""
     # `roots` are compared as given, never resolved again here: a Scope's are the real paths checked_root() returned,
     # and a symlink put in their place later must not steer the selector elsewhere (TASK-122 review round 2, minor 2).
     roots = [str(r) for r in roots]
@@ -133,8 +146,8 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
         if not name.isdigit() or int(name) in skip or not _mine(int(name)):
             continue
         pid = int(name)
-        recent = since is None or (_starttime(pid) or -1) >= since
-        if pid in pids and _starttime(pid) == pids[pid] and not _zombie(pid):
+        recent = (since is None or (_starttime(pid) or -1) >= since) and (cgroup is None or _cgroup(pid) == cgroup)
+        if pid in pids and _starttime(pid) == pids[pid] and recent and not _zombie(pid):
             found.append(pid)
             continue
         value = _environ_mark(pid) if mark else None
@@ -151,7 +164,7 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
 
 
 def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE, since: int | None = None,
-         strict: bool = False) -> list[int]:
+         strict: bool = False, cgroup: str | None = None) -> list[int]:
     """TERM to every process find() names, KILL after `grace` seconds to those still there, repeated until none is
     found (a process may start another while it is being stopped), for at most grace + KILL_WAIT seconds (scans
     aside). Returns the pids signalled. A process still there at the end is reported: RuntimeError when `strict` (a
@@ -161,7 +174,7 @@ def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = G
     deadline, end = started + grace, started + grace + KILL_WAIT
     found: list[int] = []
     while True:
-        found = [pid for pid in find(mark, roots, groups, pids, since) if not _zombie(pid)]
+        found = [pid for pid in find(mark, roots, groups, pids, since, cgroup) if not _zombie(pid)]
         if not found or time.monotonic() >= end:
             break
         late = time.monotonic() >= deadline
@@ -232,6 +245,7 @@ class Scope:
     def __init__(self, mark: str, roots):
         self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], {}, set()
         self.since = now()  # what was there before the scope opened is never its
+        self.cgroup = _cgroup("self")  # nor what runs in another control group (None, unreadable: no bound)
         # Only the process that opened it ends it (TASK-122 review, minor 4): a process forked inside the scope inherits
         # it, and its exit or its signal handler must not end the parent's processes.
         self.owner = os.getpid()
@@ -255,7 +269,7 @@ class Scope:
         moved = [root for root in self.roots if os.path.realpath(root) != root]
         roots = [root for root in self.roots if root not in moved]
         try:
-            return reap(self.mark, roots, self.groups, self.pids, since=self.since, strict=strict)
+            return reap(self.mark, roots, self.groups, self.pids, since=self.since, strict=strict, cgroup=self.cgroup)
         finally:
             if moved:
                 message = f"reaper: the scope directory {' '.join(moved)} now resolves elsewhere: not used"
@@ -357,7 +371,8 @@ def current() -> Scope:
 
 def alive(scope: Scope) -> list[int]:
     """What is left of the scope's adopted groups and pids (started after it opened; zombies aside)."""
-    return [pid for pid in find(groups=scope.groups, pids=scope.pids, since=scope.since) if not _zombie(pid)]
+    return [pid for pid in find(groups=scope.groups, pids=scope.pids, since=scope.since, cgroup=scope.cgroup)
+            if not _zombie(pid)]
 
 
 def _child_env(kwargs) -> tuple[dict, str]:
@@ -387,19 +402,19 @@ def run(argv, *, timeout: float | None = None, check: bool = False, input=None, 
         kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
     if input is not None:
         kwargs["stdin"] = subprocess.PIPE
-    since = now()
+    since, cgroup = now(), _cgroup("self")
     proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
     group = {proc.pid: _starttime(proc.pid)}  # its own session: the child leads the group
     try:
         stdout, stderr = proc.communicate(input, timeout=timeout)
     except BaseException:
-        reap(mark, groups=group, since=since)
+        reap(mark, groups=group, since=since, cgroup=cgroup)
         with contextlib.suppress(Exception):
             proc.communicate(timeout=GRACE)
         raise
     finally:
         if proc.poll() is not None:
-            reap(mark, groups=group, grace=0.5, since=since)  # what the child left in its group or session on success too
+            reap(mark, groups=group, grace=0.5, since=since, cgroup=cgroup)  # what the child left in its group or session on success too
     result = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     if check:
         result.check_returncode()

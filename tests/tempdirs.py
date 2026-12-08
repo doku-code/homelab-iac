@@ -229,6 +229,31 @@ def check_group_identity(base: Path) -> None:
         leader.wait()
 
 
+def check_cgroup_bound(base: Path) -> None:
+    """The directory, group and pid selectors match only a process in the control group the scope was opened in
+    (TASK-122 review round 2, minor 5): a process of the account in another cgroup (another session, another unit) is
+    never the run's, wherever it works. By unit: /proc/<pid>/cgroup is patched for the one process; nothing is moved."""
+    import reaper
+    from unittest import mock
+    directory = base / "cgroup-bound"
+    directory.mkdir()
+    opened = reaper.Scope("cgroup-test", [directory])
+    env = {k: v for k, v in os.environ.items() if k != "TEST_PROCESS_MARK"}
+    other = subprocess.Popen(["sleep", "120"], cwd=directory, env=env, start_new_session=True)
+    try:
+        opened.adopt(other.pid)
+        real = reaper._cgroup if hasattr(reaper, "_cgroup") else (lambda pid: None)
+        elsewhere = lambda pid: "0::/elsewhere.scope\n" if int(pid) == other.pid else real(pid)  # noqa: E731
+        with mock.patch.object(reaper, "_cgroup", elsewhere, create=True):
+            assert reaper.alive(opened) == [], "a process in another cgroup matched by its pid or group"
+            opened.reap()
+            assert running(other.pid), "a process in another cgroup was ended by the scope's directory"
+        assert reaper.alive(opened) == [other.pid], "the same process in the scope's cgroup is found"
+    finally:
+        other.kill()
+        other.wait()
+
+
 def check_empty_environment() -> None:
     """reaper.run(env={}) gives the child an empty environment (its mark aside), never the test's whole one: a test
     that proves a target fails without credentials passes exactly that (TASK-122 review, minor 7)."""
@@ -453,6 +478,7 @@ def main():
         refusals = check_scope_refusals(base)
         check_pid_identity(base)
         check_group_identity(base)
+        check_cgroup_bound(base)
         check_empty_environment()
         check_bounded_reap()
         check_install_order(base)
