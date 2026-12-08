@@ -3467,7 +3467,9 @@ netbox-inventory:
 # file times; nothing installed, written or restarted on a host. Hosts from NetBox (read-only token), the Proxmox nodes
 # and the PBS VM; OS_PATCHING_INVENTORY replaces that list. Writes $(OS_PATCHING_DIR)/report.json and metrics.prom;
 # OS_PATCHING_PUSH=yes also sends the metrics to VictoriaMetrics' import API (scripts/job_metrics.py).
-#   scripts/secrets.py run /netbox -- make os-patching-report [OS_PATCHING_PUSH=yes] [OS_PATCHING_ARGS=--limit ...]
+#   scripts/secrets.py run /netbox -- make os-patching-report [OS_PATCHING_PUSH=yes] [OS_PATCHING_ARGS='--limit <host>:localhost']
+# A limit names localhost too: the report is written by a play on the controller, which a limit without it skips
+# ("No report written").
 # A host that fails or is unreachable (the stopped PBS VM) makes ansible-playbook exit non-zero: the metrics of the
 # hosts that answered are still written (and pushed), then the target fails with ansible's exit code. The previous
 # report is removed first, so metrics never come from an old one; no report (every host failed) means no metrics.

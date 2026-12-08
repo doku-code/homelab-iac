@@ -19,7 +19,8 @@ verification_commands:
   - .venv/bin/python tests/os-patching.py
   - .venv/bin/python scripts/os-patching.py table --check
   - .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/report-os-patching.yml
-evidence: []
+evidence:
+- '2026-12-08 05:36Z: review round 2: mergeable, and the report may be run against the live hosts (read-only: no become, no cache file, containers not collected). The reviewer''s new finding confirmed by the lead with a two-play sample (ansible-playbook --list-hosts): a limit without localhost skips the controller play, so no report is written; the Make comment and the guide now give the limit as <host>:localhost. Not yet run against a host'
 program:
   repo: homelab-iac
   stage: planned

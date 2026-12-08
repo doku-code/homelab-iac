@@ -98,7 +98,9 @@ Counts and timestamps only: no package name leaves a host. The lead runs it from
 ```bash
 # Read-only; the NetBox inventory reaches every VM Git defines, proxmox-hosts.yml the five nodes, pbs.yml the PBS VM.
 scripts/secrets.py run /netbox -- make os-patching-report
-# Same, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):
+# One host first: the limit names localhost too, because the play that writes the report runs on the controller.
+scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_ARGS='--limit pve-lab:localhost'
+# Same as the first, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):
 scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_PUSH=yes
 ```
 
@@ -205,7 +207,9 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
    Jellyfin are held) and move the minor version through the rolling procedure of
    `restart-postgresql-pending.yml`; a decision for the PostgreSQL owner.
 7. **Stale inventories that reached other machines. Corrected**: each file is kept, lists no host and says why
-   (`runner.yml`'s form), so the targets that read it match nothing (Ansible stops at "no hosts matched").
+   (`runner.yml`'s form), so the targets that read it match nothing: those that pass `--limit` stop at "no hosts
+   matched"; a playbook that only names the host in `hosts:` (`make workstations-check`, `workstations-verify`)
+   warns, skips the play and ends with exit 0 after doing nothing.
    - `runner-migration.yml`: `forgejo-runner-migration` at 192.168.0.31, which is `mgmt-vault-01` (CT 309). Through
      it, `make runner-configure`, `runner-live-check`, `runner-migration-bootstrap` and `runner-migration-configure`
      (none with an approval variable) reached the Vaultwarden container as a runner.
