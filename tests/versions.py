@@ -19,6 +19,7 @@ import copy
 import importlib.util
 import io
 import json
+import os
 import re
 import socket
 import sys
@@ -352,56 +353,76 @@ def run_main(args):
     return code, [json.loads(line) for line in out.getvalue().splitlines() if line.startswith("{")]
 
 
+@contextlib.contextmanager
+def recorded_pushes():
+    """versions.push replaced by a recorder: the cases that need no socket run in the merge gate too."""
+    bodies, real = [], versions.push
+    versions.push = lambda body, url: bodies.append(body)
+    try:
+        yield bodies
+    finally:
+        versions.push = real
+
+
 def failures():
     """versions never fails the Job: a malformed report, a refused push, a cut or garbled answer all exit 0 with one
     JSON line naming the exception's type (never its message), and no push or exactly one whole push."""
     components = str(ROOT / "services/renovate/components.json")
     expected = versions.text(versions.series(inventory(), report(), NOW))
-    with tempfile.TemporaryDirectory() as work:
+    url = "http://import.invalid/api/v1/import/prometheus"
+    with tempfile.TemporaryDirectory() as work, recorded_pushes() as bodies:
         cases = {"repositories null": {"repositories": None},
                  "branches a string": {"repositories": {"Homelab/homelab-iac": {"branches": "x", "packageFiles": {}}}},
                  "a dependency a list": {"repositories": {"Homelab/homelab-iac": {"packageFiles": {"regex": [{"packageFile": "Makefile", "deps": [[1]]}]}}}},
                  "updates a number": {"repositories": {"Homelab/homelab-iac": {"packageFiles": {"regex": [
                      {"packageFile": "Makefile", "deps": [{"depName": "argo-cd", "updates": 3}]}]}}}},
                  "a list": [1, 2]}
-        importer = Importer(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+        for label, body in cases.items():
+            path = Path(work) / "report.json"
+            path.write_text(json.dumps(body))
+            code, lines = run_main(["--components", components, "--report", str(path), "--url", url])
+            assert code == 0 and len(lines) == 1 and "nothing pushed" in lines[0]["msg"], (label, lines)
+            assert re.fullmatch(r"[A-Za-z]+Error|[A-Za-z]+Exception", lines[0]["error"]), (label, lines)
+        (Path(work) / "cut.json").write_text(SAMPLE.read_text()[:500])
+        code, lines = run_main(["--components", components, "--report", str(Path(work) / "cut.json"), "--url", url])
+        assert code == 0 and lines[0]["error"] == "JSONDecodeError", lines
+        code, lines = run_main(["--components", components, "--report", str(Path(work) / "missing.json"), "--url", url])
+        assert code == 0 and lines[0]["error"] == "FileNotFoundError" and lines[0]["report_bytes"] is None, lines
+        assert bodies == [], "nothing pushed from a report that does not convert"
+        # The sample converts and is pushed whole, once.
+        code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", url])
+        assert code == 0 and lines[0]["msg"] == "versions: pushed" and lines[0]["peak_mib"] > 0, lines
+        assert len(bodies) == 1 and bodies[0].count("\n") == expected.count("\n"), "one whole push"
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED versions push to a local import API: no loopback in the merge gate's steps unit (CI runs it)")
+        print("SKIPPED versions push to a closed local port: no loopback in the merge gate's steps unit (CI runs it)")
+        return
+    # The real transport: a local import API receives the one whole push.
+    importer = Importer(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+    try:
+        code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", importer.url])
+    finally:
+        importer.close()
+    assert code == 0 and lines[0]["msg"] == "versions: pushed", lines
+    assert len(importer.bodies) == 1 and importer.bodies[0].count("\n") == expected.count("\n"), "one whole push"
+    # Refused (a closed local port), a cut answer, a garbled status line, a server error: exit 0, the type only.
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    port = closed.getsockname()[1]
+    closed.close()
+    secret_url = f"http://user:synthetic-secret@127.0.0.1:{port}/api/v1/import/prometheus"
+    code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", secret_url])
+    assert code == 0 and lines[0]["msg"] == "versions: push failed" and "synthetic-secret" not in json.dumps(lines), lines
+    for answer, error in ((b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial", "IncompleteRead"),
+                          (b"garbage\r\n\r\n", "BadStatusLine"),
+                          (b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n", "HTTPError")):
+        server = Importer(answer)
         try:
-            for label, body in cases.items():
-                path = Path(work) / "report.json"
-                path.write_text(json.dumps(body))
-                code, lines = run_main(["--components", components, "--report", str(path), "--url", importer.url])
-                assert code == 0 and len(lines) == 1 and "nothing pushed" in lines[0]["msg"], (label, lines)
-                assert re.fullmatch(r"[A-Za-z]+Error|[A-Za-z]+Exception", lines[0]["error"]), (label, lines)
-            (Path(work) / "cut.json").write_text(SAMPLE.read_text()[:500])
-            code, lines = run_main(["--components", components, "--report", str(Path(work) / "cut.json"), "--url", importer.url])
-            assert code == 0 and lines[0]["error"] == "JSONDecodeError", lines
-            code, lines = run_main(["--components", components, "--report", str(Path(work) / "missing.json"), "--url", importer.url])
-            assert code == 0 and lines[0]["error"] == "FileNotFoundError" and lines[0]["report_bytes"] is None, lines
-            assert importer.bodies == [], "nothing pushed from a report that does not convert"
-            # The sample converts and is pushed whole, once.
-            code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", importer.url])
-            assert code == 0 and lines[0]["msg"] == "versions: pushed" and lines[0]["peak_mib"] > 0, lines
-            assert len(importer.bodies) == 1 and importer.bodies[0].count("\n") == expected.count("\n"), "one whole push"
+            code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", server.url])
         finally:
-            importer.close()
-        # Refused (a closed local port), a cut answer, a garbled status line, a server error: exit 0, the type only.
-        closed = socket.socket()
-        closed.bind(("127.0.0.1", 0))
-        port = closed.getsockname()[1]
-        closed.close()
-        secret_url = f"http://user:synthetic-secret@127.0.0.1:{port}/api/v1/import/prometheus"
-        code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", secret_url])
-        assert code == 0 and lines[0]["msg"] == "versions: push failed" and "synthetic-secret" not in json.dumps(lines), lines
-        for answer, error in ((b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial", "IncompleteRead"),
-                              (b"garbage\r\n\r\n", "BadStatusLine"),
-                              (b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n", "HTTPError")):
-            server = Importer(answer)
-            try:
-                code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", server.url])
-            finally:
-                server.close()
-            assert code == 0 and lines == [dict(lines[0], msg="versions: push failed", error=error)], (error, lines)
-            assert len(server.bodies) == 1 and server.bodies[0].count("\n") == expected.count("\n"), "the one push was whole"
+            server.close()
+        assert code == 0 and lines == [dict(lines[0], msg="versions: push failed", error=error)], (error, lines)
+        assert len(server.bodies) == 1 and server.bodies[0].count("\n") == expected.count("\n"), "the one push was whole"
 
 
 def bump(rules, data, board):
