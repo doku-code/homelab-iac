@@ -26,7 +26,8 @@ pbs_datastore_size_parts: >-
 pbs_datastore_bytes: >-
   {{ (pbs_datastore_size_parts[0] | int) * 1024 ** (' KMGT'.index(pbs_datastore_size_parts[1] | upper or ' ')) }}
 pbs_datastore_filesystem: xfs
-pbs_datastore_label: pbs-datastore
+# An XFS label holds at most 12 bytes: mkfs.xfs refused the 13 of pbs-datastore (2026-12-08, nothing formatted).
+pbs_datastore_label: pbs-data
 pbs_datastore_mount: "/mnt/datastore/{{ pbs_datastore }}"
 
 # Schedules (systemd calendar events, server time UTC). The cluster's jobs start at 01:30 (services/pbs/backup-jobs.yaml):

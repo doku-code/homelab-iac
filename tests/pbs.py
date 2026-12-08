@@ -169,6 +169,11 @@ def datastore_disk():
     could not probe empty, and only an agreeing pair of probes makes a disk "empty"."""
     import tempfile
     script = ROLE / "files/datastore-disk.sh"
+    # The label is the role's own. An XFS label holds at most 12 bytes: mkfs.xfs refused the 13 of "pbs-datastore" on
+    # the first live run (2026-12-08, nothing formatted), and the role now refuses such a label before it examines a disk.
+    LABEL = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["pbs_datastore_label"]
+    assert 0 < len(LABEL.encode()) <= 12, LABEL
+    assert "Refuse a filesystem label the filesystem cannot hold" in (ROLE / "tasks/main.yml").read_text()
     with tempfile.TemporaryDirectory(prefix="pbs-disk-") as directory:
         for name, body in FAKE_TOOLS.items():
             path = Path(directory) / name
@@ -179,12 +184,12 @@ def datastore_disk():
             env = {"PATH": f"{directory}:/usr/bin:/bin", "FAKE_DISK": "/dev/vdb", "FAKE_ROOT": "/dev/mapper/pbs-root",
                    "FAKE_SIZE": str(500 * 2**30), "FAKE_LSBLK": LSBLK_PBS_LVM, "FAKE_BLKID_OUT": "", "FAKE_BLKID_ERR": "",
                    "FAKE_BLKID_RC": "2", "FAKE_WIPEFS": "", **fake}
-            result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", "pbs-datastore", "xfs",
+            result = subprocess.run(["bash", str(script), "/dev/disk/by-id/virtio-PBS-DATASTORE", LABEL, "xfs",
                                      str(500 * 2**30)], capture_output=True, text=True, env=env)
             return result.returncode, (json.loads(result.stdout) if result.returncode == 0 else result.stderr)
 
         assert examine() == (0, {"disk": "/dev/vdb", "bytes": 500 * 2**30, "state": "empty"})
-        assert examine(FAKE_BLKID_RC="0", FAKE_BLKID_OUT="UUID=1\nTYPE=xfs\nLABEL=pbs-datastore\n")[1]["state"] == "ours"
+        assert examine(FAKE_BLKID_RC="0", FAKE_BLKID_OUT="UUID=1\nTYPE=xfs\nLABEL=" + LABEL + "\n")[1]["state"] == "ours"
         for fake, message in (
                 ({"FAKE_DISK": "/dev/vda"}, "is the system disk"),                            # LVM: the disk under pbs-root
                 ({"FAKE_DISK": "/dev/sda", "FAKE_ROOT": "/dev/sda2", "FAKE_LSBLK": LSBLK_PARTITION}, "is the system disk"),
@@ -197,7 +202,7 @@ def datastore_disk():
                 ({"FAKE_BLKID_RC": "4"}, "could not be probed"),
                 ({"FAKE_WIPEFS": "xfs\n"}, "though blkid found nothing"),
                 ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "PTUUID=x\nPTTYPE=gpt\n"}, "already carries"),
-                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=ext4\nLABEL=pbs-datastore\n"}, "already carries"),
+                ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=ext4\nLABEL=" + LABEL + "\n"}, "already carries"),
                 ({"FAKE_BLKID_RC": "0", "FAKE_BLKID_OUT": "TYPE=xfs\nLABEL=other\n"}, "already carries")):
             code, text = examine(**fake)
             assert code == 1 and message in text and "nothing formatted" in text, (fake, code, text)

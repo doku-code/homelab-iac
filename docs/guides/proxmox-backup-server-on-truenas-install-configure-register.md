@@ -155,7 +155,7 @@ first), before the VM starts again, and the local prepared ISO and answer file a
   `volsize` in `services/truenas/storage.yaml`, `make truenas-storage-apply`, restart the VM at a quiet moment (the guest
   is expected to see the new size only after a restart: not observed here), then `make pbs-configure`; before the
   restart the role refuses, the guest's disk not yet the zvol's size. The disk is *empty* only when `blkid -p` exits 2 with nothing
-  on standard error **and** `wipefs` lists no signature; only then `mkfs.xfs -L pbs-datastore` (never `-f`: mkfs.xfs
+  on standard error **and** `wipefs` lists no signature; only then `mkfs.xfs -L pbs-data` (an XFS label holds at most 12 bytes; never `-f`: mkfs.xfs
   itself refuses a device with a signature the probes missed). A disk carrying our own XFS label is mounted; anything
   else, or any probe error, stops the run. Mounted by UUID at `/mnt/datastore/main` (fstab,
   `defaults`: garbage collection uses access times); the empty mount point is immutable (`chattr +i`), so a missing disk

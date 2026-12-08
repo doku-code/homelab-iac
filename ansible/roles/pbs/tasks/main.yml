@@ -97,6 +97,13 @@
 # files/datastore-disk.sh decides, and changes nothing: "empty" only when blkid -p and wipefs both find nothing and
 # blkid reported no error; "ours" when it carries this role's labelled filesystem; anything else (the system disk,
 # a disk too small, a probe error, any other signature) stops the run before mkfs.
+- name: Refuse a filesystem label the filesystem cannot hold
+  ansible.builtin.assert:
+    that:
+      - pbs_datastore_filesystem != 'xfs' or (pbs_datastore_label | length) <= 12
+      - pbs_datastore_label is match('^[A-Za-z0-9_.-]+$')
+    fail_msg: "pbs_datastore_label {{ pbs_datastore_label }}: XFS keeps at most 12 bytes of label; nothing formatted"
+
 - name: Examine the datastore disk (system disk, size, signatures)
   ansible.builtin.script: >-
     datastore-disk.sh {{ pbs_datastore_disk | quote }} {{ pbs_datastore_label | quote }}
@@ -266,6 +273,13 @@
 
 # The helper always answers JSON with the secrets it generated, failed or not: they are written below before the
 # run fails, so a token PBS shows once is never lost to a later error.
+# A first run in check mode has not installed the helper (the copy above changes nothing then) and has not mounted
+# the datastore: there is nothing to compare yet, and saying so is the answer.
+- name: Look for the helper
+  ansible.builtin.stat:
+    path: /usr/local/sbin/pbs-apply
+  register: pbs_helper
+
 - name: Make the configuration match
   ansible.builtin.command: /usr/local/sbin/pbs-apply
   args:
@@ -276,13 +290,17 @@
   changed_when: false
   failed_when: false
   check_mode: false  # the helper itself honours check mode ("check" in its description)
+  when: pbs_helper.stat.exists
   no_log: true
 
 - name: Read the helper's answer
   ansible.builtin.set_fact:
     pbs_answer: >-
-      {{ pbs_applied.stdout | from_json if (pbs_applied.stdout | default('') | trim).startswith('{')
-         else {'failed': true, 'msg': 'no answer from the helper (rc ' ~ pbs_applied.rc ~ ')', 'actions': [], 'secrets': {}} }}
+      {{ {'failed': not ansible_check_mode, 'msg': 'the helper /usr/local/sbin/pbs-apply is not installed', 'secrets': {},
+          'actions': ['check mode before the first real run: the helper is not installed yet, nothing was compared']}
+         if (pbs_applied.skipped | default(false))
+         else (pbs_applied.stdout | from_json if (pbs_applied.stdout | default('') | trim).startswith('{')
+               else {'failed': true, 'msg': 'no answer from the helper (rc ' ~ pbs_applied.rc ~ ')', 'actions': [], 'secrets': {}}) }}
   no_log: true
 
 - name: Write the new client token secrets for the secret store (workstation, .local only)

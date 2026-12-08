@@ -10,6 +10,8 @@ Read-only, no credential of its own (kubectl's context). Two sources:
   alerts    Alertmanager's alerts now (GET /api/v2/alerts: active, silenced and inhibited alike).
             (a) A capacity alert (CAPACITY_ALERTS, in its scope) refuses whatever its severity, silenced or inhibited:
                 a silence hides the message, not the condition.
+                The same alert outside its scope (a host or guest the run does not execute on) is noted and does
+                not refuse, critical or not: it measures a machine this run puts no load on.
             (b) Any other critical alert refuses unless status.silencedBy is non-empty: a silence is a person's
                 statement that the condition is known; an inhibition is only the rule set's de-duplication and still
                 refuses. A missing status, `unprocessed`, or `suppressed` with both lists empty count as active.
@@ -243,6 +245,12 @@ def judge_alerts(alerts: list, nodes: set, hosts: set) -> tuple[list, list]:
         scope = CAPACITY_ALERTS.get(name)
         if scope and in_scope(scope, instance, nodes, hosts):
             why = "capacity"
+        elif scope:
+            # A capacity alert of a machine the run does not execute on (a Proxmox host without a k3s server, a guest
+            # outside the cluster) says nothing about the room this run needs: noted whatever its severity, so that a
+            # standing alert elsewhere cannot block a run here (operator, 2026-12-08). The alert stays firing.
+            lines.append(f"alert {name}{where} ({severity}, {state}): noted (outside the run's scope): does not refuse")
+            continue
         elif severity == "critical" and not silenced:
             why = "critical"
         elif severity == "critical":
