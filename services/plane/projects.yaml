@@ -16,7 +16,7 @@
 # `writes: disabled`. Then plane-sync plans print that the synchronization is disabled, and every writer (plane-sync
 # apply and migrate, the broker and its timer, the orchestration events, plane_web views and pages) refuses before
 # contacting Plane. Reads, the board without its broker run, and make plane-export keep working.
-writes: enabled
+writes: disabled
 program: HOMEL
 projects:
   HOMEL:

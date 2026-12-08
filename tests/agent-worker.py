@@ -310,9 +310,14 @@ def check_fetch():
         script = tmp / "scripts/agent-worker.sh"
         script.parent.mkdir()
         original = (ROOT / "scripts/agent-worker.sh").read_text()
-        # The copy reads the cutover switch beside itself (TASK-097): the committed file, as in the repository.
+        # The copy reads the cutover switch beside itself (TASK-097). The rows below test the Plane interface prepare
+        # creates while Plane takes writes: the copy's switch says so, whatever the committed file says (disabled since
+        # the cutover; with the committed copy these rows failed the first gate of that one-line change). The other
+        # value has its own rows at the end.
         (tmp / "services/plane").mkdir(parents=True)
-        shutil.copy(ROOT / "services/plane/projects.yaml", tmp / "services/plane/projects.yaml")
+        assert sum(line.startswith("writes:") for line in (ROOT / "services/plane/projects.yaml").read_text().splitlines()) == 1
+        switch = tmp / "services/plane/projects.yaml"
+        switch.write_text("writes: enabled\n")
         fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
         assert fixed in original
         script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
@@ -415,6 +420,16 @@ def check_fetch():
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         (tmp / "junk").unlink()
         check_lead_writes(script, env, area, lead, tmp)
+        # After the cutover (`writes: disabled`, and any value that is not exactly `enabled`: fail closed): prepare makes
+        # the clone and no Plane interface: no slug file, no spool directory, and it does not need the relay.
+        for value, slug in (("writes: disabled\n", "after-cutover"), ("writes: 'enabled'\n", "quoted"), ("", "absent")):
+            switch.write_text(value)
+            result = helper("prepare", slug, str(lead))
+            assert result.returncode == 0, (value, result)
+            assert (area / slug / ".git").is_dir() and not (area / slug / ".plane").exists(), value
+            assert not (relay / "spool" / slug).exists(), value
+            assert ".plane" not in (area / slug / ".git/info/exclude").read_text(), value
+        switch.write_text("writes: enabled\n")
 
 
 def check_lead_writes(script, env, area, lead, tmp):
