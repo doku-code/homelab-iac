@@ -22,6 +22,7 @@ only what differs.
 """
 import html
 import html.parser
+import importlib.util
 import http.cookiejar
 import json
 import os
@@ -307,6 +308,8 @@ KINDS = {
     "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
+    "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
+                 "take `{...}`; the export refuses them, so this is a page that slipped past it or an escape that failed)",
 }
 
 
@@ -552,6 +555,32 @@ def defects(path, render, pages):
     return found
 
 
+def exporter():
+    """scripts/wiki-export.py beside this file, loaded once: verify reads braces with the export's own rules."""
+    global _EXPORTER
+    if _EXPORTER is None:
+        spec = importlib.util.spec_from_file_location("wiki_export", Path(__file__).with_name("wiki-export.py"))
+        _EXPORTER = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_EXPORTER)
+    return _EXPORTER
+
+
+_EXPORTER = None
+
+
+def lost_braces(source, render):
+    """The texts in braces outside code of the stored source that the render's text does not show. Bounded: only those
+    texts are looked for (whitespace collapsed, entities and backslash escapes read as the render shows them), so a
+    page without braces outside code is never reported, whatever else its render does."""
+    shown = " ".join(html.unescape(render.text()).split())
+    lost = []
+    for number, snippet in exporter().brace_forms(source):
+        wanted = " ".join(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(snippet)).split())
+        if wanted not in shown:
+            lost.append({"line": number, "text": snippet})
+    return lost
+
+
 def first_difference(export, wiki, key):
     """Where two lists part: their lengths and the first pair that differs (the whole lists would bury it)."""
     at = next((i for i, (a, b) in enumerate(zip(export, wiki)) if key(a) != key(b)), min(len(export), len(wiki)))
@@ -579,6 +608,9 @@ def compare(path, raw, page, pages):
         differing["links"] = {"not in the render": sorted(wanted["links"] - render.items["links"])}
     if differing:
         out.append(("render", differing))
+    lost = lost_braces(source, render)
+    if lost:
+        out.append(("text-lost", lost))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out

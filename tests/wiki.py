@@ -1098,6 +1098,14 @@ VERIFY_CASES = {
                        '<ul class="contains-task-list"><li class="task-list-item"><input class="task-list-item-checkbox" disabled="" '
                        'type="checkbox"> open <a href="/docs/a">the guide</a></li><li class="task-list-item"><input '
                        'class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> done</li></ul>'), set()),
+    # Text in braces outside code, as markdown-it-mdc's inline props store it (the live finding of 2026-12-08): reported in a
+    # paragraph and a list item, where headings, cells, code and links do not show it; code keeps its braces.
+    "docs/braces": ("The exporter reports truenas_info{version} only.", ("Braces", None,
+                    '<p>The exporter reports <span version="true">truenas_info</span> only.</p>'), {"text-lost"}),
+    "docs/braceitem": ("- the metric node_load1{instance=a} reports", ("Braceitem", None,
+                       '<ul><li>the metric <span instance="a">node_load1</span> reports</li></ul>'), {"text-lost"}),
+    "docs/bracekept": ("Reports `truenas_info{version}`; a {{ b }} c; an escaped \\{x}.\n\n```\na{b}\n```", ("Bracekept", None,
+                       "<p>Reports <code>truenas_info{version}</code>; a {{ b }} c; an escaped {x}.</p><pre><code>a{b}\n</code></pre>"), set()),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1144,11 +1152,11 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 10, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 11, "only reads; the tree is paged until a short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "13 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "15 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
@@ -1219,6 +1227,58 @@ def wiki_forms():
             assert "an image, admonition or block" in str(refused), refused
 
 
+def brace_rule():
+    """Text in braces outside code (markdown-it-mdc inline props take it from the wiki's render): the export refuses it
+    in every inline text, names the source line and says to write it as code; code keeps its braces."""
+    forms = export.brace_forms
+    refused = {
+        "paragraph": "The exporter reports truenas_info{version} only.",
+        "list item": "- the metric node_load1{instance=\"<name>\"} within three minutes",
+        "table cell": "| A | B |\n|---|---|\n| 1 | reports truenas_info{version} only |",
+        "heading": "## Settings {#settings}",
+        "link text": "See [the {name} page](/docs/a).",
+        "unclosed": "an opening { with nothing after it",
+        "after a code span": "`a` then {b}",
+        # markdown-it-attrs takes a brace at the end of a paragraph that MDC leaves (after `$`, `{` or a space)
+        "dollar brace": "the cost is ${b}",
+        "double brace": "a {{ b }}",
+        "escaped": "an escaped \\{x} (no escape is proven live yet)",
+    }
+    accepted = {
+        "code span": "The exporter reports `truenas_info{version}` only.",
+        "fenced block": "```sh\ncurl -w '%{http_code}' x\n```",
+        "code span over two lines": "a `jsonpath='{.spec\n.sourceRepos}'` b",
+        "double code span": "``a {b} ` c``",
+        "HTML comment": "<!-- {x} -->\ntext <!-- {y}\n{z} --> more",
+        "tag attribute": "<span title=\"{x}\">y</span>",
+        "link destination": "[x](/docs/a?q={y})",
+        "front matter": "---\ntitle: \"{x}\"\n---\n\n# T",
+        "entities": "<code>&#123;a&#125;</code>",
+    }
+    for name, text in refused.items():
+        assert forms(text), f"{name}: not refused"
+    for name, text in accepted.items():
+        assert forms(text) == [], (name, forms(text))
+    assert forms("x\n\nreports truenas_info{version} only") == [(3, "{version}")]
+    assert forms("an opening { with nothing") == [(1, "{ with nothing")], "to the end of the line when no } follows"
+    assert forms("a {{ b }} and ${c}") == [(1, "{{ b }"), (1, "{ b }"), (1, "{c}")], "each brace, whatever stands before it"
+    # In the export: the page's source line is named, the fix said, nothing written.
+    with tempfile.TemporaryDirectory(prefix="wiki-brace-test-") as directory:
+        root = fixture(directory)
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports truenas_info{version} only.\n"}, 1_700_000_200)
+        out = Path(directory) / "out"
+        try:
+            export.build(out, root=root)
+            raise AssertionError("a brace outside code was exported")
+        except ValueError as stopped:
+            assert "docs/b.md:3: '{version}'" in str(stopped) and "write it as code" in str(stopped), stopped
+        assert not (out / "docs/b.md").exists(), "nothing exported"
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports `truenas_info{version}` only.\n"}, 1_700_000_210)
+        assert "docs/b.md" in export.build(out, root=root)
+    build = (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1]
+    assert build.index("for_the_wiki(text)") < build.index("check_braces(written"), "checked in the form the wiki receives"
+
+
 def export_as_verify_reads(out, files):
     """verify reads an exported tree as the wiki imports it: every page at its path, the title its heading, the source
     without the front matter; and the export writes no construct whose defect verify does not look for."""
@@ -1252,6 +1312,7 @@ def main():
     configuration()
     theme_configuration()
     wiki_forms()
+    brace_rule()
     verify_command()
     documentation_maps()
     forgejo_wiki_retired()
@@ -1263,7 +1324,7 @@ def main():
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
           "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept, the theme from the shared "
           "tokens planned, applied and read back; the export in the forms the wiki renders (Mermaid in a diagram "
-          "block, tables kept apart, pipes in code cells); verify finds each difference of the stored pages and renders from the export and only reads; documentation maps equal to "
+          "block, tables kept apart, pipes in code cells), text in braces outside code refused with its source line; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
 

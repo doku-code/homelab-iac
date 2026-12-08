@@ -667,6 +667,117 @@ def for_the_wiki(text):
         del out[opened]
     return "\n".join(out)
 
+# Text in braces outside code is dropped by the wiki's Markdown renderer (Wiki.js 3.8.1, frontend/src/renderers/
+# markdown.js; docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md), and Forgejo
+# shows it, so the loss is silent. Two plugins share `{`: markdown-it-mdc 0.2.12's inline props take a brace stuck to the
+# character before it, up to the next `}` or to the end of the inline text (`truenas_info{version}` renders as
+# `truenas_info`), and markdown-it-attrs 5.0.1 takes the others when they end a paragraph, heading, list item or cell, or
+# follow an inline element. Which exact positions survive depends on both plugins and on how Wiki.js wraps them, and no
+# escape has been seen to survive a live render yet: so every `{` in inline text stops the export, certain rather than
+# clever. Not inline text, so not checked: front matter, fenced code, code spans, HTML comments, the inside of an HTML tag
+# and a link's destination. The fix is to write the expression as code.
+HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+LINK_DESTINATION = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+\"[^\"]*\")?\)")
+REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*\S+")
+BLOCK_START = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>)")
+
+
+def without_code_spans(text):
+    """text with every code span (CommonMark: a run of n backticks up to the next run of exactly n, across line breaks)
+    replaced by spaces, line breaks kept, so positions still map to lines. An unmatched run stays as it is."""
+    out, at = [], 0
+    while at < len(text):
+        if text[at] != "`":
+            out.append(text[at])
+            at += 1
+            continue
+        run = len(text[at:]) - len(text[at:].lstrip("`"))
+        found = re.compile(r"(?<!`)" + "`" * run + r"(?!`)").search(text, at + run)
+        if not found:
+            out.append("`" * run)
+            at += run
+            continue
+        out.append("".join("\n" if c == "\n" else " " for c in text[at:found.end()]))
+        at = found.end()
+    return "".join(out)
+
+
+def brace_forms(text):
+    """[(line number, the braced text)] for every `{` in this page's inline text (see above): the export refuses them,
+    wiki-admin.py verify looks for each in the stored render."""
+    lines = text.split("\n")
+    first = 0
+    if lines and lines[0] == "---":  # the export's front matter: read by the wiki's import, never rendered
+        first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
+    blocks, block, fence, comment = [], [], None, False
+
+    def close():
+        if block:
+            blocks.append(list(block))
+            block.clear()
+
+    for number in range(first, len(lines)):
+        line = lines[number]
+        opening = WIKI_FENCE.match(line)
+        if fence:
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not opening.group(2).strip():
+                fence = None
+            continue
+        if opening:
+            close()
+            fence = opening.group(1)
+            continue
+        if comment:  # inside an HTML comment that began on an earlier line
+            if "-->" not in line:
+                continue
+            line, comment = " " * (line.index("-->") + 3) + line.split("-->", 1)[1], False
+        line = re.sub(r"<!--.*?-->", lambda m: " " * len(m.group(0)), line)
+        if "<!--" in line:
+            line, comment = line.split("<!--", 1)[0], True
+        # One inline text: a paragraph or list item runs over its lines (a code span may too); a table row, a heading
+        # or the start of an item begins a new one.
+        if not line.strip() or TABLE_ROW.match(line) or BLOCK_START.match(line):
+            close()
+        if line.strip():
+            block.append((number + 1, line))
+        if TABLE_ROW.match(line):
+            close()
+    close()
+    found = []
+    for block in blocks:
+        text_lines = without_code_spans("\n".join(line for _, line in block)).split("\n")
+        for (number, _), line in zip(block, text_lines):
+            line = HTML_TAG.sub(lambda m: " " * len(m.group(0)), LINK_DESTINATION.sub(lambda m: "]" + " " * (len(m.group(0)) - 1),
+                                                                                 REFERENCE_DEFINITION.sub(lambda m: " " * len(m.group(0)), line)))
+            for at, char in enumerate(line):
+                if char != "{":
+                    continue
+                end = line.find("}", at)
+                found.append((number, line[at:end + 1] if end != -1 else line[at:].rstrip()))
+    return found
+
+
+def check_braces(written, origins=None):
+    """Refuse the export when a page holds text the wiki's renderer would drop (see brace_forms), naming each place: the
+    source file and line for a document, else the exported page and its line. origins: exported name -> (root, source)."""
+    problems = []
+    for name, text in sorted(written.items()):
+        if not name.endswith(".md"):
+            continue
+        for number, snippet in brace_forms(text):
+            where = f"{name} (exported) line {number}"
+            if origins and name in origins:
+                origin_root, source = origins[name]
+                original = (content(origin_root, source) or "").split("\n")
+                at = next((i for i, line in enumerate(original) if snippet in line), None)
+                if at is not None:
+                    where = f"{source}:{at + 1}"
+            problems.append(f"{where}: {snippet!r}")
+    if problems:
+        raise ValueError("text in braces outside code, which the wiki's renderer drops (markdown-it-mdc, markdown-it-attrs); "
+                         "write it as code (`...`); nothing exported:\n  " + "\n  ".join(problems))
+
+
 def check_sensitive(name, text):
     for what, pattern in SENSITIVE:
         if pattern.search(text):
@@ -830,6 +941,8 @@ def build(out, repositories=(), root=ROOT):
     written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
+    origins = {f"{site.pages[(repository.name, source)]}.md": (repository.root, source) for repository, source, _, _ in site.documents}
+    check_braces(written, origins)
     written[MANIFEST] = json.dumps({
         "generator": "scripts/wiki-export.py", "pages": len(written),
         "repositories": [{"repository": r.name, "ref": r.ref, "commit": r.commit, "documents": len(r.documents)} for r in site.repositories],

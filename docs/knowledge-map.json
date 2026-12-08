@@ -12923,6 +12923,51 @@
       ]
     },
     {
+      "id": "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
+      "title": "Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs",
+      "summary": "Which braces the wiki's renderer drops (MDC inline props, markdown-it-attrs), from the upstream source and one live observation; why the export refuses every brace outside code",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md",
+      "tags": [
+        "reference",
+        "external",
+        "wiki",
+        "wikijs",
+        "markdown"
+      ],
+      "component": null,
+      "technology": "Wiki.js front-end Markdown renderer (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-attrs 5.0.1)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/requarks/wiki/blob/3.8.1/frontend/src/renderers/markdown.js; npm markdown-it-mdc 0.2.12 (dist/index.mjs); npm markdown-it-attrs 5.0.1 (index.js, utils.js, patterns.js)",
+      "version": "Wiki.js 3.8.1 (frontend/package.json pins the three packages above)",
+      "headings": [
+        "Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs",
+        "Purpose",
+        "What is observed, and what is read from the source",
+        "What the project does",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-111"
+        ],
+        "related_implementations": [
+          "scripts/wiki-export.py",
+          "scripts/wiki-admin.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
       "title": "Windmill 1.864 schedule failure handling and the VictoriaMetrics import API",
       "summary": "Windmill CE has no schedule error handler (Enterprise only); wmill script state; VictoriaMetrics /api/v1/import/prometheus for pushed job status.",
@@ -20932,6 +20977,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
+          "field": "related_tasks"
+        },
+        {
           "from": "TASK-128",
           "field": "related"
         },
@@ -22255,6 +22304,7 @@
       "REF-openproject-api-v3",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "architecture": [
@@ -22887,6 +22937,7 @@
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "flux": [
@@ -23154,6 +23205,9 @@
     ],
     "maps": [
       "TASK-035"
+    ],
+    "markdown": [
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it"
     ],
     "mcp": [
       "ADR-027",
@@ -23546,6 +23600,7 @@
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
     "registry": [
@@ -23762,12 +23817,14 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "TASK-029",
       "TASK-035",
       "TASK-088"
     ],
     "wikijs": [
       "ADR-029",
+      "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "TASK-111",
       "TASK-129"
     ],
