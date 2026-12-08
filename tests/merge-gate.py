@@ -379,6 +379,7 @@ def check_real_workflows():
     for test in set(re.findall(r"tests/[a-z0-9_-]+\.py", validate)):
         assert test in scripts, test
     assert "tests/merge-gate.py" in scripts, "validate.yml runs this test"
+    check_parts([raw for wf, raw in expected if wf == "validate.yml"])
 
     with tempfile.TemporaryDirectory() as out:
         M.emit(steps, Path(out))
@@ -412,10 +413,13 @@ def check_real_workflows():
         entry = by_name.get(key[:2])
         assert entry and M.concurrency_digest(entry) == key[2], f"stale CONCURRENT_REVIEWED entry {key[:2]}"
         assert len(reason) > 20 and M.concurrency(entry).startswith("reviewed: "), key
-    for name in ("Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline",
-                 "Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
+    for name in ("Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline",
                  "Test the guests' internal-name routing and the resolver probe offline"):
         assert M.concurrency(by_name[("validate.yml", name)]) == "offline checks only", name
+    # Each part of this test and of the PostgreSQL backup test is a concurrent step of its own (TASK-112).
+    parts = [e for e in steps if e["action"] == "run" and re.search(r"^(MERGE_GATE_TEST_PART|POSTGRESQL_BACKUP_PART)=", e["script"], re.M)]
+    assert len(parts) == len(PARTS) + 3 and all(M.concurrency(e) == "offline checks only" for e in parts), \
+        [(e["name"], M.concurrency(e)) for e in parts]
     # The rule itself: only check lines; anything else, a working directory or an edited reviewed step is a barrier.
     probe = {"workflow": "validate.yml", "job": "validate", "name": "probe", "action": "run", "digest": "0" * 64,
              "workdir": None, "env": {}}
@@ -2369,6 +2373,57 @@ def check_report(tmp: Path):
                   "--no-push"], tmp, os.environ, check=False)
     hand = json.loads((tmp / f"hand/{SHA_A}.report.json").read_text())
     assert result.returncode == 0 and hand["result"] == "pass" and hand["units"][0]["label"] == "local", result.stderr
+    check_report_median(R, tmp / "median", hand)
+
+
+def check_report_median(R, directory: Path, hand: dict):
+    """TASK-112: a step 1.5 times its median over the recent passing runs and 30 s more is a warning; one slow previous
+    run alone is not; fewer than three earlier values, a failed run and the same commit do not count; the throughput
+    line stands apart from the CPU containment."""
+    directory.mkdir()
+
+    def report(sha, finished, seconds, result="pass", wall=100.0):
+        steps = [{"index": i + 1, "workflow": "validate.yml", "name": name, "result": "ok", "seconds": s}
+                 for i, (name, s) in enumerate(seconds.items())]
+        return {"schema": R.SCHEMA, "kind": "merge-gate", "sha": sha, "result": result, "finished": finished, "gate_seconds": wall,
+                "units": [{"label": "main", "mode": "steps", "steps": steps,
+                           "timing": {"wall_seconds": wall, "summed_seconds": sum(seconds.values())}}],
+                "totals": {"steps_ok": len(steps)}}
+
+    history = [report(f"{i:040x}", 1000 + i, {"long": 100.0, "short": 10.0, "new": 5.0}) for i in range(4)]
+    history.append(report(f"{9:040x}", 1010, {"long": 400.0, "short": 10.0}))  # one slow run: the median holds
+    history.append(report(f"{8:040x}", 1011, {"long": 900.0}, result="fail"))  # failed: never counted
+    for data in history:
+        (directory / f"{data['sha']}.report.json").write_text(json.dumps(data))
+    current = report("c" * 40, 2000, {"long": 160.0, "short": 30.0, "new": 60.0})
+    passes = R.recent_passes(directory, current["sha"])
+    assert [p["sha"][-1] for p in passes] == ["0", "1", "2", "3", "9"], [p["sha"] for p in passes]
+    median = R.against_median(current, passes)
+    # long: 160 against a median of 100: 1.6 times and 60 s more; short: 3 times but only 20 s more; new: 4 values (12x)
+    assert [(r["name"], r["median"], r["runs"]) for r in median["slower"]] == [("long", 100.0, 5), ("new", 5.0, 4)], median
+    assert median["warnings"][0] == ("step 'validate.yml: long' took 160s, 1.6 times its median 100s over the last 5 "
+                                     "passing runs"), median["warnings"]
+    # Against the previous run alone (400 s) the same 160 s is faster: the comparison with the median finds what it hides.
+    assert not R.compare(current, R.previous_pass(directory, current["sha"]))["warnings"]
+    assert not R.against_median(report("d" * 40, 3000, {"long": 140.0}), passes)["warnings"], "1.4 times: no warning"
+    assert R.against_median(report("d" * 40, 3000, {"rare": 99.0}), passes)["slower"] == [], "no history, no verdict"
+    assert R.against_median(current, []) is None
+    assert R.recent_passes(directory, "0" * 40, count=2) == passes[-2:], "the newest, never the same commit"
+    assert R.throughput_line(current) == "3 steps ok in 100s of the main steps unit, 1.8 steps per minute, 250s summed: " \
+        "2.5 steps at once on average"
+    # The whole report, written as lead-integrate.sh has it written: a hand run's report with these steps.
+    full = json.loads(json.dumps(hand))
+    full["sha"] = current["sha"]
+    full["units"][0]["steps"] = current["units"][0]["steps"]
+    full["units"][0]["timing"].update(wall_seconds=100.0, summed_seconds=250.0)
+    full["totals"]["steps_ok"] = 3
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        R.write(full, directory, False)
+    assert "merge-gate-report: WARNING step 'validate.yml: long' took 160s, 1.6 times its median 100s" in printed.getvalue()
+    text = (directory / f"{current['sha']}.report.md").read_text()
+    assert "**WARNING** step 'validate.yml: long' took 160s, 1.6 times its median 100s" in text, text
+    assert "- throughput: 3 steps ok" in text and "- resources of the steps units (the lead's): not reported" in text
+    assert "| validate.yml: long | 160.0 | 100.0 | 5 |" in text, text
 
 
 def check_integration_report(tmp: Path):
@@ -4969,14 +5024,64 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
           "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
           "check_integration_candidate_skip", "check_integration_scans")
+# The parts the validation runs as separate steps (TASK-112): MERGE_GATE_TEST_PART=<part> runs that part's checks, and
+# BASICS_PART also the checks before and after them (the real workflows, the role, the default goal, the worst
+# TMPDIR); unset, everything runs, as before. Balanced from measured seconds with one worker each (2026-12-08:
+# check_integration 208 alone, the others about 110 per part). Every check is in exactly one part and validate.yml has
+# one step per part (check_parts): a check added to CHECKS fails until it is given a part.
+PARTS = {
+    "integration": ("check_integration",),
+    "others-1": ("check_integration_report", "check_integration_drivers", "check_gate", "check_integration_killed",
+                 "check_integration_attribute_reads", "check_weakened_gate", "check_integration_unicode_fingerprint",
+                 "check_gate_review_points", "check_integration_env_overrides", "check_gate_signals",
+                 "check_gate_attribute_reads"),
+    "others-2": ("check_integration_candidate_skip", "check_tool_verification", "check_gate_stop",
+                 "check_integration_regular_reads", "check_integration_leftovers", "check_gate_collect",
+                 "check_integration_binary_tripwires", "check_integration_git_env", "check_integration_bootstrap",
+                 "check_parser", "check_report", "check_clean_nested_c1", "check_budget_fixture"),
+    "others-3": ("check_integration_gate_account", "check_integration_scans", "check_gate_concurrency", "check_gate_budget",
+                 "check_integration_main_parser", "check_integration_tripwires_diff_config",
+                 "check_integration_public_ipv4_errors", "check_integration_worktree_config",
+                 "check_integration_self_rewrite", "check_providers", "check_hook", "check_tools"),
+}
+BASICS_PART = "others-3"
+PART_STEP = re.compile(r"^MERGE_GATE_TEST_PART=([a-z0-9-]+) \.venv/bin/python tests/merge-gate\.py$")
+
+
+def check_parts(workflow_steps: list[dict]) -> None:
+    """Every check in exactly one part; validate.yml runs each part once, as its own step, and this file only that
+    way (a step without a part would run everything a second time)."""
+    listed = [name for names in PARTS.values() for name in names]
+    assert sorted(listed) == sorted(CHECKS) and len(set(listed)) == len(listed), \
+        f"parts and checks differ: {sorted(set(listed) ^ set(CHECKS))} (each check in exactly one part)"
+    assert BASICS_PART in PARTS
+    runs = [line.strip() for step in workflow_steps for line in str(step.get("run") or "").splitlines()
+            if "tests/merge-gate.py" in line]
+    found = [m.group(1) for m in map(PART_STEP.match, runs) if m]
+    assert len(found) == len(runs) and sorted(found) == sorted(PARTS), \
+        f"validate.yml must run each part of tests/merge-gate.py once, as `MERGE_GATE_TEST_PART=<part> .venv/bin/python tests/merge-gate.py`: {runs}"
+
+
+def selected_part() -> tuple[str, list[str]]:
+    """(part or "", the names of the checks to run) from MERGE_GATE_TEST_PART."""
+    part = os.environ.get("MERGE_GATE_TEST_PART", "")
+    if not part:
+        return "", list(CHECKS)
+    if part not in PARTS:
+        sys.exit(f"merge gate: MERGE_GATE_TEST_PART={part!r} is not one of {', '.join(PARTS)}")
+    return part, [name for name in CHECKS if name in PARTS[part]]
 
 
 def main():
     drop_root()
     reaper.install()  # after drop_root: it ends processes of the account the checks run as
-    check_real_workflows()
-    check_role()
-    checks = [globals()[name] for name in CHECKS]
+    part, names = selected_part()
+    check_parts([step for job in M.load(ROOT, "validate.yml")["jobs"].values() for step in job["steps"]])
+    basics = part in ("", BASICS_PART)
+    if basics:
+        check_real_workflows()
+        check_role()
+    checks = [globals()[name] for name in names]
     # MERGE_GATE_TEST_JOBS by hand, else TEST_JOBS (the gate's bound when it runs this as a step), else half the CPUs
     # granted (tests/fixtures/budget.py).
     jobs = int(os.environ.get("MERGE_GATE_TEST_JOBS") or budget.jobs(len(checks)))
@@ -4996,9 +5101,13 @@ def main():
         print(f"--- {name} ---\n{error}", file=sys.stderr)
     if failed:
         sys.exit(f"merge gate: {len(failed)} check(s) failed: {', '.join(name for name, _ in failed)}")
-    check_default_goal_and_docs()
-    check_tmpdir_worst_case()
-    print(f"merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok ({jobs} jobs)")
+    if basics:
+        check_default_goal_and_docs()
+        check_tmpdir_worst_case()
+    if part:
+        print(f"merge gate: part {part} ok: {len(names)} of {len(CHECKS)} checks{', with the basics' if basics else ''} ({jobs} jobs)")
+    else:
+        print(f"merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok ({jobs} jobs)")
 
 
 if __name__ == "__main__":

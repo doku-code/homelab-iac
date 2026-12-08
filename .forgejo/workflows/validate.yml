@@ -170,6 +170,60 @@ jobs:
           unzip -qo "$work/tofu.zip" tofu -d /usr/local/bin
           tofu version
 
+      # The longest concurrent steps first (TASK-112): the gate starts concurrent steps in this order, at most four at a
+      # time, so the ones that bound its wall time start at once. The two longest tests run in parts, each its own step
+      # (tests/merge-gate.py PARTS, tests/postgresql-backup.py PARTS; each test checks that every part is here once).
+      # Offline only (TASK-070): rendered templates, the scheduled-run script against fake commands, alerts, Make gates.
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (rolling restart)
+        run: POSTGRESQL_BACKUP_PART=restart .venv/bin/python tests/postgresql-backup.py
+
+      # Offline only: toy repositories, stubs for sudo, the gate and the remote; parses the real workflows.
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline (integration)
+        run: MERGE_GATE_TEST_PART=integration .venv/bin/python tests/merge-gate.py
+
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (drill and Make gates)
+        run: POSTGRESQL_BACKUP_PART=drill .venv/bin/python tests/postgresql-backup.py
+
+      # OpenProject structure as code (TASK-094): the structure file against the registry and the task records, the
+      # API v3 client and plan/apply against a fake API object (no listener, no credential).
+      - name: Test the OpenProject structure, its API client and plan/apply offline
+        run: .venv/bin/python tests/openproject-structure.py
+
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline (part 1)
+        run: MERGE_GATE_TEST_PART=others-1 .venv/bin/python tests/merge-gate.py
+
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline (part 2)
+        run: MERGE_GATE_TEST_PART=others-2 .venv/bin/python tests/merge-gate.py
+
+      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline (part 3, with the real workflows and Make's default goal)
+        run: MERGE_GATE_TEST_PART=others-3 .venv/bin/python tests/merge-gate.py
+
+      # The migration of the task records (TASK-095): renderer on the real records, plan/apply/verify against the fake.
+      - name: Test the OpenProject migration offline
+        run: .venv/bin/python tests/openproject-migrate.py
+
+      # Offline only: mocked provider, rendered runner configuration; no registration, no token.
+      - name: Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline
+        run: make ci-runner-check
+
+      # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
+      # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
+      - name: Test the guests' internal-name routing and the resolver probe offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/resolver.py
+          .venv/bin/python tests/observability.py
+
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (role, archive switch, alerts)
+        run: POSTGRESQL_BACKUP_PART=rest .venv/bin/python tests/postgresql-backup.py
+
+      # Offline only: fakes for pvesm, pvesh, ssh and proxmox-backup-client; no helm, no harness, no listener.
+      - name: Test Proxmox Backup Server's role, declaration, scripts, retention, capacity model and backup alerts offline
+        run: .venv/bin/python tests/pbs.py
+
+      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (playbook syntax)
+        run: make postgresql-backup-syntax-check
+
       # Offline only: mocked provider, no backend, no Proxmox credentials.
       - name: Validate OpenTofu root terraform/stacks/pve-management-control offline
         run: make mgmt-check
@@ -191,10 +245,6 @@ jobs:
           tofu -chdir=terraform/stacks/disposable-vm validate
           tofu -chdir=terraform/stacks/disposable-vm test
 
-      # Offline only: mocked provider, rendered runner configuration; no registration, no token.
-      - name: Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline
-        run: make ci-runner-check
-
       # Offline only: mocked provider, rendered templates, fake tofu/ansible; no cluster, no token.
       - name: Validate OpenTofu root terraform/stacks/k3s, k3s role and Make guards offline
         run: make k3s-cluster-check
@@ -206,10 +256,6 @@ jobs:
       # Offline only: mocked provider, rendered templates, fake tools; synthetic credentials.
       - name: Validate OpenTofu root terraform/stacks/postgresql, Patroni role and access rules offline
         run: make postgresql-check
-
-      # Offline only (TASK-070): rendered templates, the scheduled-run script against fake commands, alerts, Make gates.
-      - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline
-        run: make postgresql-backup-check
 
       # The coverage matrix of docs/architecture/backup-and-recovery.md lists every service of the repository.
       - name: Test the backup coverage matrix offline
@@ -251,10 +297,6 @@ jobs:
       # Offline only: mocked provider and playbook syntax; the role's templates are checked on the workstation with the charts.
       - name: Validate OpenTofu root terraform/stacks/observability and its playbook offline
         run: make observability-vm-check
-
-      # Offline only: fakes for pvesm, pvesh, ssh and proxmox-backup-client; no helm, no harness, no listener.
-      - name: Test Proxmox Backup Server's role, declaration, scripts, retention, capacity model and backup alerts offline
-        run: .venv/bin/python tests/pbs.py
 
       # Offline only: mocked provider, rendered templates, blueprints; synthetic values
       - name: Validate OpenTofu root terraform/stacks/authentik, the single sign-on role, blueprints, client wiring and Make guards offline
@@ -341,14 +383,6 @@ jobs:
 
       - name: Test the disposable-VM orchestrator, its plan guard and Make guards offline
         run: .venv/bin/python tests/disposable-vm.py
-
-      # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
-      # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
-      - name: Test the guests' internal-name routing and the resolver probe offline
-        run: |
-          set -euo pipefail
-          .venv/bin/python tests/resolver.py
-          .venv/bin/python tests/observability.py
 
       # TASK-103: the redaction every log line passes before Loki (read from redaction.alloy, applied to sample lines of
       # each stream), the wiring of the cluster's and the agents' pipelines through it, and every Alloy file's blocks.
@@ -466,10 +500,6 @@ jobs:
       - name: Test the program tasks' Plane document and its Make targets offline
         run: .venv/bin/python tests/plane-sync.py
 
-      # Offline only: toy repositories, stubs for sudo, the gate and the remote; parses the real workflows.
-      - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline
-        run: .venv/bin/python tests/merge-gate.py
-
       - name: Test the worker helper (clone preparation, bundle fetch, clone configs) offline
         run: .venv/bin/python tests/agent-worker.py
 
@@ -485,19 +515,10 @@ jobs:
       - name: Test the Plane views, pages and web-session module offline
         run: .venv/bin/python tests/plane-views.py
 
-      # OpenProject structure as code (TASK-094): the structure file against the registry and the task records, the
-      # API v3 client and plan/apply against a fake API object (no listener, no credential).
-      - name: Test the OpenProject structure, its API client and plan/apply offline
-        run: .venv/bin/python tests/openproject-structure.py
-
       # The administration checklist as a tool (TASK-094): plan/apply, resume, DIFFERENT classes, guards and secrets
       # against a fake of the 18.0.1 pages and API v3 (no listener, no credential).
       - name: Test the OpenProject administration tool offline
         run: .venv/bin/python tests/openproject-admin.py
-
-      # The migration of the task records (TASK-095): renderer on the real records, plan/apply/verify against the fake.
-      - name: Test the OpenProject migration offline
-        run: .venv/bin/python tests/openproject-migrate.py
 
       # The durable export of the work packages (TASK-097): complete or nothing written, against the fake.
       - name: Test the OpenProject export offline
