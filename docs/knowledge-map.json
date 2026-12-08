@@ -20665,7 +20665,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md",
       "tags": [
         "monitoring",
@@ -20699,6 +20699,25 @@
         ],
         "depends_on": [
           "TASK-099"
+        ],
+        "related_implementations": [
+          "ansible/vars/dns.yml",
+          "scripts/access-probes.py",
+          "services/observability/infrastructure.alloy",
+          "services/observability/cluster.alloy",
+          "services/observability/alerts.yml",
+          "ansible/roles/observability/templates/alertmanager.yml.j2",
+          "scripts/grafana-dashboards.py",
+          "services/observability/dashboards/accessibility.json",
+          "services/homepage/config/services.yaml",
+          "services/homepage/metrics/server.py",
+          "services/homepage/metrics/sources.json"
+        ],
+        "related_tests": [
+          "tests/access.py",
+          "tests/observability.py",
+          "tests/homepage-k3s.py",
+          "tests/dns.py"
         ],
         "milestone": [
           "M026"

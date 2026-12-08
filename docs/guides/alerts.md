@@ -160,7 +160,9 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
   machine paths; `HostSilent` and `ProxmoxHostSilent` the `AccessNotAsDeclared` of a name that is that host
   (`monitored` in `ansible/vars/dns.yml`, carried as `instance`; the card and the board still count it as failed);
   `EdgeCertificateExpiring` the edge's `AccessCertificateExpiring`. An outage of the edge, of Authentik or of a
-  Proxmox host is one alert (`tests/access.py` checks both readings of the inhibition).
+  Proxmox host is one alert (`tests/access.py` checks both readings of the inhibition), once it has settled: when a
+  Proxmox host stops, its name's `AccessNotAsDeclared` fires about a minute before `ProxmoxHostSilent` does and is
+  delivered once in between.
 
 ## Accessibility (TASK-104)
 
