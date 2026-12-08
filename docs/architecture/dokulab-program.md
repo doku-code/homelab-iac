@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
 related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-openproject, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
@@ -99,7 +99,7 @@ flowchart LR
   O[operator, web interface] --> P[(OpenProject: Program Management + repository projects)]
   L[lead session] -->|API v3: cycle, assign, release, comments| P
   P -->|notifications, ready work| L
-  W[worker session] -.->|its work package, over MCP once the lead gives workers the worker account's token| P
+  W[worker session] -.->|its work package, over MCP once the permission boundary is verified and the lead gives workers the token| P
   L -->|brief, send| W
   G[Git and Forgejo: code, decisions, evidence] -.linked from comments.-> P
 ```
@@ -109,8 +109,8 @@ Collaboration model:
   `Discovered work:` line on its own work package; the lead decides what becomes of it.
 - The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
   completes, from `make openproject-cycle`. Workers implement one assigned work package each.
-- Workers act as the worker account `dokulab-worker` only once the lead has decided to give worker sessions its
-  token (TASK-096); its role cannot administer, set Done or change priority. All workers share one Unix account:
+- Workers act as the worker account `dokulab-worker` only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); until then they
+  report in their session and the lead writes on the work package. Its role cannot administer, set Done or change priority. All workers share one Unix account:
   attribution and policy, not per-agent isolation.
 - Instructions reach a worker as comments on its own work package from the lead or the operator, or in its brief;
   none authorizes a credentialed or infrastructure operation. Discoveries never pull a worker off its assignment.
@@ -291,12 +291,17 @@ ADR-021 boundaries, ADR-020 placement, ADR-017 sign-on, no environment data in S
 ## Security and recovery
 
 - Workers have no infrastructure credential (TASK-048); the lead injects secrets only through the secret-store
-  client. The OpenProject worker account's token reaches worker sessions only by the lead's decision (TASK-096).
+  client. The OpenProject worker account's token reaches worker sessions only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096).
 - Bot accounts have the smallest scopes; their tokens live in Phase; package publication uses an
   organization secret that only tag-triggered jobs read.
-- SDK repositories are recoverable from any clone; packages are rebuilt from tags. OpenProject's and Plane's
-  databases and object storage are backed up like other application data (TASK-055 for Plane); `make
-  openproject-export` keeps a readable copy of the work packages that needs neither.
+- SDK repositories are recoverable from any clone; packages are rebuilt from tags. OpenProject's database is on the
+  shared PostgreSQL cluster, backed up daily by pgBackRest into Garage since 2026-12-07 (a restore drill passed; the
+  point-in-time restore, the key recovery and the bundle's copy outside the homelab are still open, TASK-070); its
+  attachments are in the Garage bucket `openproject-attachments`, which nothing backs up yet, and nothing
+  OpenProject-specific is scheduled ([OpenProject guide](../guides/openproject.md#backup), ADR-030). Until TASK-070
+  closes, `make openproject-export` is part of the lead's loop (`make openproject-cycle` warns after 24 hours without
+  one): a readable copy of the work packages, without journals or attachment contents, not a backup. Plane keeps its
+  own (TASK-055).
 
 ## Adoption procedure
 
