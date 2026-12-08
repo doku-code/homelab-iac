@@ -1,0 +1,340 @@
+{
+ "apiVersion": "v1",
+ "items": [
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "argocd-server-7d9f",
+    "namespace": "argocd",
+    "labels": {
+     "app.kubernetes.io/name": "argocd-server"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-01",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "2048Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "netbox-5c8b",
+    "namespace": "netbox",
+    "labels": {
+     "app.kubernetes.io/name": "netbox"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-01",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "2048Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "windmill-app-6f7a",
+    "namespace": "windmill",
+    "labels": {
+     "app.kubernetes.io/name": "windmill-app"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-01",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "1536Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "victoria-logs-0",
+    "namespace": "monitoring",
+    "labels": {
+     "app.kubernetes.io/name": "victoria-logs"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-02",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "3072Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "homepage-6b5d",
+    "namespace": "homepage",
+    "labels": {
+     "app.kubernetes.io/name": "homepage"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-02",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "1024Mi"
+       }
+      }
+     }
+    ],
+    "initContainers": [
+     {
+      "name": "init",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "memory": "512Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "wiki-0",
+    "namespace": "wiki",
+    "labels": {
+     "app.kubernetes.io/name": "wiki"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-02",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "2048Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "openproject-web-58c7",
+    "namespace": "openproject",
+    "labels": {
+     "app.kubernetes.io/name": "openproject",
+     "app.kubernetes.io/instance": "openproject",
+     "app.kubernetes.io/component": "web"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-03",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "1536Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "openproject-worker-default-4a1e",
+    "namespace": "openproject",
+    "labels": {
+     "app.kubernetes.io/name": "openproject",
+     "app.kubernetes.io/instance": "openproject",
+     "app.kubernetes.io/component": "worker"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-03",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "768Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "headlamp-7c2e",
+    "namespace": "headlamp",
+    "labels": {
+     "app.kubernetes.io/name": "headlamp"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-03",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "4352Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "renovate-29435-x7k2p",
+    "namespace": "renovate",
+    "labels": {
+     "app.kubernetes.io/name": "renovate-29435"
+    }
+   },
+   "spec": {
+    "nodeName": "k3s-server-01",
+    "containers": [
+     {
+      "name": "main",
+      "image": "example",
+      "resources": {
+       "requests": {
+        "cpu": "50m",
+        "memory": "1536Mi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Failed"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "pending-unplaced",
+    "namespace": "default",
+    "labels": {
+     "app.kubernetes.io/name": "pending"
+    }
+   },
+   "spec": {
+    "containers": [
+     {
+      "name": "main",
+      "resources": {
+       "requests": {
+        "memory": "4Gi"
+       }
+      }
+     }
+    ]
+   },
+   "status": {
+    "phase": "Pending"
+   }
+  }
+ ],
+ "kind": "List",
+ "metadata": {
+  "resourceVersion": ""
+ }
+}

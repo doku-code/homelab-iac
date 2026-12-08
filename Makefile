@@ -2778,12 +2778,13 @@ renovate-coverage-refresh:
 	$(MAKE) docs-maps
 	$(VENV)/bin/python tests/renovate-coverage.py
 
-# One run now, by hand (TASK-130): the preflight first, with the CronJob's own memory request (read from cronjob.yaml),
-# then no other Renovate run active (concurrencyPolicy does not cover a Job created by hand), then the Job from the
-# CronJob. Refused (preflight exit 1 or 2, or a run active): nothing is created; wait, or the operator decides.
+# One run now, by hand (TASK-130): the preflight first, with the CronJob's own memory request and required
+# anti-affinity (read from cronjob.yaml), then no other Renovate run active (concurrencyPolicy does not cover a Job
+# created by hand), then the Job from the CronJob. One shell line: make -i or -k cannot reach the create after a
+# refusal. Refused (preflight exit 1 or 2, or a run active): nothing is created; wait, or the operator decides.
 renovate-run:
-	@$(RUN_PREFLIGHT) --cronjob services/renovate/cronjob.yaml
-	@set -euo pipefail; k="kubectl --context doku-lab -n renovate"; \
+	@set -euo pipefail; $(RUN_PREFLIGHT) --cronjob services/renovate/cronjob.yaml; \
+	  k="kubectl --context doku-lab -n renovate"; \
 	  active="$$($$k get jobs -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{" "}{end}')"; \
 	  [ -z "$$active" ] || { echo "a Renovate run is active ($$active): wait for it to end" >&2; exit 1; }; \
 	  name="renovate-manual-$$(date +%s)"; $$k create job --from=cronjob/renovate "$$name"; \

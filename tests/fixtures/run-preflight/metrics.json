@@ -1,18 +1,91 @@
 {
-  "_comment": "Three answers of VictoriaMetrics' /api/v1/query (the Prometheus query API's shape), keyed by what was asked.",
-  "node_memory_MemAvailable_bytes": {"status": "success", "data": {"resultType": "vector", "result": [
-    {"metric": {"__name__": "node_memory_MemAvailable_bytes", "cluster": "doku-lab", "instance": "k3s-server-01", "job": "integrations/unix"}, "value": [1796745600, "2147483648"]},
-    {"metric": {"__name__": "node_memory_MemAvailable_bytes", "cluster": "doku-lab", "instance": "k3s-server-02", "job": "integrations/unix"}, "value": [1796745600, "4831838208"]},
-    {"metric": {"__name__": "node_memory_MemAvailable_bytes", "cluster": "doku-lab", "instance": "k3s-server-03", "job": "integrations/unix"}, "value": [1796745600, "1610612736"]}
-  ]}},
-  "node_memory_MemTotal_bytes": {"status": "success", "data": {"resultType": "vector", "result": [
-    {"metric": {"__name__": "node_memory_MemTotal_bytes", "cluster": "doku-lab", "instance": "k3s-server-01", "job": "integrations/unix"}, "value": [1796745600, "8316620800"]},
-    {"metric": {"__name__": "node_memory_MemTotal_bytes", "cluster": "doku-lab", "instance": "k3s-server-02", "job": "integrations/unix"}, "value": [1796745600, "12508917760"]},
-    {"metric": {"__name__": "node_memory_MemTotal_bytes", "cluster": "doku-lab", "instance": "k3s-server-03", "job": "integrations/unix"}, "value": [1796745600, "8316620800"]}
-  ]}},
-  "requested": {"status": "success", "data": {"resultType": "vector", "result": [
-    {"metric": {"node": "k3s-server-01"}, "value": [1796745600, "5905580032"]},
-    {"metric": {"node": "k3s-server-02"}, "value": [1796745600, "6442450944"]},
-    {"metric": {"node": "k3s-server-03"}, "value": [1796745600, "6979321856"]}
-  ]}}
+ "_comment": "Two answers of VictoriaMetrics' /api/v1/query (the Prometheus query API's shape), keyed by what was asked.",
+ "node_memory_MemAvailable_bytes": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "node_memory_MemAvailable_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-01",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "2147483648"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "node_memory_MemAvailable_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-02",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "4831838208"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "node_memory_MemAvailable_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-03",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "1610612736"
+     ]
+    }
+   ]
+  }
+ },
+ "node_memory_MemTotal_bytes": {
+  "status": "success",
+  "data": {
+   "resultType": "vector",
+   "result": [
+    {
+     "metric": {
+      "__name__": "node_memory_MemTotal_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-01",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "8316620800"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "node_memory_MemTotal_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-02",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "12508917760"
+     ]
+    },
+    {
+     "metric": {
+      "__name__": "node_memory_MemTotal_bytes",
+      "cluster": "doku-lab",
+      "instance": "k3s-server-03",
+      "job": "integrations/unix"
+     },
+     "value": [
+      1796745600,
+      "8316620800"
+     ]
+    }
+   ]
+  }
+ }
 }
