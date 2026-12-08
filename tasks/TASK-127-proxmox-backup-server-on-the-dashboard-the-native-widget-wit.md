@@ -18,7 +18,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-08 05:15Z: round 4 merged in the candidate (review: mergeable, one nit kept as an open item: no follow-up message when a good token came with an extra key). Observability VM configured from main b7767686 (restricted start, rc=0, changed=3): 116 rules loaded, the nine PBS rules among them; the backup dashboard copied. The card itself still waits for the server''s installation (step 6 is the operator''s) and its token (make homepage-pbs-token)'
 program:
   repo: homelab-iac
   stage: planned

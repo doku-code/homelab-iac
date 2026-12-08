@@ -100,6 +100,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-131 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](../../tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) | planned | M017 | 2026-12-08 |
 | TASK-132 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) | planned | M027 | 2026-12-08 |
 | TASK-133 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](../../tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) | in-progress | M026 | 2026-12-08 |
+| TASK-134 | [Validation coverage guard: every test file is run by the validation or listed as an exception](../../tasks/TASK-134-validation-coverage-guard-every-test-file-is-run-by-the-vali.md) | in-progress | M024 | 2026-12-08 |
 <!-- map:tasks:end -->
 
 ## Milestones

@@ -35,7 +35,8 @@ verification_commands:
 - .venv/bin/python tests/merge-gate.py
 - .venv/bin/python tests/agent-worker.py
 - .venv/bin/python tests/collection-adoption.py
-evidence: []
+evidence:
+- '2026-12-08 05:18Z: role applied from the reviewed candidate tree on mgmt-control-01 (check mode first: only the mirror''s directories and its configuration; then rc=0, ok=79 changed=3): /opt/merge-gate-tools/providers holds two root-owned zips (bpg/proxmox 0.112.0 for each registry host), each checked against the registry''s published SHA-256 and the lock files'' zh; providers.tfrc is a filesystem mirror without direct; merge-gate-steps.py --check-providers on the candidate names both providers from the mirror (20 and 11 lock files). Review round 3: mergeable. Not yet observed: a gate run that installs providers from the mirror only (this candidate''s own gate is the first)'
 program:
   repo: homelab-iac
   stage: review

@@ -35,6 +35,7 @@ evidence:
 - '2026-12-08 worker (offline): cards corrected in cc1cbdc0, tests/homepage-k3s.py added to Validate in d3590384; service-integration, homepage-k3s and homepage tests pass; no link was requested, the list to check is in the task body'
 - '2026-12-08 04:38Z read live by the lead: adguard.doku-lab.net answers 302 to its login page; pve-compute.doku-lab.net 200; the Grafana dashboard link redirects to Grafana''s sign-in; the wiki answers 404 to an anonymous request for any page (guests are denied by design; docs/guides/garage is in the export); the Hubble query returns hubble-relay and hubble-ui ready; AdGuard on 192.168.0.71 answers, 192.168.0.70 did not (its host node was down, so 1 of 2 was the truth)'
 - '2026-12-08 worker round 2 (review of a0c61855): PENDING static, wiki pages by the exporter''s rules, node facts compared tolerant of wording, resolver pair tied to the internal_resolvers role, claims narrowed; offline tests pass'
+- '2026-12-08 05:14Z: round 2 reviewed: mergeable (one nit: the node-card rule compares facts with digits only). Config digest recomputed on the merge with TASK-127''s card change (32d4b9517a6b8426, the test''s own algorithm)'
 program:
   repo: homelab-iac
   stage: implementation

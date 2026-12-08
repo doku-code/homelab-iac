@@ -11204,6 +11204,10 @@
         {
           "from": "TASK-124",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-134",
+          "field": "milestone"
         }
       ]
     },
@@ -22060,6 +22064,44 @@
           "field": "related_tasks"
         }
       ]
+    },
+    {
+      "id": "TASK-134",
+      "title": "Validation coverage guard: every test file is run by the validation or listed as an exception",
+      "summary": "Twelve test files ran in no workflow; a guard test fails when a test file is neither run by validate.yml nor excused with a reason. Review round 1 refused the first branch; a fix round is assigned.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-134-validation-coverage-guard-every-test-file-is-run-by-the-vali.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Validation coverage guard: every test file is run by the validation or listed as an exception",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "milestone": [
+          "M024"
+        ]
+      },
+      "backrefs": []
     }
   ],
   "by_type": {
@@ -22355,7 +22397,8 @@
       "TASK-130",
       "TASK-131",
       "TASK-132",
-      "TASK-133"
+      "TASK-133",
+      "TASK-134"
     ]
   },
   "by_tag": {
