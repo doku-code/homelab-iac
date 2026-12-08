@@ -29,7 +29,7 @@ on <https://argocd.doku-lab.net>.
 | [headlamp](../../services/headlamp) | <https://headlamp.doku-lab.net> | `headlamp` | headlamp 0.46.0 | Authentik (OpenID Connect) |  |
 | [homepage](../../services/homepage) | <https://homepage.doku-lab.net>, <https://home.doku-lab.net> | `homepage` | manifests of this repository | Authentik, in front of the service |  |
 | [ingress](../../services/ingress) |  | `cert-manager` | cert-manager v1.21.3 |  |  |
-| [monitoring](../../services/observability) |  | `monitoring` | kube-state-metrics 9.1.0, alloy 1.16.0 |  |  |
+| [monitoring](../../services/observability) |  | `monitoring` | kube-state-metrics 9.1.1, alloy 1.16.0 |  |  |
 | [netbox](../../services/netbox) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [openproject](../../services/openproject) | <https://openproject.doku-lab.net>, <https://s3.doku-lab.net> | `openproject` | openproject 15.0.0 | its own | shared PostgreSQL |
 | [plane](../../services/plane) | <https://plane.doku-lab.net> | `plane` | plane-ce 1.9.2 | its own | shared PostgreSQL |

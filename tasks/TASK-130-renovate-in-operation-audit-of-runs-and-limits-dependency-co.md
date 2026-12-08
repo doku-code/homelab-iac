@@ -3,7 +3,7 @@ id: TASK-130
 title: "Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy"
 summary: "The dashboard issue shows 18 updates awaiting schedule, 16 pending status checks, 4 open PRs and one failed lookup: read why, resume normal processing, inventory every deployed component against what Renovate extracts, close the gaps with native or narrow custom managers"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M017
 created: 2026-12-08
@@ -17,10 +17,11 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-08 01:38Z (lead): the four open Renovate pull requests (3 node tag, 4 digest pins, 5 postgres:18 digest for the Windmill Compose file, 6 kube-state-metrics chart 9.1.1), rebased by Renovate on 8cb54eb4 at its 01:17Z run, are merged as their own branches into cand/op8. Read before merging: the six digests of pull request 4 are the ones the running pods report (homepage, python, valkey, netbox, graphite-exporter; busybox is an init image). Two declaration gaps found by the tests and for this task: (1) NetBox''s init container line gets a digest, the chart''s own image line cannot (tests/netbox.py now compares the tag and says so); (2) the kube-state-metrics chart version is declared twice, in the Argo CD application (which Renovate moved) and in the Makefile (which it does not see): moved by hand here. Read-only findings of 01:05Z: Renovate 45.14.1, CronJob every 4 h, not suspended; no job at 2026-12-07 21:17Z (the cluster outage), the 01:17Z job ran; dashboard issue 2: 18 awaiting schedule, 16 pending status checks; preset v1.1.0: Monday 00-06 Toronto, 3 days release age, 2 per hour, 5 concurrent; no github.com token; one galaxy lookup broken by a YAML comment.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

@@ -1713,7 +1713,7 @@ postgresql-restore-drill:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
-OBS_KSM_CHART := 9.1.0
+OBS_KSM_CHART := 9.1.1
 OBS_ALLOY_CHART := 1.16.0
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
