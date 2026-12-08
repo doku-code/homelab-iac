@@ -21374,7 +21374,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-128-wiki-js-3-5-0-to-the-current-release-through-renovate-the-li.md",
       "tags": [],
       "component": null,
