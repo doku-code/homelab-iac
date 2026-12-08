@@ -10,7 +10,6 @@ import io
 import json
 import os
 import re
-import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -311,12 +310,30 @@ def driven():
                         browser.wd("POST", "/session/s-1/execute/async", {})
                     except check.Stop as stop:
                         assert SECRET[:4] not in str(stop) and escaped[:4] not in str(stop), str(stop)[-40:]
-    # A taken port: refused before anything starts, with a message that says so. free() is checked on a port of the
-    # test's own; Browser with free() answering "taken", so the test never reaches a real driver.
-    with socket.socket() as holder:
-        holder.bind(("127.0.0.1", 0))
-        holder.listen()
-        assert check.free(holder.getsockname()[1]) is False
+    # A taken port: refused before anything starts, with a message that says so. free() against a fake socket (no
+    # real port: the merge gate's steps unit has no loopback); Browser with free() answering "taken", so the test never
+    # reaches a real driver.
+    class Probe:
+        taken, bound = False, []
+
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def bind(self, address):
+            Probe.bound.append(address)
+            if Probe.taken:
+                raise OSError(98, "Address already in use")
+
+    with mock.patch.object(check.socket, "socket", Probe):
+        assert check.free(check.PORT) is True
+        Probe.taken = True
+        assert check.free(check.PORT) is False and Probe.bound == [("127.0.0.1", check.PORT)] * 2
     started = len(FakeDriver.started)
     with mock.patch.object(check.subprocess, "Popen", FakeDriver), mock.patch.object(check, "free", lambda port: False), \
             mock.patch.object(check, "left_behind", side_effect=AssertionError("nothing is touched")):
