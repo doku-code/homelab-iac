@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
@@ -307,9 +307,7 @@ goal, the repository and the files or directories it may touch, acceptance crite
 not to do (no edits of other work packages, no network calls to homelab services, no credentials), and the report
 format (changed files, tests and observed results, open points). It names the commit convention: Conventional
 Commits, no co-author trailer. Every brief includes the [worker rules](agent-worker-rules.md) (or links them) and
-the work package's content. A worker reaches OpenProject itself, as the worker account `dokulab-worker` over MCP, only
-once the lead has decided to give worker sessions that token (the decision's conditions:
-[structure guide](openproject-structure.md), the lead's live procedure, step 7; TASK-096); until then it holds no
+the work package's content. A worker reaches OpenProject itself, as the worker account `dokulab-worker` over MCP, only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); until then it holds no
 OpenProject credential, reports in its session, and the lead writes its reports on the work package. A discovery
 never pulls the worker off its assignment (it reports it as a `Discovered work: …` line, which the lead posts or the
 worker posts on its own work package).
@@ -991,8 +989,8 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
 - **Worker identity** (TASK-048, verified by `make agent-worker-probe`): `claude-worker` cannot read the lead's
   home (SSH keys, kubeconfig, Phase and Infisical logins, Forgejo credentials, Claude credentials), `.local/`,
   OpenTofu state, the lead's processes or runtime directory, the Docker socket, `/root` or `/etc/shadow`; it has
-  no sudo right and no privileged group; its clones have no remote. It holds no OpenProject credential until the
-  lead decides to give worker sessions the worker account's token (TASK-096); that account's role cannot administer,
+  no sudo right and no privileged group; its clones have no remote. It holds no OpenProject credential: the worker account's token reaches worker sessions
+  only after the permission boundary is verified ([structure guide](openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096); that account's role cannot administer,
   set Done or change priority, and every worker would share it and one uid: attribution and policy, not isolation
   between workers. The Claude permission profile
   (`.claude/worker-settings.json`, installed as the worker's user settings) is a second layer only.
