@@ -611,8 +611,13 @@ def test_decisions():
     w.decisions.write_text(yaml.safe_dump(decisions))
     code, out = w.run("plan")
     assert "attachments needs count (a number), export_sha256" in out
-    assert yaml.safe_load((ROOT / "services/openproject/migration-decisions.yaml").read_text())["attachments"] is None, \
-        "the committed file holds no pre-filled count"
+    # Before the cutover the committed file holds no count; from the cutover (TASK-097, 2026-12-08) it holds the one
+    # counted with the final export, complete: never a placeholder or a count without its export, who and when.
+    committed = yaml.safe_load((ROOT / "services/openproject/migration-decisions.yaml").read_text())["attachments"]
+    assert committed is None or (
+        isinstance(committed.get("count"), int) and re.fullmatch(r"[0-9a-f]{64}", str(committed.get("export_sha256")))
+        and committed.get("counted_by") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(committed.get("counted_on")))
+    ), "the committed file holds no count, or the complete one of the final export"
     assert w.run("apply")[0] == 1
     # nothing of a Plane value or comment appears in the output
     assert "only here" not in out and "Edited by a person" not in out
