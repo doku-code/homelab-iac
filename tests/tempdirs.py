@@ -210,6 +210,17 @@ def check_pid_identity(base: Path) -> None:
         sleeper.wait()
 
 
+def check_empty_environment() -> None:
+    """reaper.run(env={}) gives the child an empty environment (its mark aside), never the test's whole one: a test
+    that proves a target fails without credentials passes exactly that (TASK-122 review, minor 7)."""
+    probe = ("import sys; sys.path.append(sys.argv[1]); import reaper, subprocess; "
+             "print(reaper.run(['/usr/bin/env'], env={}, capture_output=True, text=True).stdout, end='')")
+    out = subprocess.run([sys.executable, "-c", probe, str(ROOT / "tests/fixtures")], capture_output=True, text=True,
+                         timeout=60, env={**os.environ, "REAPER_ENV_PROBE": "must not reach the child"})
+    names = sorted(line.split("=", 1)[0] for line in out.stdout.splitlines())
+    assert out.returncode == 0 and names == ["TEST_PROCESS_MARK"], (out.returncode, names, out.stderr[-1000:])
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -325,6 +336,7 @@ def main():
 
         refusals = check_scope_refusals(base)
         check_pid_identity(base)
+        check_empty_environment()
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):

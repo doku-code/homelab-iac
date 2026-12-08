@@ -305,7 +305,8 @@ def scope(*directories):
 def _child_env(kwargs) -> tuple[dict, str]:
     base = os.environ.get(MARK) or install()
     mark = f"{base}.c{os.getpid()}-{next(_counter)}"
-    env = dict(kwargs.pop("env", None) or os.environ)
+    given = kwargs.pop("env", None)
+    env = dict(os.environ if given is None else given)  # env={} stays empty (TASK-122 review, minor 7)
     env[MARK] = mark
     return env, mark
 
