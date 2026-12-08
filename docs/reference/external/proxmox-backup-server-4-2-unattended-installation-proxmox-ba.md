@@ -11,13 +11,13 @@ tags:
 - pbs
 - backup
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side
 
-> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e0ba18e81764](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e0ba18e81764c5ae78aa24f50481e15837f8cfa5/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
+> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [ceda1fbfe580](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ceda1fbfe58052a1b2fb607dd495e2a9728edef4/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -150,8 +150,10 @@ v0.11.0 (2026-12-01), asset `pbs-exporter_v0.11.0_linux_amd64.tar.gz` (binary `p
 `be554cd6ea2fa46946cfbe5e9dab174b3af4ae8916634eb82885cc6fdbd60b55` (computed on download and equal to its
 `checksums.txt`). Environment: `PBS_ENDPOINT`, `PBS_USERNAME`, `PBS_API_TOKEN_NAME`, `PBS_API_TOKEN`,
 `PBS_INSECURE`, `PBS_LISTEN_ADDRESS` (default `:10019`). Metrics used: `pbs_up`, `pbs_size`, `pbs_used`,
-`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, `pbs_job_last_run_success`, … A token
-with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. [verified: release, README]
+`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, the `pbs_host_*` CPU, memory and
+disk figures. It has **no job metric** (no `pbs_job_*` in v0.11.0's `main.go` nor in any release's notes, read
+2026-12-08; the full list is `tests/pbs.py` `EXPORTER_METRICS`). Its README says it was tested with PBS 3.x.
+[verified: release, README, main.go]
 
 ## Proxmox VE side
 

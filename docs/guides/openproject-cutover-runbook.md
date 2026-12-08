@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # OpenProject cutover runbook
 
-> **ID:** GUIDE-openproject-cutover-runbook · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [946060c0625b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/946060c0625b1439337376b5f13ea367711d4efd/docs/guides/openproject-cutover-runbook.md) · `docs/guides/openproject-cutover-runbook.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-cutover-runbook.md)
+> **ID:** GUIDE-openproject-cutover-runbook · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [522c95d439ab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/522c95d439ababba02279cf9010c5cb5482c96b3/docs/guides/openproject-cutover-runbook.md) · `docs/guides/openproject-cutover-runbook.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-cutover-runbook.md)
 >
 > **Related:** [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
 
@@ -44,7 +44,7 @@ flipped (TASK-097's evidence).
 - The scratch hierarchy leaves the lead's queries, **archived, not deleted**: the saved queries the cycle reads are
   global, and they would list scratch work packages. OpenProject 18.0.1 keeps an archived project's work packages out
   of every query of a non-administrator account (the permission scopes join active projects only; archiving changes
-  nothing else, and unarchiving gives the projects back: [reference](/docs/reference/external/openproject-18-admin-forms#archiving-a-project-scratch-archive-planapply-task-097)).
+  nothing else, and unarchiving each project gives it back: [reference](/docs/reference/external/openproject-18-admin-forms#archiving-a-project-scratch-archive-planapply-task-097)).
   The administrator's operation, through the administration tool, planned before applied:
 
   ```sh

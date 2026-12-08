@@ -9,13 +9,13 @@ tags:
 - program
 - migration
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Migrating the task records into OpenProject
 
-> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9e092f9293f4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9e092f9293f41d68826ebc62cd3c01bda6ff0726/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
+> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [522c95d439ab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/522c95d439ababba02279cf9010c5cb5482c96b3/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [Plane Community Edition on k3s](/docs/guides/plane) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -368,10 +368,16 @@ fields, labels and users are the instance's, shared with the real run; versions 
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
    one with a closed milestone. Check the source link opens the file at the commit and a linked document's wiki link its page.
-8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
-   Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
-   relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
-   saved views). Labels and users are shared with the real hierarchy and stay. `rm -r .local/openproject/scratch`.
+8. Take the scratch hierarchy out of the lead's queries by **archiving** it, the default (reversible, nothing
+   deleted): `make openproject-admin-scratch-archive-plan OPENPROJECT_PREFIX=scratch-`, then
+   `make openproject-admin-scratch-archive-apply OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`
+   ([cutover runbook](/docs/guides/openproject-cutover-runbook#before-the-freeze), which lists the targets and the proof).
+   **Deleting** it (Administration → Projects → `[scratch] DokuLab Engineering — Program Management` → Delete, which
+   deletes its subprojects, their work packages, relations, versions and project queries; then the global queries
+   named `[scratch] …`; then `rm -r .local/openproject/scratch`) is not part of this run: it needs the operator's
+   explicit approval of the exact list (each project identifier from the archive plan and each query name), recorded
+   on its work package before anything is deleted, as the runbook says. Labels and users are shared with the real
+   hierarchy and stay either way.
 
 ## The real run
 
