@@ -90,7 +90,12 @@ def chart():
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False, "the wiki needs no Kubernetes credentials"
     (main,) = pod["containers"]
-    assert main["image"] == f"ghcr.io/requarks/wiki:{source['targetRevision']}", "image and chart are pinned together"
+    # Pinned by digest, the tag the same version as the chart (TASK-128; tests/renovate.py checks Renovate reads both).
+    image = yaml.safe_load((DIR / "values.yaml").read_text())["image"]
+    assert image["tag"] == source["targetRevision"], "image and chart are pinned together"
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]) and main["image"] == f"ghcr.io/requarks/wiki@{image['digest']}", \
+        "the chart runs the image by its digest"
+    assert deployment["metadata"]["labels"]["app.kubernetes.io/version"] == image["tag"], "the label holds the tag, never the digest"
     assert main["securityContext"]["readOnlyRootFilesystem"] and main["securityContext"]["runAsNonRoot"]
     assert main["resources"]["requests"]["memory"] and main["resources"]["limits"]["memory"]
     assert main["readinessProbe"]["httpGet"]["path"] == "/_ready" and main["livenessProbe"]["httpGet"]["path"] == "/_live"

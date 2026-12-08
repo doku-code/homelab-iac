@@ -217,7 +217,7 @@ def repository_config():
     assert rules.index(legacy_rule) > rules.index(registry), "the legacy rule wins over the registry rule"
 
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
-    (manager,) = config["customManagers"]
+    (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]
     files = re.compile("|".join(p.strip("/") for p in manager["managerFilePatterns"]))
     (match,) = manager["matchStrings"]
     match = re.compile(js_to_python_regex(match))
@@ -243,15 +243,61 @@ def repository_config():
     assert "no CI" in notes["prBodyNotes"][0] and "-check" in notes["prBodyNotes"][0], "the reviewer runs the offline check"
 
 
+def wiki_image():
+    """The Wiki.js image is a dependency Renovate reads (TASK-128), pinned by tag and digest, and moves in one pull
+    request with the chart, at the same version. Renovate's own extraction rules, applied here: its helm-values manager
+    (45.14.1, lib/modules/manager/helm-values/extract.ts) reads `repository` with `tag` only, so the digest is read by a
+    regex manager, and helm-values is switched off for that file (it would move the tag and leave the digest)."""
+    config = json.loads((ROOT / "renovate.json").read_text())
+    values_path = "services/wiki/values.yaml"
+    values_text = (ROOT / values_path).read_text()
+    (manager,) = [m for m in config["customManagers"] if any(re.search(p.strip("/"), values_path) for p in m["managerFilePatterns"])]
+    assert manager["datasourceTemplate"] == "docker" and manager["versioningTemplate"] == "docker"
+    (pattern,) = manager["matchStrings"]
+    pattern = re.compile(js_to_python_regex(pattern))
+    (dep,) = [m.groupdict() for m in pattern.finditer(values_text)]
+    image = yaml.safe_load(values_text)["image"]
+    assert dep == {"depName": "ghcr.io/requarks/wiki", "currentValue": image["tag"], "currentDigest": image["digest"]}, \
+        "the image is extractable: repository, tag and digest exactly as the chart reads them"
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", dep["currentDigest"]), "pinned by digest, never an unpinned tag"
+    # The chart and the image: the same version (the chart's appVersion is the release, dev/chart/Chart.yaml).
+    application = yaml.safe_load((ROOT / "services/argocd/apps/wiki.yaml").read_text())
+    chart = application["spec"]["sources"][0]
+    assert chart["repoURL"] == "ghcr.io/requarks/charts" and chart["chart"] == "wiki"
+    assert chart["targetRevision"] == dep["currentValue"], "chart and image versions drifted apart"
+    # What Renovate writes back (autoReplaceStringTemplate) is read again by the same manager, with the new values.
+    template = manager["autoReplaceStringTemplate"]
+    match = pattern.search(values_text)
+    written = (template.replace("{{{depName}}}", dep["depName"]).replace("{{{newValue}}}", "3.8.1")
+               .replace("{{{newDigest}}}", "sha256:" + "6" * 64))
+    updated = values_text[:match.start()] + written + values_text[match.end():]
+    (again,) = [m.groupdict() for m in pattern.finditer(updated)]
+    assert again == {"depName": "ghcr.io/requarks/wiki", "currentValue": "3.8.1", "currentDigest": "sha256:" + "6" * 64}
+    assert yaml.safe_load(updated)["image"] == {"repository": "ghcr.io/requarks/wiki", "tag": "3.8.1", "digest": "sha256:" + "6" * 64}
+    # The helm-values heuristic (`image` with `repository` and `tag`) matches this file: that manager is off for it,
+    # and only for it.
+    rules = config["packageRules"]
+    (off,) = [r for r in rules if r.get("matchManagers") == ["helm-values"]]
+    assert off["enabled"] is False and off["matchFileNames"] == [values_path] and set(off) == {"description", "matchManagers", "matchFileNames", "enabled"}
+    # One pull request, these two packages only: the chart's package name as the argocd manager writes it
+    # (ghcr.io/requarks/charts + "/" + chart) and the image's.
+    (group,) = [r for r in rules if r.get("groupName") == "Wiki.js chart and image"]
+    assert group["matchPackageNames"] == [f"{chart['repoURL']}/{chart['chart']}", dep["depName"]]
+    assert set(group) == {"description", "matchPackageNames", "groupName", "prBodyNotes"}, "a group, nothing switched on or off"
+    assert "upgrade section" in group["prBodyNotes"][0]
+
+
 def main():
     work = cronjob()
     global_config(work)
     application()
     make_guards()
     repository_config()
+    wiki_image()
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
-          "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, no automerge")
+          "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "
+          "the same version, no automerge")
 
 
 if __name__ == "__main__":
