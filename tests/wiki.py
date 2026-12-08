@@ -1030,6 +1030,11 @@ VERIFY_CASES = {
     "docs/merged": ("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |", ("Merged", None,
                     "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>B</td></tr>"
                     "<tr><td>---</td></tr><tr><td>2</td></tr></tbody></table>"), {"render"}),
+    # A checklist as markdown-it-task-lists stores it: accepted (TASK-128).
+    "docs/checklist": ("- [ ] open [the guide](/docs/a)\n- [x] done", ("Checklist", None,
+                       '<ul class="contains-task-list"><li class="task-list-item"><input class="task-list-item-checkbox" disabled="" '
+                       'type="checkbox"> open <a href="/docs/a">the guide</a></li><li class="task-list-item"><input '
+                       'class="task-list-item-checkbox" checked="" disabled="" type="checkbox"> done</li></ul>'), set()),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1076,7 +1081,7 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 9, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 10, "only reads; the tree is paged until a short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
@@ -1129,6 +1134,26 @@ def wiki_forms():
     assert form("| `{a_b|[c]*}` and `|` and `x_y` |") == "| <code>&#123;a&#95;b&#124;&#91;c&#93;&#42;&#125;</code> and <code>&#124;</code> and `x_y` |", \
         "punctuation as references: inside an HTML element the text is still Markdown and MDC"
     assert "for_the_wiki" in (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1], "applied to every page of the tree"
+    # Checklists (TASK-128): written as GFM task lists, which the wiki's markdown-it-task-lists renders; neither the
+    # link rewrite nor the wiki forms touch the box, a link in an item is rewritten like any other.
+    checklist = "- [ ] open [the guide](b.md)\n- [x] done"
+    assert form(checklist) == checklist
+    assert export.rewrite_links(checklist, "docs/a.md", {"docs/b.md": "docs/b"}, set()) == "- [ ] open [the guide](/docs/b)\n- [x] done"
+    # Images and assets (TASK-128): the export writes pages only and the wiki's Git target takes pages only
+    # (wiki-admin.py GIT_CONTENT), so an image would have no asset. No published document has one: the image is left
+    # as written and export_as_verify_reads refuses it, so the first document with an image decides how its asset is
+    # published, in the same change.
+    image = "![diagram](img/flow.png) and [a link](b.md)"
+    assert admin.GIT_CONTENT == ["pages"]
+    assert export.rewrite_links(image, "docs/a.md", {"docs/b.md": "docs/b"}, set()) == "![diagram](img/flow.png) and [a link](/docs/b)"
+    assert form(image) == image
+    with tempfile.TemporaryDirectory(prefix="wiki-image-test-") as directory:
+        verify_tree(directory, {"docs/pictured": (image, None, set())})
+        try:
+            export_as_verify_reads(directory, ["docs/pictured.md", export.MANIFEST])
+            raise AssertionError("an exported image was not refused")
+        except AssertionError as refused:
+            assert "an image, admonition or block" in str(refused), refused
 
 
 def export_as_verify_reads(out, files):
