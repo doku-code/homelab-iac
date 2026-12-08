@@ -1326,6 +1326,7 @@ k3s-cluster-configure:
 # the doku-lab kubeconfig until Argo CD takes over (M009). The admin login token goes to the secret store.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=headlamp registryUrl=https://kubernetes-sigs.github.io/headlamp/
 HEADLAMP_CHART_VERSION := 0.46.0
 HEADLAMP_REPO := https://kubernetes-sigs.github.io/headlamp/
 # The same issuer and client the API servers accept (ansible/roles/k3s/defaults/main.yml).
@@ -1441,6 +1442,7 @@ phase-configure:
 # The deployed certificate must be the one in keys/k3s-ingress.crt, which the workstation trusts.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
 INGRESS_CERT_MANAGER_CHART := v1.21.3
 INGRESS_CERT_MANAGER_REPO := https://charts.jetstack.io
 
@@ -1479,6 +1481,7 @@ ingress-tls-deploy:
 
 STORAGE_DIR := terraform/stacks/storage
 STORAGE_PLAN := storage.tfplan
+# renovate: datasource=helm depName=csi-driver-nfs registryUrl=https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 STORAGE_CSI_CHART_VERSION := 4.13.6
 STORAGE_CSI_REPO := https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 
@@ -1729,7 +1732,9 @@ postgresql-restore-drill:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
+# renovate: datasource=helm depName=kube-state-metrics registryUrl=https://prometheus-community.github.io/helm-charts
 OBS_KSM_CHART := 9.1.1
+# renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
 OBS_ALLOY_CHART := 1.16.0
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
@@ -2620,6 +2625,7 @@ media-backup:
 # Forgejo. Argo CD itself is installed from the workstation: on a rebuilt cluster it is what deploys the rest.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
 ARGOCD_CHART_VERSION := 10.18.1
 ARGOCD_REPO := https://argoproj.github.io/argo-helm
 ARGOCD_HELM_ARGS := argocd argo-cd --repo $(ARGOCD_REPO) --version $(ARGOCD_CHART_VERSION) --namespace argocd -f services/argocd/values.yaml
@@ -2747,6 +2753,25 @@ wiki-deploy:
 # Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
 renovate-check:
 	$(VENV)/bin/python tests/renovate.py
+	$(VENV)/bin/python tests/renovate-coverage.py
+
+# The coverage inventory's snapshots (services/renovate/README.md, "Coverage inventory"), then the table. The lead runs
+# it weekly and after every new service, on a branch of its own; never for a Renovate pull request (no check depends
+# on the snapshots' age, and nobody commits to Renovate's branches). It runs the CronJob's image by digest with docker
+# (or podman): a read-only root, an empty HOME on a tmpfs, a copy of the tracked files read-only, one output directory,
+# no credential, no socket, the default network. Nothing of the cluster: the image list is handed over as a file.
+#   RENOVATE_PRESET     required: default.json of doku-platform/renovate-config at the tag renovate.json extends
+#   RENOVATE_DASHBOARD  optional: the Dependency Dashboard issue's body, saved to a file
+#   RENOVATE_LIVE       optional: namespace<TAB>image<TAB>imageID of every container, read from the cluster by the lead
+#   RENOVATE_ENGINE     optional: docker (default) or podman
+.PHONY: renovate-coverage-refresh
+renovate-coverage-refresh:
+	@test -n "$(RENOVATE_PRESET)" || { echo "Set RENOVATE_PRESET to the shared preset's default.json at the tag renovate.json extends" >&2; exit 1; }
+	$(VENV)/bin/python scripts/renovate-coverage.py --dry-run "$(RENOVATE_PRESET)" --engine "$(or $(RENOVATE_ENGINE),docker)" \
+	  $(if $(RENOVATE_DASHBOARD),--dashboard "$(RENOVATE_DASHBOARD)") $(if $(RENOVATE_LIVE),--live "$(RENOVATE_LIVE)") \
+	  --as-of "$$(date -u +%Y-%m-%dT%H:%MZ)"
+	$(MAKE) docs-maps
+	$(VENV)/bin/python tests/renovate-coverage.py
 
 # Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
 # doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.
@@ -3080,6 +3105,7 @@ openproject-export:
 # Community Edition (exception to ADR-017, docs/guides/plane.md).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=plane-ce registryUrl=https://helm.plane.so
 PLANE_CHART_VERSION := 1.9.2
 PLANE_REPO := https://helm.plane.so
 PLANE_SECRET_INPUTS := PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD
@@ -3238,6 +3264,7 @@ plane-objects-mirror-files:
 # argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=openproject registryUrl=https://charts.openproject.org
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
@@ -3442,6 +3469,7 @@ netbox-inventory:
 # shared PostgreSQL. The targets of services/windmill/targets.mk belong to the retired Compose deployment.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=windmill registryUrl=https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_K3S_CHART_VERSION := 4.0.324
 WINDMILL_K3S_REPO := https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py

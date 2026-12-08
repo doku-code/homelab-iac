@@ -1,5 +1,6 @@
 ---
 # AdGuard Home for the LAN (TASK-022). Same release as the legacy server; checksum from the release's checksums.txt.
+# renovate: datasource=github-releases depName=AdguardTeam/AdGuardHome
 adguard_version: v0.107.79
 adguard_sha256: c48f4a43000665484c5ec28177de11a004759b620dae8f77b2aabefc9ef3687f
 adguard_schema_version: 34

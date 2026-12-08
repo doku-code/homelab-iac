@@ -1,0 +1,2108 @@
+{
+ "dashboard": {
+  "as_of": "2026-12-08T01:07Z (issue 2)",
+  "deps": [
+   {
+    "currentValue": "2.2.2",
+    "depName": "ansible.posix",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "5.3.0",
+    "depName": "community.docker",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "2.0.0",
+    "depName": "community.proxmox",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "1.20.2",
+    "depName": "containers.podman",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "3.8.0",
+    "depName": "ansible.windows",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "3.24.0",
+    "depName": "netbox.netbox # dynamic inventory from NetBox (M013); 3.24.0 is newer than the copy bundled with ansible 14.4.0",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy"
+   },
+   {
+    "currentValue": "0.46.0",
+    "depName": "headlamp",
+    "file": "services/argocd/apps/headlamp.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "v1.21.3",
+    "depName": "cert-manager",
+    "file": "services/argocd/apps/ingress.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "9.1.0",
+    "depName": "kube-state-metrics",
+    "file": "services/argocd/apps/monitoring.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "1.16.0",
+    "depName": "alloy",
+    "file": "services/argocd/apps/monitoring.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "8.3.107",
+    "depName": "ghcr.io/netbox-community/netbox-chart/netbox",
+    "file": "services/argocd/apps/netbox.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "15.0.0",
+    "depName": "openproject",
+    "file": "services/argocd/apps/openproject.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "4.13.6",
+    "depName": "csi-driver-nfs",
+    "file": "services/argocd/apps/storage.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "3.5.0",
+    "depName": "ghcr.io/requarks/charts/wiki",
+    "file": "services/argocd/apps/wiki.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "4.0.324",
+    "depName": "windmill",
+    "file": "services/argocd/apps/windmill.yaml",
+    "manager": "argocd"
+   },
+   {
+    "currentValue": "v3.14.0",
+    "depName": "prom/prometheus",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "13.2.1",
+    "depName": "grafana/grafana",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "v1.12.1",
+    "depName": "quay.io/prometheus/node-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "3.10.0",
+    "depName": "prompve/prometheus-pve-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "v0.33.1",
+    "depName": "prom/alertmanager",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "unknown version",
+    "depName": "prom/graphite-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+    "depName": "postgres",
+    "file": "services/windmill/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "1.864.1@sha256:4ec428ad7e4e970e2e38b791fc9aaca658fa0b9142cd94b88c3112c0577e2836",
+    "depName": "ghcr.io/windmill-labs/windmill",
+    "file": "services/windmill/compose.yml",
+    "manager": "docker-compose"
+   },
+   {
+    "currentValue": "22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844",
+    "depName": "docker.io/library/node",
+    "file": "services/ci-images/base/Dockerfile",
+    "manager": "dockerfile"
+   },
+   {
+    "currentValue": "v6.0.0",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/harness-docs-validate.yml",
+    "manager": "github-actions"
+   },
+   {
+    "currentValue": "v6.0.0",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/harness-wiki-publish.yml",
+    "manager": "github-actions"
+   },
+   {
+    "currentValue": "v6.0.0",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/publish-ci-base.yml",
+    "manager": "github-actions"
+   },
+   {
+    "currentValue": "22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844",
+    "depName": "docker.io/library/node",
+    "file": ".forgejo/workflows/publish-ci-base.yml",
+    "manager": "github-actions"
+   },
+   {
+    "currentValue": "v6.0.0",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/validate.yml",
+    "manager": "github-actions"
+   },
+   {
+    "currentValue": "v4.7.5",
+    "depName": "ghcr.io/netbox-community/netbox",
+    "file": "services/netbox/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "v4.7.5",
+    "depName": "ghcr.io/netbox-community/netbox",
+    "file": "services/netbox/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "18.0.1-slim@sha256:8dc8ce665d08be13f30b9949aba683773941cffc3740e6edbd2da03252e3f3b3",
+    "depName": "docker.io/openproject/openproject",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+    "depName": "docker.io/postgres",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d",
+    "depName": "docker.io/memcached",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "1.37.0",
+    "depName": "docker.io/library/busybox",
+    "file": "services/plane/values.yaml",
+    "manager": "helm-values"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/authentik/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "rbac.authorization.k8s.io/v1",
+    "depName": "ClusterRoleBinding",
+    "file": "services/headlamp/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "rbac.authorization.k8s.io/v1",
+    "depName": "ClusterRoleBinding",
+    "file": "services/headlamp/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "depName": "docker.io/library/python",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "v2.8.0",
+    "depName": "ghcr.io/gethomepage/homepage",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "depName": "docker.io/library/python",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "Deployment",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/media/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/media/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/media/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/media/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/media/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "9.1.3-alpine",
+    "depName": "docker.io/valkey/valkey",
+    "file": "services/netbox/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "Deployment",
+    "file": "services/netbox/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/observability/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "discovery.k8s.io/v1",
+    "depName": "EndpointSlice",
+    "file": "services/observability/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "v0.17.0",
+    "depName": "quay.io/prometheus/graphite-exporter",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "depName": "docker.io/library/python",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "Deployment",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "Deployment",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/openproject/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/openproject/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/openproject/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/plane/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/plane/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/plane/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/plane/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "networking.k8s.io/v1",
+    "depName": "NetworkPolicy",
+    "file": "services/plane/access.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+    "depName": "python",
+    "file": "services/plane/mirror/cronjob.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "batch/v1",
+    "depName": "CronJob",
+    "file": "services/plane/mirror/cronjob.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+    "depName": "python",
+    "file": "services/plane/mirror/verify.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "batch/v1",
+    "depName": "CronJob",
+    "file": "services/plane/mirror/verify.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "StatefulSet",
+    "file": "services/plane/patches/minio.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "StatefulSet",
+    "file": "services/plane/patches/rabbitmq.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "StatefulSet",
+    "file": "services/plane/patches/redis.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "apps/v1",
+    "depName": "Deployment",
+    "file": "services/plane/patches/web-caddyfile.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "45.14.1@sha256:31c4c39e707401b3ae8ac0e895040f551bb986c142221de2c472f891a95ce7a7",
+    "depName": "ghcr.io/renovatebot/renovate",
+    "file": "services/renovate/cronjob.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "batch/v1",
+    "depName": "CronJob",
+    "file": "services/renovate/cronjob.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "storage.k8s.io/v1",
+    "depName": "StorageClass",
+    "file": "services/storage/storageclass.yaml",
+    "manager": "kubernetes"
+   },
+   {
+    "currentValue": "1.9.2",
+    "depName": "plane-ce",
+    "file": "services/plane/kustomization.yaml",
+    "manager": "kustomize"
+   },
+   {
+    "currentValue": "==14.4.0",
+    "depName": "ansible",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements"
+   },
+   {
+    "currentValue": "==4.0.0",
+    "depName": "paramiko",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements"
+   },
+   {
+    "currentValue": "==2026.6",
+    "depName": "pytz",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements"
+   },
+   {
+    "currentValue": "2026.8.5",
+    "depName": "ghcr.io/goauthentik/server",
+    "file": "ansible/roles/authentik/defaults/main.yml",
+    "manager": "regex"
+   },
+   {
+    "currentValue": "13.0.0",
+    "depName": "forgejo/runner",
+    "file": "ansible/roles/deploy_runner/defaults/main.yml",
+    "manager": "regex"
+   },
+   {
+    "currentValue": "13.0.0",
+    "depName": "forgejo/runner",
+    "file": "ansible/roles/forgejo_runner/defaults/main.yml",
+    "manager": "regex"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/authentik/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/ci-disposable/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/ci-runner/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/dns/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/edge/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/home-assistant/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/k3s/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/media/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/observability/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/phase/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/postgresql/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-management-control/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-media-storage/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-media/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/storage/versions.tf",
+    "manager": "terraform"
+   },
+   {
+    "currentValue": "0.112.0",
+    "depName": "proxmox",
+    "file": "terraform/stacks/vaultwarden/versions.tf",
+    "manager": "terraform"
+   }
+  ]
+ },
+ "extraction": {
+  "as_of": "2026-12-08T03:22Z",
+  "commit": "6f058292136e53b2a5f807104bbe831386ebf399+local changes",
+  "deps": [
+   {
+    "currentValue": "v6.0.0",
+    "datasource": "forgejo-tags",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/harness-docs-validate.yml",
+    "manager": "github-actions",
+    "skip": "",
+    "updates": [
+     "v6.1.0 (minor)",
+     "v7.0.1 (major)"
+    ]
+   },
+   {
+    "currentValue": "v6.0.0",
+    "datasource": "forgejo-tags",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/harness-wiki-publish.yml",
+    "manager": "github-actions",
+    "skip": "",
+    "updates": [
+     "v6.1.0 (minor)",
+     "v7.0.1 (major)"
+    ]
+   },
+   {
+    "currentValue": "22.23.5-bookworm",
+    "datasource": "docker",
+    "depName": "docker.io/library/node",
+    "file": ".forgejo/workflows/publish-ci-base.yml",
+    "manager": "github-actions",
+    "skip": "",
+    "updates": [
+     "26.14.0-bookworm (major)"
+    ]
+   },
+   {
+    "currentValue": "v6.0.0",
+    "datasource": "forgejo-tags",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/publish-ci-base.yml",
+    "manager": "github-actions",
+    "skip": "",
+    "updates": [
+     "v6.1.0 (minor)",
+     "v7.0.1 (major)"
+    ]
+   },
+   {
+    "currentValue": "v6.0.0",
+    "datasource": "forgejo-tags",
+    "depName": "https://code.forgejo.org/actions/checkout",
+    "file": ".forgejo/workflows/validate.yml",
+    "manager": "github-actions",
+    "skip": "",
+    "updates": [
+     "v6.1.0 (minor)",
+     "v7.0.1 (major)"
+    ]
+   },
+   {
+    "currentValue": "1.16.0",
+    "datasource": "helm",
+    "depName": "alloy",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "10.18.1",
+    "datasource": "helm",
+    "depName": "argo-cd",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "10.20.4 (minor)"
+    ]
+   },
+   {
+    "currentValue": "v1.21.3",
+    "datasource": "helm",
+    "depName": "cert-manager",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "4.13.6",
+    "datasource": "helm",
+    "depName": "csi-driver-nfs",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "0.46.0",
+    "datasource": "helm",
+    "depName": "headlamp",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "9.1.0",
+    "datasource": "helm",
+    "depName": "kube-state-metrics",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "9.1.1 (patch)"
+    ]
+   },
+   {
+    "currentValue": "15.0.0",
+    "datasource": "helm",
+    "depName": "openproject",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "15.0.1 (patch)"
+    ]
+   },
+   {
+    "currentValue": "1.9.2",
+    "datasource": "helm",
+    "depName": "plane-ce",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "4.0.324",
+    "datasource": "helm",
+    "depName": "windmill",
+    "file": "Makefile",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "4.0.347 (patch)"
+    ]
+   },
+   {
+    "currentValue": "0.1.0",
+    "datasource": "",
+    "depName": "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz",
+    "file": "ansible/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "unsupported",
+    "updates": []
+   },
+   {
+    "currentValue": "v0.107.79",
+    "datasource": "github-releases",
+    "depName": "AdguardTeam/AdGuardHome",
+    "file": "ansible/roles/adguard_home/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "2026.8.5",
+    "datasource": "docker",
+    "depName": "ghcr.io/goauthentik/server",
+    "file": "ansible/roles/authentik/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "2026.11.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "13.0.0",
+    "datasource": "forgejo-releases",
+    "depName": "forgejo/runner",
+    "file": "ansible/roles/deploy_runner/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "13.3.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.13.9",
+    "datasource": "github-releases",
+    "depName": "opentofu/opentofu",
+    "file": "ansible/roles/deploy_runner/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "2026.11.2",
+    "datasource": "github-releases",
+    "depName": "cloudflare/cloudflared",
+    "file": "ansible/roles/edge_proxy/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "3.7.20",
+    "datasource": "github-releases",
+    "depName": "traefik/traefik",
+    "file": "ansible/roles/edge_proxy/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "13.0.0",
+    "datasource": "forgejo-releases",
+    "depName": "forgejo/runner",
+    "file": "ansible/roles/forgejo_runner/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "13.3.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.20.5",
+    "datasource": "helm",
+    "depName": "cilium",
+    "file": "ansible/roles/k3s/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "v1.3.2",
+    "datasource": "docker",
+    "depName": "ghcr.io/kube-vip/kube-vip",
+    "file": "ansible/roles/k3s/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "v1.35.8+k3s1",
+    "datasource": "github-releases",
+    "depName": "k3s-io/k3s",
+    "file": "ansible/roles/k3s/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "13.3.1",
+    "datasource": "docker",
+    "depName": "docker.io/grafana/grafana",
+    "file": "ansible/roles/observability/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "13.3.2 (patch)"
+    ]
+   },
+   {
+    "currentValue": "3.6.11",
+    "datasource": "docker",
+    "depName": "docker.io/grafana/loki",
+    "file": "ansible/roles/observability/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "3.7.11 (minor)"
+    ]
+   },
+   {
+    "currentValue": "v0.35.0",
+    "datasource": "docker",
+    "depName": "docker.io/prom/alertmanager",
+    "file": "ansible/roles/observability/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "v0.35.1 (patch)"
+    ]
+   },
+   {
+    "currentValue": "v1.157.0",
+    "datasource": "docker",
+    "depName": "docker.io/victoriametrics/victoria-metrics",
+    "file": "ansible/roles/observability/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "v1.158.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "v1.157.0",
+    "datasource": "docker",
+    "depName": "docker.io/victoriametrics/vmalert",
+    "file": "ansible/roles/observability/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "v1.158.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.11.0",
+    "datasource": "github-releases",
+    "depName": "natrontech/pbs-exporter",
+    "file": "ansible/roles/pbs/defaults/main.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "v2.79.0",
+    "datasource": "docker",
+    "depName": "docker.io/phasehq/backend",
+    "file": "ansible/roles/phase_console/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "v2.82.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.37.2",
+    "datasource": "docker",
+    "depName": "docker.io/vaultwarden/server",
+    "file": "ansible/roles/vaultwarden/defaults/main.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "1.37.5 (patch)"
+    ]
+   },
+   {
+    "currentValue": "v1.35.8+k3s1",
+    "datasource": "github-releases",
+    "depName": "k3s-io/k3s",
+    "file": "ansible/vars/k3s-stage-a.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "3.1.0.5799",
+    "datasource": "github-releases",
+    "depName": "Prowlarr/Prowlarr",
+    "file": "ansible/vars/media.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "7.0.3.10918",
+    "datasource": "github-releases",
+    "depName": "Radarr/Radarr",
+    "file": "ansible/vars/media.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "4.0.20.3014",
+    "datasource": "github-releases",
+    "depName": "Sonarr/Sonarr",
+    "file": "ansible/vars/media.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "22.23.5",
+    "datasource": "node-version",
+    "depName": "node",
+    "file": "ansible/vars/media.yml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "26.14.0 (major)"
+    ]
+   },
+   {
+    "currentValue": "v3.5.2",
+    "datasource": "github-releases",
+    "depName": "seerr-team/seerr",
+    "file": "ansible/vars/media.yml",
+    "manager": "regex",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "2.2.2",
+    "datasource": "galaxy-collection",
+    "depName": "ansible.posix",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "3.8.0",
+    "datasource": "galaxy-collection",
+    "depName": "ansible.windows",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": [
+     "3.9.2 (minor)"
+    ]
+   },
+   {
+    "currentValue": "5.3.0",
+    "datasource": "galaxy-collection",
+    "depName": "community.docker",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": [
+     "5.4.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "2.0.0",
+    "datasource": "galaxy-collection",
+    "depName": "community.proxmox",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": [
+     "2.1.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.20.2",
+    "datasource": "galaxy-collection",
+    "depName": "containers.podman",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": [
+     "1.21.2 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.2.3",
+    "datasource": "galaxy-collection",
+    "depName": "infisical.vault",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "3.24.0",
+    "datasource": "galaxy-collection",
+    "depName": "netbox.netbox",
+    "file": "collections/requirements.yml",
+    "manager": "ansible-galaxy",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "v2.9.5",
+    "datasource": "github-releases",
+    "depName": "fluxcd/flux2",
+    "file": "gitops/stage-a/bootstrap/gotk-components.yaml",
+    "manager": "flux",
+    "skip": "github-token-required",
+    "updates": []
+   },
+   {
+    "currentValue": "==14.4.0",
+    "datasource": "pypi",
+    "depName": "ansible",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements",
+    "skip": "",
+    "updates": [
+     "==14.7.0 (minor)",
+     "==15.1.0 (major)"
+    ]
+   },
+   {
+    "currentValue": "==1.0.16",
+    "datasource": "pypi",
+    "depName": "infisicalsdk",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "==4.0.0",
+    "datasource": "pypi",
+    "depName": "paramiko",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements",
+    "skip": "",
+    "updates": [
+     "==5.1.0 (major)"
+    ]
+   },
+   {
+    "currentValue": "==2026.6",
+    "datasource": "pypi",
+    "depName": "pytz",
+    "file": "requirements-controller.txt",
+    "manager": "pip_requirements",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "==0.2.1",
+    "datasource": "pypi",
+    "depName": "doku-netbox",
+    "file": "requirements-doku.txt",
+    "manager": "pip_requirements",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "==0.3.0",
+    "datasource": "pypi",
+    "depName": "doku-plane",
+    "file": "requirements-doku.txt",
+    "manager": "pip_requirements",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "==0.1.0",
+    "datasource": "pypi",
+    "depName": "doku-secrets",
+    "file": "requirements-doku.txt",
+    "manager": "pip_requirements",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.46.0",
+    "datasource": "helm",
+    "depName": "headlamp",
+    "file": "services/argocd/apps/headlamp.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "v1.21.3",
+    "datasource": "helm",
+    "depName": "cert-manager",
+    "file": "services/argocd/apps/ingress.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "1.16.0",
+    "datasource": "helm",
+    "depName": "alloy",
+    "file": "services/argocd/apps/monitoring.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "9.1.0",
+    "datasource": "helm",
+    "depName": "kube-state-metrics",
+    "file": "services/argocd/apps/monitoring.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": [
+     "9.1.1 (patch)"
+    ]
+   },
+   {
+    "currentValue": "8.3.107",
+    "datasource": "docker",
+    "depName": "ghcr.io/netbox-community/netbox-chart/netbox",
+    "file": "services/argocd/apps/netbox.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": [
+     "8.4.4 (minor)"
+    ]
+   },
+   {
+    "currentValue": "15.0.0",
+    "datasource": "helm",
+    "depName": "openproject",
+    "file": "services/argocd/apps/openproject.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": [
+     "15.0.1 (patch)"
+    ]
+   },
+   {
+    "currentValue": "4.13.6",
+    "datasource": "helm",
+    "depName": "csi-driver-nfs",
+    "file": "services/argocd/apps/storage.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "3.5.0",
+    "datasource": "docker",
+    "depName": "ghcr.io/requarks/charts/wiki",
+    "file": "services/argocd/apps/wiki.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": [
+     "3.8.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "4.0.324",
+    "datasource": "helm",
+    "depName": "windmill",
+    "file": "services/argocd/apps/windmill.yaml",
+    "manager": "argocd",
+    "skip": "",
+    "updates": [
+     "4.0.347 (patch)"
+    ]
+   },
+   {
+    "currentValue": "22.23.5-bookworm",
+    "datasource": "docker",
+    "depName": "docker.io/library/node",
+    "file": "services/ci-images/base/Dockerfile",
+    "manager": "dockerfile",
+    "skip": "",
+    "updates": [
+     "26.14.0-bookworm (major)"
+    ]
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "datasource": "docker",
+    "depName": "docker.io/library/python",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "3.15.2-alpine3.24 (minor)"
+    ]
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "datasource": "docker",
+    "depName": "docker.io/library/python",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "3.15.2-alpine3.24 (minor)"
+    ]
+   },
+   {
+    "currentValue": "v2.8.0",
+    "datasource": "docker",
+    "depName": "ghcr.io/gethomepage/homepage",
+    "file": "services/homepage/deployment.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "v2.9.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "13.2.1",
+    "datasource": "docker",
+    "depName": "grafana/grafana",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "v0.33.1",
+    "datasource": "docker",
+    "depName": "prom/alertmanager",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "v0.17.0",
+    "datasource": "docker",
+    "depName": "prom/graphite-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "v3.14.0",
+    "datasource": "docker",
+    "depName": "prom/prometheus",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "3.10.0",
+    "datasource": "docker",
+    "depName": "prompve/prometheus-pve-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "v1.12.1",
+    "datasource": "docker",
+    "depName": "quay.io/prometheus/node-exporter",
+    "file": "services/monitoring/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "9.1.3-alpine",
+    "datasource": "docker",
+    "depName": "docker.io/valkey/valkey",
+    "file": "services/netbox/access.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "9.2.1-alpine (minor)"
+    ]
+   },
+   {
+    "currentValue": "v4.7.5",
+    "datasource": "docker",
+    "depName": "ghcr.io/netbox-community/netbox",
+    "file": "services/netbox/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": [
+     "v4.7.6 (patch)"
+    ]
+   },
+   {
+    "currentValue": "v4.7.5",
+    "datasource": "docker",
+    "depName": "ghcr.io/netbox-community/netbox",
+    "file": "services/netbox/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": [
+     "v4.7.6 (patch)"
+    ]
+   },
+   {
+    "currentValue": "3.13.18-alpine3.24",
+    "datasource": "docker",
+    "depName": "docker.io/library/python",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "3.15.2-alpine3.24 (minor)"
+    ]
+   },
+   {
+    "currentValue": "v0.17.0",
+    "datasource": "docker",
+    "depName": "quay.io/prometheus/graphite-exporter",
+    "file": "services/observability/truenas.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "1.6.45-alpine",
+    "datasource": "docker",
+    "depName": "docker.io/memcached",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": [
+     "1.6.46-alpine (patch)"
+    ]
+   },
+   {
+    "currentValue": "18.0.1-slim",
+    "datasource": "docker",
+    "depName": "docker.io/openproject/openproject",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "18.7-alpine",
+    "datasource": "docker",
+    "depName": "docker.io/postgres",
+    "file": "services/openproject/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "1.9.2",
+    "datasource": "helm",
+    "depName": "plane-ce",
+    "file": "services/plane/kustomization.yaml",
+    "manager": "kustomize",
+    "skip": "",
+    "updates": []
+   },
+   {
+    "currentValue": "3.13.18-alpine",
+    "datasource": "docker",
+    "depName": "python",
+    "file": "services/plane/mirror/cronjob.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "3.15.2-alpine (minor)"
+    ]
+   },
+   {
+    "currentValue": "3.13.18-alpine",
+    "datasource": "docker",
+    "depName": "python",
+    "file": "services/plane/mirror/verify.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "3.15.2-alpine (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.37.0",
+    "datasource": "docker",
+    "depName": "docker.io/library/busybox",
+    "file": "services/plane/values.yaml",
+    "manager": "helm-values",
+    "skip": "",
+    "updates": [
+     "1.38.0 (minor)"
+    ]
+   },
+   {
+    "currentValue": "45.14.1",
+    "datasource": "docker",
+    "depName": "ghcr.io/renovatebot/renovate",
+    "file": "services/renovate/cronjob.yaml",
+    "manager": "kubernetes",
+    "skip": "",
+    "updates": [
+     "45.20.3 (minor)"
+    ]
+   },
+   {
+    "currentValue": "3.5.0",
+    "datasource": "docker",
+    "depName": "ghcr.io/requarks/wiki",
+    "file": "services/wiki/values.yaml",
+    "manager": "helm-values",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "3.5.0",
+    "datasource": "docker",
+    "depName": "ghcr.io/requarks/wiki",
+    "file": "services/wiki/values.yaml",
+    "manager": "regex",
+    "skip": "",
+    "updates": [
+     "3.8.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "1.864.1",
+    "datasource": "docker",
+    "depName": "ghcr.io/windmill-labs/windmill",
+    "file": "services/windmill/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "18",
+    "datasource": "docker",
+    "depName": "postgres",
+    "file": "services/windmill/compose.yml",
+    "manager": "docker-compose",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/modules/headless-vm/main.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": null,
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/modules/media-datastore/main.tf",
+    "manager": "terraform",
+    "skip": "unspecified-version",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/authentik/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/ci-disposable/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "5b913ebc50501d47ae2fc8809e3d268efc4b9b41",
+    "datasource": "git-tags",
+    "depName": "git.doku-lab.net/doku-automation/doku-tofu-modules",
+    "file": "terraform/stacks/ci-runner-pool/main.tf",
+    "manager": "terraform",
+    "skip": "invalid-value",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/ci-runner-pool/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/ci-runner/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/deb13-monitoring/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "15582e400df366af5116ab06013421ba67064988",
+    "datasource": "git-tags",
+    "depName": "git.doku-lab.net/doku-automation/doku-tofu-modules",
+    "file": "terraform/stacks/deploy-runner/main.tf",
+    "manager": "terraform",
+    "skip": "invalid-value",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/deploy-runner/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "15582e400df366af5116ab06013421ba67064988",
+    "datasource": "git-tags",
+    "depName": "git.doku-lab.net/doku-automation/doku-tofu-modules",
+    "file": "terraform/stacks/disposable-vm/main.tf",
+    "manager": "terraform",
+    "skip": "invalid-value",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/disposable-vm/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/dns/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/edge/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/home-assistant/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/k3s/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/media/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/observability/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/phase/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/postgresql/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-compute-forgejo-runner/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-core-garage/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-core-tfstate/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-core-windmill/main.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-lab-controller/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-lab-k3s/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-lab-workstations/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-management-control/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-media-storage/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-media/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/pve-tailscale-routers/versions.tf",
+    "manager": "terraform",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/storage/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": "0.112.0",
+    "datasource": "terraform-provider",
+    "depName": "proxmox",
+    "file": "terraform/stacks/vaultwarden/versions.tf",
+    "manager": "terraform",
+    "skip": "",
+    "updates": [
+     "0.125.1 (minor)"
+    ]
+   },
+   {
+    "currentValue": ">=6.0",
+    "datasource": "pypi",
+    "depName": "PyYAML",
+    "file": "tools/agent-harness/pyproject.toml",
+    "manager": "poetry",
+    "skip": "disabled",
+    "updates": []
+   },
+   {
+    "currentValue": ">=8",
+    "datasource": "pypi",
+    "depName": "pytest",
+    "file": "tools/agent-harness/pyproject.toml",
+    "manager": "poetry",
+    "skip": "disabled",
+    "updates": []
+   }
+  ],
+  "source": "local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token)"
+ },
+ "live": {
+  "as_of": "2026-12-08T03:36Z",
+  "images": [
+   {
+    "namespace": "plane",
+    "repository": "artifacts.plane.so/makeplane/plane-admin",
+    "version": "v1.5.1"
+   },
+   {
+    "namespace": "plane",
+    "repository": "artifacts.plane.so/makeplane/plane-backend",
+    "version": "v1.5.1"
+   },
+   {
+    "namespace": "plane",
+    "repository": "artifacts.plane.so/makeplane/plane-frontend",
+    "version": "v1.5.1"
+   },
+   {
+    "namespace": "plane",
+    "repository": "artifacts.plane.so/makeplane/plane-live",
+    "version": "v1.5.1"
+   },
+   {
+    "namespace": "plane",
+    "repository": "artifacts.plane.so/makeplane/plane-space",
+    "version": "v1.5.1"
+   },
+   {
+    "namespace": "monitoring",
+    "repository": "docker.io/grafana/alloy",
+    "version": "v1.22.0"
+   },
+   {
+    "namespace": "netbox",
+    "repository": "docker.io/library/busybox",
+    "version": "1.38.0"
+   },
+   {
+    "namespace": "openproject",
+    "repository": "docker.io/library/memcached",
+    "version": "sha256:084fb554292d"
+   },
+   {
+    "namespace": "homepage",
+    "repository": "docker.io/library/python",
+    "version": "3.13.18-alpine3.24"
+   },
+   {
+    "namespace": "monitoring",
+    "repository": "docker.io/library/python",
+    "version": "3.13.18-alpine3.24"
+   },
+   {
+    "namespace": "plane",
+    "repository": "docker.io/library/rabbitmq",
+    "version": "3.13.6-management-alpine"
+   },
+   {
+    "namespace": "openproject",
+    "repository": "docker.io/openproject/openproject",
+    "version": "sha256:8dc8ce665d08"
+   },
+   {
+    "namespace": "plane",
+    "repository": "docker.io/pgsty/silo",
+    "version": "RELEASE.2026-09-16T00-00-00Z"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "docker.io/rancher/klipper-lb",
+    "version": "v0.4.17"
+   },
+   {
+    "namespace": "netbox",
+    "repository": "docker.io/rancher/kubectl",
+    "version": "v1.36.2"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "docker.io/rancher/local-path-provisioner",
+    "version": "v0.0.37"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "docker.io/rancher/mirrored-coredns-coredns",
+    "version": "1.14.6"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "docker.io/rancher/mirrored-library-traefik",
+    "version": "3.7.8"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "docker.io/rancher/mirrored-metrics-server",
+    "version": "v0.9.0"
+   },
+   {
+    "namespace": "plane",
+    "repository": "docker.io/valkey/valkey",
+    "version": "7.2.11-alpine"
+   },
+   {
+    "namespace": "netbox",
+    "repository": "docker.io/valkey/valkey",
+    "version": "9.1.3-alpine"
+   },
+   {
+    "namespace": "argocd",
+    "repository": "ecr-public.aws.com/docker/library/redis",
+    "version": "8.6.4-alpine"
+   },
+   {
+    "namespace": "homepage",
+    "repository": "ghcr.io/gethomepage/homepage",
+    "version": "v2.8.0"
+   },
+   {
+    "namespace": "headlamp",
+    "repository": "ghcr.io/headlamp-k8s/headlamp",
+    "version": "v0.46.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "ghcr.io/kube-vip/kube-vip",
+    "version": "v1.3.2"
+   },
+   {
+    "namespace": "netbox",
+    "repository": "ghcr.io/netbox-community/netbox",
+    "version": "v4.7.5"
+   },
+   {
+    "namespace": "renovate",
+    "repository": "ghcr.io/renovatebot/renovate",
+    "version": "sha256:31c4c39e7074"
+   },
+   {
+    "namespace": "wiki",
+    "repository": "ghcr.io/requarks/wiki",
+    "version": "sha256:3de0495234db"
+   },
+   {
+    "namespace": "windmill",
+    "repository": "ghcr.io/windmill-labs/windmill",
+    "version": "1.876.1"
+   },
+   {
+    "namespace": "argocd",
+    "repository": "quay.io/argoproj/argocd",
+    "version": "v3.6.1"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/cilium",
+    "version": "sha256:aa72499f075a"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/cilium-envoy",
+    "version": "sha256:bdef13043eba"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/hubble-relay",
+    "version": "sha256:d0b3f5b944ad"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/hubble-ui",
+    "version": "sha256:049a80a03585"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/hubble-ui-backend",
+    "version": "sha256:83b3fc763f3d"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "quay.io/cilium/operator-generic",
+    "version": "sha256:c6e7de6665aa"
+   },
+   {
+    "namespace": "cert-manager",
+    "repository": "quay.io/jetstack/cert-manager-cainjector",
+    "version": "v1.21.3"
+   },
+   {
+    "namespace": "cert-manager",
+    "repository": "quay.io/jetstack/cert-manager-controller",
+    "version": "v1.21.3"
+   },
+   {
+    "namespace": "cert-manager",
+    "repository": "quay.io/jetstack/cert-manager-webhook",
+    "version": "v1.21.3"
+   },
+   {
+    "namespace": "monitoring",
+    "repository": "quay.io/prometheus-operator/prometheus-config-reloader",
+    "version": "sha256:a1897c67478b"
+   },
+   {
+    "namespace": "monitoring",
+    "repository": "quay.io/prometheus/graphite-exporter",
+    "version": "v0.17.0"
+   },
+   {
+    "namespace": "monitoring",
+    "repository": "registry.k8s.io/kube-state-metrics/kube-state-metrics",
+    "version": "v2.20.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/csi-node-driver-registrar",
+    "version": "v2.17.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/csi-provisioner",
+    "version": "v6.3.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/csi-resizer",
+    "version": "v2.2.1"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/csi-snapshotter",
+    "version": "v8.6.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/livenessprobe",
+    "version": "v2.19.0"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/nfsplugin",
+    "version": "v4.13.6"
+   },
+   {
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/sig-storage/snapshot-controller",
+    "version": "v8.6.0"
+   }
+  ],
+  "omitted": []
+ }
+}

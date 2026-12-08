@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
-topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
+topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
 source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
@@ -1137,6 +1137,78 @@ bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle 
 `core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
 `includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
 that is a file or a link.
+
+## Renovate pull requests
+
+Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
+`homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
+(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column). This section
+describes what this repository's `renovate.json` does with the shared preset `#v1.1.0` it extends: one pull request
+per dependency and update (no patch group, no class groups: those are a proposal for preset v1.2.0, not in effect).
+
+Renovate gives a vulnerability signal for PyPI pins only (OSV, when the preset enables it; v1.1.0 does not); images
+and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
+whether the running version is vulnerable.
+
+1. **Class**, from `renovate.json` and the inventory row:
+   - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
+     opened in the Monday window; a minor or patch after three days of release age, a digest or pin at once (the
+     preset gives them no release age: they carry no release of their own).
+   - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
+     The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
+     `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on
+     merge or at the next run of their target, which then upgrades whatever the pin says, even when it runs for an
+     unrelated change. Such a pull request is merged only together with its approved live step, or held open until
+     then; the operator's tick approves opening it, not the live step that AGENTS.md reserves.
+
+   | Dependency (Renovate's name) | Pin | What moves it |
+   |---|---|---|
+   | `argo-cd` | Makefile `ARGOCD_CHART_VERSION` | `make argocd-deploy` |
+   | `k3s-io/k3s` | `ansible/roles/k3s/defaults/main.yml`, `ansible/vars/k3s-stage-a.yml` | `make k3s-cluster-configure`, `make stage-a-configure` |
+   | `cilium` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `ghcr.io/kube-vip/kube-vip` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `cert-manager` | `services/argocd/apps/ingress.yaml` (and the Makefile pin tests read) | Argo CD (ingress) on merge |
+   | `csi-driver-nfs` | `services/argocd/apps/storage.yaml` (and the Makefile pin tests read) | Argo CD (storage) on merge |
+   | `traefik/traefik` | `ansible/roles/edge_proxy/defaults/main.yml` | `make edge-configure` |
+   | `ghcr.io/goauthentik/server` | `ansible/roles/authentik/defaults/main.yml` | `make authentik-deploy` |
+   | `docker.io/postgres` | `services/openproject/values.yaml` (the seeder's client; majors off) | Argo CD (openproject) on merge |
+   | `natrontech/pbs-exporter` | `ansible/roles/pbs/defaults/main.yml` | `make pbs-configure` |
+
+   PostgreSQL itself (Patroni) and pgBackRest are apt pins no manager reads: they move by their own procedures.
+2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
+   digest where the file has one. Read the release notes between the two versions for a migration, a removed
+   setting or a new required value. If a pin has a `*_sha256` beside it, Renovate's branch cannot pass: the lead
+   makes the same change on a branch of its own (the pin, the publisher's checksum, the role's offline check),
+   integrates that one, and Renovate closes its pull request at its next run. If the status `renovate/stability-days` is pending, Renovate may have found no
+   release date (ghcr.io without a github.com token; the coverage inventory lists the gap): the lead reads the
+   release date on the upstream release list and merges only after three days. Then
+   `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI step on the merge result. A
+   Renovate pull request needs no refresh of the coverage inventory (no check depends on its snapshots' age: the
+   moved pin's row only shows "snapshot older than pin" until the weekly refresh), and nobody commits to Renovate's
+   branch. A conflict or a red gate is not fixed there: the lead rebases it from the Dependency Dashboard checkbox,
+   or makes the change on a branch of its own.
+3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
+   updates its own pull request on its next run.
+4. **After the merge.**
+   - *Argo CD owns the object*: the application is `Synced` and `Healthy` at the merge commit, and the running
+     containers' images carry the new tag (`kubectl get pods -o jsonpath` on `.spec.containers[*].image`); where the
+     pin has a digest, `.status.containerStatuses[*].imageID` ends in it. The service's own health indicator (its
+     Homepage card, its alert rules) is green.
+   - *Merging moves nothing* (the targets in the table, the other Ansible roles, TrueNAS apps): the lead runs the
+     target, with the approval it needs, and checks the same way.
+   - A failure is rolled back by a revert integrated the same way. An update that migrated data follows its
+     service's guide (for example, Wiki.js restores its dump), not the revert alone.
+5. **OpenProject.** No work package for a pull request that merges and verifies; the merge commit is the record.
+   The lead opens one only when an update is **blocked** (it needs a change beyond the pins, a migration plan, or an
+   operator decision that is not a dashboard tick) or **failed** (rolled back, or the service unhealthy after the
+   merge). It is linked to the pull request, and the pull request is closed with that link.
+6. **Every pass of the loop.** The lead reads the Dependency Dashboard's "Pending Approval" section and lists its
+   entries (dependency, update, what moves it) in each checkpoint to the operator: a gated update exists only once
+   the operator ticks it, so an unlisted one waits unseen.
+7. **Weekly, and after each new service.** The lead refreshes the coverage inventory on a branch of its own
+   (`make renovate-coverage-refresh`, `services/renovate/README.md`, "Coverage inventory"): the CronJob's image runs
+   lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
+   running image without an entry) gets its entry in the same change.
 
 ## Session recovery
 

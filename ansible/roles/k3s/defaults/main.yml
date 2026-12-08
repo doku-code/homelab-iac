@@ -17,6 +17,7 @@ k3s_api_url: "https://{{ hostvars[k3s_init_node].ansible_host }}:6443"
 # Empty: no shared address (a single server). Every server has the same interface name (Debian cloud image).
 k3s_vip: 192.168.0.45
 k3s_vip_interface: eth0
+# renovate: datasource=docker
 k3s_vip_image: ghcr.io/kube-vip/kube-vip:v1.3.2
 
 # Pod network (ADR-019). `cilium`: Flannel, k3s' own policy controller and kube-proxy are off, and this role
@@ -27,6 +28,7 @@ k3s_vip_image: ghcr.io/kube-vip/kube-vip:v1.3.2
 # bundles. Never switch a running cluster node by node: stop k3s everywhere, write the files with
 # K3S_CLUSTER_FILES_ONLY=yes, reboot the servers (procedure and rollback: tasks/TASK-041-*.md).
 k3s_cni: cilium
+# renovate: datasource=helm depName=cilium registryUrl=https://helm.cilium.io/
 k3s_cilium_version: 1.20.5
 k3s_cilium_cluster_name: doku-lab
 # Hubble: the flow log of the cluster (relay and web interface; the route to it is services/cilium).

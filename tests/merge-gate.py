@@ -944,7 +944,8 @@ def check_parser(tmp: Path):
     # What the gate's patch may touch, from the repository's own harness and docs-maps.
     new, pages = M.generated_files(ROOT / "tools/agent-harness", ROOT)
     assert "docs/knowledge-map.md" in new and "docs/knowledge-map.json" in new and "docs/dashboard.md" in new, new
-    assert pages == ["docs/home.md", "docs/hubs/*.md"], pages
+    # The Renovate guide holds a generated block too (the coverage inventory, TASK-130).
+    assert pages == ["docs/home.md", "docs/hubs/*.md", "services/renovate/README.md"], pages
     check_maps_patch_rules(new, pages)
 
 

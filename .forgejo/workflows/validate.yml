@@ -383,6 +383,9 @@ jobs:
       - name: Test Renovate manifests and configuration offline
         run: .venv/bin/python tests/renovate.py
 
+      - name: Test the dependency coverage inventory (nothing deployed left out of it) offline
+        run: .venv/bin/python tests/renovate-coverage.py
+
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 
