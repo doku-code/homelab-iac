@@ -52,12 +52,12 @@ devices:
     order: 1002
   # The datastore disk. Attached only after the installation (attach: after-install): the installer never sees it.
   # Its serial is what configure-pbs.yml looks for before it formats anything (/dev/disk/by-id/virtio-<serial>, derived
-  # from this line). PBS-DATASTORE is the value sent at creation; the guide's step 5 reads what TrueNAS stored before
-  # make pbs-configure, and this line records it if it differs.
+  # from this line). PBS-DATASTORE was the value sent at creation; TrueNAS 25.10.7 stored one of its own when the disk
+  # was attached (2026-12-08, checklist step 5), and this line records it.
   - dtype: DISK
     path: /dev/zvol/backup-pool/pbs-datastore
     type: VIRTIO
-    serial: PBS-DATASTORE
+    serial: pt2uzfEL
     order: 1003
     attach: after-install
   # The console in the TrueNAS interface (SPICE through its web client, bound to the NAS's loopback only): the
