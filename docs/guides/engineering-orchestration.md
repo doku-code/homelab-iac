@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
@@ -1039,13 +1039,22 @@ change: both kinds already hold the linux_amd64 zip's `zh:` (its SHA-256, which 
 and its `h1:` (one match suffices); a tampered zip fails the init ("doesn't match any of the checksums previously
 recorded in the dependency lock file"). The versions are not listed anywhere: the role derives them when applied
 (`merge-gate-steps.py --provider-locks` over `agent_gate_provider_lock_roots`, by default the checkout the role runs
-from; only `registry.opentofu.org` and `registry.terraform.io`), asks the registry's download API for each zip,
+from; only `registry.opentofu.org` and `registry.terraform.io`; each root's committed tree, `HEAD`, never its working
+tree, so an untracked or modified lock file changes nothing; a lock file that is a symlink, larger than 1 MB, under a
+dot directory or not read exactly fails the apply, as it fails the gate), asks the registry's download API for each zip,
 requires its published SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no
 signature, as for the tools), removes every zip no lock file names and writes `providers.tfrc`.
 
 A provider bump (Renovate changes lock files): the gate refuses the candidate until the mirror has the new version.
 Check out the candidate's branch in a worktree of the lead's checkout, apply the role with both trees, integrate,
-then apply from main alone (which removes the old version):
+then apply from main alone (which removes the old version). The first root is main and decides what may be mirrored:
+from the candidate's tree the parser accepts only versions of providers (`host/namespace/type`) main's lock files
+already name, at most `agent_gate_provider_max_new_versions` (2) new versions each, and refuses anything else before
+any download, naming the lock file. A candidate that adds a provider main does not name is refused by this procedure:
+after reading its lock file (source, version, `zh:` hashes against the registry's), the lead applies once with that
+reviewed checkout alone as the first root, integrates, and applies from main again; the restriction exists so that a
+lock file nobody read cannot decide what root downloads. Do not apply the role while a
+gate runs: the prune can remove a zip between the gate's check and a step's init (the step fails, closed).
 
 ```bash
 make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
