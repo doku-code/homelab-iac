@@ -245,13 +245,25 @@ components:
   dep: ghcr.io/renovatebot/renovate
   app: renovate
   live: [ghcr.io/renovatebot/renovate]
+- component: Release age of ghcr.io images (status renovate/stability-days)
+  runs: k3s (renovate)
+  file: services/renovate/cronjob.yaml
+  pin: 'image: ghcr\.io/renovatebot/renovate:(?P<version>[^@\s]+)'
+  class: missing coverage
+  reason: >-
+    Renovate (the version pinned here) found no release date for ghcr.io images without a github.com token, so it
+    left the Wiki.js pull request's status renovate/stability-days pending although the release was more than three
+    days old. The three days of minimumReleaseAge are then not checked by Renovate: the lead verifies the release date
+    on the upstream release list (docs/guides/engineering-orchestration.md, Renovate pull requests). Not closed: the
+    read-only GITHUB_COM_TOKEN of the renovate-token Secret (optional) is what Renovate lacked; that it closes the
+    gap is not verified
 # --- guests outside k3s (Ansible) ----------------------------------------------------------------------------------
 - component: Authentik
   runs: VM identity (Compose)
   file: ansible/roles/authentik/defaults/main.yml
   pin: '^authentik_version: (?P<version>\S+)$'
   dep: ghcr.io/goauthentik/server
-  constraint: 'applied by `make authentik-configure` (operator approval: authentication); merging moves nothing'
+  constraint: 'applied by `make authentik-deploy` (operator approval: authentication); merging moves nothing'
 - component: Phase Console (backend, frontend)
   runs: VM phase (Compose)
   file: ansible/roles/phase_console/defaults/main.yml

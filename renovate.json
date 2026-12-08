@@ -183,7 +183,7 @@
         "ansible/**"
       ],
       "prBodyNotes": [
-        "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): add the publisher's checksum to this pull request, then run the role's offline check (`make <role>-check` or the matching `tests/<role>.py`) on the branch before merging."
+        "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): nobody commits to this branch; the lead makes the same change on a branch of its own with the publisher's checksum, runs the role's offline check (`make <role>-check` or the matching `tests/<role>.py`), integrates it, and this pull request closes at Renovate's next run."
       ],
       "pinDigests": false
     },

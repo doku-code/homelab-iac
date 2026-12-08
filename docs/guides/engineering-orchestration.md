@@ -1095,7 +1095,8 @@ whether the running version is vulnerable.
 
 1. **Class**, from `renovate.json` and the inventory row:
    - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
-     opened in the Monday window after three days of release age.
+     opened in the Monday window; a minor or patch after three days of release age, a digest or pin at once (the
+     preset gives them no release age: they carry no release of their own).
    - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
      The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
      `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on
@@ -1119,11 +1120,16 @@ whether the running version is vulnerable.
    PostgreSQL itself (Patroni) and pgBackRest are apt pins no manager reads: they move by their own procedures.
 2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
    digest where the file has one. Read the release notes between the two versions for a migration, a removed
-   setting or a new required value. If a pin has a `*_sha256` beside it, add the publisher's checksum to the branch
-   and run the role's offline check. Refresh the coverage inventory's snapshots (`services/renovate/README.md`,
-   "Coverage inventory"). Then `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI
-   step on the merge result. A conflict or a red gate is not fixed on Renovate's branch: the lead rebases it from
-   the Dependency Dashboard checkbox, or makes the change on a branch of its own.
+   setting or a new required value. If a pin has a `*_sha256` beside it, Renovate's branch cannot pass: the lead
+   makes the same change on a branch of its own (the pin, the publisher's checksum, the role's offline check),
+   integrates that one, and Renovate closes its pull request at its next run. If the status `renovate/stability-days` is pending, Renovate may have found no
+   release date (ghcr.io without a github.com token; the coverage inventory lists the gap): the lead reads the
+   release date on the upstream release list and merges only after three days. Then
+   `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI step on the merge result. A
+   Renovate pull request needs no refresh of the coverage inventory (no check depends on its snapshots' age: the
+   moved pin's row only shows "snapshot older than pin" until the weekly refresh), and nobody commits to Renovate's
+   branch. A conflict or a red gate is not fixed there: the lead rebases it from the Dependency Dashboard checkbox,
+   or makes the change on a branch of its own.
 3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
    updates its own pull request on its next run.
 4. **After the merge.**
@@ -1139,6 +1145,13 @@ whether the running version is vulnerable.
    The lead opens one only when an update is **blocked** (it needs a change beyond the pins, a migration plan, or an
    operator decision that is not a dashboard tick) or **failed** (rolled back, or the service unhealthy after the
    merge). It is linked to the pull request, and the pull request is closed with that link.
+6. **Every pass of the loop.** The lead reads the Dependency Dashboard's "Pending Approval" section and lists its
+   entries (dependency, update, what moves it) in each checkpoint to the operator: a gated update exists only once
+   the operator ticks it, so an unlisted one waits unseen.
+7. **Weekly, and after each new service.** The lead refreshes the coverage inventory on a branch of its own
+   (`make renovate-coverage-refresh`, `services/renovate/README.md`, "Coverage inventory"): the CronJob's image runs
+   lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
+   running image without an entry) gets its entry in the same change.
 
 ## Session recovery
 

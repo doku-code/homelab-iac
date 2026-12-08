@@ -63,8 +63,9 @@ edge_traefik_version: 3.7.20
 ```
 
 Most of these pins have a `*_sha256` beside them. Renovate cannot compute it, and its pull requests get no CI
-before merge: the reviewer adds the publisher's checksum to the same pull request and runs the role's offline
-check (`make <role>-check` or `tests/<role>.py`) on the branch before merging. The pull request notes say so.
+before merge. Nobody commits to Renovate's branch: the lead makes the same change on a branch of its own (the pin,
+the publisher's checksum, the role's offline check `make <role>-check` or `tests/<role>.py`), integrates that one,
+and Renovate closes its pull request at its next run. The pull request notes say so.
 
 The same annotation reads two more forms (TASK-130): `# renovate: datasource=docker` alone above a YAML value that is
 a whole image reference (`registry/name:tag`, the name is the depName), and, in the Makefile, an annotation with
@@ -119,7 +120,7 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-89 components: automatically tracked 7, tracked with a constraint 3, pending update 33, intentionally pinned 14, not supported by Renovate 4, missing coverage 27, unknown 1. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e (1 of the 82 files Renovate reads changed since). Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
+90 components: automatically tracked 7, tracked with a constraint 3, pending update 33, intentionally pinned 14, not supported by Renovate 4, missing coverage 28, unknown 1. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e (1 of the 82 files Renovate reads changed since). Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
@@ -151,7 +152,8 @@ graphite exporter without a version).
 | Wiki.js (image) | k3s (wiki) | [services/wiki/values.yaml:15](../wiki/values.yaml#L15) | `3.5.0` | wiki sha256:3de0495234db | helm-values / docker (disabled); regex / docker | not listed | pending update | tag and digest by the regex manager, one pull request with the chart; proposed: 3.8.1 (minor) |
 | Windmill | k3s (windmill) | [services/argocd/apps/windmill.yaml:17](../argocd/apps/windmill.yaml#L17) | `4.0.324` | windmill 1.876.1 | argocd / helm; regex / helm | listed | pending update | proposed: 4.0.347 (patch) |
 | Renovate | k3s (renovate) | [services/renovate/cronjob.yaml:43](cronjob.yaml#L43) | `45.14.1` | renovate sha256:31c4c39e7074 | kubernetes / docker | listed | pending update | proposed: 45.20.3 (minor) |
-| Authentik | VM identity (Compose) | [ansible/roles/authentik/defaults/main.yml:5](../../ansible/roles/authentik/defaults/main.yml#L5) | `2026.8.5` |  | regex / docker | listed | pending update | applied by `make authentik-configure` (operator approval: authentication); merging moves nothing; proposed: 2026.11.0 (minor) |
+| Release age of ghcr.io images (status renovate/stability-days) | k3s (renovate) | [services/renovate/cronjob.yaml:43](cronjob.yaml#L43) | `45.14.1` |  | none | — | missing coverage | Renovate (the version pinned here) found no release date for ghcr.io images without a github.com token, so it left the Wiki.js pull request's status renovate/stability-days pending although the release was more than three days old. The three days of minimumReleaseAge are then not checked by Renovate: the lead verifies the release date on the upstream release list (docs/guides/engineering-orchestration.md, Renovate pull requests). Not closed: the read-only GITHUB_COM_TOKEN of the renovate-token Secret (optional) is what Renovate lacked; that it closes the gap is not verified |
+| Authentik | VM identity (Compose) | [ansible/roles/authentik/defaults/main.yml:5](../../ansible/roles/authentik/defaults/main.yml#L5) | `2026.8.5` |  | regex / docker | listed | pending update | applied by `make authentik-deploy` (operator approval: authentication); merging moves nothing; proposed: 2026.11.0 (minor) |
 | Phase Console (backend, frontend) | VM phase (Compose) | [ansible/roles/phase_console/defaults/main.yml:5](../../ansible/roles/phase_console/defaults/main.yml#L5) | `v2.79.0` |  | regex / docker | not listed | pending update | both images share the tag; review the password-policy rewrite in compose.yml.j2 with every version (the role's comment); applied by `make phase-configure`; proposed: v2.82.0 (minor) |
 | Phase Console (Redis) | VM phase (Compose) | [ansible/roles/phase_console/defaults/main.yml:6](../../ansible/roles/phase_console/defaults/main.yml#L6) | `alpine3.19` |  | none | — | missing coverage | a floating tag (`alpine3.19`: whatever Redis release is newest on that Alpine): no version to propose. Not closed: pinning it needs the release that runs on the VM, which no facts file gives |
 | Vaultwarden | VM vaultwarden (Podman) | [ansible/roles/vaultwarden/defaults/main.yml:5](../../ansible/roles/vaultwarden/defaults/main.yml#L5) | `1.37.2` |  | regex / docker | not listed | pending update | applied by `make vaultwarden-configure`; merging moves nothing; proposed: 1.37.5 (patch) |
