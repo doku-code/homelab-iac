@@ -1214,6 +1214,33 @@ whether the running version is vulnerable.
    lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
    running image without an entry) gets its entry in the same change.
 
+## A memory-heavy run by hand
+
+The rule (operator, 2026-12-08, TASK-130): never start an expensive workload on a degraded cluster, and never launch
+it again after it failed for lack of room. "Look before a heavy run" is a Make target, not a habit: `make
+renovate-run` for a Renovate run, and `make openproject-deploy` runs the same check before it hands OpenProject to
+Argo CD. Both call [`scripts/run-preflight.py`](../../scripts/run-preflight.py) with the workload's memory request
+read from its manifest (`services/renovate/cronjob.yaml`, `services/openproject/values.yaml`), never a copy of it.
+
+- **What it reads**: Alertmanager's alerts now (`ALERTMANAGER_URL`, silenced and inhibited ones included: a silence
+  hides a message, not the condition); the nodes from the Kubernetes API (Ready, cordoned, NoSchedule taints,
+  allocatable); from VictoriaMetrics each node's available memory and what its pods request. No credential of its
+  own (kubectl's context).
+- **What refuses**: any critical alert; a capacity alert whatever its severity (`CAPACITY_ALERTS` in the script:
+  nodes not ready or lost, etcd members, a Proxmox host silent, memory pressure on a k3s node or a Proxmox host);
+  any node not Ready; no schedulable node with available memory of at least the request plus the margin
+  (MemoryAvailableLow's 15 % of that node's memory, read from `alerts.yml`: the run must not put its node under the
+  warning) and with that much allocatable memory unrequested. A read that fails refuses too (exit 2).
+- **Output**: one line per alert and per node with its numbers, then `preflight: ok: …` or `preflight: refused: …`.
+- **No override**: no flag skips a check and no list excuses an alert. A refused run waits for the cause to clear,
+  or the operator decides; the lead does not create the Job with kubectl instead.
+
+Not wired (not Make targets, or not a k3s workload this check can judge): the Plane CronJobs' manual Jobs
+([plane.md](plane.md), `create job --from=cronjob/plane-objects-*`, being retired with Plane); the PostgreSQL backup
+and restore drill (`postgresql-backup-now`, `postgresql-restore-drill`: load on the PostgreSQL VMs and a disposable
+VM, not k3s); the OpenProject migration and export (API calls from the workstation). The merge gate has its own
+budget.
+
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):

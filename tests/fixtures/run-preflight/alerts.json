@@ -1,0 +1,24 @@
+[
+  {
+    "annotations": {"summary": "The Renovate CronJob has not completed a run for 8 hours"},
+    "endsAt": "2026-12-08T13:24:00.000Z",
+    "fingerprint": "3c1d9f0a7e2b4c55",
+    "receivers": [{"name": "discord"}],
+    "startsAt": "2026-12-08T09:14:00.000Z",
+    "status": {"inhibitedBy": [], "silencedBy": [], "state": "active"},
+    "updatedAt": "2026-12-08T13:20:00.000Z",
+    "generatorURL": "http://infra-observability-01:8880/vmalert/alert?group_id=1&alert_id=2",
+    "labels": {"alertname": "RenovateRunStale", "severity": "warning", "alertgroup": "software-lifecycle"}
+  },
+  {
+    "annotations": {"summary": "infra-pbs-01 has had 12% of its memory available for 20 minutes"},
+    "endsAt": "2026-12-08T13:24:00.000Z",
+    "fingerprint": "9a0b1c2d3e4f5061",
+    "receivers": [{"name": "discord"}],
+    "startsAt": "2026-12-08T12:51:00.000Z",
+    "status": {"inhibitedBy": [], "silencedBy": ["5d6e7f80-1a2b-4c3d-9e8f-0a1b2c3d4e5f"], "state": "suppressed"},
+    "updatedAt": "2026-12-08T13:20:00.000Z",
+    "generatorURL": "http://infra-observability-01:8880/vmalert/alert?group_id=3&alert_id=4",
+    "labels": {"alertname": "MemoryAvailableLow", "severity": "warning", "instance": "infra-pbs-01", "alertgroup": "hosts"}
+  }
+]
