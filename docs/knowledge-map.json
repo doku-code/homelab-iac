@@ -4876,7 +4876,7 @@
     {
       "id": "GUIDE-agent-worker-rules",
       "title": "Worker rules: how a delegated worker learns its assignment, reports and records discoveries",
-      "summary": "Worker rules after the cutover: no credentials, the assignment is the lead's brief, reports go to the lead in the session, discoveries are lines the lead decides on.",
+      "summary": "Worker rules: a worker reads its work package in OpenProject itself as the shared worker account (MCP), reports, requests review and records discoveries there; the lead decides and promotes.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6825,6 +6825,12 @@
         "Permission checks with each role's token",
         "Transition checks",
         "MCP",
+        "1. The token, from the store into a file only the worker account reads (mode 0600).",
+        "2. The helper Claude Code runs at each connection (mode 0700): it prints the header from that file.",
+        "~/.config/dokulab/openproject-headers.sh:",
+        "#!/bin/sh",
+        "printf '{\"Authorization\": \"Bearer %s\"}\\n' \"$(cat \"$HOME/.config/dokulab/openproject-worker-token\")\"",
+        "3. The server, at the worker account's user scope: the stored entry holds the helper's path, not the token.",
         "Administration",
         "Administration checklist",
         "Not verified against a live instance"
