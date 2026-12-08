@@ -7726,6 +7726,7 @@
         "Provenance",
         "Removed and renamed pages",
         "Failure detection",
+        "Verifying the rendered pages",
         "Read access and sensitive content",
         "Backup and recovery",
         "The Wiki tab of each repository",
@@ -7736,7 +7737,7 @@
         "the rules (alerts.yml) through the observability VM:",
         "3. the freshness check: make windmill-push (publishes the check's code from this commit), one manual run of",
         "f/wiki/freshness, then enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
-        "4. the wiki holds what the export published"
+        "4. the wiki holds what the export published, and its pages read as exported"
       ],
       "relations": {
         "related": [
@@ -12423,7 +12424,7 @@
     {
       "id": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "title": "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
-      "summary": "Wiki.js 3.5.0 from its source: a pull applies the diff since the last agreed commit (deletes, moves), dotfiles ignored, menus in the database, guests denied, metrics endpoint.",
+      "summary": "Wiki.js 3.5.0 from its source: what a pull applies, ignored dotfiles, menus, guests denied, metrics, and how the page list, one page, its source and its stored render are read.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -12447,7 +12448,7 @@
       "technology": "Wiki.js",
       "priority": null,
       "milestone": null,
-      "source": "https://github.com/requarks/wiki/tree/3.5.0/backend (modules/storage/git/storage.ts, helpers/storageFiles.ts, api/navigation.ts, models/navigationAutomation.ts, models/sites.ts, models/groups.ts, models/metrics.ts, controllers/metrics.ts, api/system.ts)",
+      "source": "https://github.com/requarks/wiki/tree/3.5.0/backend (modules/storage/git/storage.ts, helpers/storageFiles.ts, api/navigation.ts, models/navigationAutomation.ts, models/sites.ts, models/groups.ts, models/metrics.ts, controllers/metrics.ts, api/system.ts, api/pages.ts, api/tree.ts, api/schemas/page.ts, api/schemas/tree.ts, helpers/common.ts, models/pages.ts, models/storage.ts; frontend/src/renderers/markdown.js, frontend/src/renderers/shared.js)",
       "version": "3.5.0",
       "headings": [
         "Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint",
@@ -12463,6 +12464,7 @@
           "GUIDE-wiki"
         ],
         "related_tasks": [
+          "TASK-111",
           "TASK-088",
           "TASK-029"
         ],
@@ -20398,6 +20400,10 @@
         },
         {
           "from": "M027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
           "field": "related_tasks"
         }
       ]
