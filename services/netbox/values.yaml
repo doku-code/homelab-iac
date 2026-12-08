@@ -110,7 +110,7 @@ pluginsConfig:
 initContainers:
   - &plugins-install
     name: plugins
-    image: ghcr.io/netbox-community/netbox:v4.7.5
+    image: ghcr.io/netbox-community/netbox:v4.7.5@sha256:a521748a89c8966565bbf7832fd01caef2a122f46a21ccf7a7b7682dd3428839
     command: [sh, /config/install.sh]
     env:
       - {name: PLUGINS_RELEASE, value: v4.7.5-d787f1278b51}

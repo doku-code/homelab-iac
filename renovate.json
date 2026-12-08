@@ -24,6 +24,19 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "The Wiki.js image in services/wiki/values.yaml, pinned by tag and digest in keys of their own (the chart writes the tag into a label, so the digest cannot ride in it): tag and digest move together",
+      "managerFilePatterns": [
+        "/^services/wiki/values\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image:\\n  repository: (?<depName>ghcr\\.io/requarks/wiki)\\n  tag: \"(?<currentValue>[^\"\\s]+)\"\\n  digest: \"(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker",
+      "autoReplaceStringTemplate": "image:\n  repository: {{{depName}}}\n  tag: \"{{{newValue}}}\"\n  digest: \"{{{newDigest}}}\""
     }
   ],
   "packageRules": [
@@ -187,6 +200,27 @@
         "tools/agent-harness/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "The Wiki.js image is read by its regex manager (tag and digest): the helm-values manager would move the tag alone and leave the digest, which the chart runs",
+      "matchManagers": [
+        "helm-values"
+      ],
+      "matchFileNames": [
+        "services/wiki/values.yaml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Wiki.js: the chart (services/argocd/apps/wiki.yaml) and its image (services/wiki/values.yaml) in one pull request, at the same version",
+      "matchPackageNames": [
+        "ghcr.io/requarks/charts/wiki",
+        "ghcr.io/requarks/wiki"
+      ],
+      "groupName": "Wiki.js chart and image",
+      "prBodyNotes": [
+        "The chart and the image move together: `services/argocd/apps/wiki.yaml` targetRevision and `services/wiki/values.yaml` image tag are the same version, the digest is the tag's (tests/renovate.py, tests/wiki.py). Before merging: the upgrade section of docs/guides/wiki.md (database backup first; checks after Argo CD has reconciled)."
+      ]
     }
   ]
 }

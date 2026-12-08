@@ -1,0 +1,137 @@
+/* Charcoal Titanium for Wiki.js 3 (TASK-129): the part of the theme its supported settings cannot reach.
+
+   The rest is the site's own theme, set by scripts/wiki-admin.py (THEME_*): dark by default, the brand colours, the
+   header and the sidebar, the font, underlined links from 3.8.1 (which has the setting), and no highlight.js theme so
+   that code takes the palette below. This file is sent as the theme's injectCSS (the supported field; Wiki.js puts
+   it last in <head>, on every page, after its own stylesheets) and survives a restart or an upgrade because it is
+   stored with the site.
+
+   Stable selectors only, the same at 3.5.0 and 3.8.1:
+     .page-contents   the reader's page content (frontend/src/css/_page-contents.scss, which declares every
+                      --content-* property below on it, its dark values under `.body--dark &`, and its links as
+                      `a` inside it)
+     .body--dark      on <body> while the reader sees the dark theme (frontend/src/App.vue applyTheme: the site's
+                      `dark`, or the reader's own appearance setting; frontend/src/css/tailwind.css)
+   Only Wiki.js's own custom properties of page content are set (services/wiki/wiki-js-content-variables.txt), plus
+   the underline below. Nothing is hidden, moved or given content; no script. In the light theme (a reader's own
+   choice) the page content keeps Wiki.js's light palette. Under `@media not print`, as Wiki.js's own dark values:
+   paper gets the light palette. Not reached: the administration, Mermaid drawings, the surfaces around the content
+   (docs/guides/wiki.md, "Theme"). */
+
+/* Links are underlined for every reader: in this system a link differs from the text around it by colour too little
+   to be seen by colour alone (2.1:1 in the dark theme, a grey in the light one). Wiki.js's own declaration for the
+   reader's Underline Links setting (_page-contents.scss, LINKS), at the specificity of its `a { text-decoration: none }`
+   and after it, so the links it keeps plain on purpose by a more specific rule (a footnote number, a row of a links
+   list) stay plain. On 3.8.1 the site setting underlineLinks does the same. */
+.page-contents a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+/* tokens:start (written by scripts/theme.py from services/_shared/theme/tokens.json) */
+:root {
+  --ct-canvas: #10100F;
+  --ct-sidebar: #151514;
+  --ct-surface: #1B1B19;
+  --ct-surface-elevated: #242423;
+  --ct-surface-hover: #292927;
+  --ct-surface-active: #30302E;
+  --ct-border: #30302E;
+  --ct-border-strong: #41413E;
+  --ct-fg: #EDECE9;
+  --ct-fg-secondary: #B5B4AF;
+  --ct-fg-muted: #999894;
+  --ct-fg-disabled: #666561;
+  --ct-action: #E6E5E1;
+  --ct-action-hover: #F5F4F0;
+  --ct-action-fg: #10100F;
+  --ct-action-secondary: #242423;
+  --ct-focus: #B5B4AF;
+  --ct-success: #79A88C;
+  --ct-warning: #C9A66B;
+  --ct-error: #D47D7D;
+  --ct-series-1: #8FA8BF;
+  --ct-series-2: #B9A283;
+  --ct-series-3: #8FB39F;
+  --ct-series-4: #B596AD;
+  --ct-series-5: #A9A7A0;
+  --ct-series-6: #C98F8F;
+  --ct-radius-sm: 4px;
+  --ct-radius-md: 6px;
+  --ct-radius-lg: 8px;
+  --ct-radius-dialog: 12px;
+  --ct-space-1: 4px;
+  --ct-space-2: 8px;
+  --ct-space-3: 12px;
+  --ct-space-4: 16px;
+  --ct-space-6: 24px;
+  --ct-space-8: 32px;
+  --ct-font-sans: "Geist", "Geist Sans", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ct-font-mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ct-font-size-sm: 12px;
+  --ct-font-size-md: 13px;
+  --ct-font-size-lg: 14px;
+  --ct-font-size-heading: 20px;
+  --ct-grid-image: radial-gradient(circle at 1px 1px, rgba(237, 236, 233, 0.13) 1px, transparent 0);
+  --ct-grid-size: 24px 24px;
+  --ct-motion-duration: 140ms;
+  --ct-motion-easing: cubic-bezier(0.2, 0, 0, 1);
+}
+/* tokens:end */
+
+@media not print {
+  .body--dark .page-contents {
+    /* Text, rules and the page title: the system's text and line tones instead of white at an opacity. */
+    --content-ink: var(--ct-fg);
+    --content-ink-muted: var(--ct-fg-secondary);
+    --content-ink-faint: var(--ct-fg-muted);
+    --content-h1: var(--ct-fg);
+    --content-rule: var(--ct-border);
+    --content-rule-strong: var(--ct-border-strong);
+    --content-h2-rule: var(--ct-border-strong);
+
+    /* Links in rendered text take the first data series, as in Forgejo's adapter: the primary colour is the text
+       colour in this system, so a link could not be told from the words around it. */
+    --content-link: var(--ct-series-1);
+    --content-link-broken: var(--ct-error);
+    --content-links-row-hover: var(--ct-surface-hover);
+
+    /* Code and inline code on the system's surfaces; the token colours of the fallback palette Wiki.js uses when
+       the site names no highlight.js theme. */
+    --content-surface-code: var(--ct-surface);
+    --content-surface-alt: var(--ct-surface-elevated);
+    --content-code-comment: var(--ct-fg-muted);
+    --content-code-meta: var(--ct-fg-muted);
+    --content-code-keyword: var(--ct-series-6);
+    --content-code-string: var(--ct-series-3);
+    --content-code-number: var(--ct-series-2);
+    --content-code-type: var(--ct-series-2);
+    --content-code-title: var(--ct-series-4);
+    --content-code-attr: var(--ct-series-1);
+    --content-code-addition: var(--ct-success);
+    --content-code-addition-wash: color-mix(in srgb, var(--ct-success) 15%, transparent);
+    --content-code-deletion: var(--ct-error);
+    --content-code-deletion-wash: color-mix(in srgb, var(--ct-error) 15%, transparent);
+
+    /* Tables: a header a step above the rows (one tone, no gradient), rows told apart by the surface ramp. */
+    --content-table-head: var(--ct-surface-active);
+    --content-table-head-grade: var(--ct-surface-active);
+    --content-table-head-ink: var(--ct-fg);
+    --content-table-head-rule: var(--ct-border-strong);
+    --content-table-row: var(--ct-surface);
+    --content-table-row-alt: var(--ct-surface-elevated);
+
+    /* Callouts and blockquotes: the system's states; information in the first series instead of a bright blue. */
+    --content-info: var(--ct-series-1);
+    --content-info-wash: color-mix(in srgb, var(--ct-series-1) 12%, transparent);
+    --content-success: var(--ct-success);
+    --content-success-wash: color-mix(in srgb, var(--ct-success) 12%, transparent);
+    --content-warning: var(--ct-warning);
+    --content-warning-wash: color-mix(in srgb, var(--ct-warning) 12%, transparent);
+    --content-danger: var(--ct-error);
+    --content-danger-wash: color-mix(in srgb, var(--ct-error) 12%, transparent);
+    --content-important: var(--ct-series-4);
+    --content-important-wash: color-mix(in srgb, var(--ct-series-4) 12%, transparent);
+  }
+}

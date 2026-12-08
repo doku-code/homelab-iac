@@ -297,6 +297,10 @@ class Fake:
             return self.mcp(method, body, headers)
         if not (path == API or path.startswith(API + "/")):
             return self.error(404, "NotFound")
+        # 18.0.1 answers 406 to the acknowledgement without a JSON content type, and 204 with an empty JSON object
+        # (observed live 2026-12-08; the specification shows no request body). Only what was observed is refused.
+        if method == "POST" and path.endswith("/read_ian") and headers.get("Content-Type") != "application/json":
+            return self.error(406, "NotAcceptable")
         payload = None
         if body and headers.get("Content-Type") == "application/json":
             payload = json.loads(body.decode("utf-8"))

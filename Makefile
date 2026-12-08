@@ -1713,7 +1713,7 @@ postgresql-restore-drill:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
-OBS_KSM_CHART := 9.1.0
+OBS_KSM_CHART := 9.1.1
 OBS_ALLOY_CHART := 1.16.0
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
@@ -2656,7 +2656,7 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
@@ -2821,7 +2821,7 @@ vaultwarden-configure:
 	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-vaultwarden.yml --diff $(VAULTWARDEN_ANSIBLE_ARGS)
 
-# Site name, Git storage and sign-in through Authentik, written through the wiki's API as its local
+# Site name, Git storage, sign-in through Authentik and the theme, written through the wiki's API as its local
 # administrator; then one pull of the whole tree. Changes only what differs.
 #   scripts/secrets.py run /wiki /authentik -- make wiki-configure WIKI_CONFIGURE_APPROVED=yes
 wiki-configure:
@@ -2847,6 +2847,18 @@ wiki-sync:
 
 wiki-status:
 	$(VENV)/bin/python scripts/wiki-admin.py status
+
+# The site's theme (TASK-129, docs/guides/wiki.md "Theme"): Charcoal Titanium from the shared tokens and
+# services/wiki/theme.css. wiki-theme only reads and prints what would change; wiki-theme-apply writes what differs and
+# reads it back (make wiki-configure does the same as one of its steps).
+#   scripts/secrets.py run /wiki -- make wiki-theme
+#   scripts/secrets.py run /wiki -- make wiki-theme-apply WIKI_THEME_APPROVED=yes
+wiki-theme:
+	$(VENV)/bin/python scripts/wiki-admin.py theme
+
+wiki-theme-apply:
+	@test "$(WIKI_THEME_APPROVED)" = yes || (echo "Approve the update of the wiki's theme with WIKI_THEME_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py theme --apply
 
 # Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
 # more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any

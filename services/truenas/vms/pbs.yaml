@@ -11,11 +11,11 @@ threads: 1
 cpu_mode: HOST-PASSTHROUGH
 memory: 4096           # MiB: PBS asks 4 GiB for itself plus about 1 GiB per TiB of datastore (0.5 TiB here)
 bootloader: UEFI
-# false until PBS is installed and checked (the guide's checklist turns it to true, then make truenas-vms-apply):
-# with true, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. Before the installation every
-# start boots the installer ISO, so a NAS reboot must not start it unattended. The tool changes it with vm.update on
-# the existing VM, nothing else (a running VM keeps running; the setting counts at the NAS's next boot).
-autostart: false
+# true since the installation of 2026-12-08 (checklist step 5): the VM comes back with the NAS. It was false before:
+# with true and no system on the disk, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. The
+# tool changes it with vm.update on the existing VM, nothing else (a running VM keeps running; the setting counts
+# at the NAS's next boot). The CD-ROM stays attached with the official ISO; the disk boots first.
+autostart: true
 time: UTC
 shutdown_timeout: 120
 # A console in the TrueNAS interface: the installer's progress, and the SSH host key the first boot prints.
@@ -52,12 +52,12 @@ devices:
     order: 1002
   # The datastore disk. Attached only after the installation (attach: after-install): the installer never sees it.
   # Its serial is what configure-pbs.yml looks for before it formats anything (/dev/disk/by-id/virtio-<serial>, derived
-  # from this line). PBS-DATASTORE is the value sent at creation; the guide's step 5 reads what TrueNAS stored before
-  # make pbs-configure, and this line records it if it differs.
+  # from this line). PBS-DATASTORE was the value sent at creation; TrueNAS 25.10.7 stored one of its own when the disk
+  # was attached (2026-12-08, checklist step 5), and this line records it.
   - dtype: DISK
     path: /dev/zvol/backup-pool/pbs-datastore
     type: VIRTIO
-    serial: PBS-DATASTORE
+    serial: pt2uzfEL
     order: 1003
     attach: after-install
   # The console in the TrueNAS interface (SPICE through its web client, bound to the NAS's loopback only): the

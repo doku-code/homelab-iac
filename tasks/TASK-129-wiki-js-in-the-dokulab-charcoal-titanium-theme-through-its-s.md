@@ -1,29 +1,29 @@
 ---
 id: TASK-129
-title: Wiki.js in the DokuLab Charcoal/Titanium theme through its supported theme configuration
-summary: "The portal does not follow the lab's visual identity: reuse the theme repository's tokens through Wiki.js's own theme settings, the smallest CSS adapter kept in the theme repository, verified on rendered pages and after a restart"
+title: Wiki.js in the Charcoal Titanium theme through its supported theme configuration
+summary: "The wiki's theme as data: Wiki.js theme settings from the shared tokens and a small content-variable stylesheet, set by wiki-admin.py with plan, apply and read-back."
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M026
 created: 2026-12-08
 updated: 2026-12-08
-tags: []
-depends_on: []
-related:
-- TASK-111
-related_decisions: []
-related_implementations: []
-related_tests: []
+tags: [wikijs, theme, accessibility]
+depends_on: [TASK-039]
+related: [TASK-111, GUIDE-wiki]
+related_decisions: [ADR-029]
+related_implementations: [scripts/wiki-admin.py, scripts/theme.py, services/wiki/theme.css, services/wiki/wiki-js-content-variables.txt, Makefile]
+related_tests: [tests/wiki.py, tests/theme.py]
 tests_justification: ""
-verification_commands: []
-evidence: []
+verification_commands: [".venv/bin/python tests/theme.py", ".venv/bin/python tests/wiki.py"]
+evidence:
+- '2026-12-08 worker (branch task/task-129-wiki-theme, not run live): wiki-admin.py theme [--apply] and the theme step of configure set dark, the five colours by token name, no highlight.js theme, Inter, injectCSS from services/wiki/theme.css, and underlineLinks only on 3.8.1 or later; the plan only reads, the apply writes the differing settings and reads them back. The adapter sets only Wiki.js''s own --content-* properties under .body--dark .page-contents plus the upstream underline on .page-contents a. tests/theme.py and tests/wiki.py PASS; written against the 3.5.0 and 3.8.1 sources (theme schema differs only by underlineLinks). Not verified live: the lead runs make wiki-theme, wiki-theme-apply and the acceptance list of docs/guides/wiki.md "Theme".'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
-  workspace: ''
-  branch: ''
+  stage: review
+  agent: claude-worker session (claude-opus-5-5, medium)
+  workspace: /srv/agent-work/task-113-publish-trust
+  branch: task/task-129-wiki-theme
   pr: ''
   ci: none
   artifacts: []
@@ -32,56 +32,47 @@ program:
   workstream: Engineering Platform
 ---
 
-<!--
-Task: the operational unit that guides an agent through one implementation step.
-Create when: work spans a session boundary or needs explicit verification evidence.
-Status vocabulary: planned | in-progress | blocked | completed | cancelled.
-Rules:
-- Never mark completed without evidence (command output, test result, commit).
-- If a command failed, record the failure. If nothing was verified, write "not verified".
-- Keep summaries proportional: a small task needs two factual sentences, not a log.
-- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
-  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
-  task that has implementation paths but neither.
--->
-
-# Wiki.js in the DokuLab Charcoal/Titanium theme through its supported theme configuration
+# Wiki.js in the Charcoal Titanium theme through its supported theme configuration
 
 ## Goal
 
-
+The wiki wears the DokuLab design system (TASK-039) through Wiki.js's supported theme settings first and a small
+stylesheet for what they cannot reach, both versioned and applied by `scripts/wiki-admin.py`, readable at WCAG AA,
+with the reader's own appearance preference kept.
 
 ## Context
 
-Relevant documents, prior decisions and existing implementations to reuse:
-
--
+- [Wiki guide, "Theme"](../docs/guides/wiki.md): settings, selectors with their upstream source, the acceptance list, what is not themed.
+- Upstream sources read at the tags 3.5.0 and 3.8.1: `backend/api/schemas/site.ts`, `backend/api/sites.ts`,
+  `backend/models/sites.ts`, `frontend/src/App.vue`, `frontend/src/css/_page-contents.scss`, `_theme.scss`,
+  `tailwind.css`, `frontend/src/components/shared/WBtn.vue`, `blocks/block-diagram/component.js`.
 
 ## Acceptance criteria
 
-- [ ]
+- [x] Theme settings rendered from `tokens.json` (no colour typed twice), planned, applied, read back, idempotent; fake and tests.
+- [x] `services/wiki/theme.css` with a generated tokens block, stable selectors with their source, no JavaScript.
+- [x] Contrast at AA from the tokens: body text, links, code, table header (and the rest the adapter sets).
+- [x] Acceptance list and the surfaces not themed, with reasons, in the guide; 3.5.0 and 3.8.1 differences.
+- [ ] Applied live and the acceptance list walked (lead).
 
 ## Verification
 
-Commands that prove the criteria (also listed in `verification_commands`):
-
 ```
+.venv/bin/python tests/theme.py
+.venv/bin/python tests/wiki.py
 ```
 
 ## Tests
 
-Tests added or updated for this change (paths also listed in `related_tests`):
-
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/wiki.py | `theme_configuration`: plan reads only, partial update, read-back failure, idempotence, version gate, Make targets | `.venv/bin/python tests/wiki.py` | PASS |
+| tests/theme.py | the wiki adapter's selectors and variables, contrast of every pair at AA | `.venv/bin/python tests/theme.py` | PASS |
 
 ## Evidence
 
-| Check | Result | Reference (commit / output / doc) | Date |
-|-------|--------|-----------------------------------|------|
-| | not verified | | |
+See the frontmatter.
 
 ## Completion summary
 
-_Not completed._
+_Not completed: live application and the rendered acceptance are the lead's._

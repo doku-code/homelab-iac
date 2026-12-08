@@ -31,6 +31,7 @@ ADAPTERS = [
     "services/argocd/theme.css",
     "services/forgejo/theme-charcoal-titanium.css",
     "services/netbox/theme.css",
+    "services/wiki/theme.css",
 ]
 # Stylesheets that carry the typeface itself, where the application serves no file of ours: (stylesheet, font file, family).
 FONT_START, FONT_END = "/* font:start (written by scripts/theme.py from services/_shared/theme/fonts) */", "/* font:end */"

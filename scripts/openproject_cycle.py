@@ -484,7 +484,8 @@ def ack(client: op.Client, config: dict, ids_text: str, out, prefix: str | None 
                     print(f"already read     {nid}: nothing done", file=out)
                     counts["already read"] += 1
                     continue
-                client.request("POST", f"notifications/{nid}/read_ian")
+                # an empty JSON object: without a JSON content type 18.0.1 answers 406 (observed 2026-12-08)
+                client.request("POST", f"notifications/{nid}/read_ian", {})
                 again = client.get(f"notifications/{nid}") or {}
             except op.OpenProjectError as error:
                 if error.status == 404:

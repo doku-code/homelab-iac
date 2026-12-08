@@ -188,13 +188,13 @@ def committed():
     assert [path.stem for path in files] == ["pbs"], files
     documents = vms.load([])
     pbs = documents["pbs"]
-    assert (pbs["vcpus"] * pbs.get("cores", 1), pbs["memory"], pbs["bootloader"], pbs["autostart"]) == (2, 4096, "UEFI", False), \
-        "no unattended start at the NAS's boot before PBS is installed (it sat in the installer on 2026-12-06)"
+    assert (pbs["vcpus"] * pbs.get("cores", 1), pbs["memory"], pbs["bootloader"], pbs["autostart"]) == (2, 4096, "UEFI", True), \
+        "installed on 2026-12-08: the VM comes back with the NAS (before, an unattended start sat in the installer)"
     disks = [d for d in pbs["devices"] if d["dtype"] == "DISK"]
     assert [(d["path"], d["type"], d.get("attach", "always")) for d in disks] == [
         ("/dev/zvol/fast-pool/vms/pbs-os", "VIRTIO", "always"),
         ("/dev/zvol/backup-pool/pbs-datastore", "VIRTIO", "after-install")], "the installer never sees the datastore disk"
-    assert [d["serial"] for d in disks] == ["LvZQ5aZp", "PBS-DATASTORE"]
+    assert [d["serial"] for d in disks] == ["LvZQ5aZp", "pt2uzfEL"]
     assert all(re.fullmatch(vms.SERIAL_PATTERN, d["serial"]) for d in disks), "what udev keeps of a virtio serial"
     (cdrom,) = [d for d in pbs["devices"] if d["dtype"] == "CDROM"]
     (nic,) = [d for d in pbs["devices"] if d["dtype"] == "NIC"]
@@ -207,7 +207,7 @@ def committed():
     # The answer file selects exactly these: the system disk's serial (rendered from this file by scripts/pbs-iso.py,
     # no literal in the template: tests/pbs.py) and this card's name.
     answer = (ROOT / "services/pbs/answer.toml.j2").read_text()
-    assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in answer and "LvZQ5aZp" not in answer and "PBS-DATASTORE" not in answer
+    assert 'filter.ID_SERIAL = "{{ pbs_system_serial }}"' in answer and "LvZQ5aZp" not in answer and "pt2uzfEL" not in answer
     assert "filter.ID_NET_NAME_MAC = \"enx{{ pbs_mac | replace(':', '') }}\"" in answer  # the address: tests/pbs.py
     # Only settings the installed API knows (vm.create's properties), and only its device types: always checked,
     # against the committed fixture.
@@ -234,7 +234,7 @@ def lifecycle(documents):
     fake = FakeTrueNAS(vms=[{"id": 7, "name": "windows", "devices": [], "status": {"state": "STOPPED"}}])
     plan = vms.compare(fake, documents)
     assert set(plan.create_vm) == {"pbs"} and [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC", "DISPLAY"]
-    assert [d["serial"] for d in plan.waiting["pbs"]] == ["PBS-DATASTORE"]
+    assert [d["serial"] for d in plan.waiting["pbs"]] == ["pt2uzfEL"]
     assert "windows: runs on TrueNAS without a file here (left alone)" in plan.lines
     assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}, "plan only reads"
     # --installed before the VM exists would let the installer see the datastore disk: refused.
@@ -268,7 +268,7 @@ def lifecycle(documents):
         assert code == 1 and "stop the VM" in text and len(created["devices"]) == 4
         created["status"] = {"state": "STOPPED"}
         code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
-        assert code == 0 and created["devices"][-1]["attributes"]["serial"] == "PBS-DATASTORE" and created["devices"][-1]["order"] == 1003
+        assert code == 0 and created["devices"][-1]["attributes"]["serial"] == "pt2uzfEL" and created["devices"][-1]["order"] == 1003
         code, text = quiet(vms.main, ["plan", "pbs", "--installed"])
         assert code == 0, text
     finally:
@@ -280,12 +280,12 @@ def lifecycle(documents):
     created["memory"] = 2048
     code, _ = quiet(vms.apply, fake, documents, True)
     assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"memory": 4096})]
-    # The live VM as of 2026-12-06 (autostart true, it sat in the installer after the NAS's boot): the file turns
-    # autostart off with one vm.update of that key alone; no device is touched.
+    # The live VM until 2026-12-08 (autostart false while nothing was installed): the file turns autostart on with
+    # one vm.update of that key alone; no device is touched.
     fake.calls.clear()
-    created["autostart"] = True
+    created["autostart"] = False
     code, text = quiet(vms.apply, fake, documents, True)
-    assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"autostart": False})], text
+    assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"autostart": True})], text
     assert not fake.methods() & {"vm.device.create", "vm.device.update", "vm.create", "vm.start"}
 
     # A device that differs cannot be changed by this API: reported as manual, never removed or recreated.
@@ -750,8 +750,8 @@ def more_paths(documents):
         code, text = quiet(vms.apply, fake, documents, True)
         datastore = [d for d in fake.vms[0]["devices"] if d["attributes"].get("path") == "/dev/zvol/backup-pool/pbs-datastore"]
         stored = datastore[0]["attributes"]["serial"]
-        assert code == 1 and stored != "PBS-DATASTORE", text
-        assert f"TrueNAS stored serial {stored!r} for DISK /dev/zvol/backup-pool/pbs-datastore, not the 'PBS-DATASTORE' sent" in text
+        assert code == 1 and stored != "pt2uzfEL", text
+        assert f"TrueNAS stored serial {stored!r} for DISK /dev/zvol/backup-pool/pbs-datastore, not the 'pt2uzfEL' sent" in text
         assert "vm.device.update" not in fake.methods()
         # A failing vm.query: one line from main, no traceback; a vm.query without answer: not ready, exit 3.
         class Failing(FakeTrueNAS):

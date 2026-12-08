@@ -3522,6 +3522,10 @@
         {
           "from": "GUIDE-wiki",
           "field": "related"
+        },
+        {
+          "from": "TASK-129",
+          "field": "related_decisions"
         }
       ]
     },
@@ -7673,7 +7677,7 @@
     {
       "id": "GUIDE-wiki",
       "title": "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access",
-      "summary": "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup.",
+      "summary": "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, the Charcoal Titanium theme, access and backup.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -7689,6 +7693,9 @@
       "source_paths": [
         "scripts/wiki-export.py",
         "scripts/wiki-admin.py",
+        "services/wiki/theme.css",
+        "services/wiki/wiki-js-content-variables.txt",
+        "tests/theme.py",
         "scripts/forgejo-external-wiki.py",
         "services/forgejo/external-wiki.yaml",
         "tests/forgejo-external-wiki.py",
@@ -7698,7 +7705,9 @@
         "windmill/f/wiki/freshness.py",
         "services/observability/alerts.yml",
         "services/observability/cluster.alloy",
-        "tests/wiki.py"
+        "tests/wiki.py",
+        "renovate.json",
+        "tests/renovate.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -7727,8 +7736,10 @@
         "Removed and renamed pages",
         "Failure detection",
         "Verifying the rendered pages",
+        "Theme (TASK-129)",
         "Read access and sensitive content",
         "Backup and recovery",
+        "Upgrading Wiki.js",
         "The Wiki tab of each repository",
         "Live checklist: one exporter and the Wiki tabs (TASK-111)",
         "Live steps after a change of this chain",
@@ -7742,6 +7753,8 @@
       "relations": {
         "related": [
           "ADR-029",
+          "TASK-129",
+          "TASK-039",
           "TASK-111",
           "TASK-088",
           "TASK-029",
@@ -7757,6 +7770,9 @@
         "source_paths": [
           "scripts/wiki-export.py",
           "scripts/wiki-admin.py",
+          "services/wiki/theme.css",
+          "services/wiki/wiki-js-content-variables.txt",
+          "tests/theme.py",
           "scripts/forgejo-external-wiki.py",
           "services/forgejo/external-wiki.yaml",
           "tests/forgejo-external-wiki.py",
@@ -7766,7 +7782,9 @@
           "windmill/f/wiki/freshness.py",
           "services/observability/alerts.yml",
           "services/observability/cluster.alloy",
-          "tests/wiki.py"
+          "tests/wiki.py",
+          "renovate.json",
+          "tests/renovate.py"
         ]
       },
       "backrefs": [
@@ -7788,6 +7806,10 @@
         },
         {
           "from": "TASK-088",
+          "field": "related"
+        },
+        {
+          "from": "TASK-129",
           "field": "related"
         }
       ]
@@ -15449,12 +15471,20 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
           "from": "M010",
           "field": "related_tasks"
         },
         {
           "from": "TASK-062",
           "field": "related"
+        },
+        {
+          "from": "TASK-129",
+          "field": "depends_on"
         }
       ]
     },
@@ -21369,7 +21399,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-128-wiki-js-3-5-0-to-the-current-release-through-renovate-the-li.md",
       "tags": [],
       "component": null,
@@ -21401,8 +21431,8 @@
     },
     {
       "id": "TASK-129",
-      "title": "Wiki.js in the DokuLab Charcoal/Titanium theme through its supported theme configuration",
-      "summary": "The portal does not follow the lab's visual identity: reuse the theme repository's tokens through Wiki.js's own theme settings, the smallest CSS adapter kept in the theme repository, verified on rendered pages and after a restart",
+      "title": "Wiki.js in the Charcoal Titanium theme through its supported theme configuration",
+      "summary": "The wiki's theme as data: Wiki.js theme settings from the shared tokens and a small content-variable stylesheet, set by wiki-admin.py with plan, apply and read-back.",
       "importance": null,
       "lifecycle": "active",
       "topics": [],
@@ -21411,9 +21441,13 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md",
-      "tags": [],
+      "tags": [
+        "wikijs",
+        "theme",
+        "accessibility"
+      ],
       "component": null,
       "technology": null,
       "priority": "medium",
@@ -21421,7 +21455,7 @@
       "source": null,
       "version": null,
       "headings": [
-        "Wiki.js in the DokuLab Charcoal/Titanium theme through its supported theme configuration",
+        "Wiki.js in the Charcoal Titanium theme through its supported theme configuration",
         "Goal",
         "Context",
         "Acceptance criteria",
@@ -21432,13 +21466,36 @@
       ],
       "relations": {
         "related": [
-          "TASK-111"
+          "TASK-111",
+          "GUIDE-wiki"
+        ],
+        "related_decisions": [
+          "ADR-029"
+        ],
+        "depends_on": [
+          "TASK-039"
+        ],
+        "related_implementations": [
+          "scripts/wiki-admin.py",
+          "scripts/theme.py",
+          "services/wiki/theme.css",
+          "services/wiki/wiki-js-content-variables.txt",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/wiki.py",
+          "tests/theme.py"
         ],
         "milestone": [
           "M026"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-wiki",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-130",
@@ -21452,7 +21509,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md",
       "tags": [],
       "component": null,
@@ -21900,7 +21957,8 @@
       "M026",
       "TASK-099",
       "TASK-100",
-      "TASK-104"
+      "TASK-104",
+      "TASK-129"
     ],
     "adguard": [
       "TASK-022"
@@ -23037,7 +23095,8 @@
     ],
     "theme": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
-      "TASK-039"
+      "TASK-039",
+      "TASK-129"
     ],
     "toolkit": [
       "TASK-110"
@@ -23098,7 +23157,8 @@
     ],
     "wikijs": [
       "ADR-029",
-      "TASK-111"
+      "TASK-111",
+      "TASK-129"
     ],
     "windmill": [
       "ADR-005",

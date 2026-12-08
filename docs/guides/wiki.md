@@ -1,7 +1,7 @@
 ---
 id: GUIDE-wiki
 title: "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access"
-summary: "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup."
+summary: "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, the Charcoal Titanium theme, access and backup."
 type: guide
 status: current
 importance: 3
@@ -9,13 +9,13 @@ created: 2026-12-05
 updated: 2026-12-08
 tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
-source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
-related: [ADR-029, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
+source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, services/wiki/theme.css, services/wiki/wiki-js-content-variables.txt, tests/theme.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py, renovate.json, tests/renovate.py]
+related: [ADR-029, TASK-129, TASK-039, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
 ---
 
 # Wiki.js documentation portal
 
-`https://wiki.doku-lab.net` (Wiki.js 3.5.0 on k3s, [`services/wiki`](../../services/wiki/values.yaml)) is the
+`https://wiki.doku-lab.net` (Wiki.js on k3s, the version in `image.tag`, [upgrading](#upgrading-wikijs): [`services/wiki`](../../services/wiki/values.yaml)) is the
 human-readable portal of the DokuLab documentation, and the only one ([ADR-029](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
 Git is the only source: every page is generated, the wiki never writes to Git, and nothing is maintained in the wiki
 by hand. An editing workflow from the wiki would need its own reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
@@ -218,6 +218,107 @@ The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdo
 the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's
 defaults) gives the old tree's 13 differences and none for the new one, with the setting on or off.
 
+## Theme (TASK-129)
+
+The wiki wears the DokuLab design system, Charcoal Titanium ([tokens](../../services/_shared/theme/tokens.json)),
+through Wiki.js's own theme configuration first and a small stylesheet for what that cannot reach. Both are data in
+this repository and are applied by `scripts/wiki-admin.py`. Nothing is clicked, and no upstream file is patched.
+The theme is stored with the site in the wiki's database, so it survives a restart, a rebuild of the pod and an
+upgrade. A rebuilt wiki gets it again from `make wiki-configure`.
+
+**Settings** (`PUT /_api/sites/{site}/theme`, read back from `GET /_api/sites/{site}`; `THEME_*` in
+`wiki-admin.py`). Every colour is named by its token, never typed:
+
+| Setting | Value | Why |
+|---|---|---|
+| `dark` | `true` | the site's default appearance; each reader can still choose (below) |
+| `colorHeader`, `colorSidebar` | `canvas`, `sidebar` | the system's chrome |
+| `colorPrimary` | `fg-disabled` | the primary colour is the fill of solid buttons, which carry a **white** label (frontend `WBtn.vue`), and the title and link colour in the light theme: a neutral grey reads at 5.8:1 in both roles. The system's own `action` (a near-white) would leave a white label unreadable. |
+| `colorSecondary` | `surface-active` | the fill of secondary buttons, also with a white label |
+| `colorAccent` | `warning` | a muted ochre for the few accents (highlight flash), no bright blue or orange |
+| `codeBlocksTheme` | `""` | no highlight.js theme: code takes the palette the stylesheet sets |
+| `baseFont`, `contentFont` | `inter` | Geist, the system's face, is not one Wiki.js offers; Inter is the next face of the tokens' stack |
+| `underlineLinks` | `true`, **3.8.1 and later only** | see links below; sent only when `/_api/system/info` reports 3.8.1 or later |
+| `injectCSS` | [`services/wiki/theme.css`](../../services/wiki/theme.css) | the adapter, below |
+
+Layout settings (`contentWidth`, `sidebarPosition`, `tocPosition`, `showPrintBtn`, …) and `injectHead`/`injectBody`
+are not sent, so they keep whatever the wiki has. The theme is merged onto what is stored, so a run writes only the
+settings that differ. The update is read back, and a setting the wiki does not keep stops the run.
+
+**Stylesheet** ([`services/wiki/theme.css`](../../services/wiki/theme.css), its tokens block generated by
+`scripts/theme.py` like the other adapters). Wiki.js adds it last in `<head>` on every page. It uses three selectors,
+all from `frontend/src/css/_page-contents.scss` and `frontend/src/App.vue` and identical at 3.5.0 and 3.8.1:
+
+| Selector | Upstream source | What it sets |
+|---|---|---|
+| `.body--dark .page-contents` (under `@media not print`) | `_page-contents.scss`: the dark block `@at-root .body--dark & { @media not print { … } }` of `.page-contents` (3.5.0 l. 301, 3.8.1 l. 350); `body--dark` is toggled by `App.vue` `applyTheme` | Wiki.js's own custom properties of page content, nothing else: text and rules, links, code surface and token colours (`--content-code-*`), tables (header, rows, rules), callouts and blockquotes (`--content-info…important`). Only names the upstream file declares, listed in [`wiki-js-content-variables.txt`](../../services/wiki/wiki-js-content-variables.txt) (60, the same at both tags). |
+| `.page-contents a` | `_page-contents.scss`, LINKS: `a { … text-decoration: none }` (3.5.0 l. 762, 3.8.1 l. 811) | Upstream's own declaration for the reader's Underline Links setting, at the same specificity and later. Links that upstream keeps plain on purpose through a more specific rule, such as a footnote number or the back reference, stay plain. |
+
+No JavaScript, nothing hidden or moved, no `!important`, and no `--q-*` brand variable is touched. `tests/theme.py`
+checks this and computes the contrast from the tokens. Body text, secondary text, links, code, each code token colour,
+the table header and the callouts all clear WCAG AA (4.5:1) on the surfaces the stylesheet gives them. The white
+label on the primary and secondary buttons does too.
+
+**Links.** In this system a link's colour (`series-1`) is too close to the text (2.1:1) to mark the link by colour
+alone, which WCAG 1.4.1 forbids. So every link in page content is underlined. On 3.8.1 the site setting
+`underlineLinks` does this as well, and also covers places outside page content. 3.5.0 has no such setting, only each
+reader's own setting, so there the stylesheet's rule does it.
+
+**The reader's appearance preference still works.** `App.vue` follows the reader's own Appearance setting (profile)
+before the site's: *Site* takes the site's `dark` (on), *Light* or *Dark* overrides it. The stylesheet themes page
+content only in the dark theme. A reader who chooses Light gets Wiki.js's light palette with the neutral grey primary
+for titles and links, readable on white. This was chosen over a second, light Charcoal palette, which the design
+system does not define. Print always uses the light palette, as upstream does. The reader's other accessibility
+settings are left alone: text size, reduced motion, Underline Links, and the colour-vision adjustment, which remaps
+the brand colours and switches code to the `github` style.
+
+**3.5.0 (live) and 3.8.1 (TASK-128).** The theme API, the 60 content properties, the dark block and the classes are
+the same. 3.8.1 adds the `underlineLinks` setting, and its `App.vue` turns `body--underline-links` on from either the
+reader's or the site's setting. `wiki-admin.py` sends that setting only to 3.8.1 or later, so after the upgrade
+`make wiki-theme` shows it as the one change to apply. Nothing else changes for this theme.
+
+**Run live** (the lead; nothing here needs a new secret):
+
+```bash
+scripts/secrets.py run /wiki -- make wiki-theme                               # reads only: what would change
+scripts/secrets.py run /wiki -- make wiki-theme-apply WIKI_THEME_APPROVED=yes # writes what differs, reads it back
+scripts/secrets.py run /wiki -- make wiki-theme                               # expect "theme: unchanged"
+```
+
+**Acceptance** (a browser, signed out, then signed in; dark unless stated):
+
+1. The landing page: the header and sidebar are charcoal, there is no blue bar, and the title and text are readable.
+2. Navigation: the sidebar tree, breadcrumbs and the table of contents. Upstream's dark ramp is expected here (below).
+3. An infrastructure page and an SDK page: links are underlined and pale steel, the page title is near-white,
+   rules are subtle.
+4. Search: type a term; the results panel is readable. Its surface is upstream's.
+5. A page with tables: the header is a step above the rows, rows alternate, the text is near-white.
+6. A page with Mermaid: the diagram is drawn in Mermaid's own dark theme and stays readable.
+7. A page with code: the surface is charcoal, the token colours are muted series colours, and there is no highlight.js theme.
+8. A narrow window (≈ 400 px): the layout reflows as upstream's does, nothing overflows, and tables scroll.
+9. The login page: forced dark, charcoal header, grey primary button with a white label, upstream background image.
+10. Profile → Appearance → Light: the page switches to the light palette and stays readable. Set it back to *Site*.
+
+**Not themed, and why:**
+
+- **The administration** (`/_admin`): `App.vue` gives it fixed brand colours (`ADMIN_COLORS`, a blue, a green and
+  an orange) whatever the site's theme says. There is no setting for them, and overriding `--q-*` would need
+  `!important` against an inline style. It is upstream's choice.
+- **The surfaces around page content** (page background, breadcrumbs, cards, dialogs, menus, the search panel):
+  Wiki.js's own dark ramp (`#0d1117`…, a cool near-black). Wiki.js exposes no setting or custom property for them.
+  Reaching them would take Quasar and Tailwind utility classes, which are not stable selectors. The contrast of the
+  themed content stays above AA on that ramp as well (`tests/theme.py` checks the page background `#0d1117` too).
+- **The version view's band** (a page's history): indigo on purpose upstream, to mark "this is a record".
+- **Mermaid drawings**: the `block-diagram` element draws in its own shadow root, with only a Mermaid theme *name*
+  (`auto` → `dark`/`default`). There is no theme variable a page's CSS can set, and a stylesheet cannot reach into a
+  shadow root.
+- **Logo and favicon**: there is no shared DokuLab mark in the repository. The only marks are Forgejo's Git mark,
+  which belongs to that service, and Homepage's and Authentik's upstream marks. Wiki.js's defaults stay. When a
+  DokuLab mark exists, it goes up through `PUT /_api/sites/{site}/images/{logo|favicon}` in the same tool.
+- **Fixed state colours** (`--q-positive`, `--q-negative`, used by notifications): fixed in `App.vue`, with no
+  setting for them.
+- **The font**: Geist is not shipped by Wiki.js and is not loaded from elsewhere, so Inter stands in.
+
 ## Read access and sensitive content
 
 - **Who can read**: only from the administration LAN and the cluster (`services/wiki/access.yaml`). Only signed-in
@@ -253,6 +354,79 @@ PostgreSQL backup.
 The wiki is not needed to recover anything: every page is generated from Git and readable there, and the wiki runs
 on k3s with nothing outside it depending on it. A wiki lost with its database is rebuilt by `make wiki-deploy`, then
 `make wiki-configure` (configure, sync, import of the whole branch).
+
+## Upgrading Wiki.js
+
+**How a new version arrives.** Renovate proposes it; nobody edits the pin by hand. The chart
+(`services/argocd/apps/wiki.yaml`, OCI `ghcr.io/requarks/charts/wiki`) and the image (`services/wiki/values.yaml`,
+`image.tag` and `image.digest`) come in **one** pull request, "Wiki.js chart and image" (the `groupName` rule in
+`renovate.json`), at the same version, the image pinned by the digest of that tag. The chart is built with its
+`appVersion` equal to its version, and its `wiki.imageRef` runs `repository@digest` when `image.digest` is set, writing
+`image.tag` only into the label `app.kubernetes.io/version` (the reason the digest has its own key). Renovate's
+`helm-values` manager reads `repository` and `tag` but never a separate `digest`, so a regex manager in `renovate.json`
+reads and rewrites the three lines together, and `helm-values` is switched off for this one file. Without that, the
+image was invisible to Renovate and a chart update would have left it at the old version. `tests/renovate.py` checks
+the extraction, a replacement round trip and the group; `tests/wiki.py` checks that the rendered Deployment runs the
+digest with the chart's version in its label. A local dry run of Renovate 45.14.1 on this configuration (TASK-128,
+2026-12-08) found exactly one branch, `renovate/wiki.js-chart-and-image`: chart 3.5.0 → 3.8.1 and image 3.5.0 → 3.8.1
+at `sha256:6cca7e54…dc674`. The shared preset's schedule and three-day minimum release age apply.
+
+**Reading the pull request before merging (3.5.0 → 3.8.1, reviewed 2026-12-08 from the release notes and the
+upstream source of both tags):**
+
+- **Database migrations: seven, forward only.** Wiki.js 3.x applies Drizzle migrations at start
+  (`backend/core/db.ts`); a migration is a `migration.sql` with no down step, so none is reversible by the
+  application. Schema additions with defaults: `pages.isTemplate` with an index, `storageOutbox.batchId`,
+  `importSessions.editor`. Data rewrites: custom blocks get a version (`block-versions`; this wiki has none), the
+  theme gets `underlineLinks: false`, waiting notification events replace `page.publishState` with `page.isLive`, and
+  **`unique-folder-paths` deletes duplicate folder rows** created by concurrent writes, re-points their menus, then
+  adds a unique index. That last one is a repair, and it cannot be undone without a restore.
+- **Configuration: nothing this deployment uses changed.** The chart (`dev/chart`), its default values, the
+  server's configuration schema (`backend/core/config.ts`, `config.sample.yml`) and the OIDC module are byte-for-byte
+  the same at both tags. The interfaces `scripts/wiki-admin.py` uses are unchanged or only extended: the tree
+  (`backend/api/tree.ts` the same; the tree schema gains `isFeedbackIdea`), the pages endpoints (a new
+  `…/pages/templates`, `isTemplate` and `locale` added to answers), the navigation API and the metrics model the
+  same, the Git target's pull and import the same (its changes batch the commits of the push direction, which this
+  pull-only target does not use). The sign-in callback keeps the page a login started from (`from`); the login
+  itself is unchanged.
+- **Rendering: nothing the export works around changed.** The Markdown renderer (`frontend/src/renderers/markdown.js`)
+  gains only an optional CJK emphasis module; its other modules, the fence helper, the HTML sanitizer and the
+  front-end dependencies (`frontend/package.json`: markdown-it, its multimd-table plugin, Mermaid) are the same; the
+  diagram block gains only a `version` field. The 3.7.0 fix "table attributes line handling" (5f26072) is in the
+  editor's table helper (`markdownTable.js`), which the renderer does not use. So both export forms keep their reason
+  at 3.8.1: the diagram block around a Mermaid fence, and the separator line between adjacent tables
+  ([Verifying the rendered pages](#verifying-the-rendered-pages)). Recheck them at the next upgrade the same way: the renderer's
+  source and dependencies first, then a page published without the form and `make wiki-verify`.
+- **Security fixes** in 3.6.0–3.8.1 (history view sanitizing, websocket origin, TOTP reuse, iconify sizes,
+  per-page review permission, comment permissions) are the main reason to take the upgrade.
+
+**What a rollback can and cannot do.** Reverting the merge commit returns Argo CD to the 3.5.0 chart and image, but
+not the database: the seven migrations stay applied, 3.5.0 has never run against that schema, and the folder rows the
+last migration deleted do not come back. The supported rollback is therefore the database dump taken just before,
+restored with 3.5.0. pgBackRest's point-in-time recovery restores the whole cluster, every application with it, so it
+is not the tool for one application. Pages lose nothing in either case: they come from Git, and `make wiki-sync`
+imports the branch again. The settings, accounts, sign-in methods and menus are what the dump protects.
+
+**Before merging (the lead):**
+
+1. A dump of the database `wiki` alone, on a database host as `postgres` (the workstation is not an allowed client,
+   see the [Plane guide](plane.md)): `pg_dump -Fc wiki > wiki-<date>-3.5.0.dump`, kept until the checks below pass.
+   Restore if needed: scale the Deployment to 0, `pg_restore --clean --if-exists -d wiki`, revert the merge, sync.
+2. `scripts/secrets.py run /wiki -- make wiki-verify` on 3.5.0, so that any difference after the upgrade is the
+   upgrade's.
+
+**After Argo CD has reconciled (the lead):**
+
+1. **Version:** the pod runs the new digest
+   (`kubectl --context doku-lab -n wiki get pods -o jsonpath='{..imageID}'` ends with the digest in
+   `values.yaml`), the label `app.kubernetes.io/version` is the new tag, and the log shows the
+   migrations applied with no error.
+2. **Login:** the local administrator signs in, and an Authentik account signs in through OIDC.
+3. **Publication:** `scripts/secrets.py run /wiki -- make wiki-sync`, then `make wiki-status` reports the export's
+   page count and the Git target healthy.
+4. **Pages:** `scripts/secrets.py run /wiki -- make wiki-verify` shows 0 differences (a difference that 3.5.0 did not
+   show is the upgrade's: read it before keeping the version).
+5. The metrics scrape still answers (`wiki_pages_total` in Prometheus), and the freshness check's next run passes.
 
 ## The Wiki tab of each repository
 

@@ -19,7 +19,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: graphite-exporter
-          image: quay.io/prometheus/graphite-exporter:v0.17.0
+          image: quay.io/prometheus/graphite-exporter:v0.17.0@sha256:c1a266f63a84fd11048ab6ad1552a4c497b14522d02823925247698e41eeac2b
           args:
             - --graphite.mapping-config=/etc/graphite/truenas-mapping.yml
             - --graphite.sample-expiry=3m
@@ -82,7 +82,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: exporter
-          image: docker.io/library/python:3.13.18-alpine3.24
+          image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
           command: [python, -u, /exporter/truenas-exporter.py]
           env:
             - {name: TRUENAS_URL, value: "wss://192.168.0.13:444/api/current"}

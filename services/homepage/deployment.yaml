@@ -37,7 +37,7 @@ spec:
         # Homepage wants a writable configuration directory: the files of Git are copied into it, then the
         # personal additions (links, weather location) are appended to the file of the same name.
         - name: config
-          image: docker.io/library/python:3.13.18-alpine3.24
+          image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
           command:
             - sh
             - -ec
@@ -57,7 +57,7 @@ spec:
             - {name: config, mountPath: /config}
       containers:
         - name: homepage
-          image: ghcr.io/gethomepage/homepage:v2.8.0
+          image: ghcr.io/gethomepage/homepage:v2.8.0@sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18
           env:
             - {name: HOMEPAGE_ALLOWED_HOSTS, value: home.doku-lab.net}
           ports:
@@ -87,7 +87,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /app/config}
         - name: metrics
-          image: docker.io/library/python:3.13.18-alpine3.24
+          image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
           command: [python, /metrics/server.py]
           env:
             - {name: PYTHONUNBUFFERED, value: "1"}
