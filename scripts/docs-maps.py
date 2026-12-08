@@ -27,7 +27,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ["docs/home.md", "docs/hubs", "services/renovate/README.md"]
+# The files this script may rewrite: a page (its blocks), every page of a folder, or a whole generated file (not a page:
+# generated_files() writes it). The merge gate reads this list from main (scripts/merge-gate-steps.py, generated_files)
+# to decide which files its generated-docs patch may touch, so a stale components.json is repaired like a stale map.
+PAGES = ["docs/home.md", "docs/hubs", "services/renovate/README.md", "services/renovate/components.json"]
 BLOCK = re.compile(r"(<!-- map:([a-z0-9-]+):start -->\n)(.*?)(<!-- map:\2:end -->)", re.S)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 HOST_RULE = re.compile(r"Host\(`([a-z0-9.-]+)`\)")
@@ -434,7 +437,9 @@ def generated_files():
     """Whole files written from the same facts as a block: the component list of the version metrics (TASK-131),
     which the Renovate CronJob reads (services/renovate/versions.py)."""
     module = renovate_coverage()
-    return {module.COMPONENTS: module.components_text()}
+    files = {module.COMPONENTS: module.components_text()}
+    assert set(files) <= set(PAGES), "a generated file must be in PAGES, or the merge gate refuses to repair it"
+    return files
 
 
 VIEWS = {name[len("view_"):].replace("_", "-"): function for name, function in sorted(globals().items()) if name.startswith("view_")}
@@ -445,7 +450,7 @@ def pages():
     for entry in PAGES:
         path = ROOT / entry
         found += sorted(path.glob("*.md")) if path.is_dir() else [path]
-    return [p for p in found if p.exists()]
+    return [p for p in found if p.exists() and p.suffix == ".md"]
 
 
 def render(path):
