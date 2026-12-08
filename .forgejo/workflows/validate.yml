@@ -309,6 +309,11 @@ jobs:
       - name: Test the workstation's Alloy agent (journal allow-list, other hosts unchanged) offline
         run: .venv/bin/python tests/workstation-agent.py
 
+      # Offline: the patch classes cover every inventory host once, the guide's table, bounded metrics, and the
+      # read-only probe and playbook run against this machine only (simulated apt, file times).
+      - name: Test the operating-system patching inventory, report and metrics offline
+        run: .venv/bin/python tests/os-patching.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline

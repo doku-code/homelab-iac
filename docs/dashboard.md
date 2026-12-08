@@ -123,6 +123,7 @@ gantt
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
 | TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
 | TASK-129 | medium | M026 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) |
+| TASK-132 | medium | M027 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) |
 
 ### blocked
 
@@ -167,7 +168,6 @@ gantt
 | TASK-098 | medium | M025 | [Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal](../tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md) |
 | TASK-122 | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) |
 | TASK-131 | medium | M017 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](../tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) |
-| TASK-132 | medium | M027 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) |
 | TASK-133 | medium | M026 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](../tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) |
 | TASK-072 | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) |
 | TASK-075 | low | M023 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](../tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md) |
@@ -243,7 +243,7 @@ gantt
 - `make headlamp-check` — headlamp-check
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ## Needs attention
 

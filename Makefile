@@ -3422,6 +3422,26 @@ netbox-inventory:
 	@test -n "$${NETBOX_READ_TOKEN:-}" || { echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1; }
 	NETBOX_TOKEN="$$NETBOX_READ_TOKEN" $(VENV)/bin/ansible-inventory -i ansible/inventories/netbox.yml --graph
 
+# Operating-system patch state per host, read-only (TASK-132, docs/guides/operating-system-patching.md): simulated apt,
+# file times; nothing installed, written or restarted on a host. Hosts from NetBox (read-only token), the Proxmox nodes
+# and the PBS VM; OS_PATCHING_INVENTORY replaces that list. Writes .local/os-patching/report.json and metrics.prom;
+# OS_PATCHING_PUSH=yes also sends the metrics to VictoriaMetrics' import API (scripts/job_metrics.py).
+#   scripts/secrets.py run /netbox -- make os-patching-report [OS_PATCHING_PUSH=yes] [OS_PATCHING_ARGS=--limit ...]
+# os-patching-check: offline, the inventory's classes, the guide's table and the playbook's syntax.
+OS_PATCHING_INVENTORY ?= -i ansible/inventories/netbox.yml -i ansible/inventories/proxmox-hosts.yml -i ansible/inventories/pbs.yml
+.PHONY: os-patching-report os-patching-check
+os-patching-report:
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; \
+	if [ -n "$${NETBOX_READ_TOKEN:-}" ]; then export NETBOX_TOKEN="$$NETBOX_READ_TOKEN"; \
+	else case "$(OS_PATCHING_INVENTORY)" in *netbox.yml*) echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1;; esac; fi; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml $(OS_PATCHING_ARGS); \
+	$(VENV)/bin/python scripts/os-patching.py metrics .local/os-patching/report.json --out .local/os-patching/metrics.prom $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,)
+
+os-patching-check:
+	$(ANSIBLE) ansible/playbooks/report-os-patching.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/os-patching.py
+
 # ─────────────────────────────────────────────
 # Windmill on k3s (M009, ADR-005): forms, schedules and flows that read their data from NetBox (ADR-016).
 # Official chart, kept in sync by Argo CD (services/argocd/apps/windmill.yaml), database "windmill" on the
