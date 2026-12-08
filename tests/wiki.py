@@ -1197,6 +1197,12 @@ def verify_command():
         escaped = export.for_the_wiki("a [b] c and [b] d")
         assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and [b] d</p>")) == []
         assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and <span>b</span> d</p>"), 3) == [{"line": 4, "text": "[b]"}]
+        # A pair holding Markdown is never found as text: silent, shown or lost, as KINDS says (never a false report).
+        marked = export.for_the_wiki("a [*b*] c")
+        assert marked == "a \\[*b*\\] c"
+        assert admin.unshown_escapes(marked, admin.Render("<p>a [<em>b</em>] c</p>")) == []
+        assert admin.unshown_escapes(marked, admin.Render("<p>a <span><em>b</em></span> c</p>")) == []
+        assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"] and "Markdown inside the pair" in admin.KINDS["escape-not-shown"]
         stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
         assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
 
@@ -1348,6 +1354,14 @@ def bracket_rule():
         "definition, destination and title on their own lines": "[r]:\n/docs/a\n'title'\n\nUse [r] and [t][r].",
         "ordered list starting at 1 interrupting a paragraph": "text\n1. [ ] y",
         "ordered list's second item": "1. a\n2. [ ] b",
+        # Definitions after a block that leaves no paragraph open, and each title style.
+        "definition after a table": "| A |\n|---|\n| 1 |\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a heading": "## H\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition after a fence": "```\nx\n```\n[r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition, double-quoted title": "[r]: /docs/a \"t\"\n\nUse [r] and [t][r].",
+        "definition, single-quoted title": "[r]: /docs/a 't'\n\nUse [r] and [t][r].",
+        "definition, parenthesised title": "[r]: /docs/a (t)\n\nUse [r] and [t][r].",
+        "definition, angle-bracket destination": "[r]: </docs/a b> \"t\"\n\nUse [r] and [t][r].",
         # An indented line right after a block no line continues is indented code, blank line or not.
         "indented code after a heading": "## H\n    [code]",
         "indented code after a table": "| A |\n|---|\n| 1 |\n    [code]",

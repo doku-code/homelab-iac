@@ -323,7 +323,8 @@ KINDS = {
     "escape-not-shown": "an escaped pair `\\[text\\]` of the stored source (as the export writes it) whose text the render "
                         "holds without the brackets: the escape did not render as brackets. Approximate as brackets-lost: "
                         "reported only when the render's text holds the pair's text but not `[text]` as often as the "
-                        "source holds the pair; the line is the export file's",
+                        "source holds the pair, so Markdown inside the pair, or another copy of `[text]`, hides a failure; "
+                        "the line is the export file's",
 }
 
 
