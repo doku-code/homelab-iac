@@ -1547,6 +1547,8 @@ def test_windmill():
                 assert reconcile.archive_commit(Path(other)) == expected, comment
         assert reconcile.archive_commit(Path(directory)) is None
 
+        main_config = {"path": plane_writes.path()}   # main's services/plane/projects.yaml
+
         def fetch(target):  # main of the repository: here, the fixture backlog with the real scripts
             root = target / "src" / "homelab-iac"
             with tarfile.open(target / "main.tar.gz", "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sha}) as tar:
@@ -1554,7 +1556,7 @@ def test_windmill():
             shutil.copytree(FIXTURE, root)
             shutil.copytree(ROOT / "scripts", root / "scripts")
             (root / "services/plane").mkdir(parents=True)
-            shutil.copy(plane_writes.path(), root / "services/plane/projects.yaml")
+            shutil.copy(main_config["path"], root / "services/plane/projects.yaml")
             return root
 
         def install(root, lib):  # the pinned SDK: here, the fake (the script gives plane-sync a clean environment)
@@ -1571,6 +1573,21 @@ def test_windmill():
                 mock.patch("builtins.print", lambda *a, **_: printed.append(" ".join(map(str, a)))):
             outcome = reconcile.main()
             assert outcome["mode"] == "dry-run" and not json.loads(store.read_text())["items"]
+            # TASK-097: main says writes: disabled: the dry run ends with one line, no missing report; an apply fails.
+            disabled = Path(directory) / "disabled.yaml"
+            disabled.write_text(yaml.safe_dump({**plane_writes.enabled(), "writes": "disabled"}))
+            main_config["path"] = disabled
+            printed.clear()
+            assert reconcile.main() == {"mode": "disabled"}
+            assert printed[-1] == json.dumps({"plane_reconcile": {"mode": "disabled", "ownership": "git"}}), printed
+            try:
+                reconcile.main(dry_run=False)
+            except RuntimeError as error:
+                assert "plane-sync reconcile failed (exit 1)" in str(error) and any("REFUSED reconcile --apply" in line for line in printed)
+            else:
+                raise AssertionError("an apply with writes: disabled fails the job")
+            assert not json.loads(store.read_text())["items"], "nothing reached Plane"
+            main_config["path"] = plane_writes.path()
             saved_state["value"] = {"description_refused": {"TASK-904": "sha256:0000000000000000/0000000000000000"}}
             outcome = reconcile.main(dry_run=False)
             assert outcome["mode"] == "apply" and outcome["ownership"] == "git" and len(json.loads(store.read_text())["items"]) == 11
