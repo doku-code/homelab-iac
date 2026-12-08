@@ -21,7 +21,7 @@ format: homelab-iac-openproject-migration-decisions/1
 #   attachments: {count: N, export_sha256: <64 hex>, counted_by: <who>, counted_on: YYYY-MM-DD}
 attachments:
   count: 0
-  export_sha256: 9182ba593e7d5ffd60b50e79390ec436a0fcf7863f5b2fe7196f4b4040bc6b5d
+  export_sha256: 6bcd7c44fa8faf5b1cc0fcf8db6e8dd97f00bd2748b86a3ce3be8d83b697ff74
   counted_by: lead
   counted_on: '2026-12-08'
 decisions:
@@ -31,7 +31,7 @@ decisions:
   git: item.links
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issue links: nothing is lost. Fallback: the Plane database
-    dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -41,7 +41,7 @@ decisions:
   git: item.parent
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issues with parent: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -51,7 +51,7 @@ decisions:
   git: export.archived_items
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issues archived: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -61,7 +61,7 @@ decisions:
   git: export.intake_items
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 intake issues, 0 draft issues: nothing is lost. Fallback:
-    the Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same
+    the Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same
     in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -71,7 +71,7 @@ decisions:
   git: export.archived_projects
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 projects archived: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -81,7 +81,7 @@ decisions:
   git: item.cycle
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 cycle issues: nothing is lost. Fallback: the Plane database
-    dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup). (2 cycles exist, both Plane''s onboarding samples
     in the program project, without items: read in the database on 2026-12-08.)'
   date: '2026-12-08'
@@ -94,8 +94,8 @@ decisions:
   reason: '107 module memberships over 40 modules, reconciled with the milestones on 2026-12-08: 37 modules carry
     the 28 milestone ids of milestones/ (28 in the program project, 9 as copies in two repository projects), 3 are
     Plane''s onboarding samples without items; every item is in exactly one milestone module, written by plane-sync
-    from the record''s milestone, which the migration takes from Git. Fallback: the Plane database dump plane-20261208T193614Z.dump
-    (SHA-256 7f802473d363b617..., restored and counted the same in a disposable PostgreSQL at the freeze, kept under
+    from the record''s milestone, which the migration takes from Git. Fallback: the Plane database dump plane-20261208T202808Z.dump
+    (SHA-256 d640c003587fe234..., restored and counted the same in a disposable PostgreSQL at the freeze, kept under
     .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -105,7 +105,7 @@ decisions:
   git: item.target_date
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issues with target date: nothing is lost. Fallback: the
-    Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same
+    Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same
     in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -115,7 +115,7 @@ decisions:
   git: item.estimate_point
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issues with estimate: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -125,7 +125,7 @@ decisions:
   git: item.type
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issues with type: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -136,7 +136,7 @@ decisions:
   choose: accept
   reason: '158 subscriptions: Plane''s own notification subscriptions of the accounts that created or were assigned
     an item, not backlog content. The operator accepted on 2026-12-08 that they stay in the recovery archive. Fallback:
-    the Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same
+    the Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same
     in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -146,7 +146,7 @@ decisions:
   git: item.attachments
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issue attachments, 0 file assets: nothing is lost. Fallback:
-    the Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same
+    the Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same
     in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -157,7 +157,7 @@ decisions:
   choose: accept
   reason: '656 activity rows: Plane''s own change log of the synchronisation''s writes; the history of every record
     is in Git. The operator accepted on 2026-12-08 that they stay in the recovery archive. Fallback: the Plane database
-    dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -167,7 +167,7 @@ decisions:
   git: comment.edited_at
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 comments edited: nothing is lost. Fallback: the Plane
-    database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted the same in a disposable
+    database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted the same in a disposable
     PostgreSQL at the freeze, kept under .local/plane-backup). (1 comment exists.)'
   date: '2026-12-08'
   by: lead
@@ -177,7 +177,7 @@ decisions:
   git: comment.html
   choose: accept
   reason: '1 comment(s): migrated as plain text, as the export carries them; the formatted form stays in the dump.
-    Fallback: the Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted
+    Fallback: the Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted
     the same in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
@@ -187,7 +187,7 @@ decisions:
   git: item.reactions
   choose: accept
   reason: 'Counted in the Plane database at the freeze: 0 issue reactions, 0 comment reactions: nothing is lost.
-    Fallback: the Plane database dump plane-20261208T193614Z.dump (SHA-256 7f802473d363b617..., restored and counted
+    Fallback: the Plane database dump plane-20261208T202808Z.dump (SHA-256 d640c003587fe234..., restored and counted
     the same in a disposable PostgreSQL at the freeze, kept under .local/plane-backup).'
   date: '2026-12-08'
   by: lead
