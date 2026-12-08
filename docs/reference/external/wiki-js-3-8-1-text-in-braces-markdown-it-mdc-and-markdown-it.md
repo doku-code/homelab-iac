@@ -71,8 +71,9 @@ records which braces are taken and why the export refuses every `{` outside code
 
 This repository's pages stop the export. An SDK repository's pages are advisory (the lead's decision, 2026-12-08: another
 repository's release never blocks this one's documentation): one warning per occurrence on stderr with repository, file
-and line, the page published unchanged, the count on the summary line, exit code 0; a generated page (portal, index,
-domain) that only repeats an SDK page's text counts as that SDK page's. Validation exports without the SDK repositories
+and line, the page published unchanged, the count on the summary line, exit code 0. A text in braces of a generated page
+(portal, index, domain) counts as an SDK page's only when this repository's own generated pages do not write it, an SDK
+source holds it outside code, and no source of this repository holds it anywhere. Validation exports without the SDK repositories
 (`--no-repositories`), so an SDK brace shows only at `make wiki-export`, the publication and `make wiki-verify`.
 
 ## Verification

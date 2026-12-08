@@ -1285,6 +1285,14 @@ def brace_rule():
     assert forms("```a`b\n{x}\n```\n{z}\n```") == [(2, "{x}")], "not a fence: the info string holds a backtick"
     assert forms("> ```\n> a{b}\n\n{c}") == [(4, "{c}")], "a fence in a blockquote ends with the blockquote"
     assert forms("<!--\n\n```\n\n-->\n{y}") == [(6, "{y}")], "an HTML comment block runs to -->, fences in it are not fences"
+    # A top-level fence showing a blockquoted fence: its `>` lines are the code's text, so the outer fence holds, the
+    # parity of the later fences is kept, and the braces after them are still refused.
+    assert forms("```markdown\n> ```\n> {x}\n> ```\n```\n{y}\n\n```\n{z}\n```\nafter {w}") == [(6, "{y}"), (11, "{w}")]
+    assert forms("> <!--\n> {a}\n\n{b}") == [(4, "{b}")], "an unclosed comment block ends with its blockquote"
+    assert forms("- item\n  <!--\n  {a}\n\n{b}") == [(5, "{b}")], "an unclosed comment block ends with its list item"
+    assert forms("a \\`x{b}` c") == [(1, "{b}")], "an escaped backtick opens no code span"
+    assert forms("a \\\\`x{b}` c") == [], "an escaped backslash before a backtick: the span opens"
+    assert forms("a \\<!-- {b} -->") == [(1, "{b}")], "an escaped < opens no comment"
     # In the export: the page's source line is named, the fix said, nothing written.
     with tempfile.TemporaryDirectory(prefix="wiki-brace-test-") as directory:
         root = fixture(directory)
@@ -1334,8 +1342,38 @@ def brace_rule():
                 raise AssertionError("this repository's brace was exported beside an SDK's")
             except ValueError as stopped:
                 assert "docs/b.md:3: '{version}'" in str(stopped) and "doku-x" not in str(stopped), stopped
+        # A generated page's text is the SDK's only when no source of this repository holds it (here inside code) ...
+        commit(root, {"docs/b.md": "# B\n\nThe `x{beta}` code.\n"}, 1_700_000_252)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("a generated page's brace held by both repositories was only a warning")
+            except ValueError as stopped:
+                assert "domains/sdk.md (exported) line " in str(stopped) and "'{beta}'" in str(stopped), stopped
+        # ... and when this repository's own generated pages do not write it (an excluded file's title on the portal).
+        commit(root, {"docs/b.md": "# B\n\nPlain.\n", "docs/knowledge-map.md": "# Knowledge map {beta}\n"}, 1_700_000_254)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("an excluded file's title in braces was only a warning")
+            except ValueError as stopped:
+                assert "README.md (exported) line " in str(stopped) and "'{beta}'" in str(stopped), stopped
+        commit(root, {"docs/knowledge-map.md": "# Knowledge map\n"}, 1_700_000_256)
+        # ... and an SDK source holds it outside code (inside code it is not the SDK's text that reaches the page).
+        texts = {"guide.md": "The `a{q}` code.\n", "own.md": "Plain.\n"}
+        origins = {"sdk/guide.md": ("org/x", None, "guide.md", True), "own.md": ("home", None, "own.md", False)}
+        written = {"sdk/guide.md": texts["guide.md"], "own.md": texts["own.md"], "domains/x.md": "a{q}\n"}
+        with mock.patch.object(export, "content", lambda root, source: texts[source]), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.check_braces(written, origins, [], {})
+                raise AssertionError("a text the SDK holds only inside code was only a warning")
+            except ValueError as stopped:
+                assert "domains/x.md (exported) line 1: '{q}'" in str(stopped), stopped
+            texts["guide.md"] = "Reports a{q}.\n"
+            warned = []
+            export.check_braces({**written, "sdk/guide.md": texts["guide.md"]}, origins, warned, {})
+            assert "org/x domains/x.md (exported) line 1, from guide.md: '{q}'" in warned, warned
         # The summary line of `--out` counts them and the exit code stays 0.
-        commit(root, {"docs/b.md": "# B\n\nPlain.\n"}, 1_700_000_260)
         argv = ["wiki-export.py", "--out", str(Path(directory) / "cli")]
         with mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(export, "registry", lambda root=root: []), \

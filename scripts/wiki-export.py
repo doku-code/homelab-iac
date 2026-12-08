@@ -696,10 +696,11 @@ QUOTE = re.compile(r"^ {0,3}> ?")
 HTML_COMMENT_BLOCK = re.compile(r"^ {0,3}<!--")
 
 
-def quoted(line):
-    """(blockquote depth, the line without its markers)."""
+def quoted(line, most=None):
+    """(blockquote depth, the line without its markers): at most `most` markers are read (inside a fence opened at depth
+    d, a `>` past the d-th is the code's own text)."""
     depth = 0
-    while (marker := QUOTE.match(line)):
+    while (most is None or depth < most) and (marker := QUOTE.match(line)):
         depth, line = depth + 1, line[marker.end():]
     return depth, line
 
@@ -710,6 +711,10 @@ def inline_code_and_comments(text):
     starts first wins, as in markdown-it: a code span holding `<!--` opens no comment. Unmatched, both stay as text."""
     out, at = [], 0
     while at < len(text):
+        if text[at] == "\\" and at + 1 < len(text) and text[at + 1] in "`<\\":  # escaped: opens neither
+            out.append(text[at:at + 2])
+            at += 2
+            continue
         if text.startswith("<!--", at):
             end = text.find("-->", at + 4)
             if end != -1:
@@ -738,7 +743,7 @@ def brace_forms(text):
     first = 0
     if lines and lines[0] == "---":  # the export's front matter: read by the wiki's import, never rendered
         first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
-    blocks, block, fence, comment, depth_before = [], [], None, False, 0
+    blocks, block, fence, comment, depth_before = [], [], None, None, 0
 
     def close():
         if block:
@@ -750,16 +755,23 @@ def brace_forms(text):
         if fence and depth < fence[1]:  # the blockquote holding the fence ended, and the fence with it
             fence = None
         if fence:
+            line = quoted(lines[number], fence[1])[1]
             opening = fence_opening(line)
             if opening and opening.group(1)[0] == fence[0][0] and len(opening.group(1)) >= len(fence[0]) and not opening.group(2).strip():
                 fence = None
             continue
-        if comment:  # an HTML block that is a comment runs to the line holding `-->`, blank lines and fences included
-            comment = "-->" not in lines[number]
-            continue
+        if comment:  # an HTML block that is a comment runs to the line holding `-->`, blank lines and fences included,
+            # or to the end of its container: the blockquote it is in, or the list item it is indented under
+            indent = len(line) - len(line.lstrip(" "))
+            if depth < comment[0] or (line.strip() and indent < comment[1]):
+                comment = None
+            else:
+                comment = None if "-->" in line else comment
+                continue
         if HTML_COMMENT_BLOCK.match(line):
             close()
-            comment = "-->" not in line[line.index("<!--") + 4:]
+            if "-->" not in line[line.index("<!--") + 4:]:
+                comment = (depth, len(line) - len(line.lstrip(" ")))
             continue
         opening = fence_opening(line)
         if opening:
@@ -790,35 +802,56 @@ def brace_forms(text):
     return found
 
 
-def source_line(snippet, ordinal, source_text):
-    """The line of the source holding the ordinal-th (from 0) brace outside code with this text, as the export reads it:
-    the occurrence's own line, never an earlier copy inside code. None when the source has no such occurrence."""
-    lines = [number for number, found in brace_forms(for_the_wiki(source_text)) if found == snippet]
-    return lines[ordinal] if ordinal < len(lines) else None
+def source_lines(source_text):
+    """Braced text -> the lines of the source holding it outside code, in order, as the export reads the source: so an
+    occurrence is named by its own line, never by an earlier copy inside code. One pass per page."""
+    lines = {}
+    for number, found in brace_forms(for_the_wiki(source_text)):
+        lines.setdefault(found, []).append(number)
+    return lines
 
 
-def check_braces(written, origins=None, warnings=None):
+def outside_code(raw):
+    """The braced texts of a source outside code, front matter values included (a title or summary reaches the
+    generated pages from there)."""
+    lines = raw.split("\n")
+    head = []
+    if lines and lines[0] == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i] == "---"), 0)
+        head = lines[1:end]
+    return {snippet for _, snippet in brace_forms(raw)} | {snippet for _, snippet in brace_forms("\n\n".join(head))}
+
+
+def check_braces(written, origins=None, warnings=None, own=None):
     """Find the text a page holds that the wiki's renderer would drop (see brace_forms), naming each place: the source
     file and line for a document, else the exported page and its line. origins: exported name -> (repository, root,
     source, whether it is an SDK repository's). An SDK repository's page is advisory: one line per occurrence on stderr,
-    appended to warnings, the page published unchanged; any other stops the export (ValueError), nothing written."""
-    problems, origins = [], origins or {}
+    appended to warnings, the page published unchanged; any other stops the export (ValueError), nothing written.
+    A generated page (index, domain, portal) is advisory for a text only when all three hold: the page holds it more
+    often than own (the generated pages as this repository alone writes them) does, an SDK source holds it outside code,
+    and no source of this repository holds it anywhere."""
+    problems, origins, own = [], origins or {}, own or {}
     sources = {name: content(origin[1], origin[2]) or "" for name, origin in origins.items()}
+    sdk = {name: outside_code(held) for name, held in sorted(sources.items()) if origins[name][3]}
+    home = [held for name, held in sources.items() if not origins[name][3]]
     for name, text in sorted(written.items()):
         if not name.endswith(".md"):
             continue
         origin, original = origins.get(name), sources.get(name)
+        lines = source_lines(original) if original is not None else {}
+        own_counts = {}
+        for _, snippet in brace_forms(own.get(name, "")):
+            own_counts[snippet] = own_counts.get(snippet, 0) + 1
         seen = {}
         for number, snippet in brace_forms(text):
             ordinal = seen[snippet] = seen.get(snippet, -1) + 1
             where = f"{name} (exported) line {number}"
-            at = None if original is None else source_line(snippet, ordinal, original)
-            if at is not None:
-                where = f"{origin[2]}:{at}"
+            if ordinal < len(lines.get(snippet, ())):
+                where = f"{origin[2]}:{lines[snippet][ordinal]}"
             owner = origin
-            if origin is None:  # a generated page (index, domain, portal): advisory when it only repeats an SDK page's text
-                copied = next((other for other, held in sorted(sources.items()) if origins[other][3] and snippet in held), None)
-                if copied and not any(snippet in held for other, held in sources.items() if not origins[other][3]):
+            if origin is None and ordinal >= own_counts.get(snippet, 0):  # not written by this repository's own pages
+                copied = next((other for other, held in sdk.items() if snippet in held), None)
+                if copied and not any(snippet in held for held in home):
                     owner, where = origins[copied], f"{name} (exported) line {number}, from {origins[copied][2]}"
             if owner and owner[3]:
                 line = f"{owner[0]} {where}: {snippet!r}"
@@ -967,6 +1000,17 @@ def fetch_repositories(work, entries, base=FORGEJO):
     return repositories
 
 
+def generated(site, home, indexed, root):
+    """The pages the export writes itself: folder indexes, domain pages, the domains index and the portal."""
+    written = {f"{folder.lower()}.md": index(folder, site, home, indexed) for folder in indexed}
+    members = domain_members(site)
+    for slug, items in members.items():
+        written[f"domains/{slug}.md"] = domain_page(slug, site, items)
+    written["domains.md"] = domains_index(members)
+    written["README.md"] = portal(site, home, members, registry_status(root))
+    return written
+
+
 def build(out, repositories=(), root=ROOT, warnings=None):
     """Write the tree into out; repositories are SDK repositories already checked out (sdk_repository). warnings, a list,
     receives one line per text in braces of an SDK repository's page (check_braces), which is published unchanged."""
@@ -987,19 +1031,18 @@ def build(out, repositories=(), root=ROOT, warnings=None):
     written = {}
     for repository, source, _, _ in site.documents:
         written[f"{site.pages[(repository.name, source)]}.md"] = render(site, repository, source, set(indexed) if repository is home else set())
-    for folder in indexed:
-        written[f"{folder.lower()}.md"] = index(folder, site, home, indexed)
-    members = domain_members(site)
-    for slug, items in members.items():
-        written[f"domains/{slug}.md"] = domain_page(slug, site, items)
-    written["domains.md"] = domains_index(members)
-    written["README.md"] = portal(site, home, members, registry_status(root))
+    written.update(generated(site, home, indexed, root))
     written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
     origins = {f"{site.pages[(repository.name, source)]}.md": (repository.name, repository.root, source, repository is not home)
                for repository, source, _, _ in site.documents}
-    check_braces(written, origins, warnings)
+    own = None
+    if repositories:  # the generated pages as this repository alone writes them: what they hold besides is the SDKs'
+        alone = Site([home])
+        alone.on_forgejo = {key: value for key, value in records(root).items() if key not in alone.by_id}
+        own = {name: for_the_wiki(text) for name, text in generated(alone, home, indexed, root).items()}
+    check_braces(written, origins, warnings, own)
     written[MANIFEST] = json.dumps({
         "generator": "scripts/wiki-export.py", "pages": len(written),
         "repositories": [{"repository": r.name, "ref": r.ref, "commit": r.commit, "documents": len(r.documents)} for r in site.repositories],
