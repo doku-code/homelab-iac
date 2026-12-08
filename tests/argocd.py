@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Argo CD (M009): render the pinned official chart with our values and check route, project and applications.
 
-Needs `helm` and the chart download; no cluster access.
+The chart rendering needs `helm` and the chart download: without them (the merge gate's steps unit) it prints SKIPPED
+and the other checks run (tests/chart_render.py). No cluster access.
 """
 import base64
 import re
@@ -9,6 +10,10 @@ import subprocess
 from pathlib import Path
 
 import yaml
+
+import sys
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/chart_render.py
+from chart_render import ChartUnavailable, template  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/argocd"
@@ -24,11 +29,9 @@ def make_var(name):
 
 
 def chart():
-    result = subprocess.run(["helm", "template", "argocd", "argo-cd", "--repo", make_var("ARGOCD_REPO"), "--version",
-                             make_var("ARGOCD_CHART_VERSION"), "--namespace", "argocd", "-f", str(DIR / "values.yaml")],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    output = template(["argocd", "argo-cd", "--repo", make_var("ARGOCD_REPO"), "--version",
+                       make_var("ARGOCD_CHART_VERSION"), "--namespace", "argocd", "-f", str(DIR / "values.yaml")])
+    docs = [d for d in yaml.safe_load_all(output) if d]
     workloads = {d["metadata"]["name"]: d for d in docs if d["kind"] in ("Deployment", "StatefulSet")}
     assert set(workloads) == {"argocd-application-controller", "argocd-server", "argocd-repo-server", "argocd-redis",
                               "argocd-applicationset-controller"}, "no single sign-on, no notifications"
@@ -115,7 +118,7 @@ def access_and_applications(registries):
         {"group": "rbac.authorization.k8s.io", "kind": "ClusterRoleBinding"},
         {"group": "apiextensions.k8s.io", "kind": "CustomResourceDefinition"}]
     oci = {repo for spec in projects.values() for repo in spec["sourceRepos"] if "://" not in repo}
-    assert oci == registries, "every OCI chart registry of a project is declared to Argo CD"
+    assert registries is None or oci == registries, "every OCI chart registry of a project is declared to Argo CD"
 
     applications = sorted((DIR / "apps").glob("*.yaml"))
     assert {p.stem for p in applications} == {"netbox", "headlamp", "monitoring", "ingress", "storage", "windmill", "authentik", "homepage", "wiki", "plane", "renovate", "openproject", "scheduling"}
@@ -168,7 +171,12 @@ def make_guards():
 
 
 def main():
-    registries = chart()
+    try:
+        registries = chart()
+    except ChartUnavailable as reason:  # the routes, projects, applications and guards below need no chart
+        registries = None
+        print(f"SKIPPED: the chart rendering and the registries it declares ({reason}); run tests/argocd.py where helm "
+              "and the chart download are")
     access_and_applications(registries)
     make_guards()
     print("PASS: Argo CD chart pinned with single replicas, LAN-only route behind Traefik, no credentials in Git, "
