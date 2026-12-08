@@ -1038,28 +1038,39 @@ in a Make recipe or pass `-plugin-dir`: that affects only its own run, the diff 
 change: both kinds already hold the linux_amd64 zip's `zh:` (its SHA-256, which a packed mirror is checked against)
 and its `h1:` (one match suffices); a tampered zip fails the init ("doesn't match any of the checksums previously
 recorded in the dependency lock file"). The versions are not listed anywhere: the role derives them when applied
-(`merge-gate-steps.py --provider-locks` over `agent_gate_provider_lock_roots`, by default the checkout the role runs
-from; only `registry.opentofu.org` and `registry.terraform.io`; each root's committed tree, `HEAD`, never its working
-tree, so an untracked or modified lock file changes nothing; a lock file that is a symlink, larger than 1 MB, under a
-dot directory or not read exactly fails the apply, as it fails the gate), asks the registry's download API for each zip,
-requires its published SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no
-signature, as for the tools), removes every zip no lock file names and writes `providers.tfrc`.
+(`merge-gate-steps.py --provider-locks`; only `registry.opentofu.org` and `registry.terraform.io`) from main: the
+tree of `refs/heads/main` in the checkout the role runs from, whatever branch that checkout has out, and never a
+variable; the commit is printed. No working tree is read, so an untracked or modified lock file changes nothing; a
+lock file that is a symlink, larger than 1 MB, under a dot directory or not read exactly fails the apply, as it fails
+the gate. The parser's git runs isolated as the gate's (no system or global configuration, no hooks or fsmonitor, no
+lazy fetch, no inherited `GIT_*`). The role then asks the registry's download API for each zip, requires its published
+SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no signature, as for the
+tools), removes every zip no lock file names and writes `providers.tfrc`.
 
 A provider bump (Renovate changes lock files): the gate refuses the candidate until the mirror has the new version.
-Check out the candidate's branch in a worktree of the lead's checkout, apply the role with both trees, integrate,
-then apply from main alone (which removes the old version). The first root is main and decides what may be mirrored:
-from the candidate's tree the parser accepts only versions of providers (`host/namespace/type`) main's lock files
-already name, at most `agent_gate_provider_max_new_versions` (2) new versions each, and refuses anything else before
-any download, naming the lock file. A candidate that adds a provider main does not name is refused by this procedure:
-after reading its lock file (source, version, `zh:` hashes against the registry's), the lead applies once with that
-reviewed checkout alone as the first root, integrates, and applies from main again; the restriction exists so that a
-lock file nobody read cannot decide what root downloads. Do not apply the role while a
-gate runs: the prune can remove a zip between the gate's check and a step's init (the step fails, closed).
+Check out the candidate's branch in a worktree of the lead's checkout, apply the role with that worktree as a candidate
+root (its `HEAD` is read), integrate, then apply again without it (which removes the old version):
 
 ```bash
 make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
-  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_lock_roots\": [\"$PWD\", \"<the candidate worktree>\"]}'"
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"]}'"
 ```
+
+From the candidate roots the parser accepts only versions of providers (`host/namespace/type`) main's lock files
+already name, at most `agent_gate_provider_max_new_versions` (2) new versions per provider over all candidate roots
+together, and refuses anything else before any download, naming the lock file. For a version main names, main's
+`zh:` hashes alone decide; a candidate's count only for the versions it adds. A candidate that adds a provider main
+does not name: after reading its lock file (source, version, `zh:` hashes against the registry's), the lead names
+exactly that provider, which is admitted under the same cap while the rest of that tree stays bound by main:
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"], \"agent_gate_provider_allow\": [\"registry.terraform.io/<namespace>/<type>\"]}'"
+```
+
+After the merge the provider is main's and needs no allowance. The former `agent_gate_provider_lock_roots` is
+refused. Do not apply the role while a gate runs: the prune can remove a zip between the gate's check and a step's
+init (the step fails, closed).
 
 What the steps still download at run time, and why: pip from PyPI in `make setup-controller` (the controller
 requirements are not hash-pinned, so a local wheelhouse would first need hashes); the third-party Ansible collections
