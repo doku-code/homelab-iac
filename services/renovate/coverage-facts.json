@@ -1329,7 +1329,7 @@
     "manager": "kubernetes",
     "skip": "",
     "updates": [
-     "9.2.0-alpine (minor)"
+     "9.2.1-alpine (minor)"
     ]
    },
    {
@@ -1401,9 +1401,7 @@
     "file": "services/openproject/values.yaml",
     "manager": "helm-values",
     "skip": "",
-    "updates": [
-     "19.0-alpine (major)"
-    ]
+    "updates": []
    },
    {
     "currentValue": "1.9.2",

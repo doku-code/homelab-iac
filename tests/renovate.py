@@ -354,6 +354,18 @@ def makefile_charts():
         assert deployed.get(name) == (dep["registryUrl"], dep["currentValue"]), f"{name}: Makefile and Argo CD differ: {deployed.get(name)}"
 
 
+def postgresql_client():
+    """The OpenProject seeder's PostgreSQL image (pg_isready only) has the shared cluster's major (TASK-130): Renovate
+    proposed 19 while the cluster runs 18. Majors of that image are off; the tag's major is the cluster's."""
+    config = json.loads((ROOT / "renovate.json").read_text())
+    (rule,) = [r for r in config["packageRules"] if r.get("matchPackageNames") == ["docker.io/postgres"]]
+    assert rule == {**rule, "matchFileNames": ["services/openproject/values.yaml"], "matchUpdateTypes": ["major"], "enabled": False}
+    values = yaml.safe_load((ROOT / "services/openproject/values.yaml").read_text())
+    assert values["dbInit"]["image"]["repository"] == "postgres"
+    cluster = yaml.safe_load((ROOT / "ansible/roles/patroni_postgresql/defaults/main.yml").read_text())["patroni_postgresql_version"]
+    assert values["dbInit"]["image"]["tag"].split(".")[0] == str(cluster), "the client's major is the cluster's"
+
+
 def galaxy_requirements():
     """Every galaxy requirements file reads, line by line, as Renovate's ansible-galaxy manager reads it (45.14.1,
     lib/modules/manager/ansible-galaxy/util.ts): the first line of an entry takes the rest of the line as its value,
@@ -389,6 +401,7 @@ def main():
     wiki_image()
     galaxy_requirements()
     makefile_charts()
+    postgresql_client()
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
           "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "

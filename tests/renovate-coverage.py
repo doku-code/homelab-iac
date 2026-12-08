@@ -61,6 +61,14 @@ def main():
         assert set(row) <= {"component", "runs", "file", "pin", "dep", "covers", "live", "app", "namespace", "constraint",
                             "class", "reason"}, row["component"]
 
+    # The update-level rules the refresh applies itself are of the one shape it understands (Renovate applies them
+    # after the report): exact file and package names.
+    for rule in coverage.update_rules():
+        assert set(rule) <= coverage.UPDATE_RULE_KEYS, f"an update rule with a key the refresh does not apply: {rule}"
+        names = rule.get("matchPackageNames", []) + rule.get("matchFileNames", [])
+        assert not any(v.startswith(("/", "!")) or any(c in v for c in "*?{") for v in names), \
+            f"a pattern in an update rule: scripts/renovate-coverage.py matches exact names only: {rule}"
+
     # Everything Renovate extracts has an entry.
     for dep in facts["extraction"]["deps"]:
         assert any(dep["depName"] in coverage.deps_of(r) for r in answered(rows, dep["file"])), \

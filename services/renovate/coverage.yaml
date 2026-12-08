@@ -170,6 +170,7 @@ components:
   pin: 'repository: postgres\n\s+tag: "(?P<version>[^"@]+)@sha256:'
   dep: docker.io/postgres
   app: openproject
+  constraint: the client of the shared cluster's major (patroni_postgresql_version); majors are switched off for it
 - component: OpenProject cache (memcached)
   runs: k3s (openproject)
   file: services/openproject/values.yaml

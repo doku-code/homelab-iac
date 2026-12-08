@@ -232,6 +232,19 @@
       "prBodyNotes": [
         "The chart and the image move together: `services/argocd/apps/wiki.yaml` targetRevision and `services/wiki/values.yaml` image tag are the same version, the digest is the tag's (tests/renovate.py, tests/wiki.py). Before merging: the upgrade section of docs/guides/wiki.md (database backup first; checks after Argo CD has reconciled)."
       ]
+    },
+    {
+      "description": "The OpenProject seeder's PostgreSQL image is a client (pg_isready) of the shared cluster: its major is the cluster's (ansible/roles/patroni_postgresql, patroni_postgresql_version), which moves by the major upgrade procedure, never by this pull request",
+      "matchFileNames": [
+        "services/openproject/values.yaml"
+      ],
+      "matchPackageNames": [
+        "docker.io/postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     }
   ]
 }

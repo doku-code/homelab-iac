@@ -155,9 +155,30 @@ def view(page):
     return head + "\n".join(table)
 
 
+UPDATE_RULE_KEYS = {"description", "matchFileNames", "matchPackageNames", "matchUpdateTypes", "enabled"}
+
+
+def update_rules():
+    """The rules of renovate.json that switch off some updates of a dependency (matchUpdateTypes, enabled: false).
+    Renovate applies them after the report records its lookups (45.14.1, workers/repository/updates/flatten.js), so
+    the report still lists those updates: they are dropped here. Only exact file and package names are understood;
+    tests/renovate-coverage.py refuses any other key in such a rule."""
+    config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+    return [r for r in config["packageRules"] if r.get("matchUpdateTypes") and r.get("enabled") is False]
+
+
+def dropped(rules, package_file, dep, update):
+    return any(update.get("updateType") in rule["matchUpdateTypes"]
+               and package_file in rule.get("matchFileNames", [package_file])
+               and dep.get("packageName", dep.get("depName")) in rule.get("matchPackageNames", [dep.get("packageName", dep.get("depName"))])
+               for rule in rules)
+
+
 def from_report(path):
-    """The dependencies of a Renovate --report-type=file report, without structure (API versions, OS packages)."""
+    """The dependencies of a Renovate --report-type=file report, without structure (API versions, OS packages), and
+    without the updates renovate.json switches off."""
     report = json.loads(Path(path).read_text(encoding="utf-8"))
+    rules = update_rules()
     deps = []
     for repository in report["repositories"].values():
         for manager, files in repository["packageFiles"].items():
@@ -171,7 +192,8 @@ def from_report(path):
                                  "datasource": dep.get("datasource") or "", "currentValue": dep.get("currentValue"),
                                  "skip": dep.get("skipReason") or "",
                                  "updates": sorted({f"{u['newValue']} ({u['updateType']})" for u in dep.get("updates", [])
-                                                    if u.get("newValue") and u.get("updateType") not in ("pin", "pinDigest")})})
+                                                    if u.get("newValue") and u.get("updateType") not in ("pin", "pinDigest")
+                                                    and not dropped(rules, package_file["packageFile"], dep, u)})})
     return sorted(deps, key=lambda d: (d["file"], d["manager"], d["depName"] or "", str(d["currentValue"])))
 
 
