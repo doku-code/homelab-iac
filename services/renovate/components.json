@@ -576,7 +576,7 @@
    "deps": [
     "docker.io/vaultwarden/server"
    ],
-   "desired": "1.37.2",
+   "desired": "1.37.5",
    "files": [
     "ansible/roles/vaultwarden/defaults/main.yml"
    ],
@@ -624,7 +624,7 @@
    "deps": [
     "docker.io/prom/alertmanager"
    ],
-   "desired": "v0.35.0",
+   "desired": "v0.35.1",
    "files": [
     "ansible/roles/observability/defaults/main.yml"
    ],
