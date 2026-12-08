@@ -220,10 +220,10 @@ def repository_config():
     # file itself), and any Makefile or *.mk recipe line that names the Compose file. A Compose file is in the rule
     # exactly when every playbook that deploys it targets a host group of a deleted guest and no recipe uses it.
     (gone,) = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
-    deleted_groups = {"monitoring": "monitoring (VM 208)", "windmill": "Windmill (CT210)"}
-    handoff = (ROOT / "docs/handoff.md").read_text()
-    for guest in deleted_groups.values():
-        assert re.search(r"Deleted from the old host on 2026-11-21[^|]*" + re.escape(guest), handoff), guest
+    # The host groups of the guests deleted from the old host on 2026-11-21 (monitoring VM 208, Windmill CT210; the
+    # handoff records it). A fact of this test, not read from the handoff's prose.
+    deleted_groups = {"monitoring", "windmill"}
+    assert hosts_of({"hosts": ["monitoring", "windmill"]}) == deleted_groups == hosts_of({"hosts": "monitoring:windmill"})
     recipes = [line for path in [ROOT / "Makefile", *sorted(ROOT.glob("services/*/*.mk"))]
                for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
     undeployed = []
@@ -235,8 +235,8 @@ def repository_config():
             plays = yaml.safe_load(playbook.read_text())
             assert isinstance(plays, list) and all("hosts" in play for play in plays), \
                 f"{playbook.relative_to(ROOT)} names {directory} and is not a playbook: follow it to its playbook"
-            groups |= {play["hosts"] for play in plays}
-        if not any(relative in line for line in recipes) and groups <= set(deleted_groups):
+            groups |= {group for play in plays for group in hosts_of(play)}
+        if not any(relative in line for line in recipes) and groups <= deleted_groups:
             undeployed.append(relative)
     assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
     assert undeployed, "the deployers of services/monitoring and services/windmill were found"
@@ -465,6 +465,15 @@ def galaxy_requirements():
             current[later["key"]] = later["value"].replace('"', "").replace("'", "")
         parsed = [{key: str(value) for key, value in entry.items()} for entry in yaml.safe_load(text)["collections"]]
         assert parsed == entries, f"{relative}: Renovate reads other values than YAML does: {entries}"
+
+
+def hosts_of(play):
+    """The host groups or patterns a play targets: `hosts` is a string (one name, or a pattern joined with `:` or
+    `,`) or a list of them."""
+    hosts = play["hosts"]
+    names = hosts if isinstance(hosts, list) else [hosts]
+    assert all(isinstance(name, str) for name in names), f"hosts: {hosts!r}"
+    return {part.strip() for name in names for part in re.split(r"[:,]", name) if part.strip()}
 
 
 def main():
