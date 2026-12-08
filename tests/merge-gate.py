@@ -1062,11 +1062,18 @@ def lock_text(source, version, zh, h1=("h1:K8NuSgN6Yz3bm72phs75M4x46pQru2L+gSUs8
 
 def check_providers(tmp: Path):
     """TASK-119: the lock files read as data, the mirror the role lays out, and every refusal naming the role."""
-    # The repository's own lock files: one version of one provider on both registries, each with zh hashes.
-    locks, problems = M.provider_locks(ROOT, committed=M.commit_of(ROOT, "HEAD"))
-    assert problems == [], problems
+    # The repository's own lock files: one version of one provider on both registries, each with zh hashes. They are
+    # read from a copy of the tracked files, never through the parser's git on this checkout: that git takes no global
+    # configuration (so no safe.directory), and a CI job's checkout belongs to another uid than the job, which git
+    # then refuses. The committed reading is exercised on the toy repositories of check_provider_roots.
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.terraform.lock.hcl"], capture_output=True,
                              text=True, check=True).stdout.split()
+    own = tmp / "own"
+    for rel in tracked:
+        (own / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, own / rel)
+    locks, problems = M.provider_locks(own)
+    assert problems == [], problems
     assert tracked and sorted(f for e in locks.values() for f in e["files"]) == sorted(tracked), "every lock file, read once"
     assert {k[0] for k in locks} <= set(M.PROVIDER_HOSTS) and all(len(e["zh"]) >= 1 for e in locks.values())
     # The CLI's list (run over toy repositories in check_provider_roots: a gate's checkout has no refs/heads/main).
