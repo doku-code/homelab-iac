@@ -40,7 +40,7 @@ program:
   repo: homelab-iac
   stage: implementation
   agent: 'claude-worker session, claude-opus-5-5 at medium, 2026-12-08'
-  workspace: ''
+  workspace: /srv/agent-work/task-133-homepage-audit
   branch: worktree-task-133-homepage-audit
   pr: ''
   ci: none
