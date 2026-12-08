@@ -4,7 +4,7 @@
 # (scripts/ci-runner-pool-preflight.py; try a size or a node first with make ci-runner-pool-preflight).
 # The node is the operator's choice from that output (by the repository's figures pve-lab is refused even at 5 GiB);
 # the placeholder fails validation until it is replaced.
-# Allocation: the CI runner block (VMIDs 303-305, 192.168.0.33-35); reserve VMID 304 and 192.168.0.34 in NetBox
+# Allocation: the CI runner block (VMIDs 303-304, 192.168.0.33-34; 305/.35 is the validation guest's); reserve VMID 304 and 192.168.0.34 in NetBox
 # before the first plan (the plan target's allocation check reads NetBox).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 

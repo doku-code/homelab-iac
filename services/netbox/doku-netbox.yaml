@@ -76,6 +76,9 @@ roles:
 - name: CI runner
   slug: ci-runner
   color: ffeb3b
+- name: Validation guest
+  slug: validation-guest
+  color: 795548
 - name: Admin workstation
   slug: admin-workstation
   color: 00bcd4
@@ -147,9 +150,13 @@ prefixes:
   description: 'Disposable-VM workflow (TASK-058): slots lab-disp-01..04 at .241-.244 (VMIDs 901-904, pve-lab), above the DHCP pool; agents may write metrics and logs (ansible/vars/edge.yml)'
 ranges:
 - start: 192.168.0.33
-  end: 192.168.0.35
+  end: 192.168.0.34
   role: ci-runner
-  description: 'CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner; .34-.35 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)'
+  description: 'CI runners (VMIDs 303-304): .33 ci-runner-01, the trusted runner; .34 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)'
+- start: 192.168.0.35
+  end: 192.168.0.35
+  role: validation-guest
+  description: 'The merge gate''s validation guest (VMID 305, root validation-guest, TASK-118, not applied yet): the CI block''s last slot; no credential'
 - start: 192.168.0.40
   end: 192.168.0.49
   role: k3s-server
@@ -312,6 +319,23 @@ config_contexts:
         cores: 1
         memory_mb: 256
         disk_gb: 4
+- name: role-validation-guest
+  description: Provisioning rules of the merge gate's validation guest (terraform/stacks/validation-guest)
+  roles:
+  - validation-guest
+  data:
+    provisioning:
+      opentofu_root: terraform/stacks/validation-guest
+      ansible_group: validation_guest
+      vmid_range:
+      - 305
+      - 305
+      proxmox_hosts:
+      - pve-compute
+      minimum:
+        cores: 2
+        memory_mb: 4096
+        disk_gb: 32
 - name: role-secrets
   description: Provisioning rules of the secret store's VM (terraform/stacks/phase)
   roles:
@@ -1146,6 +1170,11 @@ iac:
   - root: ci-runner-pool
     group: ci_runner
     role: ci-runner
+    platform: debian-13
+    unapplied: true
+  - root: validation-guest
+    group: validation_guest
+    role: validation-guest
     platform: debian-13
     unapplied: true
   - root: k3s

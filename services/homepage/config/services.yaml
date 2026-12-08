@@ -45,6 +45,13 @@
         icon: forgejo.png
         href: https://git.doku-lab.net/Homelab/homelab-iac/actions
         description: Forgejo Actions · runner VMs · opens the job list
+    # The merge gate's validation guest (TASK-118): no interface of its own; the card opens its guide in the wiki and its
+    # status line says whether the observability VM scrapes it (metrics/sources.json, kind "hosts").
+    - Validation guest:
+        id: validation-guest-service
+        icon: debian-linux.png
+        href: https://wiki.doku-lab.net/docs/guides/validation-guest
+        description: Merge gate's steps units · pve-compute · no credentials
     - Windmill:
         id: windmill-service
         icon: windmill.png

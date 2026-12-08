@@ -135,6 +135,29 @@ classes:
     not_managed:
       - origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version
 
+  - id: validation-guest
+    title: The merge gate's validation guest
+    os: Debian 13 (cloud image), VM
+    members:
+      - {group: validation_guest}
+    mechanism: unattended-upgrades
+    source: >-
+      role validation_guest installs and enables it (20auto-upgrades, Debian's security origins as packaged) and turns the
+      automatic reboot off (52validation-guest-no-reboot)
+    verified: false
+    owner: role validation_guest; operator for reboots
+    restarts: >-
+      A reboot kills a running gate unit: the lead's integration fails with its own message and the lead runs it again
+      (or locally); nothing else depends on the guest. An upgrade of git, python3 or bash under a running gate is not
+      covered by the tools check, which verifies /opt/merge-gate-tools only.
+    window: none defined
+    proposal: weekly, when no integration runs (the integration lock on the workstation is free)
+    pending_reboot: /run/reboot-required; running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
+    collected: true
+    not_managed:
+      - when the daily upgrade runs relative to a gate run (apt's timers, not the integration lock)
+
   - id: debian-service-containers
     title: Debian service containers (LXC)
     os: Debian 13 (Proxmox debian-13-standard template), containers

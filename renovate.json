@@ -75,6 +75,7 @@
         "terraform/stacks/pve-media/**",
         "terraform/stacks/pve-media-storage/**",
         "terraform/stacks/storage/**",
+        "terraform/stacks/validation-guest/**",
         "terraform/stacks/vaultwarden/**"
       ],
       "matchDatasources": [
@@ -106,6 +107,7 @@
         "terraform/stacks/pve-media/**",
         "terraform/stacks/pve-media-storage/**",
         "terraform/stacks/storage/**",
+        "terraform/stacks/validation-guest/**",
         "terraform/stacks/vaultwarden/**"
       ],
       "matchPackageNames": [
@@ -118,7 +120,8 @@
       "matchFileNames": [
         "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
-        "terraform/stacks/disposable-vm/**"
+        "terraform/stacks/disposable-vm/**",
+        "terraform/stacks/validation-guest/**"
       ],
       "matchPackageNames": [
         "bpg/proxmox"

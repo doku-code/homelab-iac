@@ -1,0 +1,88 @@
+---
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md): the lead runs the gate's steps units
+# here over SSH, as it runs them on the workstation. The guest can run those units and nothing else: no Forgejo runner,
+# no registration, no token, no credential, no checkout of its own, no cache a candidate can write and a later run reads.
+
+# The one account the lead drives the guest as (the interface with scripts/lead-integrate.sh's remote runner): it
+# plays the lead's part of the agent_worker role's merge_gate tasks (owner of /srv/merge-gate, member of the gate's
+# group) and may run, as root and without a password, only the commands lead-integrate.sh runs with `sudo -n`.
+validation_guest_driver: gate-driver
+# Its public key, read on the controller from this file (the lead generates the pair and keeps the private half in
+# .local/; nothing secret in Git). Ed25519, one line; `make validation-guest-configure` passes the path.
+validation_guest_driver_key_file: ""
+# The only source address of SSH (the driving account and Ansible's debian): the operator workstation mgmt-control-01.
+validation_guest_lead_address: 192.168.0.39
+# The only reader of the node exporter (services/observability/infrastructure.alloy scrapes it; nothing is pushed).
+validation_guest_metrics_reader: 192.168.0.55
+# What the guest itself may reach on the LAN (everything else private is dropped, the internet is not): the LAN
+# resolver (the guest's resolv.conf; the lead's --unit-network resolves git.doku-lab.net through it) and the edge
+# pair's shared address, for git.doku-lab.net over HTTPS only (the DokuLab package index and the doku.infra release
+# the steps install). See the guide's "Packet filter" for each rule's reason.
+validation_guest_resolver: 192.168.0.20
+validation_guest_edge_address: 192.168.0.21
+validation_guest_edge_ports: [443]
+# Denied destinations when the gate's own --unit-network list is not available (check mode, before the first proof):
+# scripts/merge-gate-steps.py GATE_NETWORK["deny"]. On a real run the role takes the IPAddressDeny= the proof derived
+# from main's parser instead, which adds this host's global IPv6 addresses and the site's public IPv4 (hairpin).
+validation_guest_denied_fallback:
+  - 127.0.0.0/8
+  - ::1/128
+  - 169.254.0.0/16
+  - fe80::/10
+  - 224.0.0.0/4
+  - ff00::/8
+  - 255.255.255.255/32
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - fc00::/7
+  - 64:ff9b::/96
+  - 64:ff9b:1::/48
+
+# What the steps call from /usr/bin (the gate's PATH is /usr/bin:/bin plus the verified tools): the Debian cloud image
+# lacks make, git, jq, zip and shasum (perl); procps, util-linux and tar are listed for the remote runner (pgrep,
+# flock, findmnt, tar) although the image has them; nodejs lets tests/renovate.py check the Renovate configuration instead of
+# skipping it. bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
+# and age (their cases skip themselves, as on the workstation), docker (the compose check uses the pinned
+# docker-compose binary).
+validation_guest_packages:
+  - acl
+  - ca-certificates
+  - curl
+  - file
+  - git
+  - jq
+  - make
+  - nftables
+  - nodejs
+  - openssh-client
+  - perl
+  - procps
+  - prometheus-node-exporter
+  - python3
+  - python3-venv
+  - python3-yaml
+  - sudo
+  - tar
+  - unattended-upgrades
+  - unzip
+  - util-linux
+  - xz-utils
+  - zip
+
+# The command lines scripts/lead-integrate.sh's remote runner runs with `sudo -n` (the runner review of TASK-118, item 4),
+# one sudoers command specification each: sudo 1.9.10 regular expressions over the whole argument string (`:` escaped
+# as sudoers requires), find as one exact line (a wildcard would admit -exec). They name the gate's root
+# /srv/merge-gate and user claude-gate (agent_worker's agent_gate_root and agent_gate_user): regenerate them if either
+# changes. systemd-run cannot be narrowed (later -p User= arguments are free), so this account is root on the guest
+# whatever the other rules say; what bounds it is the key only the lead holds, SSH from the workstation only, and a
+# guest that holds nothing worth taking (docs/guides/validation-guest.md). tests/validation-guest.py compares the
+# commands with the script's `sudo -n` lines.
+validation_guest_sudo_rules:
+  - /usr/bin/systemd-run
+  - '/usr/bin/systemctl ^stop -- merge-gate-[0-9a-f]{12}-(main|candidate)-steps-[0-9]+-[0-9]+\.service$'
+  - '/usr/bin/rm ^-rf --one-file-system -- /srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+$'
+  - '/usr/bin/install ^-d -o claude-gate -g claude-gate -m 0700 -- (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+) (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+)/home$'
+  - '/usr/bin/stat ^-c %U\:%G\:%a\:%F -- (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+)(/home)?$'
+  - /usr/bin/find / /tmp /var/tmp /dev/shm /run -mindepth 1 -xdev -path /srv/merge-gate/runs -prune -o -user claude-gate -print

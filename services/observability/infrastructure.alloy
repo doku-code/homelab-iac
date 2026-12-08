@@ -86,6 +86,18 @@ prometheus.scrape "ci_runners" {
 	forward_to      = [prometheus.relabel.ci_runners.receiver]
 }
 
+// The merge gate's validation guest (TASK-118, terraform/stacks/validation-guest): candidate code runs on it, so like
+// the CI runners it pushes nothing; its node exporter listens on the LAN address and its packet filter answers this
+// VM only (roles/validation_guest). Same series as the runners (their relabel); the Homepage card reads node_load1.
+prometheus.scrape "validation_guest" {
+	targets = [
+		{"__address__" = "192.168.0.35:9100", "instance" = "validation-01"},
+	]
+	job_name        = "validation-guest"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.ci_runners.receiver]
+}
+
 prometheus.relabel "ci_runners" {
 	forward_to = [prometheus.remote_write.default.receiver]
 
