@@ -13,6 +13,7 @@ editor: markdown
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
+| [Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks](/docs/reference/external/alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh) | api-reference | current | Alloy 1.22.0: a blackbox target block accepts labels (map, optional, since 1.0.0; exporter labels win, job is rewritten); alloy fmt checks syntax only, not unknown arguments. |
 | [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) | api-reference | current | proxmox_storage_nfs, proxmox_download_file and proxmox_datastores in provider 0.112.0, their replacement and checksum behaviour, mock limits, and the Proxmox privileges they need |
 | [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) | api-reference | current | Which pull requests need approval before their workflows run in Forgejo 17, who approves, trust and its expiry, pull_request_target; the API that lists jobs waiting for a label. |
 | [Forgejo 17.0.1: which workflow files Actions reads](/docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads) | api-reference | current | Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix |

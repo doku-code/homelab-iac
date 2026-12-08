@@ -1,6 +1,6 @@
 ---
 title: Tracing a failed request
-description: From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.
+description: How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is redacted before Loki.
 published: true
 tags:
 - guide
@@ -10,19 +10,69 @@ tags:
 - logging
 - traefik
 - authentik
+- probes
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Tracing a failed request
 
-> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [4185cfd9c297](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4185cfd9c297c72b5eb74bb0e6e1c10b41e7b879/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
+> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [8d845396172a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d845396172af82d2de52c1f1da4c0bede633626/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
 >
-> **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
+> **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
-A person clicks a card and gets nothing. This page says where each hop of that request leaves a line in Loki,
-what is removed from every line before it gets there, and how the pieces were rolled out (TASK-103).
+A person clicks a card and gets nothing. This page says how every name is checked the way a person meets it
+(TASK-104), where each hop of that request leaves a line in Loki, what is removed from every line before it gets
+there, and how the pieces were rolled out (TASK-103).
+
+## Synthetic access checks (TASK-104)
+
+A healthy pod, a readiness probe or an internal API call is not evidence that a person can use a service: the evidence
+is the path a person or a machine really takes (DNS, TLS, the front door, the sign-in, the application). Every name
+the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/dns.yml), what is met there:
+
+| `access` | What is met | Probe module (`infrastructure.alloy`, block `access`) |
+|---|---|---|
+| `page` | a page, after any redirect of the application itself (`/` to its own login page is fine) | `page`: redirects followed, a 2xx at the end, and not Authentik's sign-in page |
+| `sign-in` | someone not signed in ends on Authentik's sign-in page (forward authentication; `auth` itself) | `sign_in`: redirects followed, a 2xx at the end that is Authentik's flow page (`ak-flow-executor`) |
+| `refusal` | a machine endpoint that refuses an anonymous GET of its routed path with its declared `status`: metrics `/api/v1/write` 400, logs `/loki/api/v1/push` 405 (both expected, to be seen live), S3 `/` 403 | `refusal_<status>`: a GET, no body, no redirect followed, exactly that status. Never 404: the edge answers 404 for a route it lacks, so a lost route would pass |
+| `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
+| `retired` | still routed until its removal (Plane): not probed, not presented | none |
+| `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
+
+A machine path (and any probed path) must be one the service answers an anonymous client **without recording a
+failed sign-in**: Home Assistant, for one, counts every anonymous request under `/api/` as a failed login (a warning,
+a notification, and with a threshold a ban of the observability VM's address), so its probe asks `/manifest.json`.
+`tests/access.py` keeps the list of such paths (`FAILED_SIGN_IN`) and fails a declaration that asks for one.
+
+A probe follows at most ten redirects, so a loop fails; the certificate is verified (no `insecure_skip_verify`);
+no probe sends a credential, a cookie or a form, so none signs in or produces a failed sign-in. Each probed name also
+has a DNS probe that asks 192.168.0.20 for it and wants exactly the declared answer. All run every minute from
+infra-observability-01, a machine on the LAN like a person's. The labels `host`, `access`, `door` (edge, cluster,
+direct), `check` (http, dns) and `path` come from the declaration: one series per name, path and measure, never a
+label from a response or a redirect's query.
+
+- **Adding or changing a name**: edit its line in `ansible/vars/dns.yml` (with its answer), run
+  `scripts/access-probes.py` (writes the block of `services/observability/infrastructure.alloy`) and
+  `scripts/grafana-dashboards.py`, then `.venv/bin/python tests/access.py`. The test fails for a routed name, a
+  catalog site, a card or a blueprint whose name has no declaration, for a forward-authenticated name that is not
+  `sign-in`, for machine paths behind forward authentication, and for a card that presents a retired name or a
+  not-operational one as in service. The probes reach the VM with `make observability-agents` (the role
+  `alloy_agent` includes the file).
+- **Removing Plane** after its decommissioning: delete its line in `dns.yml` (with its route and its exemption in
+  `tests/service-integration.py`), rerun the two scripts.
+- **Reading it**: the dashboard *Accessibility* (`https://grafana.doku-lab.net/d/accessibility`, the Accessibility
+  card on Homepage) has one row per name and machine path: as declared now, the last status, redirects, answer time,
+  days to the certificate's end, the DNS answer and seven days of it. The card and the board's first stat count HTTP and
+  DNS probes together ("86 of 88 as declared"; the stat is green only at all of them, red at 0 of 0). The alerts are in the
+  [alert guide](/docs/guides/alerts#accessibility-task-104): a front door, the LAN's DNS or Authentik's sign-in down is one
+  alert, not one per name.
+- **What it does not show**: a signed-in session (that is [`scripts/sso-check.py`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/scripts/sso-check.py), on
+  demand), what a machine can do with its credential, names reached only by address (the `web` probes and
+  `ServiceNotAnswering` keep those, with the two health checks no declared path asks: `openproject`
+  `/health_checks/default` and `phase` `/api/health`; the `web` probes by name of grafana, authentik, netbox, wiki,
+  vaultwarden, forgejo and nextcloud were retired: the access probes ask the same URLs), and the view from outside the LAN (the public tunnel).
 
 ## What never reaches Loki
 

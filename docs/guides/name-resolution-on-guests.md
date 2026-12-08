@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Name resolution on guests
 
-> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [7d4272abd68f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d4272abd68f31f3feeb474892c874cab0b5b908/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
+> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [8d845396172a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d845396172af82d2de52c1f1da4c0bede633626/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
 >
 > **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [systemd-resolved 257 - server switching and routing domains](/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 
@@ -222,8 +222,8 @@ host first and checks the component.
 
 | Firing | Means | Do |
 | --- | --- | --- |
-| `ServiceNotAnswering` for several services and `InternalNamesNotResolving` for `infra-observability-01` | the probing guest cannot resolve; the services are probably up | below, on `infra-observability-01` |
-| `ServiceNotAnswering` alone | the services (or the edge) really do not answer | `EdgeDown`, the service's own page |
+| `AccessNotAsDeclared` for many names (and `ServiceNotAnswering` for `openproject` and `phase`) with `InternalNamesNotResolving` for `infra-observability-01` | the probing guest cannot resolve; the services are probably up | below, on `infra-observability-01` |
+| `AccessNotAsDeclared` or `ServiceNotAnswering` alone | the services (or the edge) really do not answer | `EdgeDown`, the service's own page, the [accessibility dashboard](/docs/guides/tracing-a-failed-request#synthetic-access-checks-task-104) |
 | `InternalNamesNotResolving` on many hosts and `LanDnsDown` | the DNS pair is down | the DNS guests |
 | `InternalNamesNotResolving` on one host, DNS probes fine | that host's resolver | below |
 

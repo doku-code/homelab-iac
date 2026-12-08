@@ -8,15 +8,15 @@ tags:
 - service
 - homepage
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Adding a service
 
-> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [43922bd7dc3b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/43922bd7dc3b08767809f5a8c231badf82f0f650/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
+> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [5777a261ad55](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5777a261ad55687e3d0f7ecc9e681cfe0ffb72e1/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
 >
-> **Related:** [TASK-062 — Service integration contract: Homepage, catalog and platform integration for every deployed service](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)
+> **Related:** [TASK-062 — Service integration contract: Homepage, catalog and platform integration for every deployed service](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)
 
 A service is deployed when it runs; it is **operationally complete** when it has every integration below that
 applies to it. The rule is the *service integration contract* of [`AGENTS.md`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/AGENTS.md); this guide is its
@@ -41,6 +41,13 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       schedule's interval plus the Job's deadline, so one missed run shows as late), or a widget of its own.
 - [ ] **DNS, TLS and route**: the name in `ansible/vars/dns.yml`; a Traefik route in k3s with the wildcard
       certificate, or an entry in `ansible/vars/edge.yml` for a backend outside k3s (`tests/edge.py`).
+- [ ] **Accessibility evidence** (TASK-104): each name's `access` in its line of `ansible/vars/dns.yml`: `page`
+      (its own page or login page), `sign-in` (forward authentication: someone not signed in ends on Authentik's
+      sign-in page) or `refusal` (a machine endpoint), plus the `machine:` paths machines use (APIs, registry,
+      health), which never redirect to a sign-in. Run `scripts/access-probes.py` and `scripts/grafana-dashboards.py`;
+      `tests/access.py` fails for a routed name without a declaration and for a declaration that the catalog, the
+      card, the route or Authentik's lists contradict. After deployment the evidence is the name's rows on the
+      *Accessibility* dashboard as declared (not a healthy pod), recorded in the task with the time it was read.
 - [ ] **Authentication** as ADR-017: Authentik blueprint, its name in `AUTHENTIK_CLIENTS` (or
       `AUTHENTIK_FORWARD_AUTH`) and its entry in `tests/authentik.py`; local administrator kept.
 - [ ] **Credentials** in the secret store (Phase, `scripts/secrets.py`), written to the cluster by an approved

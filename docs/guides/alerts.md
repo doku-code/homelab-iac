@@ -16,9 +16,9 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [71315b14c6b5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/71315b14c6b57189eb62664b839e82f73c505db6/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [01eadab72bdd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/01eadab72bdde57f331bc65b0a8c0c862d2a078a/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
-> **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests)
+> **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
 The rules are `services/observability/alerts.yml`, evaluated every minute by vmalert on `infra-observability-01`
 (outside k3s, [ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k));
@@ -155,6 +155,38 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.
+- Accessibility (TASK-104): `EdgeDown` holds `AccessNotAsDeclared`, `AccessCertificateExpiring`, `AccessSlow` and
+  `AuthentikSignInUnavailable` of the names behind the edge (`door="edge"`) and, directly, the `AccessNotAsDeclared`
+  of every sign-in name (their chain ends at `auth.doku-lab.net`, through the edge, whatever their door: Alertmanager's
+  documentation does not say that an inhibited alert still inhibits, although its inhibitor caches every source
+  alert, `inhibit/inhibit.go`); `ClusterIngressDown` those behind k3s's ingress (`door="cluster"`); neither holds
+  `AccessDnsAnswerChanged` (the DNS probes go through no door). `LanDnsDown` holds all of them;
+  `AuthentikSignInUnavailable` the `AccessNotAsDeclared` of every sign-in name and of `auth.doku-lab.net`'s own
+  machine paths; `HostSilent` and `ProxmoxHostSilent` the `AccessNotAsDeclared` of a name that is that host
+  (`monitored` in `ansible/vars/dns.yml`, carried as `instance`; the card and the board still count it as failed);
+  `EdgeCertificateExpiring` the edge's `AccessCertificateExpiring`. An outage of the edge, of Authentik or of a
+  Proxmox host is one alert (`tests/access.py` checks both readings of the inhibition), once it has settled: when a
+  Proxmox host stops, its name's `AccessNotAsDeclared` fires about a minute before `ProxmoxHostSilent` does and is
+  delivered once in between.
+
+## Accessibility (TASK-104)
+
+Each user-facing name, as a person or a machine meets it: what it is declared to be in `ansible/vars/dns.yml`
+(`access`), probed every minute from infra-observability-01 through the LAN's DNS and the name's front door
+([tracing a failed request](/docs/guides/tracing-a-failed-request#synthetic-access-checks-task-104)). The labels `host`,
+`access`, `door` (edge, cluster, direct) and `path` say which name and what was expected.
+
+| Alert | Severity | Means | Read first |
+|---|---|---|---|
+| `AccessNotAsDeclared` | warning | a name or machine path has not answered as declared for 5 minutes; the value is its last HTTP status (0: no answer, TLS, a redirect loop; 200 on a page: it ended on Authentik's sign-in; 200 on a sign-in name: it ended elsewhere; 30x on a machine path: a redirect) | the accessibility dashboard's row, then the access lines of [tracing a failed request](/docs/guides/tracing-a-failed-request) |
+| `AuthentikSignInUnavailable` | critical | `https://auth.doku-lab.net` does not lead to Authentik's sign-in page for 5 minutes: nobody signs in anywhere | `docker compose ps` and `docker compose logs server` in `/opt/authentik` on infra-identity-01; the edge's route `auth` |
+| `ClusterIngressDown` | critical | 192.168.0.45:443 accepts no connection for 2 minutes: every name of an application in k3s is down | Traefik's pods in `kube-system`, kube-vip, `KubernetesApiDown` |
+| `AccessCertificateExpiring` | warning, daily | a certificate served through a front door ends within 14 days (one alert per door; sign-in chains not counted: their last hop is Authentik's, at the edge) | edge: `make edge-status`; cluster: cert-manager's Certificate |
+| `AccessDnsAnswerChanged` | warning, daily | the LAN's DNS has not answered a name with exactly its declared address for 10 minutes | `dig @192.168.0.20 <name>`; `make dns-configure` restores Git's answers |
+| `AccessSlow` | warning, daily | a name answers as declared but took over 3 s on average for 15 minutes | the dashboard's answer time; the backend's own metrics |
+
+Retired names (Plane) and names that are not operational (PBS while it is installed, dropper) are not probed: no
+alert can come from them, and the dashboard lists them as such.
 
 ## Kubernetes alerts with kube-state-metrics down
 
