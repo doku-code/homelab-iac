@@ -219,8 +219,10 @@ def repository_config():
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
     (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]
     files = re.compile("|".join(p.strip("/") for p in manager["managerFilePatterns"]))
-    (match,) = manager["matchStrings"]
+    match, make_form = manager["matchStrings"]
     match = re.compile(js_to_python_regex(match))
+    assert not match.search((ROOT / "Makefile").read_text()) and not re.search(js_to_python_regex(make_form), (ROOT / "ansible/roles/k3s/defaults/main.yml").read_text()), \
+        "each form reads its own kind of file only"
     found = {}
     for path in sorted(ROOT.glob("ansible/**/*.yml")):
         relative = path.relative_to(ROOT).as_posix()
@@ -287,6 +289,43 @@ def wiki_image():
     assert "upgrade section" in group["prBodyNotes"][0]
 
 
+def makefile_charts():
+    """The chart pins of the Makefile (TASK-130) are what the install targets and the offline tests use beside the Argo
+    CD applications (tests/argocd.py PINS). Renovate read only the applications, so a chart update left the Makefile
+    behind (pull request 6, kube-state-metrics 9.1.0 -> 9.1.1, passes CI: tests/argocd.py is not in validate.yml).
+    Every chart pin is now annotated with the chart and repository of its application: the same depName gives the
+    same branch, so the two move in one pull request; and their versions are equal here, in CI."""
+    config = json.loads((ROOT / "renovate.json").read_text())
+    (manager,) = [m for m in config["customManagers"] if "/^Makefile$/" in m["managerFilePatterns"]]
+    form = re.compile(js_to_python_regex(manager["matchStrings"][1]))
+    makefile = (ROOT / "Makefile").read_text()
+    deps = {m["depName"]: m.groupdict() for m in form.finditer(makefile)}
+    assert len(deps) == makefile.count("# renovate:"), "every Makefile annotation sits right above its variable"
+    pins = re.findall(r"^([A-Z0-9_]+_CHART(?:_VERSION)?) := (\S+)$", makefile, re.M)
+    assert {value for _, value in pins} <= {d["currentValue"] for d in deps.values()} and len(pins) == len(deps), \
+        "every chart pin of the Makefile is annotated"
+
+    def make_var(name):
+        return re.search(rf"^{name} := (\S+)$", makefile, re.M).group(1)
+
+    for dep in deps.values():
+        assert dep["datasource"] == "helm" and dep["registryUrl"] in {make_var(v) for v in re.findall(r"^([A-Z0-9_]+_REPO) :=", makefile, re.M)}
+    # Where Argo CD runs the chart: an application source, or the helmCharts of a kustomization it applies.
+    deployed = {}
+    for path in sorted((ROOT / "services/argocd/apps").glob("*.yaml")):
+        spec = yaml.safe_load(path.read_text())["spec"]
+        for source in spec.get("sources", [spec.get("source")]):
+            if source and source.get("chart"):
+                deployed[source["chart"]] = (source["repoURL"], source["targetRevision"])
+    for path in sorted((ROOT / "services").glob("*/kustomization.yaml")):
+        for chart in yaml.safe_load(path.read_text()).get("helmCharts", []):
+            deployed[chart["name"]] = (chart["repo"], chart["version"])
+    for name, dep in deps.items():
+        if name == "argo-cd":
+            continue  # installed by `make argocd-deploy`, not by itself: the Makefile is its only pin
+        assert deployed.get(name) == (dep["registryUrl"], dep["currentValue"]), f"{name}: Makefile and Argo CD differ: {deployed.get(name)}"
+
+
 def galaxy_requirements():
     """Every galaxy requirements file reads, line by line, as Renovate's ansible-galaxy manager reads it (45.14.1,
     lib/modules/manager/ansible-galaxy/util.ts): the first line of an entry takes the rest of the line as its value,
@@ -321,6 +360,7 @@ def main():
     repository_config()
     wiki_image()
     galaxy_requirements()
+    makefile_charts()
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
           "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "

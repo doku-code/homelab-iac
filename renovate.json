@@ -16,13 +16,15 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pins in Ansible defaults and vars annotated with '# renovate: datasource=... depName=...' on the line above",
+      "description": "Pins annotated with '# renovate: datasource=... depName=... [registryUrl=...] [versioning=...] [extractVersion=...]' on the line above: a YAML key in Ansible defaults and vars, a 'NAME := value' variable in the Makefile (the chart pins the offline tests and the install targets read, moved in the same branch as the Argo CD application of the same chart)",
       "managerFilePatterns": [
         "/^ansible/roles/[^/]+/defaults/main\\.ya?ml$/",
-        "/^ansible/vars/[^/]+\\.ya?ml$/"
+        "/^ansible/vars/[^/]+\\.ya?ml$/",
+        "/^Makefile$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?"
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?",
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n[A-Z0-9_]+ := (?<currentValue>\\S+)"
       ]
     },
     {

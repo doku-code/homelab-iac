@@ -1310,6 +1310,7 @@ k3s-cluster-configure:
 # the doku-lab kubeconfig until Argo CD takes over (M009). The admin login token goes to the secret store.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=headlamp registryUrl=https://kubernetes-sigs.github.io/headlamp/
 HEADLAMP_CHART_VERSION := 0.46.0
 HEADLAMP_REPO := https://kubernetes-sigs.github.io/headlamp/
 # The same issuer and client the API servers accept (ansible/roles/k3s/defaults/main.yml).
@@ -1425,6 +1426,7 @@ phase-configure:
 # The deployed certificate must be the one in keys/k3s-ingress.crt, which the workstation trusts.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
 INGRESS_CERT_MANAGER_CHART := v1.21.3
 INGRESS_CERT_MANAGER_REPO := https://charts.jetstack.io
 
@@ -1463,6 +1465,7 @@ ingress-tls-deploy:
 
 STORAGE_DIR := terraform/stacks/storage
 STORAGE_PLAN := storage.tfplan
+# renovate: datasource=helm depName=csi-driver-nfs registryUrl=https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 STORAGE_CSI_CHART_VERSION := 4.13.6
 STORAGE_CSI_REPO := https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
 
@@ -1713,7 +1716,9 @@ postgresql-restore-drill:
 # ─────────────────────────────────────────────
 
 OBS_DIR := services/observability
+# renovate: datasource=helm depName=kube-state-metrics registryUrl=https://prometheus-community.github.io/helm-charts
 OBS_KSM_CHART := 9.1.0
+# renovate: datasource=helm depName=alloy registryUrl=https://grafana.github.io/helm-charts
 OBS_ALLOY_CHART := 1.16.0
 OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
@@ -2604,6 +2609,7 @@ media-backup:
 # Forgejo. Argo CD itself is installed from the workstation: on a rebuilt cluster it is what deploys the rest.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
 ARGOCD_CHART_VERSION := 10.18.1
 ARGOCD_REPO := https://argoproj.github.io/argo-helm
 ARGOCD_HELM_ARGS := argocd argo-cd --repo $(ARGOCD_REPO) --version $(ARGOCD_CHART_VERSION) --namespace argocd -f services/argocd/values.yaml
@@ -3025,6 +3031,7 @@ openproject-migrate-verify:
 # Community Edition (exception to ADR-017, docs/guides/plane.md).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=plane-ce registryUrl=https://helm.plane.so
 PLANE_CHART_VERSION := 1.9.2
 PLANE_REPO := https://helm.plane.so
 PLANE_SECRET_INPUTS := PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD
@@ -3183,6 +3190,7 @@ plane-objects-mirror-files:
 # argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=openproject registryUrl=https://charts.openproject.org
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
@@ -3387,6 +3395,7 @@ netbox-inventory:
 # shared PostgreSQL. The targets of services/windmill/targets.mk belong to the retired Compose deployment.
 # ─────────────────────────────────────────────
 
+# renovate: datasource=helm depName=windmill registryUrl=https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_K3S_CHART_VERSION := 4.0.324
 WINDMILL_K3S_REPO := https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py
