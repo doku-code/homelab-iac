@@ -2686,12 +2686,13 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply wiki-markdown wiki-markdown-apply wiki-markdown-restore wiki-rerender wiki-rerender-apply wiki-browser-check
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
 	$(VENV)/bin/python tests/wiki.py
 	$(VENV)/bin/python tests/forgejo-external-wiki.py
+	$(VENV)/bin/python tests/wiki-browser.py
 
 # The documentation maps (docs/home.md, docs/hubs; TASK-035): their tables and diagrams are written from the
 # files of the repository, nothing is read from a machine. Run docs-maps after changing what a map shows (an
@@ -2920,6 +2921,42 @@ wiki-theme:
 wiki-theme-apply:
 	@test "$(WIKI_THEME_APPROVED)" = yes || (echo "Approve the update of the wiki's theme with WIKI_THEME_APPROVED=yes" >&2; exit 1)
 	$(VENV)/bin/python scripts/wiki-admin.py theme --apply
+
+# The site's Markdown options (TASK-111, docs/guides/wiki.md "Markdown options"): MARKDOWN in scripts/wiki-admin.py,
+# so that the wiki reads the repository's Markdown as Forgejo does (a single newline is a space). wiki-markdown only
+# reads and prints what would change; wiki-markdown-apply saves the site's editors to .local/wiki-editors-*.json, sends
+# them whole with the options changed and reads them back (wiki-configure does it too); wiki-markdown-restore puts such a
+# file back (a plan; with WIKI_MARKDOWN_APPROVED=yes, applied). The stored renders keep the options they were made
+# with: wiki-rerender counts the export's pages, wiki-rerender-apply queues a render of each (WIKI_RERENDER_FLAGS=--all:
+# every page of the wiki); wiki-status shows when no job runs any more, then wiki-verify.
+#   scripts/secrets.py run /wiki -- make wiki-markdown
+#   scripts/secrets.py run /wiki -- make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes
+#   scripts/secrets.py run /wiki -- make wiki-markdown-restore WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json [WIKI_MARKDOWN_APPROVED=yes]
+#   scripts/secrets.py run /wiki -- make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes
+wiki-markdown:
+	$(VENV)/bin/python scripts/wiki-admin.py markdown
+
+wiki-markdown-apply:
+	@test "$(WIKI_MARKDOWN_APPROVED)" = yes || (echo "Approve the update of the wiki's Markdown options with WIKI_MARKDOWN_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py markdown --apply
+
+wiki-markdown-restore:
+	@test -n "$(WIKI_MARKDOWN_BACKUP)" || (echo "Name the copy to put back with WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py markdown --restore "$(WIKI_MARKDOWN_BACKUP)" $(if $(filter yes,$(WIKI_MARKDOWN_APPROVED)),--apply)
+
+wiki-rerender:
+	$(VENV)/bin/python scripts/wiki-admin.py rerender $(WIKI_RERENDER_FLAGS)
+
+wiki-rerender-apply:
+	@test "$(WIKI_RERENDER_APPROVED)" = yes || (echo "Approve a new render of the export's pages with WIKI_RERENDER_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py rerender --apply $(WIKI_RERENDER_FLAGS)
+
+# Read-only (TASK-111, TASK-129; docs/guides/wiki.md "In a browser"): a headless Firefox of its own reads the pages,
+# the side menu's addresses and the sign-in as a reader's browser shows them. Exit 1 on a failure, 2 when it cannot run
+# (no password, no geckodriver, port 4477 taken); facts and screenshots in .local/wiki-browser/.
+#   scripts/secrets.py run /wiki -- make wiki-browser-check [WIKI_BROWSER_PAGES="docs/guides/openproject …"]
+wiki-browser-check:
+	$(VENV)/bin/python scripts/wiki-browser-check.py $(WIKI_BROWSER_PAGES)
 
 # Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
 # more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any

@@ -7,6 +7,16 @@
   wiki-admin.py theme [--apply]
                             the site's theme (Charcoal Titanium, TASK-129) against what the wiki holds: without --apply only
                             reads and prints what would change; with it, writes what differs and reads it back
+  wiki-admin.py markdown [--apply]
+                            the site's Markdown options (MARKDOWN) against what the wiki holds: without --apply only reads
+                            and prints what would change; with it, saves the site's editors to .local/wiki-editors-*.json,
+                            sends them whole with the options changed, and requires to read back exactly that
+  wiki-admin.py markdown --restore FILE [--apply]
+                            puts back the editors such a file holds (plan without --apply), saved and read back the same way
+  wiki-admin.py rerender [--apply] [--all] [--tree DIR]
+                            the export's pages (the branch `wiki`, or the tree in DIR; --all: every page of the wiki)
+                            rendered again from their stored source after the Markdown options changed: without --apply
+                            only counts them; with it, queues one render per page
   wiki-admin.py sync        asks the wiki to pull now instead of at its next interval
   wiki-admin.py status      what the wiki holds against what the last export published, how its storage is doing (read-only)
   wiki-admin.py verify [--json] [--tree DIR]
@@ -76,6 +86,20 @@ THEME_SETTINGS = {"dark": True, "codeBlocksTheme": "", "baseFont": "inter", "con
 # Settings a version does not have: sent only from the first version they were read in (the schema of 3.5.0 has no
 # underlineLinks; a key it does not know would be stored but never read back, so every run would rewrite it).
 THEME_SINCE = {"underlineLinks": ((3, 8, 1), True)}
+# The site's Markdown options (editors.markdown.config, merged onto what is stored by PUT /_api/sites/{site}; the
+# renderer reads them in frontend/src/renderers/markdown.js of Wiki.js 3.8.1). The repository's Markdown is written for
+# CommonMark/GFM as Forgejo reads it; each option below is the value that reads it the same way, with what the source
+# says the other value does (docs/guides/wiki.md, "Markdown options"):
+# - lineBreaks: markdown-it's `breaks`, a single newline inside a paragraph becomes <br>. Git and Forgejo read it as a
+#   space; the sources wrap at about 120 columns, so on, every wrap showed as a break.
+# - underline: modules/markdown-it-underline.js renders emphasis written `_text_` as <u> instead of <em>.
+# - wikiLinks: modules/markdown-it-wikilinks.js takes `[[Page]]` as a link to /page; Forgejo shows the text.
+# - typographer: off as by default; on, it rewrites quotes and dashes (`--` to an en dash) that Git shows as written.
+# - allowHTML, linkify: on as by default, and kept on: the export writes a table cell's code as an HTML <code> element
+#   (for_the_wiki), and a bare URL is a link on Forgejo too (GFM autolinks).
+# Left to the site: multimdTable (guide, "Verifying the rendered pages": no exported page depends on it), quotes (used
+# only by the typographer), tabWidth and minimap (the editor), cjkFriendly and inlineMath (syntax the sources do not use).
+MARKDOWN = {"lineBreaks": False, "underline": False, "wikiLinks": False, "typographer": False, "allowHTML": True, "linkify": True}
 SSO_NAME = "Authentik"
 SSO_GROUP = "Administrators"  # Authentik lets only homelab-admins in; whoever signs in administers the wiki
 
@@ -186,6 +210,150 @@ def configure_theme(wiki, apply=True):
     return f"theme: updated {', '.join(sorted(change))}, read back{note}"
 
 
+def site_editors(wiki):
+    return (wiki.call("GET", f"/_api/sites/{wiki.site}") or {}).get("editors") or {}
+
+
+def first_change(held, sent, at="editors"):
+    """The first key (dotted, in sorted order) where two JSON values differ; None when they are equal."""
+    if isinstance(held, dict) and isinstance(sent, dict):
+        for key in sorted(set(held) | set(sent)):
+            if key not in held or key not in sent:
+                return f"{at}.{key}"
+            found = first_change(held[key], sent[key], f"{at}.{key}")
+            if found:
+                return found
+        return None
+    return None if held == sent else at
+
+
+def save_editors(wiki, editors):
+    """The site's `editors` as they were, to .local/ (mode 0600: site state, no secret), so that a change can be put
+    back with `markdown --restore <file> --apply`. Returns the path as printed."""
+    BACKUPS.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    for number in range(100):
+        path = BACKUPS / f"wiki-editors-{stamp}{'-' + str(number) if number else ''}.json"
+        try:
+            handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(handle, "w") as file:
+            json.dump({"site": wiki.site, "saved": stamp, "editors": editors}, file, indent=1, sort_keys=True)
+            file.write("\n")
+        return os.path.relpath(path) if Path.cwd() in path.parents else str(path)  # usable as given, from where it ran
+    raise Stop("markdown: no free name for the copy of the site's editors under .local/")
+
+
+def put_editors(wiki, editors, what):
+    """The whole `editors` object, saved first, then sent and read back: correct whether the server merges the update
+    onto what it holds (Wiki.js 3.8.1 models/sites.ts updateSite: lodash mergeWith, read in the source) or replaces it."""
+    saved = save_editors(wiki, site_editors(wiki))
+    try:
+        wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": editors})
+    except Stop as stop:
+        raise Stop(f"{what}: the update was refused ({stop}); what the wiki held before is in {saved}") from None
+    differing = first_change(site_editors(wiki), editors)
+    if differing:
+        raise Stop(f"{what}: the wiki holds other editors than sent, first at {differing} (read back after the update); "
+                   f"what it held before is in {saved}: wiki-admin.py markdown --restore {saved} --apply")
+    return saved
+
+
+def configure_markdown(wiki, apply=True):
+    """The site's Markdown options as MARKDOWN says. Reads the site's whole `editors`, changes only the keys of
+    editors.markdown.config that differ, sends the whole object back (after a copy of the old one to .local/) and
+    requires to read back exactly what it sent. A stored render keeps the options it was made with: `rerender`."""
+    held = site_editors(wiki)
+    config = ((held.get("markdown") if isinstance(held, dict) else None) or {}).get("config")
+    if not held or not isinstance(config, dict) or not config:
+        # Not filled in: a site without them is not the one this was written against, and sending a nearly empty
+        # object could replace what the server holds. Nothing is sent and no copy is written.
+        raise Stop("markdown: the site answers no editors.markdown.config (the wiki's version or its answer is not the "
+                   "expected one): nothing sent")
+    wanted = json.loads(json.dumps(held))
+    config = wanted["markdown"]["config"]
+    change = differs(config, MARKDOWN)
+    if not change:
+        return f"markdown: unchanged ({len(MARKDOWN)} options)"
+    shown = ", ".join(f"{k}={v!r}" for k, v in sorted(change.items()))
+    if not apply:
+        return f"markdown: would update {shown}"
+    config.update(change)
+    saved = put_editors(wiki, wanted, "markdown")
+    return (f"markdown: updated {', '.join(sorted(change))}, read back; the editors before are in {saved}; the stored renders "
+            "still have the old options: run `wiki-admin.py rerender --apply` (make wiki-rerender-apply)")
+
+
+def restore_markdown(wiki, file, apply=True):
+    """Puts back the `editors` a Markdown update saved (its file under .local/), whole, read back like the update. Only a
+    copy of ours is taken: a file named wiki-editors-*.json directly in the copies folder, not a link."""
+    given = Path(file)
+    if (given.is_symlink() or not re.fullmatch(r"wiki-editors-[0-9A-Za-z-]+\.json", given.name)
+            or given.resolve().parent != BACKUPS.resolve()):
+        raise Stop(f"markdown: {file} is not one of the copies in {BACKUPS} (wiki-editors-*.json, not a link)")
+    try:
+        saved = json.loads(Path(file).read_text())
+        editors = saved["editors"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Stop(f"markdown: {file} is not a copy of the site's editors ({error.__class__.__name__})") from None
+    if not isinstance(editors, dict) or saved.get("site") != wiki.site:
+        raise Stop(f"markdown: {file} holds the editors of site {saved.get('site')!r}, this wiki's is {wiki.site!r}")
+    differing = first_change(site_editors(wiki), editors)
+    if not differing:
+        return f"markdown: the site's editors already are those of {file}"
+    if not apply:
+        return f"markdown: would put back the editors of {file} (they differ first at {differing})"
+    before = put_editors(wiki, editors, "markdown")
+    return f"markdown: put back the editors of {file}, read back; the editors before are in {before}"
+
+
+RENDER_REFUSED = {
+    401: "the administrator's session was refused: sign in again",
+    403: "the administrator may not edit that page",
+    404: "the page is no longer in the wiki",
+    429: "the render route's rate limit: run again later (it queues every page again)",
+    503: "no Puppeteer extension: use Administration → Utilities → Rerender All Pages instead",
+}
+
+
+def rerender(wiki, apply=True, tree=None, every=False):
+    """The export's pages (or, with every=True, every page the tree lists) rendered again from their stored source,
+    through the wiki's render queue: POST /_api/sites/{site}/pages/{id}/render, one per page, which the source says
+    answers 202 and renders one page at a time in a headless browser (read in the 3.8.1 source, not observed)."""
+    if every:
+        ids, offset = [], 0
+        while True:
+            items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=page&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
+            ids += [item["id"] for item in items if item.get("type", "page") == "page" and item.get("id")]
+            if len(items) < TREE_LIMIT:
+                break
+            offset += TREE_LIMIT
+        which, absent = "page(s) of the wiki", 0
+    else:
+        exported_pages, _ = export_tree(tree)
+        ids, absent = [], 0
+        for path in sorted(exported_pages):
+            page = page_of(wiki, path)
+            # The path read back guards against queuing another page, as verify does.
+            if isinstance(page, dict) and page.get("id") and str(page.get("path", path)).strip("/") in (path, "" if path == "home" else path):
+                ids.append(page["id"])
+            else:
+                absent += 1
+        which = "page(s) of the export" + (f" ({absent} not in the wiki: run `make wiki-sync` first)" if absent else "")
+    if not apply:
+        return f"rerender: would queue {len(ids)} {which}"
+    for number, page in enumerate(ids, 1):
+        try:
+            wiki.call("POST", f"/_api/sites/{wiki.site}/pages/{page}/render", expect=(202,))
+        except Stop as stop:
+            code = re.search(r"HTTP (\d+)", str(stop))
+            reason = RENDER_REFUSED.get(int(code.group(1)), "") if code else ""
+            raise Stop(f"rerender: {number - 1} of {len(ids)} page(s) queued, then {stop}" + (f": {reason}" if reason else "")) from None
+    return (f"rerender: {len(ids)} {which} queued; the queue renders one page at a time: run `make wiki-verify` once "
+            "`make wiki-status` shows no job running")
+
+
 def configure_security(wiki):
     """Traefik ends TLS: the wiki must believe the forwarded scheme and address, or it builds http:// callback
     addresses and counts every visitor as the same client."""
@@ -271,7 +439,8 @@ def status(wiki):
         held = "the same" if pages == manifest["pages"] else "DIFFERENT: the pull is stale or failed, or pages were made in the wiki"
         pages = f"{pages}; the export of {commit} holds {manifest['pages']} ({held})"
     metrics = wiki.call("GET", "/_api/system/metrics") or {}
-    return (f"pages: {pages}\nmetrics endpoint: {'on at ' + str(metrics.get('path')) if metrics.get('isEnabled') else 'off'}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
+    jobs = int((wiki.call("GET", "/_api/system/info") or {}).get("activeWorkers") or 0)  # the render queue's drain among them
+    return (f"pages: {pages}\njobs running: {jobs}\nmetrics endpoint: {'on at ' + str(metrics.get('path')) if metrics.get('isEnabled') else 'off'}\nGit storage: {'enabled' if target['isEnabled'] else 'disabled'}, {state}, "
             f"{config.get('syncMode')} {config.get('branch')} every {storage.get('syncInterval')}\nsign-in: {', '.join(strategies)}")
 
 
@@ -285,6 +454,7 @@ def status(wiki):
 #   empty render until that runs, and a changed page keeps the previous render until then. `verify` checks that
 #   stored render; what a reader's browser draws from it (a diagram block, the page's scripts) is not checked.
 VERIFY_REPORT = Path(__file__).resolve().parent.parent / ".local/wiki-verify.json"
+BACKUPS = VERIFY_REPORT.parent  # .local/: the copies of the site's editors a Markdown update or restore saves first
 TREE_DEPTH, TREE_LIMIT = 10, 1000
 FRONT_MATTER = re.compile(r"\A---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)")
 LEADING_H1 = re.compile(r"\A#[ \t]+(.+?)[ \t#]*(?:\r?\n|\Z)")
@@ -298,6 +468,10 @@ PIPE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 KINDS = {
     "missing": "an exported page the wiki does not have",
     "extra": "a wiki page outside the export",
+    "folder-without-page": "a folder of the wiki's tree with no page at its own path: the menu links a folder to that path "
+                           "(navigationAutomation.ts, folderCreated), so the folder's entry answers \"This page does not exist "
+                           "yet\". The export writes an index for every folder it creates (folder_indexes), so this is a folder "
+                           "an earlier export left behind (its pages gone, the folder and its menu item kept)",
     "manifest": "the export's manifest does not count the files of the branch",
     "title": "the title differs from the export's",
     "source": "the stored source differs from the export (the pull did not apply)",
@@ -309,6 +483,10 @@ KINDS = {
     "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
+    "soft-break": "the stored render's paragraphs or list items hold more line breaks (<br>) than the stored source "
+                  "asks for there (a line ending in two spaces or a backslash, or a <br> tag, outside tables and code): a "
+                  "plain newline rendered as a break, the site's Markdown option lineBreaks on (or the render made while "
+                  "it was). Counted per page and kind of container (p, li), not placed: the detail gives both counts",
     "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
                  "take `{...}`; the export refuses them in this repository's pages, so this is an SDK page, a page that slipped "
                  "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
@@ -430,6 +608,9 @@ class Render(html.parser.HTMLParser):
         self.stack, self.capture = [], None
         self.items = {"headings": [], "cells": [], "code": [], "links": set()}
         self.hrefs, self.outside, self.prose, self.mermaid = [], [], [], []
+        # <br> in a list item and in any other paragraph, outside tables and code: what a soft line break renders as with
+        # lineBreaks. Kept apart so that a break a list item asks for cannot hide a paragraph's unasked one, or back.
+        self.breaks = {"li": 0, "p": 0}
         self.feed(text)
         self.close()
 
@@ -438,6 +619,8 @@ class Render(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "br" and self.inside("p", "li") and not self.inside("table", "pre", "code"):
+            self.breaks["li" if self.inside("li") else "p"] += 1
         if tag in self.BLOCK:
             self.outside.append("\n")
             self.prose.append("\n")
@@ -545,6 +728,20 @@ def wiki_pages(wiki):
         offset += TREE_LIMIT
 
 
+def wiki_folders(wiki):
+    """Every folder path the tree lists, with the number of entries it holds (childrenCount; None when not given)."""
+    folders, offset = {}, 0
+    while True:
+        items = wiki.call("GET", f"/_api/sites/{wiki.site}/tree?types=folder&depth={TREE_DEPTH}&limit={TREE_LIMIT}&offset={offset}") or []
+        for item in items:
+            if item.get("type") == "folder":
+                path = "/".join(part for part in (item.get("folderPath") or "", item["fileName"]) if part)
+                folders[path] = item.get("childrenCount")
+        if len(items) < TREE_LIMIT:
+            return folders
+        offset += TREE_LIMIT
+
+
 def page_of(wiki, path):
     query = urllib.parse.urlencode({"withContent": "true", "path": path})
     return wiki.call("GET", f"/_api/sites/{wiki.site}/pages/{path_hash(path or 'home')}?{query}", expect=(200, 404))
@@ -560,6 +757,73 @@ def link_target(page, href):
     if path.startswith("_"):
         return None  # the wiki's own routes (/_assets, /_api, ...)
     return path or "home"
+
+
+HARD_BREAK = re.compile(r"(?: {2,}|\\)$")
+
+
+LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d{1,9}[.)])(?:\s+|$)")
+QUOTE = re.compile(r"^ {0,3}(?:>[ ]?)+")
+THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+DELIMITER_ROW = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+
+
+def table_lines(bodies):
+    """The lines of GFM tables (header, delimiter row, rows up to a blank line), with or without outer pipes."""
+    found = set()
+    for number, body in enumerate(bodies):
+        if number and "|" in body and DELIMITER_ROW.match(body) and "|" in bodies[number - 1]:
+            found.update((number - 1, number))
+            after = number + 1
+            while after < len(bodies) and bodies[after].strip():
+                found.add(after)
+                after += 1
+    return found
+
+
+def hard_breaks(source):
+    """The line breaks a Markdown source asks for outside tables and code (fenced, indented or in a code span), per kind
+    of container as the render counts them ("li": inside a list item, "p": any other paragraph): a line ending in two
+    spaces or a backslash with text on the next line, and each <br> tag. What a render may show as <br> whatever the
+    lineBreaks option; any other <br> is a plain newline rendered as a break."""
+    count, fence, lines = {"li": 0, "p": 0}, None, source.split("\n")
+    bodies = [QUOTE.sub("", line) for line in lines]  # what is inside a blockquote is read as its own text
+    tables = table_lines(bodies)
+    in_list, indented_code, previous_blank = False, False, True
+    for number, line in enumerate(lines):
+        opening = FENCE.match(line)
+        if fence:
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not line.strip(" `~"):
+                fence = None
+            continue
+        if opening:
+            fence = opening.group(1)
+            continue
+        body = bodies[number]
+        blank = not body.strip()
+        indent = len(body) - len(body.lstrip(" "))
+        if THEMATIC.match(body):  # `* * *`, `- - -`, `___`: a rule, not a list item; it ends a list
+            in_list, previous_blank, indented_code = False, True, False
+            continue
+        item = LIST_ITEM.match(body)
+        if item:
+            in_list = True
+        elif in_list and previous_blank and not blank and indent < 2:
+            in_list = False  # a paragraph after a blank line, not indented under the item: the list has ended
+        # An indented code block: four spaces after a blank line, outside a list; it goes on while indented or blank.
+        if not in_list and not blank and indent >= 4 and (previous_blank or indented_code):
+            indented_code = True
+        elif not blank:
+            indented_code = False
+        previous_blank = blank
+        if indented_code or blank or number in tables or PIPE_ROW.match(body):
+            continue
+        kind = "li" if in_list else "p"
+        text = re.sub(r"(`+)[^`]*?\1", "", body)
+        count[kind] += len(re.findall(r"<br\s*/?>", text, re.I))
+        if HARD_BREAK.search(body) and number + 1 < len(lines) and bodies[number + 1].strip():
+            count[kind] += 1
+    return count
 
 
 def defects(path, render, pages):
@@ -681,6 +945,10 @@ def compare(path, raw, page, pages):
     lost = unshown_escapes(source, render, source_offset(raw, source))
     if lost:
         out.append(("escape-not-shown", lost))
+    asked = hard_breaks(source)
+    unasked = {kind: render.breaks[kind] - asked[kind] for kind in ("p", "li") if render.breaks[kind] > asked[kind]}
+    if unasked:
+        out.append(("soft-break", {"breaks": render.breaks, "asked": asked, "unasked": unasked}))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out
@@ -707,6 +975,8 @@ def verify(wiki, tree):
     for path, page in found.items():
         differences += [(path, kind, detail) for kind, detail in compare(path, exported_pages[path], page, held)]
     differences += [(path, "extra", None) for path in sorted(listed - set(exported_pages))]
+    differences += [(folder, "folder-without-page", {"entries": entries}) for folder, entries in sorted(wiki_folders(wiki).items())
+                    if folder not in held]
     order = list(KINDS)
     differences.sort(key=lambda d: (order.index(d[1]), d[0]))
     commit = next((r["commit"][:12] for r in (manifest or {}).get("repositories", []) if r.get("repository") == "Homelab/homelab-iac"), "?")
@@ -732,6 +1002,28 @@ def verify_options(options):
     return rest in ([], ["--json"])
 
 
+def valued(options, flag):
+    """options without `flag VALUE` (at most once, VALUE not an option); None when the flag has no value."""
+    rest = list(options)
+    if flag in rest:
+        at = rest.index(flag)
+        if at + 1 >= len(rest) or rest[at + 1].startswith("--"):
+            return None
+        del rest[at:at + 2]
+    return rest
+
+
+def markdown_options(options):
+    rest = valued(options, "--restore")
+    return rest in ([], ["--apply"])
+
+
+def rerender_options(options):
+    rest = valued(options, "--tree")
+    return rest is not None and len(set(rest)) == len(rest) and set(rest) <= {"--apply", "--all"} and not (
+        "--all" in rest and "--tree" in options)
+
+
 def run_verify(wiki, args):
     write_json = "--json" in args
     tree = args[args.index("--tree") + 1] if "--tree" in args else None
@@ -753,8 +1045,9 @@ def run_verify(wiki, args):
 
 def main(argv):
     options = argv[1:]
-    if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme") or (
-            options and not (argv[0] == "verify" and verify_options(options) or argv[0] == "theme" and options == ["--apply"])):
+    if not argv or argv[0] not in ("configure", "sync", "status", "verify", "theme", "markdown", "rerender") or (
+            options and not (argv[0] == "verify" and verify_options(options) or argv[0] == "theme" and options == ["--apply"] or
+                             argv[0] == "markdown" and markdown_options(options) or argv[0] == "rerender" and rerender_options(options))):
         print(__doc__, file=sys.stderr)
         return 2
     password = os.environ.get("WIKI_ADMIN_PASSWORD")
@@ -767,15 +1060,27 @@ def main(argv):
         wiki.sign_in(password)
         if argv[0] == "configure":
             for step in (configure_site, configure_security, configure_metrics, configure_storage, lambda w: configure_sso(w, secret),
-                         configure_theme, pull):
+                         configure_theme, configure_markdown, pull):
                 print(step(wiki))
         elif argv[0] == "sync":
             print(pull(wiki))
         elif argv[0] == "verify":
             return run_verify(wiki, options)
-        elif argv[0] == "theme":
-            wiki.read_only = options != ["--apply"]  # the plan only reads: anything but a GET is refused
-            print(configure_theme(wiki, apply=not wiki.read_only))
+        elif argv[0] in ("theme", "markdown", "rerender"):
+            wiki.read_only = "--apply" not in options  # the plan only reads: anything but a GET is refused
+            apply = not wiki.read_only
+            if argv[0] == "theme":
+                print(configure_theme(wiki, apply=apply))
+            elif argv[0] == "markdown":
+                restore = options[options.index("--restore") + 1] if "--restore" in options else None
+                print(restore_markdown(wiki, restore, apply=apply) if restore else configure_markdown(wiki, apply=apply))
+            else:
+                tree = options[options.index("--tree") + 1] if "--tree" in options else None
+                with tempfile.TemporaryDirectory(prefix="wiki-rerender-") as directory:
+                    if tree is None and "--all" not in options:
+                        tree = Path(directory) / "wiki"
+                        fetch_export(tree)
+                    print(rerender(wiki, apply=apply, tree=tree, every="--all" in options))
         else:
             print(status(wiki))
     except Stop as stop:
