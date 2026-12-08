@@ -366,6 +366,58 @@ def postgresql_client():
     assert values["dbInit"]["image"]["tag"].split(".")[0] == str(cluster), "the client's major is the cluster's"
 
 
+# What moves the platform's base, and what moves it: a merge is approved only together with that step (TASK-130;
+# docs/guides/engineering-orchestration.md, "Renovate pull requests").
+GATED = {
+    "argo-cd": "make argocd-deploy",
+    "k3s-io/k3s": "make k3s-cluster-configure, make stage-a-configure",
+    "cilium": "make k3s-cluster-configure",
+    "ghcr.io/kube-vip/kube-vip": "make k3s-cluster-configure",
+    "cert-manager": "Argo CD (ingress) on merge",
+    "csi-driver-nfs": "Argo CD (storage) on merge",
+    "traefik/traefik": "make edge-configure",
+    "ghcr.io/goauthentik/server": "make authentik-deploy",
+    "docker.io/postgres": "Argo CD (openproject) on merge",
+    "natrontech/pbs-exporter": "make pbs-configure",
+}
+
+
+def approval(rules, package, update_type):
+    """dependencyDashboardApproval after renovate.json's rules, for rules matching by exact package name and update
+    type (the only forms the test admits for a rule that sets it); the preset (v1.1.0) sets none."""
+    value = False
+    for rule in rules:
+        if "dependencyDashboardApproval" not in rule:
+            continue
+        assert set(rule) <= {"description", "matchPackageNames", "matchUpdateTypes", "dependencyDashboardApproval"}, rule
+        names, types = rule.get("matchPackageNames"), rule.get("matchUpdateTypes")
+        assert names is None or not any(n.startswith(("/", "!")) or re.search(r"[*?{]", n) for n in names), \
+            f"an approval rule matches by pattern; the test resolves exact names only: {rule}"
+        if (names is None or package in names) and (types is None or update_type in types):
+            value = rule["dependencyDashboardApproval"]
+    return value
+
+
+def approval_gates():
+    """Every major waits for the operator's tick on the Dependency Dashboard; every update of a GATED package too.
+    Each gated name is the dependency Renovate extracts (services/renovate/coverage.yaml and the extraction snapshot)."""
+    rules = json.loads((ROOT / "renovate.json").read_text())["packageRules"]
+    coverage = yaml.safe_load((ROOT / "services/renovate/coverage.yaml").read_text())
+    facts = json.loads((ROOT / "services/renovate/coverage-facts.json").read_text())
+    extracted = {d["depName"] for d in facts["extraction"]["deps"]}
+    for package in GATED:
+        assert any(row.get("dep") == package for row in coverage["components"]), f"{package}: no inventory row"
+        assert package in extracted, f"{package}: Renovate does not extract it under that name"
+        for update_type in ("major", "minor", "patch", "digest", "pinDigest"):
+            assert approval(rules, package, update_type), f"{package} {update_type}: not behind the dashboard approval"
+    for package in ("docker.io/grafana/grafana", "kube-state-metrics", "paramiko"):
+        assert approval(rules, package, "major") and not approval(rules, package, "patch"), package
+    guide = (ROOT / "docs/guides/engineering-orchestration.md").read_text()
+    for package, target in GATED.items():
+        assert f"`{package}`" in guide and all(t.split(" (")[0] in guide for t in target.split(", ")), \
+            f"the guide names {package} and {target}"
+
+
 def galaxy_requirements():
     """Every galaxy requirements file reads, line by line, as Renovate's ansible-galaxy manager reads it (45.14.1,
     lib/modules/manager/ansible-galaxy/util.ts): the first line of an entry takes the rest of the line as its value,
@@ -402,6 +454,7 @@ def main():
     galaxy_requirements()
     makefile_charts()
     postgresql_client()
+    approval_gates()
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
           "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "

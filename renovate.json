@@ -245,6 +245,29 @@
         "major"
       ],
       "enabled": false
+    },
+    {
+      "description": "Operator approval (a checkbox on the Dependency Dashboard) before any major update: a major is a migration, not maintenance",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Operator approval before ANY update (major, minor, patch, digest) of what moves the platform's base: on merge (Argo CD syncs cert-manager, the CSI driver, the PostgreSQL client) or at the next run of a Make target, which then upgrades whatever the pin says (docs/guides/engineering-orchestration.md, Renovate pull requests, lists the target of each)",
+      "matchPackageNames": [
+        "argo-cd",
+        "k3s-io/k3s",
+        "cilium",
+        "ghcr.io/kube-vip/kube-vip",
+        "cert-manager",
+        "csi-driver-nfs",
+        "traefik/traefik",
+        "ghcr.io/goauthentik/server",
+        "docker.io/postgres",
+        "natrontech/pbs-exporter"
+      ],
+      "dependencyDashboardApproval": true
     }
   ]
 }

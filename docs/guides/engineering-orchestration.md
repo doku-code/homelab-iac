@@ -1085,31 +1085,54 @@ that is a file or a link.
 
 Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
 `homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
-(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column).
+(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column). This section
+describes what this repository's `renovate.json` does with the shared preset `#v1.1.0` it extends: one pull request
+per dependency and update (no patch group, no class groups: those are a proposal for preset v1.2.0, not in effect).
 
-1. **Class**, from the pull request's title and labels and the inventory row:
-   - *security* (`[SECURITY]`, label `security`): first, outside the schedule;
-   - *patch group*, *digest* or *pin*: low risk, many components in one pull request;
-   - *minor* of one dependency;
-   - *high-risk class* (control plane, Cilium, PostgreSQL, Authentik, backup): its own group, never mixed;
-   - *approval-gated* (a major; a minor of the control plane, Cilium or Authentik): the pull request exists only
-     because the operator ticked it on the Dependency Dashboard. That tick approves merging it. A live step that
-     AGENTS.md reserves (the control plane, the pod network, authentication) still needs the operator's approval
-     naming it.
+Renovate gives a vulnerability signal for PyPI pins only (OSV, when the preset enables it; v1.1.0 does not); images
+and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
+whether the running version is vulnerable.
+
+1. **Class**, from `renovate.json` and the inventory row:
+   - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
+     opened in the Monday window after three days of release age.
+   - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
+     The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
+     `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on
+     merge or at the next run of their target, which then upgrades whatever the pin says, even when it runs for an
+     unrelated change. Such a pull request is merged only together with its approved live step, or held open until
+     then; the operator's tick approves opening it, not the live step that AGENTS.md reserves.
+
+   | Dependency (Renovate's name) | Pin | What moves it |
+   |---|---|---|
+   | `argo-cd` | Makefile `ARGOCD_CHART_VERSION` | `make argocd-deploy` |
+   | `k3s-io/k3s` | `ansible/roles/k3s/defaults/main.yml`, `ansible/vars/k3s-stage-a.yml` | `make k3s-cluster-configure`, `make stage-a-configure` |
+   | `cilium` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `ghcr.io/kube-vip/kube-vip` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `cert-manager` | `services/argocd/apps/ingress.yaml` (and the Makefile pin tests read) | Argo CD (ingress) on merge |
+   | `csi-driver-nfs` | `services/argocd/apps/storage.yaml` (and the Makefile pin tests read) | Argo CD (storage) on merge |
+   | `traefik/traefik` | `ansible/roles/edge_proxy/defaults/main.yml` | `make edge-configure` |
+   | `ghcr.io/goauthentik/server` | `ansible/roles/authentik/defaults/main.yml` | `make authentik-deploy` |
+   | `docker.io/postgres` | `services/openproject/values.yaml` (the seeder's client; majors off) | Argo CD (openproject) on merge |
+   | `natrontech/pbs-exporter` | `ansible/roles/pbs/defaults/main.yml` | `make pbs-configure` |
+
+   PostgreSQL itself (Patroni) and pgBackRest are apt pins no manager reads: they move by their own procedures.
 2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
    digest where the file has one. Read the release notes between the two versions for a migration, a removed
    setting or a new required value. If a pin has a `*_sha256` beside it, add the publisher's checksum to the branch
-   and run the role's offline check. Then `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs
-   every CI step on the merge result. A conflict or a red gate is not fixed on Renovate's branch: the lead rebases it
-   from the Dependency Dashboard checkbox, or makes the change on a branch of its own.
+   and run the role's offline check. Refresh the coverage inventory's snapshots (`services/renovate/README.md`,
+   "Coverage inventory"). Then `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI
+   step on the merge result. A conflict or a red gate is not fixed on Renovate's branch: the lead rebases it from
+   the Dependency Dashboard checkbox, or makes the change on a branch of its own.
 3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
    updates its own pull request on its next run.
 4. **After the merge.**
    - *Argo CD owns the object*: the application is `Synced` and `Healthy` at the merge commit, and the running
-     pods' image digests equal the new pins (`kubectl get pods -o jsonpath` on `.status.containerStatuses[*].imageID`).
-     The service's own health indicator (its Homepage card, its alert rules) is green.
-   - *Merging moves nothing* (the Makefile chart pins, Ansible roles, Cilium, TrueNAS apps): the lead runs the
-     target the Reason column names, with the approval it needs, and checks the same way.
+     containers' images carry the new tag (`kubectl get pods -o jsonpath` on `.spec.containers[*].image`); where the
+     pin has a digest, `.status.containerStatuses[*].imageID` ends in it. The service's own health indicator (its
+     Homepage card, its alert rules) is green.
+   - *Merging moves nothing* (the targets in the table, the other Ansible roles, TrueNAS apps): the lead runs the
+     target, with the approval it needs, and checks the same way.
    - A failure is rolled back by a revert integrated the same way. An update that migrated data follows its
      service's guide (for example, Wiki.js restores its dump), not the revert alone.
 5. **OpenProject.** No work package for a pull request that merges and verifies; the merge commit is the record.
