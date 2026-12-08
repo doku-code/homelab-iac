@@ -1,5 +1,6 @@
 """Offline parsing and validation-workflow guards; no infrastructure calls."""
 
+import ast
 from pathlib import Path
 import re
 import subprocess
@@ -70,6 +71,59 @@ def temporary_files(relative: str, text: str) -> None:
                 assert "trap " in run, f"harness.yaml: the verification command {command.get('name')}'s mktemp needs its trap"
 
 
+# Processes of the tests (TASK-122): a timeout signals the direct child only (subprocess's timeout= kills it, timeout(1)
+# signals it), and a provider that OpenTofu or Terraform started, or a recipe's tool under make, lives on. In a test
+# (tests/**/*.py, the helper itself aside), tofu, terraform or make started with a timeout= (or under timeout(1)), or
+# by Popen outside a session of its own, goes through tests/fixtures/reaper.py (reaper.run, reaper.popen), which ends
+# the whole run; or the file is listed below with the reason it cannot leave a process behind.
+BOUNDED_TOOLS = {"make", "tofu", "terraform"}
+TOOL_RUNS_OTHERWISE = {
+    "tests/garage-backend.py": "live only; its terraform runs use the built-in terraform_data (no provider plugin), "
+                               "and the lock holder runs in a session of its own, killed by its group",
+}
+
+
+def _tool(node) -> str | None:
+    """The tool an argv literal starts (a string, or a variable named after tofu or terraform), else None."""
+    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+        return None
+    first = node.elts[0]
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        name = first.value.rsplit("/", 1)[-1]
+        if name == "timeout":
+            later = {e.value.rsplit("/", 1)[-1] for e in node.elts[1:]
+                     if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+            return "timeout(1)" if BOUNDED_TOOLS & later else None
+        return name if name in BOUNDED_TOOLS else None
+    if isinstance(first, ast.Name) and any(t in first.id.lower() for t in ("tofu", "terraform")):
+        return first.id
+    return None
+
+
+def tool_runs(relative: str, text: str) -> None:
+    if not (relative.startswith("tests/") and relative.endswith(".py")) or relative == "tests/fixtures/reaper.py" \
+            or relative in TOOL_RUNS_OTHERWISE:
+        return
+    for node in ast.walk(ast.parse(text, relative)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
+            continue
+        tool = _tool(node.args[0])
+        if tool is None:
+            continue
+        keywords = {k.arg: k.value for k in node.keywords}
+        session = keywords.get("start_new_session")
+        own_session = isinstance(session, ast.Constant) and session.value is True
+        if node.func.attr == "Popen":
+            bad, how = not own_session, "in the caller's session"
+        else:
+            bad, how = tool == "timeout(1)" or "timeout" in keywords, "with a timeout"
+        assert not bad, (
+            f"{relative}:{node.lineno}: {tool} started by subprocess.{node.func.attr} {how}: a signal or a timeout "
+            "reaches the direct child only and leaves its children (a provider) running; use reaper.run or "
+            "reaper.popen (tests/fixtures/reaper.py), or list the file in TOOL_RUNS_OTHERWISE (scripts/check-quality.py)")
+
+
 def main():
     paths = subprocess.check_output(
         ["git", "ls-files", "-z"], cwd=ROOT
@@ -80,6 +134,8 @@ def main():
         if (relative.endswith((".py", ".sh", "Makefile", ".mk")) or relative == "harness.yaml") and path.is_file() \
                 and not path.is_symlink():
             temporary_files(relative, path.read_text(encoding="utf-8", errors="replace"))
+            if relative.endswith(".py"):
+                tool_runs(relative, path.read_text(encoding="utf-8", errors="replace"))
         if path.suffix in (".yml", ".yaml"):
             if relative.startswith(TEMPLATE_DIRS):
                 continue
