@@ -972,15 +972,34 @@ def token_target(tmp):
     curl.write_text(f"#!{sys.executable}\n" + """import json, os, sys
 with open(os.environ["FAKE_CURL_LOG"], "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
-sys.stdout.write("403" if sys.argv[-1].endswith("/report") else "200")
+body = os.environ.get("FAKE_REPORT", "") if sys.argv[-1].endswith("/report") else "{}"
+sys.stdout.write(body + "\\n200")
 """)
     curl.chmod(0o755)
     log = tmp / "curl.log"
-    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value")
-    ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True, env=env)
+    realm_key = "synthetic-realm-key-Zq9"
+    report = '{"data":"openid list: client-id pbs\\nclient-key ' + realm_key + '\\nclient-key again\\n/etc/hosts …"}'
+    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value",
+               FAKE_REPORT=report)
+    env.pop("SSO_PBS_CLIENT_SECRET", None)
+    check = ["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"]
+    ran = subprocess.run(check, capture_output=True, text=True, env=env)
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert ran.returncode == 0 and "synthetic-token-value" not in ran.stdout + ran.stderr, ran
-    assert ran.stdout.splitlines()[-1] == "403 nodes/localhost/report" and len(ran.stdout.splitlines()) == len(calls) == 5, ran.stdout
+    lines = ran.stdout.splitlines()
+    assert lines[:4] == ["200 status/datastore-usage", "200 nodes/localhost/status", "200 nodes/localhost/tasks",
+                         "200 nodes/localhost/rrd?timeframe=hour&cf=AVERAGE"] and len(lines) == len(calls) == 5, ran.stdout
+    assert lines[4] == ('200 nodes/localhost/report (body not shown): "client-key" named 2 times; the realm\'s client key: '
+                        "not compared (SSO_PBS_CLIENT_SECRET not set: add /authentik)"), lines[4]
+    assert realm_key not in ran.stdout + ran.stderr and "/etc/hosts" not in ran.stdout, "the body is never shown"
+    for secret, verdict in ((realm_key, "PRESENT"), ("another-synthetic-key", "absent")):
+        log.unlink()
+        ran = subprocess.run(check, capture_output=True, text=True, env=dict(env, SSO_PBS_CLIENT_SECRET=secret))
+        assert ran.returncode == 0 and ran.stdout.splitlines()[4].endswith(f"the realm's client key: {verdict}"), ran.stdout
+        assert secret not in ran.stdout + ran.stderr and not any(secret in a for c in map(json.loads, log.read_text().splitlines()) for a in c["argv"])
+    log.unlink()
+    ran = subprocess.run(check, capture_output=True, text=True, env=env)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
     for call in calls:
         assert not any("synthetic-token-value" in a for a in call["argv"]) and "-H" in call["argv"] and "@-" in call["argv"], call
         assert call["stdin"] == "Authorization: PBSAPIToken=homepage@pbs!dashboard:synthetic-token-value\n", call

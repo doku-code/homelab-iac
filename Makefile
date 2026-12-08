@@ -3646,16 +3646,24 @@ homepage-pbs-token:
 # What the dashboard's token can read beyond the widget's three paths (TASK-127 review): the HTTP status of each, with
 # the token from the store's /homepage in the environment, never on a command line or printed (curl reads the header on
 # stdin). 200 on nodes/localhost/report means the token reads PBS's system report (hosts, network, datastore, user and
-# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. TLS is not verified (-k),
-# as the widget's own requests are not (the certificate is self-signed).
-#   scripts/secrets.py run /homepage -- make homepage-pbs-token-check
+# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. For the report it also
+# says, without printing the body, how often the body names "client-key" and whether it holds the sign-in realm's
+# client key itself: SSO_PBS_CLIENT_SECRET (store path /authentik) reaches grep as a pattern file on a descriptor, never
+# on a command line. TLS is not verified (-k), as the widget's own requests are not (the certificate is self-signed).
+#   scripts/secrets.py run /homepage /authentik -- make homepage-pbs-token-check
 PBS_TOKEN_CHECK_PATHS := status/datastore-usage nodes/localhost/status nodes/localhost/tasks nodes/localhost/rrd?timeframe=hour&cf=AVERAGE nodes/localhost/report
 homepage-pbs-token-check:
 	@set -eu; : "$${HOMEPAGE_PBS_TOKEN:?run under scripts/secrets.py run /homepage -- make …}"; \
 	for path in $(foreach p,$(PBS_TOKEN_CHECK_PATHS),'$(p)'); do \
-	  code="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
-	    | curl -sk -o /dev/null -w '%{http_code}' --max-time 20 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
-	  printf '%s %s\n' "$$code" "$$path"; done
+	  body="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
+	    | curl -sk -w '\n%{http_code}' --max-time 30 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
+	  code="$${body##*$$'\n'}"; body="$${body%$$'\n'*}"; [ -n "$$code" ] || code=000; \
+	  if [ "$$path" != nodes/localhost/report ]; then printf '%s %s\n' "$$code" "$$path"; continue; fi; \
+	  named="$$(printf '%s' "$$body" | grep -o client-key | wc -l | tr -d ' ')"; \
+	  if [ -z "$${SSO_PBS_CLIENT_SECRET:-}" ]; then key="not compared (SSO_PBS_CLIENT_SECRET not set: add /authentik)"; \
+	  elif printf '%s' "$$body" | grep -qF -f <(printf '%s\n' "$$SSO_PBS_CLIENT_SECRET"); then key="PRESENT"; else key="absent"; fi; \
+	  printf '%s %s (body not shown): "client-key" named %s times; the realm'"'"'s client key: %s\n' "$$code" "$$path" "$$named" "$$key"; \
+	  unset body; done
 
 # The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
 # (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.
