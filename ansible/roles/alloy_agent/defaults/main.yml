@@ -20,16 +20,89 @@ alloy_agent_infrastructure: "{{ 'observability' in group_names }}"
 alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability"
 # The edge pair itself (TASK-103) writes straight to the VM's published ports, which admit it: its access log must
 # not depend on the proxy it describes. Plain HTTP on the LAN, as the edge pair forwards everyone else's.
-alloy_agent_direct: "{{ 'edge' in group_names }}"
+alloy_agent_direct: "{{ 'edge' in group_names or alloy_agent_workstation | bool }}"
 alloy_agent_observability_address: 192.168.0.55
 alloy_agent_metrics_url: "{{ 'http://127.0.0.1:8428/api/v1/write' if alloy_agent_infrastructure | bool else ('http://' ~ alloy_agent_observability_address ~ ':8428/api/v1/write' if alloy_agent_direct | bool else 'https://' ~ alloy_agent_metrics_host ~ '/api/v1/write') }}"
 alloy_agent_logs_url: "{{ 'http://127.0.0.1:3100/loki/api/v1/push' if alloy_agent_infrastructure | bool else ('http://' ~ alloy_agent_observability_address ~ ':3100/loki/api/v1/push' if alloy_agent_direct | bool else 'https://' ~ alloy_agent_logs_host ~ '/loki/api/v1/push') }}"
 
 alloy_agent_scrape_interval: 60s
+
+# The operator's workstation mgmt-control-01 (group mgmt_control, TASK-120): the lead, the workers and the merge gate
+# run there, and so does the operator's desktop. Its host metrics are collected like every other host's; its journal
+# by an allow-list (below) instead of whole. It writes straight to the observability VM's ports (192.168.0.39 is not
+# among the edge pair's sources, ansible/vars/edge.yml, and those ports answered from it, read 2026-12-07).
+alloy_agent_workstation: "{{ 'mgmt_control' in group_names }}"
+# What of the workstation's journal is shipped; nothing else is. The agent reads every journal file it may open,
+# the per-user ones (user-1000: the operator and the lead; user-1001: claude-worker) included, so it first drops
+#   - an entry of a user unit (_SYSTEMD_USER_UNIT set) or of a process of an account from uid 1000 up (_UID): the
+#     desktop, the terminals, the lead's and the workers' sessions and their scopes;
+#   - sudo, su and pkexec, whatever unit they ran in: their COMMAND= is the command line itself (187 sudo lines in
+#     2000 entries, read 2026-12-07);
+#   - the kernel's audit records (AppArmor's "audit: type=1400 ... name=<path>"): the paths a desktop program touched;
+# and then keeps only
+#   - the kernel's own messages: the OOM killer, disk, filesystem and hardware errors. _TRANSPORT=kernel alone is not
+#     enough: it means "through /dev/kmsg", where user space writes too; systemd does when journald is slow or
+#     restarting (1631 such lines of systemd in 30 days on the workstation, 580 of them "Started <unit> -
+#     <description>", which can be a command line). So only SYSLOG_FACILITY 0 with SYSLOG_IDENTIFIER kernel: the
+#     kernel turns facility 0 into LOG_USER for anything user space writes;
+#   - the system units listed here, their own lines: ssh, the package manager, journald, systemd-oomd (Ubuntu's
+#     desktop kills whole slices under memory pressure), smartd, filesystem checks and trims, and Alloy itself (only
+#     its level=warn and level=error lines, and its log level pinned to info: at debug it echoes the lines it
+#     processes);
+#   - systemd's own state changes (init.scope), rebuilt from their structured fields only: the unit's name, the job and
+#     its result, a unit's result, a process's exit code and status, the CPU time used. The message text is never
+#     shipped: it holds the unit's description, and the description of a systemd-run unit is its command line
+#     (568 such lines in 2000, among them `sudo -n -u claude-worker ...`). A line of systemd without those fields is
+#     dropped, not shipped as text. So the merge gate's units, the workers' scopes and the runners appear as start, stop
+#     and result lines; their own output never does (870 lines of gate output in 2000: test logs, which quote paths and
+#     command lines; the gate's figures already reach VictoriaMetrics through its report).
+# apt's error lines quote the repositories' URLs: the redaction masks a password in user:pass@, not a token in a URL
+# path, and the shared redaction has no rule for it (one would change every host's pipeline). The workstation's
+# sources carry neither (the lead counted them on 2026-12-07, review 120, finding 5): a source with a path token
+# would need that rule first.
+alloy_agent_journal_units:
+  - ssh.service
+  - apt-daily.service
+  - apt-daily-upgrade.service
+  - unattended-upgrades.service
+  - systemd-journald.service
+  - systemd-oomd.service
+  - smartmontools.service
+  - systemd-fsck-root.service
+  - fstrim.service
+  - alloy.service
+# systemd-fsck@<device>.service, one instance per filesystem (regular expressions, joined with the names above).
+alloy_agent_journal_unit_patterns:
+  - "systemd-fsck@[^;]+[.]service"
+alloy_agent_journal_drop_identifiers: [sudo, su, pkexec]
+# The workstation's journal source starts from now (the lead's decision after review 120): loki.source.journal's
+# max_age, the oldest entry a start without a saved position reads, is one minute instead of the other hosts' 12 hours,
+# so the first start sends no history. Not verified live: whether Alloy also skips entries older than max_age when it
+# resumes from its saved cursor after a longer stop; if it does, such a gap is lost, never sent unfiltered.
+alloy_agent_workstation_journal_max_age: 1m
+# The workstation's filesystem collector also leaves out (review 120, finding 3) FUSE mounts (sshfs, rclone: any
+# account may mount one, and a stalled one would stall the scrape, as NFS would) and whatever is mounted below /home,
+# /media and /srv/agent-work: their paths are chosen by whoever mounts them and would become `mountpoint` labels.
+# /home itself, a partition, stays measured. Regular expressions, joined with |.
+alloy_agent_workstation_fs_types_exclude: [fuse, "fuse[.].+"]
+# tmpfs on the workstation (TASK-125): its /tmp is a 7.6 GB tmpfs where the sessions' scratch directories live (5.6 GB
+# of finished sessions' were found on 2026-12-07), and a full /tmp fails every session's and the gate's writes at
+# once: measured, with the alert TmpfsFilling. Every other tmpfs series is dropped by relabelling: /run (systemd's and
+# the services' runtime state, a few MB; the sessions do not write there), /run/user/<uid> (an account's runtime
+# directory: sockets, a few MB; its path names the account), /dev/shm (POSIX shared memory, freed when its processes
+# exit; its use is memory, which MemoryAvailableLow already reads). Those are also below /run and /dev, which
+# mount_points_exclude leaves out on every host. Other hosts exclude tmpfs entirely, unchanged.
+alloy_agent_workstation_tmpfs_mountpoints: [/tmp]
+alloy_agent_workstation_mount_points_exclude: [home, media, srv/agent-work]
+# Units of systemd's state-change lines that stay out all the same: the operator's login sessions and user managers.
+alloy_agent_journal_systemd_skip: "(session-[0-9]+[.]scope|user@[0-9]+[.]service|user-runtime-dir@[0-9]+[.]service)"
 # Labels added to every series and log line this host sends, after cluster="doku-lab". A disposable VM of the
 # workflow of TASK-058 sets {lifecycle: disposable}: the per-host absence alerts (HostSilent) leave it out.
 alloy_agent_external_labels: {}
-# node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors.
+# node_exporter collectors that answer "is this host healthy": nothing per-process, no hardware sensors. None of them
+# reads a process's command line or environment, and this role has no process exporter (prometheus.exporter.process):
+# a command line can carry a credential as an argument (a child of `secrets.py run`, `curl -u`), on the workstation
+# above all. tests/workstation-agent.py checks both for every host.
 # vmstat: only the kernel's OOM kill counter (node_vmstat_oom_kill, the template's `fields`).
 alloy_agent_collectors: [cpu, meminfo, filesystem, diskstats, netdev, loadavg, pressure, uname, time, vmstat]
 # systemd units whose state and automatic restarts are exported (node_systemd_unit_state,

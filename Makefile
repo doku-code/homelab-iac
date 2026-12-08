@@ -1719,7 +1719,7 @@ OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik observability
 
-.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
+.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-workstation observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
 
 # Offline, and what the validation workflow runs: the VM's root (mocked provider) and its playbook.
 observability-vm-check:
@@ -1735,6 +1735,7 @@ observability-vm-check:
 observability-check: observability-vm-check
 	$(ANSIBLE) ansible/playbooks/configure-observability-agents.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/observability.py
+	$(VENV)/bin/python tests/workstation-agent.py
 
 # The cluster's collectors: writes the NAS's API key (environment only: store path /truenas), then hands the two
 # charts, the Alloy configuration, the TrueNAS exporters and the Services that name the observability VM to Argo CD
@@ -1819,6 +1820,16 @@ observability-agents:
 	else for root in $(OBS_AGENT_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
 	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; fi; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-observability-agents.yml --diff $(OBS_ANSIBLE_ARGS)
+
+# The same agent on the operator's workstation mgmt-control-01 (TASK-120), with the inventory of mgmt-configure:
+# host metrics and the journal's allow-list only (ansible/roles/alloy_agent/defaults/main.yml). Installs the pinned
+# Alloy package, its configuration and the alloy account's journal groups; restarts nothing but Alloy.
+observability-workstation:
+	@test "$(OBSERVABILITY_WORKSTATION_APPROVED)" = yes || (echo "Approve the agent on the workstation with OBSERVABILITY_WORKSTATION_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit mgmt_control --diff $(OBS_ANSIBLE_ARGS)
 
 # The same agent on the five Proxmox hosts, with their hardware sensors (temperatures). Installs the pinned Alloy
 # package and its configuration; restarts nothing else. OBS_HOSTS_LIMIT="pve-core" limits it to one host.

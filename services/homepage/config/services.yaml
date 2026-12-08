@@ -161,6 +161,13 @@
         icon: garage.png
         href: https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md
         description: Shared S3 · TrueNAS · API only · opens its guide
+    # The operator's workstation (TASK-120): no web interface of its own; the card opens its row of the machines'
+    # dashboard (CPU and memory pressure, swap, load per CPU) and its status line says whether its agent reports.
+    - Workstation:
+        id: workstation-service
+        icon: mdi-desktop-tower-monitor
+        href: https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01
+        description: mgmt-control-01 · lead, workers, merge gate
     - PVE Management:
         id: pve-management-service
         icon: proxmox.png

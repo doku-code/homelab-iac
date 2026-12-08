@@ -37,11 +37,13 @@
     name: alloy
     selection: hold
 
+# On the workstation systemd-journal only, and exactly that (append false also takes away an adm the package may have
+# given): adm reads /var/log/auth.log, sudo's COMMAND= lines, and the agent reads no file there (review 120, finding 7).
 - name: Let Alloy read the systemd journal
   ansible.builtin.user:
     name: alloy
-    groups: [systemd-journal, adm]
-    append: true
+    groups: "{{ ['systemd-journal'] if alloy_agent_workstation | bool else ['systemd-journal', 'adm'] }}"
+    append: "{{ not (alloy_agent_workstation | bool) }}"
   notify: Restart Alloy
 
 - name: Resolve the ingestion names without DNS
