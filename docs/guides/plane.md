@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik, garage, s3, object-storage]
 source_paths: [services/plane, services/plane/object-store.yaml, services/plane/mirror/cronjob.yaml, services/plane/mirror/verify.yaml, scripts/plane-objects.py, tests/plane-objects.py, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py, services/plane/migration.yaml, scripts/plane_web.py]
@@ -466,9 +466,17 @@ report written), and every writer refuses with that sentence before contacting P
 `plane-sync-apply` and `plane-migrate-apply` (exit 1, also the Windmill script, which runs `plane-sync.py` from main),
 `plane-broker` and its timer, every `plane-task.py` event, `replay`, `refresh` and `promote` (exit 3; so
 `agent-worker.sh start/stop --task` print their usual "Plane event … not applied" warning), `plane-views-apply` and
-`plane-pages-apply` (exit 2); `make plane-board` skips its broker run. Reads keep working: `make plane-board`,
+`plane-pages-apply` (exit 2); `make plane-board` skips its broker run. Every worker command (`plane-task.py mine`,
+`backlog`, `show`, `comments`, `report …`) but `inbox` refuses too (exit 3), before the mirror is read or the spool
+written: a worker's assignment is the lead's brief and its report goes to the lead
+([worker rules](agent-worker-rules.md)); `agent-worker.sh prepare` creates no `.plane/slug` and no spool directory and
+checks no relay. Reads keep working: `make plane-board`,
 `plane-cycle`, `plane-queue`, `plane-trusted-ids`, `plane-views-plan`, `plane-pages-plan` and `make plane-export`.
-`tests/plane-sync.py` (`test_cutover_switch`) and `tests/plane-broker.py` (`test_cutover_disabled`) prove it offline.
+`tests/plane-sync.py` (`test_cutover_switch`) and `tests/plane-broker.py` (`test_cutover_disabled`,
+`test_worker_commands`, `test_agent_worker_prepare`) prove it offline; the Plane tests pass with either committed
+value (their worlds force `writes: enabled` on a copy, `tests/fixtures/plane_writes.py`), so the cutover commit and
+its revert pass the merge gate. A Windmill run with `writes: disabled` on main ends with
+`{"plane_reconcile": {"mode": "disabled", …}}` (a dry run) or fails (an apply).
 Rollback: the same line back to `enabled` ([cutover runbook](openproject-cutover-runbook.md#rollback)).
 
 ### Projects
