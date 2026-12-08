@@ -2267,6 +2267,13 @@ def check_integration_killed(tmp: Path):
     rc, out = integrate(lead, env, "task/after-kill")
     assert rc == 0 and "main fast-forwarded" in out, out
     assert f"lead-integrate: stopped the leftover unit {killed_unit}" in out and release.exists(), out
+    # ... and, at process level, nothing of the killed run is left (TASK-122 review, minor 9): its pipeline and the
+    # unit's processes were adopted with its group, and the scope would otherwise end them silently at the check's end.
+    adopted, deadline = reaper.current(), time.time() + 30
+    while reaper.alive(adopted) and time.time() < deadline:
+        time.sleep(0.2)
+    left = reaper.alive(adopted)
+    assert not left, f"the next integration left processes of the killed run: {left}"
     for path in left_copies + left_private:
         assert f"lead-integrate: removed the leftover {path}" in out and not path.exists(), out
 

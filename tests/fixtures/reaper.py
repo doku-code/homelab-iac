@@ -327,6 +327,19 @@ def scope(*directories):
                 os.environ[MARK] = previous
 
 
+def current() -> Scope:
+    """The innermost scope this process opened (a check's, to ask what is left of what it adopted)."""
+    mine = [s for s in _scopes if s.owner == os.getpid()]
+    if not mine:
+        raise RuntimeError("reaper: no scope open in this process")
+    return mine[-1]
+
+
+def alive(scope: Scope) -> list[int]:
+    """What is left of the scope's adopted groups and pids (started after it opened; zombies aside)."""
+    return [pid for pid in find(groups=scope.groups, pids=scope.pids, since=scope.since) if not _zombie(pid)]
+
+
 def _child_env(kwargs) -> tuple[dict, str]:
     base = os.environ.get(MARK) or install()
     mark = f"{base}.c{os.getpid()}-{next(_counter)}"
