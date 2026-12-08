@@ -91,8 +91,13 @@ records which braces are taken and why the export refuses every `{` outside code
   the chain to its end in one pass [inferred: source].
 - **Which lines are definitions** [verified: source, markdown-it 15.0.3 `reference` block rule]: a reference definition
   cannot interrupt a paragraph, and nothing but a title may follow its destination on the line; under a list item it
-  may be indented to the item's text, or be the item's first content. A line that only looks like one (a list item's
-  continuation `[unverified]: check …`) is paragraph text, its label defines nothing, and its pair is a span.
+  may be indented to the item's text, or be the item's first content; a blockquote interrupts a paragraph, so one may
+  open a blockquote right after a paragraph. The destination may sit on the next line, the title may start on the next
+  line, hold escaped quotes and run over several lines (never a blank one); a blank label is no definition. A line that
+  only looks like one (a list item's continuation `[unverified]: check …`, or a title followed by text) is paragraph
+  text, its label defines nothing, and its pair is a span. Also from markdown-it's block rules: an indented line
+  directly after a heading, table, fence, definition or HTML block is indented code (no paragraph is open), and an
+  ordered list not starting at 1, or an empty item, does not interrupt a paragraph.
 - **Other forms left alone:** an inline footnote `^[note]` [verified: source, markdown-it-footnote 4.0.0
   `footnote_inline`: fires at the `^`, measures the label, parses its text as inline text, so pairs in it are spans]; a bare URL holding brackets (linkify takes the URL whole when the site has it
   on); raw HTML blocks of CommonMark's types 1 to 7.
@@ -100,8 +105,12 @@ records which braces are taken and why the export refuses every `{` outside code
   site's `stripLeadingH1` setting the import takes the body's leading ATX or setext H1 off the page and uses its text
   "as written, inline markup and all" as the title; it wins over the front matter title. A backslash there would show
   in the title, so the export never escapes the leading heading: its brackets stay as written, which is plain text
-  in a title [unverified live: whether any view renders the title as Markdown]. A later heading is a section and
-  is escaped.
+  in a title [unverified live: whether any view renders the title as Markdown]. Both forms are left unescaped by the
+  export and taken as the title by `wiki-admin.py`'s `expected()`. A later heading is a section and is escaped. The
+  export writes its own `# Title` first on every page, so an SDK page's own leading heading is a section there.
+- **Left as it is, with why:** a heading indented four or more spaces at the top of the body is taken as the title,
+  as Wiki.js does: the import trims the body before matching it (`takeLeadingH1` is given the content "with its front
+  matter already gone and its ends trimmed"), so the indentation is gone. The export writes no such page.
 - **The form the export writes** [verified: source; unverified live]: markdown-it 15.0.3's inline rules run in the
   order `text`, `linkify`, `newline`, `escape`, `backticks`, …, `link`, …, `entity` (`parser_inline`), and MDC's span is
   inserted before `link`, so after `escape`. The `escape` rule turns `\[` and `\]` into `text_special` tokens holding
