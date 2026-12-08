@@ -764,9 +764,14 @@ the gap needs Homepage to verify certificates (upstream), or the widget dropped.
   On a rebuilt server (no such token) a plain run generates one and stores its new secret, then `make homepage-deploy`.
   Without `HOMEPAGE_PBS_TOKEN_ROTATE=yes` it never deletes a token the server holds: when `/homepage` has no secret but
   PBS has the token, it refuses ("exists on 192.168.0.15 but /homepage holds no secret"); check the selected store
-  (`.local/secret-store`) and the key before rotating. It stores only `HOMEPAGE_PBS_TOKEN`, only a value shaped like a
-  token secret, and refuses a description on the server that is not the dashboard token's alone. A failed run says what
-  it stored and exits 1: run it again (a refused or unstored secret: run it with `HOMEPAGE_PBS_TOKEN_ROTATE=yes`).
+  (`.local/secret-store`) and the key before rotating. When the server's users or tokens cannot be read (ssh, a lock, a
+  PBM error) it refuses too: a failure never counts as "no token". It stores only `HOMEPAGE_PBS_TOKEN`, only a value
+  shaped like a token secret (a lowercase UUID: an assumption not yet confirmed on PBS 4.x, recorded in the [PBS 4.2
+  reference](../reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)), and refuses a
+  description on the server that is not the dashboard token's alone. A refused value is reported by length and
+  character classes only: run once more with `HOMEPAGE_PBS_TOKEN_ROTATE=yes`; refused a second time the same way, the
+  shape check is wrong: do not rotate again, correct `PBS_ANSWER_PY` and the reference from that line. A failed run
+  says what it stored and exits 1: run it again (an unstored secret: once with `HOMEPAGE_PBS_TOKEN_ROTATE=yes`).
 - **Upgrade**: `apt full-upgrade` on PBS within 4.x (the role refuses another major version), then the restore test.
 
 ## Deployment checklist (the lead, in order)

@@ -771,6 +771,13 @@ def dashboard_identity():
         ran = subprocess.run([sys.executable, "-c", program], input=json.dumps(answer), capture_output=True, text=True)
         assert (ran.stdout, ran.returncode) == (out, code) and uuid not in ran.stderr, (answer, ran)
         assert ("refused, not stored" in ran.stderr) == (len(answer["secrets"]) > (1 if out else 0)), (answer, ran.stderr)
+    shaped = {"HOMEPAGE_PBS_TOKEN": "Synthetic-Value 9\n"}
+    ran = subprocess.run([sys.executable, "-c", program], input=json.dumps({"secrets": shaped}), capture_output=True, text=True)
+    assert ran.returncode == 1 and ran.stdout == "" and "Synthetic" not in ran.stderr and "Value" not in ran.stderr, ran.stderr
+    assert "refused, not stored: HOMEPAGE_PBS_TOKEN (length 18; a-f:4 g-z:8 A-Z:2 0-9:1 -:1 whitespace:2 other:0)" in ran.stderr, ran.stderr
+    assert "refused a second time the same way: the shape check is wrong: do not rotate again" in ran.stderr
+    ran = subprocess.run([sys.executable, "-c", program], input=json.dumps({"secrets": {"HOMEPAGE_PBS_TOKEN": ["x"]}}), capture_output=True, text=True)
+    assert "HOMEPAGE_PBS_TOKEN (not a string)" in ran.stderr, ran.stderr
     describe = next(p for p in re.findall(r"\.venv/bin/python -c '([^']+)'", dry) if "description" in p and "answer" not in p)
     good = {"users": [{"userid": "homepage@pbs"}], "acls": [{"path": "/system/status", "role": "Audit", "auth_id": "homepage@pbs!dashboard"}],
             "tokens": [{"userid": "homepage@pbs", "name": "dashboard", "store_as": "HOMEPAGE_PBS_TOKEN"}]}
@@ -971,6 +978,7 @@ def token_target(tmp):
         ran, _, after = run("HOMEPAGE_PBS_TOKEN_ROTATE=yes")
         stored_now = json.loads(store.read_text())
         assert ran.returncode != 0 and "refused, not stored" in ran.stderr and "homepage-deploy" not in ran.stdout, (tampered, ran)
+        assert "do not rotate again" in ran.stderr and not any(v and v in ran.stdout + ran.stderr for v in tampered.values()), ran.stderr
         assert set(stored_now) == set(before) and "HOMEPAGE_PERSONAL_SERVICES_B64" not in stored_now, stored_now
         assert stored_now["HOMEPAGE_PBS_TOKEN"] == (good if kept else before["HOMEPAGE_PBS_TOKEN"]), (tampered, stored_now)
         assert stored_now.get("HOMEPAGE_PVE_TOKEN") == before.get("HOMEPAGE_PVE_TOKEN")

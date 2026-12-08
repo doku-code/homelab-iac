@@ -3583,8 +3583,10 @@ homepage-pve-token:
 #     selected, a key removed by hand: the working token is not deleted) unless HOMEPAGE_PBS_TOKEN_ROTATE=yes. The
 #     user is looked up first (user list) and its tokens only when it exists; any failure to read either refuses.
 #   - HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
-# Only HOMEPAGE_PBS_TOKEN is ever written, and only a value of a PBS token secret's shape (a UUID); the description is
-# refused unless it names exactly this user and token. Refuses when /homepage cannot be read. A failed run says what it
+# Only HOMEPAGE_PBS_TOKEN is ever written, and only a value of a PBS token secret's shape (a lowercase UUID: assumed,
+# unconfirmed on PBS 4.x, recorded in the PBS 4.2 reference under docs/reference/external); a refused value is reported
+# by length and character classes, never by content. The description is refused unless it names exactly this user and
+# token. Refuses when /homepage cannot be read. A failed run says what it
 # stored and exits 1; run it again (it repairs).
 #   scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes [HOMEPAGE_PBS_TOKEN_ROTATE=yes]
 PBS_DASHBOARD_DESCRIPTION := /etc/pbs-apply/dashboard-token.json
@@ -3616,7 +3618,10 @@ PBS_ANSWER_PY = import json, re, sys; \
 	good = isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value) is not None; \
 	good and print("HOMEPAGE_PBS_TOKEN=" + value); \
 	refused = sorted(set(secrets) - ({"HOMEPAGE_PBS_TOKEN"} if good else set())); \
-	refused and print("refused, not stored: %s (only HOMEPAGE_PBS_TOKEN of the shape of a token secret is stored); the token on PBS may now be useless: run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes" % ", ".join(refused), file=sys.stderr); \
+	classes = {"a-f": "abcdef", "g-z": "ghijklmnopqrstuvwxyz", "A-Z": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0-9": "0123456789", "-": "-", "whitespace": " \t\r\n"}; \
+	shape = lambda v: "length %d; %s" % (len(v), " ".join("%s:%d" % (n, sum(c in chars for c in v)) for n, chars in classes.items()) + " other:%d" % sum(not any(c in chars for chars in classes.values()) for c in v)) if isinstance(v, str) else "not a string"; \
+	[print("refused, not stored: %s (%s)" % (name, shape(secrets[name])), file=sys.stderr) for name in refused]; \
+	refused and print("only HOMEPAGE_PBS_TOKEN shaped like a lowercase UUID is stored; that shape is an assumption not yet confirmed on PBS 4.x (docs/reference/external: the PBS 4.2 reference). The token on PBS now has no stored secret (an audit token nobody holds). Run this target once more with HOMEPAGE_PBS_TOKEN_ROTATE=yes; refused a second time the same way: the shape check is wrong: do not rotate again; correct PBS_ANSWER_PY from the length and classes above and record them in that reference", file=sys.stderr); \
 	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else (1 if refused else 0))
 PBS_SSH = ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST)
 # A JSON list of objects on stdin (proxmox-backup-manager ... --output-format json): exit 10 when one has PBS_LIST_KEY
