@@ -3336,6 +3336,7 @@ case $mode in
   maps-smuggle) index; patch ;;
   plant) : > "$T/stray/planted"; pass "$sha" "$tree" ;;
   plant-shm) : > "$T/shm/planted"; pass "$sha" "$tree" ;;
+  plant-guest) : > "$T/guest-stray/planted"; pass "$sha" "$tree" ;;
   hang) : > "$T/unit.started"; while [ ! -e "$T/unit.release" ]; do sleep 0.2; done; pass "$sha" "$tree" ;;
   maps-candidate) if [ "$GATE_ID" = candidate ]; then index; [ -z "$(git -C "$w" status --porcelain)" ] && pass "$sha" "$tree" || patch
                   else pass "$sha" "$tree"; fi ;;
@@ -3394,7 +3395,7 @@ grep -qx -- --quiet "$SYSTEMD_RUN_ARGV" && quiet=1
 env -i "${envs[@]}" MERGE_GATE_TMPDIR_MAX=4096 "$@"; rc=$?
 # The manager's summary after the unit ended, as systemd-run 256 and later prints it without --quiet.
 if [ $quiet = 0 ]; then
-  echo "Finished with result: $([ $rc = 0 ] && echo success || echo exit-code)" >&2
+  echo "Finished with result: ${STUB_RESULT:-$([ $rc = 0 ] && echo success || echo exit-code)}" >&2
   [ -z "${STUB_MEMORY_PEAK-1.5G}" ] || echo "Memory peak: ${STUB_MEMORY_PEAK-1.5G} (swap: 0B)" >&2
   [ -z "${STUB_RUNTIME-}" ] || echo "Service runtime: $STUB_RUNTIME" >&2
   [ -z "${STUB_CPU_TIME-1min 2.500s}" ] || echo "CPU time consumed: ${STUB_CPU_TIME-1min 2.500s}" >&2
@@ -4860,6 +4861,356 @@ def check_tool_verification(tmp: Path):
         drop_runs(tmp)
 
 
+# ── 4b. steps units on a validation guest (TASK-118, work package 312) ───────────────────────────────────────────
+REMOTE = ROOT / "scripts/merge-gate-remote.sh"
+# Stub ssh: the validation guest is a scratch root on this machine ($FAKE_GUEST). It records each call, refuses unless
+# the lead's options are all there, plays the guest's host key and reachability as the test says, can corrupt the
+# transfer or drop the unit's session, and then runs the command as the guest's login shell would (sh -c), in the
+# guest's home, with the guest's own environment only (nothing of the lead's).
+FAKE_SSH = r"""#!/usr/bin/env bash
+G=$FAKE_GUEST
+opts=()
+while [ $# -gt 0 ] && [ "$1" != -- ]; do opts+=("$1"); shift; done
+[ "${1:-}" = -- ] && [ $# -eq 3 ] || { echo "ssh stub: expected options, --, a destination and one command" >&2; exit 254; }
+dest=$2 cmd=$3
+printf '%s\n' "${opts[@]}" > "$G/ssh.argv"
+case "$cmd" in
+  "exec sudo -n 'systemd-run'"*) kind=unit ;;
+  *" merge-gate-remote 'prepare' "*) kind=prepare ;;
+  *" merge-gate-remote 'finish' "*) kind=finish ;;
+  *" merge-gate-remote 'abort' "*) kind=abort ;;
+  *) kind=other ;;
+esac
+echo "$kind $dest" >> "$G/ssh.calls"
+opt() { local o; for o in "${opts[@]}"; do case $o in "$1"=*) echo "${o#*=}"; return ;; esac; done; }
+for need in -F /dev/null -T -x -a -k BatchMode=yes IdentitiesOnly=yes IdentityAgent=none StrictHostKeyChecking=yes \
+            GlobalKnownHostsFile=/dev/null ForwardAgent=no ForwardX11=no ClearAllForwardings=yes PermitLocalCommand=no \
+            ControlPath=none; do
+  printf '%s\n' "${opts[@]}" | grep -qxF -- "$need" || { echo "ssh stub: option $need missing" >&2; exit 254; }
+done
+[ -e "$G/unreachable" ] && { echo "ssh: connect to host ${dest#*@} port 22: Connection refused" >&2; exit 255; }
+if ! grep -qxF "$(opt HostKeyAlias) $(cat "$G/host_key")" "$(opt UserKnownHostsFile)"; then
+  echo "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@" >&2
+  echo "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @" >&2
+  echo "Host key verification failed." >&2
+  exit 255
+fi
+[ "$kind" = unit ] && [ -e "$G/drop.unit" ] && { echo "Connection to ${dest#*@} closed by remote host." >&2; exit 255; }
+mapfile -t envs < "$G/env"
+cd "$G/home" || exit 1
+# The guest's processes write into a pipe that only this process relays to the lead, as sshd's would: when the lead's
+# bound kills its ssh, the lead's end closes even though the command still runs on the guest.
+fifo=$(mktemp -u "$G/out.XXXXXX")
+mkfifo "$fifo"
+exec 3<&0
+if [ "$kind" = prepare ] && [ -e "$G/corrupt" ]; then
+  LC_ALL=C sed 's/validate\.yml: third/validate.yml: thirX/' <&3 | env -i "${envs[@]}" sh -c "$cmd" > "$fifo" &
+else
+  env -i "${envs[@]}" sh -c "$cmd" <&3 > "$fifo" &
+fi
+guest=$!
+exec 3<&-
+cat "$fifo" &
+relay=$!
+trap 'kill $relay 2>/dev/null; rm -f "$fifo"; exit 143' TERM
+wait $guest
+rc=$?
+wait $relay
+rm -f "$fifo"
+exit $rc
+"""
+# The guest's service manager: its version, the merge-gate units it has loaded (those recorded in the gate root, while
+# the test says they run) and their stop (recorded; it releases a unit the fake gate holds).
+GUEST_SYSTEMCTL = """\
+#!/usr/bin/env bash
+case "$*" in
+  "show -p Version --value") echo "${GUEST_SYSTEMD:-259}.9-1" ;;
+  "list-units --all --plain --no-legend --type=service merge-gate-*")
+    [ -e "$GUEST_RUNNING" ] && sed 's/$/ loaded active running merge gate/' "$GUEST_ROOT/.units"; exit 0 ;;
+  "stop -- merge-gate-"*) echo "$3" >> "$GUEST_STOPPED"; : > "$GUEST_RELEASE" ;;
+  *) echo "systemctl stub (guest): unexpected arguments: $*" >&2; exit 64 ;;
+esac
+"""
+GUEST = "guest-01"
+
+
+def setup_remote(tmp: Path, env: dict, lead: Path, files_ok=True):
+    """The guest's scratch root, its stubs and environment, the lead's key, pinned host key and gate-hosts.conf."""
+    guest = tmp / "guest"
+    (guest / "home").mkdir(parents=True)
+    stubs = guest / "stubs"
+    shutil.copytree(tmp / "stubs", stubs)
+    (stubs / "systemctl").write_text(GUEST_SYSTEMCTL)
+    (stubs / "systemctl").chmod(0o755)
+    ssh_dir = tmp / "lead-ssh"
+    ssh_dir.mkdir()
+    (ssh_dir / "ssh").write_text(FAKE_SSH)
+    (ssh_dir / "ssh").chmod(0o755)
+    identity, known = tmp / "id_gate", tmp / "known_hosts"
+    identity.write_text("not a key: the stub never reads it\n")
+    identity.chmod(0o600)
+    (guest / "host_key").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl")
+    known.write_text(f"{GUEST} {(guest / 'host_key').read_text()}\n")
+    known.chmod(0o644)
+    root = tmp / "guest-gate"  # four levels above the unit's HOME (runs/run.X/home): the fake gate's controls in tmp
+    root.mkdir()
+    root.chmod(0o2750)
+    for d in ("guest-stray", "guest-shm", "guest-home"):
+        (tmp / d).mkdir()
+    keep = ("SUDO_LOG", "PGREP_BUSY", "FINDMNT_SUID", "GETENT_GROUP", "GETENT_PASSWD", "GETENT_FAIL", "GETENT_NOUSER",
+            "ID_ROOT")
+    guest_env = {k: env[k] for k in keep} | {
+        "PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(guest / "home"), "LANG": "C.UTF-8",
+        "SUDO_LOG": str(guest / "sudo.log"), "PGREP_BUSY": str(guest / "pgrep.busy"),
+        "GETENT_HOME": str(guest / "getent.home"), "SYSTEMD_RUN_ARGV": str(guest / "systemd-run.argv"),
+        "GUEST_ROOT": str(root), "GUEST_RUNNING": str(guest / "running"), "GUEST_STOPPED": str(guest / "stopped"),
+        "GUEST_RELEASE": str(tmp / "unit.release"), "GIT_CONFIG_NOSYSTEM": "1"}
+    (guest / "getent.home").write_text(str(tmp / "guest-home"))
+    (guest / "env").write_text("".join(f"{k}={v}\n" for k, v in guest_env.items()))
+    conf = lead / ".local/merge-gate/gate-hosts.conf"
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    conf.write_text(f"# the lead's validation guests\nhost {GUEST} ssh=gate-lead@192.0.2.50 identity={identity} "
+                    f"known_hosts={known} root={root} user={env['MERGE_GATE_USER']} group={env['MERGE_GATE_GROUP']} "
+                    f"tools=none python={env['MERGE_GATE_PYTHON']} path={env['MERGE_GATE_PATH']} "
+                    f"roots={tmp / 'guest-stray'}:{tmp / 'guest-shm'} session_timeout=60 unit_timeout=60\n")
+    conf.chmod(0o600)
+    env = dict(env, PATH=f"{ssh_dir}:{env['PATH']}", FAKE_GUEST=str(guest))
+    return env, guest, root, conf
+
+
+def remote_files():
+    return fake_gate_files("main") | {"scripts/merge-gate-remote.sh": REMOTE.read_text(),
+                                      "scripts/merge-gate-report.py": REPORT.read_text(),
+                                      "scripts/job_metrics.py": (ROOT / "scripts/job_metrics.py").read_text()}
+
+
+def guest_clean(root: Path):
+    """Nothing of a run left on the guest: no code copy, transfer, run directory or candidates repository."""
+    left = sorted(p.name for p in root.iterdir() if p.name not in ("runs", ".integrate.lock", ".units"))
+    runs = sorted(p.name for p in (root / "runs").iterdir()) if (root / "runs").exists() else []
+    assert left == [] and runs == [] and (root / ".units").read_text() == "", (left, runs, (root / ".units").read_text())
+
+
+def stamp_lines(stamps: Path, sha: str) -> dict:
+    return dict(line.split("=", 1) for line in (stamps / f"{sha}.ok").read_text().splitlines() if "=" in line)
+
+
+def check_integration_remote(tmp: Path):
+    """--gate-host: the trusted checks here first, the steps unit on the guest with the same command line and the
+    guest's paths, the transfer checked there, the exit status observed over the lead's SSH session, the guest cleaned
+    up, the stamp and the report naming the host, the code copy's and the plan's sha256 and the tools check; the
+    report's history keyed by host; --gate-host local and no configuration exactly as before."""
+    env, origin, lead = setup_integration(tmp, remote_files())
+    stamps = lead / ".local/merge-gate"
+    mode = tmp / "fake-gate.mode"
+    mode.write_text("pass")
+    # A local run first, without any configuration: exactly as before (and its report is local history).
+    worker_branch(lead, env, "task/local", {"local.txt": "1\n"})
+    rc, out = integrate(lead, env, "task/local")
+    assert rc == 0 and "steps units run on" not in out, out
+    local_sha = git(lead, env, "rev-parse", "main")
+    assert stamp_lines(stamps, local_sha)["host"] == "local", (stamps / f"{local_sha}.ok").read_text()
+    local_code = [l for l in (stamps / f"{local_sha}.ok").read_text().splitlines() if l.startswith("gate_code=")]
+    assert len(local_code) == 1 and re.fullmatch(r"gate_code=main host=local code_sha256=[0-9a-f]{64} plan_sha256=[0-9a-f]{64}",
+                                                 local_code[0]), local_code
+    env, guest, root, conf = setup_remote(tmp, env, lead)
+
+    # The guest runs the steps unit.
+    worker_branch(lead, env, "task/remote", {"remote.txt": "2\n"} | toy_workflow_files(tmp / "marks", body="echo changed"))
+    (tmp / "gate.calls").write_text("")
+    for f in ("checks.calls",):
+        (tmp / f).unlink(missing_ok=True)
+    local_steps_argv = tmp / "systemd-run.argv.steps"
+    local_steps_argv.unlink()
+    rc, out = integrate(lead, env, "task/remote", "--gate-host", GUEST)
+    assert rc == 0, out
+    sha = git(lead, env, "rev-parse", "main")
+    assert f"lead-integrate: the steps units run on {GUEST} (gate-lead@192.0.2.50" in out, out
+    assert [c.split()[0] for c in (guest / "ssh.calls").read_text().splitlines()] == ["prepare", "unit", "finish"]
+    # The trusted checks ran here (and first), the steps unit only on the guest.
+    assert len((tmp / "checks.calls").read_text().splitlines()) == 1 and not local_steps_argv.exists(), out
+    calls = gate_calls(tmp)
+    assert len(calls) == 1 and calls[0][2] == str(root / "candidates.git") and Path(calls[0][4]).parent == root, calls
+    # The same command line as a local unit, with the guest's paths and accounts.
+    argv = (guest / "systemd-run.argv.steps").read_text().splitlines()
+    run_dir = next(a.split("=", 1)[1] for a in argv if a.startswith("ReadWritePaths="))
+    code_dir = str(Path(argv[-3]).parent)
+    expected = expected_unit_argv(env, run_dir, code_dir, git(lead, env, "rev-parse", "main~1"), sha, "steps",
+                                  tmp / "guest-home")
+    expected[-2] = str(root / "candidates.git")
+    assert argv[:4] + argv[5:] == expected[:4] + expected[5:], \
+        "\n".join(f"{a!r} != {b!r}" for a, b in zip(argv, expected) if a != b) or (argv, expected)
+    assert Path(run_dir).parent == root / "runs" and Path(code_dir).parent == root and argv[-2] == str(root / "candidates.git")
+    # The plan the guest's gate read points into the guest's copy.
+    plan_rows = [r.split("\t") for r in (tmp / "gate.plan").read_text().splitlines()]
+    assert all(Path(r[3]).parent == Path(code_dir) / "plan" for r in plan_rows if r[1] == "run"), plan_rows
+    # The lead's SSH options: the pinned host key under the host's name, the configured key, no configuration file.
+    ssh_argv = (guest / "ssh.argv").read_text().splitlines()
+    assert f"HostKeyAlias={GUEST}" in ssh_argv and f"UserKnownHostsFile={tmp / 'known_hosts'}" in ssh_argv, ssh_argv
+    assert ssh_argv[ssh_argv.index("-i") + 1] == str(tmp / "id_gate") and not any("SendEnv" in a or "SetEnv" in a for a in ssh_argv)
+    guest_clean(root)
+    # Stamp: the host, its key pin, main's helper, the code copy and plan as they ran, the tools check there.
+    lines = stamp_lines(stamps, sha)
+    assert lines["host"] == GUEST, lines
+    assert lines["host_ssh"].startswith("gate-lead@192.0.2.50 known_hosts_sha256="
+                                        + hashlib.sha256((tmp / "known_hosts").read_bytes()).hexdigest()), lines
+    assert lines["host_ssh"].endswith("helper_sha256=" + hashlib.sha256(REMOTE.read_bytes()).hexdigest()), lines
+    assert "tools=unverified (guest-01: tools=none)" in (stamps / f"{sha}.ok").read_text()
+    code = re.fullmatch(rf"main host={GUEST} code_sha256=([0-9a-f]{{64}}) plan_sha256=([0-9a-f]{{64}}) tools_check=unverified\(none\)",
+                        lines["gate_code"])
+    assert code, lines["gate_code"]
+    # The report: the host, the transfer time, the same sha256s; no comparison with the local run (another host).
+    report = json.loads((stamps / f"{sha}.report.json").read_text())
+    unit = report["units"][-1]
+    assert report["host"] == GUEST and unit["host"] == GUEST and report["units"][0]["host"] == "local", report["units"]
+    assert unit["transfer_seconds"] is not None and (unit["code_sha256"], unit["plan_sha256"]) == code.groups(), unit
+    assert report["comparison"] is None and report["queue_seconds"] is not None, report
+    assert any(s["when"] == f"on {GUEST} before the main unit" for s in report["scans"]), report["scans"]
+    summary = (stamps / f"{sha}.report.md").read_text()
+    assert f"- steps units on: {GUEST}; queue" in summary and f"| {GUEST} |" in summary, summary
+    remote_sha = sha
+
+    # A second guest run compares with the first guest run only.
+    worker_branch(lead, env, "task/remote-2", {"remote-2.txt": "3\n"})
+    rc, out = integrate(lead, env, "task/remote-2", "--gate-host", GUEST)
+    assert rc == 0, out
+    sha = git(lead, env, "rev-parse", "main")
+    report = json.loads((stamps / f"{sha}.report.json").read_text())
+    assert report["comparison"]["previous_sha"] == remote_sha, report["comparison"]
+    # --gate-host local with the file present: here, and its comparison is the local run's.
+    worker_branch(lead, env, "task/local-2", {"local-2.txt": "4\n"})
+    (guest / "ssh.calls").write_text("")
+    rc, out = integrate(lead, env, "task/local-2", "--gate-host", "local")
+    assert rc == 0 and (guest / "ssh.calls").read_text() == "", out
+    sha = git(lead, env, "rev-parse", "main")
+    assert json.loads((stamps / f"{sha}.report.json").read_text())["comparison"]["previous_sha"] == local_sha
+    # The file's default: the guest, without the flag.
+    conf.write_text(conf.read_text() + f"default {GUEST}\n")
+    worker_branch(lead, env, "task/default", {"default.txt": "5\n"})
+    rc, out = integrate(lead, env, "task/default")
+    assert rc == 0 and stamp_lines(stamps, git(lead, env, "rev-parse", "main"))["host"] == GUEST, out
+
+    # What an interrupted run left on the guest goes at the next prepare: a recorded unit still loaded is stopped (only
+    # a recorded one of the lead's form), its run directory, code copy and incoming transfer removed.
+    left_unit = "merge-gate-0123456789ab-main-steps-4242-1"
+    (root / ".units").write_text(f"{left_unit}.service\n")
+    (guest / "running").write_text("")
+    (root / "runs" / "run.0123456789ab.sm.101010.4242").mkdir()
+    (root / "code.AbCdEf").mkdir()
+    (root / ".incoming.XyZ123").mkdir()
+    worker_branch(lead, env, "task/after-kill", {"after-kill.txt": "6\n"})
+    rc, out = integrate(lead, env, "task/after-kill")
+    (guest / "running").unlink()
+    assert rc == 0 and f"stopped the unit {left_unit}.service" in out, out
+    assert (guest / "stopped").read_text().splitlines()[0] == f"{left_unit}.service"
+    for name in ("runs/run.0123456789ab.sm.101010.4242", "code.AbCdEf", ".incoming.XyZ123"):
+        assert f"removed the leftover {root / name}" in out, out
+    guest_clean(root)
+
+    # A candidate that changes the guest's helper changes the gate.
+    worker_branch(lead, env, "task/helper", {"scripts/merge-gate-remote.sh": REMOTE.read_text() + "# changed\n"})
+    rc, out = integrate(lead, env, "task/helper")
+    assert rc == 1 and "THE GATE ITSELF CHANGED" in out and "scripts/merge-gate-remote.sh" in out, out
+    drop_worktrees(lead, env)
+
+
+def check_integration_remote_failures(tmp: Path):
+    """Each failure of a remote unit stops the run with its own message, main does not move, nothing falls back to a
+    local unit, and nothing is left running or lying on the guest."""
+    env, origin, lead = setup_integration(tmp, remote_files())
+    env, guest, root, conf = setup_remote(tmp, env, lead)
+    mode = tmp / "fake-gate.mode"
+    start = git(lead, env, "rev-parse", "main")
+    worker_branch(lead, env, "task/one", {"one.txt": "1\n"} | toy_workflow_files(tmp / "marks", body="echo changed"))
+
+    def refused(needle, *flags, run_env=None):
+        (tmp / "gate.calls").write_text("")
+        (tmp / "systemd-run.argv.steps").unlink(missing_ok=True)
+        rc, out = integrate(lead, run_env or env, "task/one", *flags)
+        assert rc != 0 and needle in out, out
+        assert git(lead, env, "rev-parse", "main") == start, out
+        assert not (tmp / "systemd-run.argv.steps").exists(), "never a local steps unit instead"
+        drop_worktrees(lead, env)
+        return out
+
+    mode.write_text("pass")
+    # The configuration: an unknown host, a file others can write, a key others can read, a malformed line.
+    refused("--gate-host guest-02: no such host in", "--gate-host", "guest-02")
+    refused("is not local or a host's name", "--gate-host", "Guest 01")
+    conf.chmod(0o620)
+    refused("writable by nobody else", "--gate-host", GUEST)
+    conf.chmod(0o600)
+    (tmp / "id_gate").chmod(0o640)
+    refused("mode 0600 or 0400", "--gate-host", GUEST)
+    (tmp / "id_gate").chmod(0o600)
+    good = conf.read_text()
+    conf.write_text(good + f"host {GUEST}-x ssh=a@b proxy=evil\n")
+    refused("malformed or unknown setting 'proxy'", "--gate-host", GUEST)
+    conf.write_text(good)
+    # Main without the guest's helper: refused before anything is sent.
+    # (A candidate's helper never runs there: the next check's helper-changing candidate is a gate change.)
+    # Unreachable, then a host key that is not the pinned one: nothing sent, no fallback.
+    (guest / "unreachable").write_text("")
+    out = refused(f"cannot reach {GUEST}, or the connection was lost (ssh exit 255", "--gate-host", GUEST)
+    assert "Connection refused" in out and gate_calls(tmp) == [], out
+    (guest / "unreachable").unlink()
+    (guest / "host_key").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAnotherKeyAltogether000000000000000000000")
+    out = refused(f"the host key of {GUEST} does not match the one pinned in", "--gate-host", GUEST)
+    assert [c.split()[0] for c in (guest / "ssh.calls").read_text().splitlines()][-2:] == ["prepare", "abort"], out
+    (guest / "host_key").write_text((tmp / "known_hosts").read_text().split(" ", 1)[1].strip())
+    assert not (root / "runs").exists() and not list(root.glob("code.*")), "nothing reached the guest"
+    # The transfer altered on the way: refused there before anything runs, and removed.
+    (guest / "corrupt").write_text("")
+    out = refused(f"the transfer to {GUEST} does not match what the lead sent", "--gate-host", GUEST)
+    assert "a file of the code copy differs from the manifest" in out and gate_calls(tmp) == [], out
+    (guest / "corrupt").unlink()
+    guest_clean(root)
+    # The guest not idle: a process of the gate account there.
+    (guest / "pgrep.busy").write_text("")
+    out = refused(f"{GUEST} is not fit to run a unit", "--gate-host", GUEST)
+    assert "processes of" in out and gate_calls(tmp) == [], out
+    (guest / "pgrep.busy").unlink()
+    # The unit's session lost: its own message; the guest's cleanup stops the unit and removes its directories.
+    (guest / "drop.unit").write_text("")
+    refused(f"the SSH session of the main steps unit on {GUEST} ended with 255", "--gate-host", GUEST)
+    (guest / "drop.unit").unlink()
+    assert (guest / "ssh.calls").read_text().splitlines()[-1].startswith("abort"), (guest / "ssh.calls").read_text()
+    guest_clean(root)
+    # The unit hangs past the host's unit_timeout: stopped by the lead's bound, the unit stopped on the guest.
+    conf.write_text(good.replace("unit_timeout=60", "unit_timeout=3"))
+    mode.write_text("hang")
+    (guest / "running").write_text("")
+    (tmp / "unit.release").unlink(missing_ok=True)
+    refused(f"the main steps unit on {GUEST} did not end within 3s (timeout", "--gate-host", GUEST)
+    (guest / "running").unlink()
+    assert (tmp / "unit.release").exists() and (guest / "stopped").read_text().startswith("merge-gate-"), "stopped"
+    guest_clean(root)
+    conf.write_text(good)
+    # A killed unit (the manager's result, not the unit's output), a failing gate, stale generated docs: each its own.
+    mode.write_text("fail")
+    guest_env = (guest / "env").read_text()
+    (guest / "env").write_text(guest_env + "STUB_RESULT=signal\n")
+    refused(f"the main steps unit on {GUEST} was killed (systemd: result signal", "--gate-host", GUEST)
+    (guest / "env").write_text(guest_env)
+    refused("the main merge gate failed (exit 1", "--gate-host", GUEST)
+    mode.write_text("maps-new")
+    out = refused(f"the main gate on {GUEST} reported stale generated docs (MAPS-STALE)", "--gate-host", GUEST)
+    assert "applying the gate's generated-docs patch" not in out, out
+    guest_clean(root)
+    # A file the unit left outside its run directory on the guest: found by the guest's full search after the unit.
+    mode.write_text("plant-guest")
+    out = refused("files of", "--gate-host", GUEST)
+    assert f"cleaning up after the main unit: {GUEST} is not fit to run a unit" in out, out
+    (tmp / "guest-stray/planted").unlink()
+    # Main without the guest's helper: --gate-host refused before anything is sent.
+    (tmp / "nohelper").mkdir()
+    env2, origin2, lead2 = setup_integration(tmp / "nohelper", fake_gate_files("main"))
+    env2, guest2, root2, conf2 = setup_remote(tmp / "nohelper", env2, lead2)
+    worker_branch(lead2, env2, "task/x", {"x.txt": "x\n"})
+    rc, out = integrate(lead2, env2, "task/x", "--gate-host", GUEST)
+    assert rc == 1 and f"--gate-host {GUEST} needs main's helper" in out and not (guest2 / "ssh.calls").exists(), out
+
+
 # ── 5. the pre-push hook ──────────────────────────────────────────────────────────────────────────────────────
 def check_hook(tmp: Path):
     env = toy_env(tmp)
@@ -5034,7 +5385,8 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools", "check_providers",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
           "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
-          "check_integration_candidate_skip", "check_integration_scans")
+          "check_integration_candidate_skip", "check_integration_scans", "check_integration_remote",
+          "check_integration_remote_failures")
 # The parts the validation runs as separate steps (TASK-112): MERGE_GATE_TEST_PART=<part> runs that part's checks, and
 # BASICS_PART also the checks before and after them (the real workflows, the role, the default goal, the worst
 # TMPDIR); unset, everything runs, as before. Balanced from measured seconds with one worker each (2026-12-08:
@@ -5045,11 +5397,12 @@ PARTS = {
     "others-1": ("check_integration_report", "check_integration_drivers", "check_gate", "check_integration_killed",
                  "check_integration_attribute_reads", "check_weakened_gate", "check_integration_unicode_fingerprint",
                  "check_gate_review_points", "check_integration_env_overrides", "check_gate_signals",
-                 "check_gate_attribute_reads"),
+                 "check_gate_attribute_reads", "check_integration_remote"),
     "others-2": ("check_integration_candidate_skip", "check_tool_verification", "check_gate_stop",
                  "check_integration_regular_reads", "check_integration_leftovers", "check_gate_collect",
                  "check_integration_binary_tripwires", "check_integration_git_env", "check_integration_bootstrap",
-                 "check_parser", "check_report", "check_clean_nested_c1", "check_budget_fixture"),
+                 "check_parser", "check_report", "check_clean_nested_c1", "check_budget_fixture",
+                 "check_integration_remote_failures"),
     "others-3": ("check_integration_gate_account", "check_integration_scans", "check_gate_concurrency", "check_gate_budget",
                  "check_integration_main_parser", "check_integration_tripwires_diff_config",
                  "check_integration_public_ipv4_errors", "check_integration_worktree_config",
