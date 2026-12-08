@@ -232,6 +232,13 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "192.168.0.45:443 accepts no connection for 2 minutes: the names of applications in k3s (Homepage, Argo CD, NetBox, the wiki, OpenProject) do not answer (kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik; kube-vip)"}
+      # The merge gate's validation guest (TASK-118): a failed scrape means the lead's remote gate cannot run there.
+      # Not absent(): until the guest is applied there is no series to miss.
+      - alert: ValidationGuestDown
+        expr: 'up{job="validation-guest"} == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "validation-01 (192.168.0.35) is not scraped for 10 minutes: the merge gate's remote steps cannot run there (docs/guides/validation-guest.md)"}
       - alert: EdgeNotRedundant
         expr: 'probe_success{job=~"integrations/blackbox/edge-0."} == 0 or up{job="edge"} == 0'
         for: 10m

@@ -8123,6 +8123,7 @@
       "headings": [
         "Validation guest: the merge gate's steps units on pve-compute",
         "Allocation and size",
+        "The steps unit's memory limits on this guest",
         "The capacity guard",
         "Plan, apply, host key",
         "Configure",

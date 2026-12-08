@@ -34,7 +34,7 @@ removed with it.
 |---|---|
 | Root | `terraform/stacks/validation-guest` (doku-tofu-modules `headless-vm` v1.2.0 pinned by commit), local state on the workstation |
 | Allocation | VM **305**, **192.168.0.35/24**, pve-compute, `lab-vms` |
-| Size | 12 vCPUs, 4096 MiB **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
+| Size | 12 vCPUs, 3500 MiB by default (at least 2560, the lead's choice) **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
 | Role | `ansible/roles/validation_guest` (includes `agent_worker`'s `merge_gate.yml`), playbook `configure-validation-guest.yml` |
 | Make | `validation-guest-check`, `-plan`, `-apply`, `-hostkeys`, `-configure` |
 | Monitoring | node exporter scraped by the observability VM (job `validation-guest`); Homepage card "Validation guest" |
@@ -50,39 +50,47 @@ workstation). ADR-025 had named 305/.35 for a later `ci-runner-03`; the pool roo
 range ends at .34, so one slot cannot be planned by two roots. A second pool runner needs a new block. **The lead
 confirms VM 305 and .35 (free in Proxmox, no ARP answer, reserved in NetBox) before the first plan.**
 
-Memory is pve-compute's constraint, not CPU (32 threads at load 0.1 on 2026-12-08). The steps unit peaked at about
-2.1 GiB with 4 concurrent steps under `MemoryMax=5G` on the workstation; 4 GiB leaves the guest's own services and page
-cache about 1.9 GiB. 12 vCPUs give `merge-gate.sh` 4 concurrent steps with `TEST_JOBS` 3. Two consequences for the
-remote runner (scripts/lead-integrate.sh, not this root): the unit's `MemoryMax=5G` and `MemoryHigh=4G` are above the
-guest's memory, so the kernel's OOM decides before the unit's limit does (pass smaller values on this host, for
-example `MemoryHigh=3G`, `MemoryMax=3500M`); and the guest has no swap.
+Memory is pve-compute's constraint, not CPU (32 threads at load 0.1 on 2026-12-08). The operator, 2026-12-08:
+"Resolve the guest's memory allocation using actual host capacity. Do not bypass the capacity preflight." The guest's
+memory is therefore a value the lead passes (`VALIDATION_GUEST_MEMORY_MIB`, variable `memory_mib`): **3500 MiB by
+default, at least 2560**, no ballooning. The lead makes room for it by reducing the configured memory of other guests
+on pve-compute before the apply (read 2026-12-08 23:10Z: 30701 MiB on the node, 29184 MiB configured for the running
+guests, five stopped guests of the operator). 12 vCPUs give `merge-gate.sh` 4 concurrent steps with `TEST_JOBS` 3.
+
+### The steps unit's memory limits on this guest
+
+The steps unit peaked at about 2.3 GiB with 4 concurrent steps on the workstation, where the runner gives it
+`MemoryMax=5G` and `MemoryHigh=4G`: above this guest's memory, and the guest has no swap, so the kernel's global OOM
+killer would act before the unit's limits. The remote runner takes the limits per host (`memory_max=` and
+`memory_high=` in its host file, #312). For this guest at 3500 MiB:
+
+| Host setting | Value | Why |
+|---|---|---|
+| `memory_max` | `2900M` | above the measured peak; leaves about 600 MiB to the guest's own services (sshd, journald, the node exporter) and the kernel |
+| `memory_high` | `2500M` | reclaim slows the unit before it reaches the hard limit |
+
+A different `memory_mib` needs new values, recorded here and on the work package.
 
 ### The capacity guard
 
 The root has a variable `available_mib` **without a default**, and refuses `memory_mib + host_reserve_mib` (1024 MiB
-by default, at least that) above it: no plan without a fresh read of pve-compute, so an apply cannot overcommit the
-host by default. Read it just before the plan, over the workstation's root SSH to the node:
+by default, at least that) above it: no plan without a fresh read of pve-compute. Read it just before the plan, over
+the workstation's root SSH to the node:
 
 ```sh
 ssh root@192.168.0.14 awk "'/MemAvailable/ {print int(\$2/1024)}'" /proc/meminfo
 ```
 
-On 2026-12-08 19:12Z the lead read 5.8 GiB available (about 5939 MiB): 4096 + 1024 fits.
+That read is a moment, not the commitments. The plan target therefore **always** runs the existing memory preflight
+(`scripts/ci-runner-pool-preflight.py --plan-json`, the pool's): every guest's *configured maximum* memory on the
+node, running or stopped, plus this one, against the node less a 3 GiB reserve. There is no way to skip it: a refusal,
+or a preflight that cannot read the API, moves the plan to `validation-guest.refused.tfplan` and prints no checksum.
 
-The plan target also runs the existing **memory preflight** (`scripts/ci-runner-pool-preflight.py --plan-json`, the
-pool's): it adds every guest's *configured maximum* memory on the node, running or stopped, plus this one, against the
-node less a 3 GiB reserve. By the lead's figures (28 GiB allocated to the running guests, 30.7 GiB on the node) it
-**refuses**, even before the operator's five stopped guests: the configured maxima already exceed what the preflight
-admits, although 5.8 GiB are available. Two ways on, both decisions of the lead with the operator, recorded on the
-work package:
-
-- `VALIDATION_GUEST_PREFLIGHT=report`: the refusal is printed and the plan kept. Only with the operator's word that
-  the configured maxima may exceed the node, because the running guests use less than they may (the
-  `available_mib` guard still holds).
-- A smaller guest, or less memory configured elsewhere on pve-compute.
-
-`VALIDATION_GUEST_PREFLIGHT=enforce` (the default) moves a refused plan to `validation-guest.refused.tfplan` and prints
-no checksum.
+Stopped guests the operator keeps stopped can be left out of the count with
+`VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,…` (the preflight refuses to leave out a running guest, one that starts at
+boot or one under HA). The target prints the list with the memory values; **the list and each guest's reason go on the
+work package**, with the plan summary. If the preflight still refuses, the way on is less memory configured elsewhere
+on pve-compute or a smaller guest (down to 2560 MiB, with smaller unit limits), never a plan without the preflight.
 
 ## Plan, apply, host key
 
@@ -97,14 +105,15 @@ usual Proxmox token source.
 3. Plan:
    ```sh
    make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes \
-     VALIDATION_GUEST_AVAILABLE_MIB=<the read> [VALIDATION_GUEST_PREFLIGHT=report] MGMT_INPUT_SOURCE=…
+     VALIDATION_GUEST_AVAILABLE_MIB=<the read> VALIDATION_GUEST_MEMORY_MIB=3500 \
+     [VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
    ```
    **The plan must show exactly one resource to add**, `module.guest.proxmox_virtual_environment_vm.this`, and nothing
    to change or destroy, with: `node_name = "pve-compute"`, `vm_id = 305`, `name = "validation-01"`, `cpu.cores = 12`,
-   `memory.dedicated = 4096` and **`memory.floating = 0`** (no balloon), `disk.size = 32` on `lab-vms` from the
+   `memory.dedicated` = the `VALIDATION_GUEST_MEMORY_MIB` passed (3500 by default) and **`memory.floating = 0`** (no balloon), `disk.size = 32` on `lab-vms` from the
    `image_id`, `discard = "on"`, `ip_config` 192.168.0.35/24 gateway 192.168.0.1, DNS 192.168.0.20, user `debian` with
    the workstation's key, `started` and `on_boot` true, tags `terraform` and `validation-guest`. The NetBox allocation
-   check passes, the preflight's verdict is printed, then the plan's sha256.
+   check passes, the preflight accepts (with the excluded guests it names), then the plan's sha256.
 4. Apply exactly that plan:
    `make validation-guest-apply VALIDATION_GUEST_APPLY_APPROVED=yes VALIDATION_GUEST_PLAN_SHA256=<sha> MGMT_INPUT_SOURCE=…`
 5. Pin the host key from two channels (network and the VM's disk on pve-compute): `make validation-guest-hostkeys`.
@@ -146,9 +155,10 @@ ssh-keygen -t ed25519 -N '' -C gate-driver@validation-01 -f .local/validation-gu
 
 ```sh
 g=192.168.0.35; k=.local/validation-guest/gate-driver
-ssh -i $k gate-driver@$g sudo -n -l                     # exactly the six commands below, NOPASSWD
+ssh -i $k gate-driver@$g sudo -n -l                     # exactly the six rules below, NOPASSWD
 ssh -i $k gate-driver@$g python3 -I -B - --check-tools /opt/merge-gate-tools < scripts/merge-gate-steps.py
-ssh debian@$g sudo nft list ruleset | head -40          # the filter below
+ssh debian@$g sudo nft list ruleset | head -40          # the filter below (the role also asserts it is live)
+ssh debian@$g sudo sshd -T -C user=gate-driver,addr=192.168.0.39,host=x | grep -i authorizedkeysfile   # the root-owned file only
 ssh debian@$g 'curl -sSo /dev/null -w "%{http_code}\n" https://git.doku-lab.net/'   # answers
 ssh debian@$g 'timeout 5 bash -c "</dev/tcp/192.168.0.10/8006" && echo OPEN || echo blocked'   # blocked
 ssh -A -i $k gate-driver@$g 'test -z "$SSH_AUTH_SOCK" && echo no-agent'   # restrict: no agent forwarding
@@ -173,14 +183,35 @@ which is `2750 gate-driver:claude-gate`). Its key is in `/etc/ssh/authorized_key
 `restrict` (no port, agent or X11 forwarding, no tunnel, no pty) and `from="192.168.0.39"`. SSH admits only `debian`
 and `gate-driver`, and only from the workstation; passwords are off.
 
-The sudo rule (`/etc/sudoers.d/validation-guest`) lets `gate-driver` run as root, without a password, exactly the
-commands `scripts/lead-integrate.sh` runs with `sudo -n`: `systemd-run`, `systemctl`, `install`, `stat`, `rm`, `find`
-(`tests/validation-guest.py` compares the two lists; a new `sudo -n` command in the script fails it until the role
-names it). **This rule is root on the guest**: `systemd-run` with properties of the caller's choice runs anything as
-root, and sudo cannot narrow it to the gate's exact argv. It is the same power the lead's own sudo has on the
-workstation. What bounds it: the private key only the lead holds, SSH from the workstation only, and a guest that holds
-nothing worth taking. A candidate never gets it: candidate code runs as `claude-gate` (no sudo, own group only, checked
-by the role) in a unit with `NoNewPrivileges`, `ProtectSystem=strict` and `ProtectHome`.
+The sudo rule (`/etc/sudoers.d/validation-guest`, from the role's one variable `validation_guest_sudo_rules`) lets
+`gate-driver` run as root, without a password, the command lines the remote runner runs with `sudo -n`, each as narrow
+as sudoers can say it (sudo 1.9.10 regular expressions over the whole argument string; the role requires that
+version). R is a run directory, `/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+`:
+
+| Command | Admitted arguments |
+|---|---|
+| `systemd-run` | any (see below) |
+| `systemctl` | `^stop -- merge-gate-[0-9a-f]{12}-(main\|candidate)-steps-[0-9]+-[0-9]+\.service$` |
+| `rm` | `^-rf --one-file-system -- R$` |
+| `install` | `^-d -o claude-gate -g claude-gate -m 0700 -- (R) (R)/home$` |
+| `stat` | `^-c %U\:%G\:%a\:%F -- (R)(/home)?$` |
+| `find` | exactly `/ /tmp /var/tmp /dev/shm /run -mindepth 1 -xdev -path /srv/merge-gate/runs -prune -o -user claude-gate -print` (no wildcard: one would admit `-exec`) |
+
+The rules name the gate's root and user: regenerate them if `root=`, `user=` or `roots=` change in the runner's host
+file. `tests/validation-guest.py` compares the commands with the runner's `sudo -n` lines; once the runner's guide
+lists its exact command lines, the test compares the rules with that list.
+
+**`systemd-run` cannot be narrowed, so this rule is root on the guest**: later `-p User=` and other properties are
+free, and sudo cannot pin them to the gate's argv. The narrow forms of the other commands bound mistakes, not this
+account. It is the same power the lead's own sudo has on the workstation. What bounds it: the private key only the
+lead holds, SSH from the workstation only, nothing but main's helper and the lead's own command lines running as
+`gate-driver`, and a guest that holds nothing worth taking. A candidate never gets it: candidate code runs as
+`claude-gate` (no sudo, own group only, checked by the role) in a unit with `NoNewPrivileges`, `ProtectSystem=strict`
+and `ProtectHome`.
+
+SSH reads `gate-driver`'s keys only from the root-owned file (a `Match User gate-driver` block at the end of
+`sshd_config`): nothing running as `gate-driver` can add a key of its own. The role reloads sshd whenever either file
+changes, after `sshd -t`.
 
 ## Packet filter
 
@@ -193,11 +224,17 @@ everything on the guest, the role's own downloads and root included.
 |---|---|---|
 | in | 192.168.0.39 tcp 22 | the lead (`gate-driver`) and Ansible (`debian`) from the workstation; nothing else may log in |
 | in | 192.168.0.55 tcp 9100 | the observability VM scrapes the node exporter (the guest pushes nothing: candidate code runs on it) |
-| in | ICMP, ICMPv6 errors and neighbour discovery | path MTU, reachability |
+| in | ICMP, ICMPv6 errors and neighbour discovery (`meta l4proto icmpv6`, so MLD behind a hop-by-hop header matches too) | path MTU, reachability |
 | out | 192.168.0.20 udp/tcp 53 | the guest's resolver: `getent ahosts git.doku-lab.net`, which `--unit-network` runs to write the unit's hosts file, and the guest's own lookups |
 | out | 192.168.0.21 tcp 443 | `git.doku-lab.net` (the edge pair's shared address): the DokuLab package index (`requirements-doku.txt`) and the `doku.infra` release (`ansible/requirements.yml`) the steps install. Port 443 only: narrower than the unit's own limit, which admits every port of that address (`EDGE_LIMIT`). The role refuses to apply if the name resolves elsewhere |
 | out | dropped: every range of `GATE_NETWORK["deny"]` (loopback, link-local, multicast, broadcast, RFC 1918, CGNAT, ULA, NAT64), this host's global IPv6 addresses and the site's public IPv4 | the Proxmox hosts, the workstation, the other guests, the gateway and the port forwards behind the public address are out of reach. The list is the proof's own `IPAddressDeny=` (main's parser); in check mode, before any proof, the static copy of `GATE_NETWORK["deny"]` |
 | out | the internet | PyPI and galaxy.ansible.com (the controller environment and collections each run builds), the public resolvers the steps unit uses (1.1.1.1, 9.9.9.9), Debian's archive for the guest's updates, and the role's tool and provider downloads (github.com, releases.hashicorp.com, dl.k8s.io, the provider registries) |
+
+The role writes the ruleset without a diff (it holds the site's public IPv4), loads it at once (`flush_handlers`, not at
+the end of the play), starts `nftables` and asserts that `table inet validation_guest` is live before the play ends: a
+later failure cannot leave the file written and the rules unloaded. Router advertisements are ignored
+(`net.ipv6.conf.*.accept_ra = 0`): the LAN has no global IPv6 prefix today, and one advertised later would otherwise
+make every LAN host reachable from the guest by its global address.
 | forward | nothing | not a router |
 
 Ansible must run from the workstation (192.168.0.39): from anywhere else the filter locks it out (recover through the

@@ -163,7 +163,7 @@ minutes.
    Record the hits (workflow, trigger, what the secret can do) in TASK-078; they inform the operator's decision on a
    trusted label (ADR-025).
 2. **NetBox**: reserve VMID 304 and `192.168.0.34/24` for `ci-runner-02` (role CI runner). After the merge,
-   `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.35 and root `ci-runner-pool`
+   `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.34 and root `ci-runner-pool`
    as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes`.
 3. **Registrations** (as in TASK-049: create, pipe UUID and token into Phase, never print). Name each runner record
    `<host>/<scope>`:
@@ -540,16 +540,17 @@ it under the same names, configure again.
 - **More slots on a runner**: raise its memory (and vCPU) in its private `terraform.tfvars`, run the preflight with
   the new size, plan (the pool's plan runs the preflight itself) and apply an in-place update only; it applies at
   the next reboot; reboot when idle and run the configure target: the slot formula reads the new size.
-- **Another runner** (`ci-runner-03`, VM 305, `.35`, the last address of the block): reserve it in NetBox, add an
-  entry to `runners` in `terraform/stacks/ci-runner-pool/terraform.tfvars`, add `ci-runner-03` to the `hosts` of the
-  public registrations in `configure-ci-runner.yml`, to `CI_RUNNER_POOL_SECRETS` in the Makefile, to `instances` of
-  `runners` in `services/homepage/metrics/sources.json` and to the `ci_runners` targets in
-  `services/observability/infrastructure.alloy`; create its registrations under `/forgejo-runner/ci-runner-03`
-  (`CI_RUNNER_03_…`); preflight, plan, apply, host keys, configure. A fourth pool runner needs a new address block
-  first (ADR-025 and the NetBox ranges).
+- **Another runner**: the CI block has no free slot (VM 305 and `.35`, which ADR-025 named for a later `ci-runner-03`,
+  are the merge gate's validation guest since TASK-118: [validation guest](validation-guest.md)). A new pool runner
+  needs a new address block first (ADR-025 and the NetBox ranges), then: reserve it in NetBox, add an entry to
+  `runners` in `terraform/stacks/ci-runner-pool/terraform.tfvars` (and widen the root's name and VMID validation), add
+  it to the `hosts` of the public registrations in `configure-ci-runner.yml`, to `CI_RUNNER_POOL_SECRETS` in the
+  Makefile, to `instances` of `runners` in `services/homepage/metrics/sources.json` and to the `ci_runners` targets in
+  `services/observability/infrastructure.alloy`; create its registrations under `/forgejo-runner/<name>`; preflight,
+  plan, apply, host keys, configure.
 - **Maintenance on the pool runner's node**: stop the runner first (`ssh debian@192.168.0.34 sudo systemctl stop
-  forgejo-runner`, then shut the VM down). Public repositories wait until it is back unless ci-runner-03 exists;
-  ci-runner-01 does not take them (ADR-025).
+  forgejo-runner`, then shut the VM down). Public repositories wait until it is back; ci-runner-01 does not take them
+  (ADR-025).
 
 ## Clean-up and limits
 
