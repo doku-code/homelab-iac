@@ -3,7 +3,7 @@ id: TASK-133
 title: "Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist"
 summary: "After Plane's card and the PBS card: every card checked against what is deployed (destination, name, icon, widget, state, authentication, link), OpenProject accurate, Garage administration, object browser and Hubble continued"
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M026
 created: 2026-12-08
@@ -12,18 +12,33 @@ tags: []
 depends_on: []
 related:
 - TASK-101
+- TASK-100
+- TASK-078
+- TASK-127
+- REF-homepage-v2-8-0-service-widgets-credentials-each-needs
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations:
+- services/homepage/config/services.yaml
+- services/homepage/config/custom.js
+- services/homepage/metrics/server.py
+- services/homepage/metrics/sources.json
+related_tests:
+- tests/service-integration.py
+- tests/homepage-k3s.py
+- tests/homepage.py
 tests_justification: ""
-verification_commands: []
-evidence: []
+verification_commands:
+- .venv/bin/python tests/service-integration.py
+- .venv/bin/python tests/homepage-k3s.py
+- .venv/bin/python tests/homepage.py
+evidence:
+- '2026-12-08 worker (offline): cards corrected in cc1cbdc0, tests/homepage-k3s.py added to Validate in d3590384; service-integration, homepage-k3s and homepage tests pass; no link was requested, the list to check is in the task body'
 program:
   repo: homelab-iac
-  stage: planned
-  agent: none
+  stage: implementation
+  agent: 'claude-worker session, claude-opus-5-5 at medium, 2026-12-08'
   workspace: ''
-  branch: ''
+  branch: task/task-133-homepage-audit
   pr: ''
   ci: none
   artifacts: []
@@ -32,56 +47,101 @@ program:
   workstream: Home Services
 ---
 
-<!--
-Task: the operational unit that guides an agent through one implementation step.
-Create when: work spans a session boundary or needs explicit verification evidence.
-Status vocabulary: planned | in-progress | blocked | completed | cancelled.
-Rules:
-- Never mark completed without evidence (command output, test result, commit).
-- If a command failed, record the failure. If nothing was verified, write "not verified".
-- Keep summaries proportional: a small task needs two factual sentences, not a log.
-- A feature or fix ships with its tests in the project's test framework, written in this task and listed in
-  `related_tests`. If no test is possible, say why in `tests_justification`; `harness check` refuses a completed
-  task that has implementation paths but neither.
--->
-
 # Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist
 
 ## Goal
 
-
+Every card of the dashboard says the truth about a service that exists: a destination a person opens, a name, an
+icon of one family, a description that does not go stale, a state that turns red or says "no fresh data" when its
+backend does not answer, and native widgets only where they need no administrator credential.
 
 ## Context
 
-Relevant documents, prior decisions and existing implementations to reuse:
-
--
+- Operator's request of 2026-12-08 (the brief of this task); earlier audit TASK-100, Garage interfaces TASK-101, PBS
+  card TASK-127 (not touched here), pool runner TASK-078 (blocked: ci-runner-02 does not exist).
+- Facts used: `services/netbox/inventory.yaml` (devices), `ansible/vars/dns.yml`, `ansible/vars/edge.yml`, the guest
+  placement read live on 2026-12-04 ([handoff](../docs/handoff.md)), the Home Assistant guide (no Apple Home since
+  2026-12-03).
+- Native widgets: [Homepage v2.8.0 service widgets](../docs/reference/external/homepage-v2-8-0-service-widgets-credentials-each-needs.md).
 
 ## Acceptance criteria
 
-- [ ]
+- [x] No card names a retired service or a machine that is not deployed; no installation placeholder outside the
+  PBS card (TASK-127).
+- [x] Proxmox node descriptions match NetBox's record; AdGuard covers both resolvers; OpenProject checked.
+- [x] Every card: icon of the dashboard-icons PNG family (Remote desktop group excepted), HTTPS link by name with a
+  DNS answer (AdGuard: plain HTTP, recorded), no API path, a status line that stops claiming a state after 2 min.
+- [x] `tests/service-integration.py` fails for each class of defect fixed; `tests/homepage-k3s.py` runs in Validate.
+- [ ] The lead checks the links listed below from the LAN and the new status lines on the live dashboard.
+
+## Audit table (2026-12-08)
+
+| Card | Destination | Checked | Wrong | Changed | Open, and why |
+|---|---|---|---|---|---|
+| AdGuard DNS | http://adguard.doku-lab.net (was http://192.168.0.20) | DNS answer, the role's firewall (port 80 open to the LAN on both VMs), icon | raw address; described dns-01 only; state checked the shared address only | link by name; "two resolvers"; status = dns-01 and dns-02 each answer (kind `urls`) | plain HTTP: AdGuard has no TLS route, one would need DNS and edge changes, not done; native widget needs the admin login: not added |
+| Authentik | https://auth.doku-lab.net | DNS, edge, health URL in-cluster | nothing | none | native widget needs view-User/Event rights: not appropriate |
+| Grafana | https://grafana.doku-lab.net | DNS, edge, /api/health | nothing | none | native widget calls /api/admin/stats (server admin): not appropriate |
+| NetBox | https://netbox.doku-lab.net | DNS, route | nothing | none | no native widget |
+| Forgejo | https://git.doku-lab.net | DNS, edge | nothing | none | `gitea` widget possible with a read-only token of a bot account (notification, repository, issue read); the lead's credential; not added |
+| CI runners | Actions page of homelab-iac | runner roots, TASK-078 | named ci-runner-02, which does not exist; its status watched it, so the card was red for a machine never deployed | description without machine names; status watches ci-runner-01 only | add ci-runner-02 to `sources.json` when TASK-078 deploys it (the test refuses it before) |
+| Windmill | https://windmill.doku-lab.net | DNS, route, version check | nothing | none | no native widget |
+| Headlamp | https://headlamp.doku-lab.net | DNS, chart route | nothing | none | no native widget |
+| Hubble | https://hubble.doku-lab.net | route (LAN + Authentik), status | state checked the interface only; without the relay it shows no flow | status = hubble-ui and hubble-relay Deployments ready (kube-state-metrics, kind `deployments`) | the operator's own click (TASK-100); access log (TASK-103); needs kube-state-metrics to cover kube-system (lead reads the line) |
+| Argo CD | https://argocd.doku-lab.net | DNS, route | "keeps every k3s service in sync" overstated (Cilium and Hubble come from the k3s role) | "GitOps · k3s applications from Git" | `argocd` widget possible with a local read-only account's token; the lead's credential; not added |
+| OpenProject | https://openproject.doku-lab.net | link, icon openproject.png (exists upstream), group Services, status /health_checks/default (no forward auth on the route, so the check reaches the application; 5xx when its database fails) | nothing | none | no native widget |
+| Renovate | the bot's Forgejo page | CronJob status | nothing | none | |
+| Phase, Vaultwarden, Wiki.js | their names | DNS, edge or route | nothing | none | no native widgets |
+| Nextcloud | https://cloud.doku-lab.net | DNS, edge | nothing | none | `nextcloud` widget possible with the read-only `NC-Token` (serverinfo); the lead's credential; not added |
+| Seerr, Radarr, Sonarr, Prowlarr | their names, media.doku-lab.net paths | DNS, routes | nothing | none | widgets need the administrator API key: not appropriate |
+| Home Assistant | https://homeassistant.doku-lab.net | guide | "Apple Home": not used since 2026-12-03 | "Home automation · lights · Matter" | widget needs a long-lived user token: not appropriate |
+| Jellyfin, qBittorrent VPN | their names | sidecar widgets | nothing | none | native widgets would duplicate the sidecar with an admin key or the full login |
+| Router | https://pfsense.doku-lab.net | icon | pfsense.svg, the only SVG of the page | pfsense.png | widget needs a package on the router: not appropriate |
+| Switch | https://switch.doku-lab.net | icon qnap.png (QSS switch) | nothing | none | the `qnap` widget is for QTS NAS, not the switch |
+| k3s, PostgreSQL | Headlamp; Grafana dashboard `postgresql` (exists) | descriptions (three servers, three members) | nothing | none | the Kubernetes integration would need a service account with cluster read access, so it stays disabled on purpose |
+| Garage | https://wiki.doku-lab.net/docs/guides/garage (was the source file on Forgejo) | TASK-101 state | "opens its guide" placeholder wording; documentation link to the source instead of the published wiki | wiki page; "Shared S3 · TrueNAS app · guide and buckets" | administration interface and object browser: TASK-101 (in review, not merged); nothing done here, it exposes the admin API |
+| Workstation | Grafana virtual-machines?var-host=mgmt-control-01 (dashboard exists) | icon, text | mdi icon outside the family; description named the machine | ubuntu-linux.png; "Operator workstation · lead, workers, merge gate" | |
+| PVE Management, Core, Infra, Lab, Compute | their names | placement of 2026-12-04 against the descriptions | Core listed storage and runner (on pve-compute) and missed DNS and edge; Infra listed DNS and PostgreSQL (it runs edge-01 and the media containers); Lab missed Authentik and dns-02; Management "control plane"; Compute a dated note | descriptions are the hardware of NetBox's record (CPU, RAM, disk or NIC): a live migration cannot make them wrong; the widget shows the guests | |
+| TrueNAS | https://truenas.doku-lab.net | | nothing | none | `truenas` widget needs an API key: the page never calls the NAS API |
+| Proxmox Backup Server | https://pbs.doku-lab.net | | "being installed" | untouched (TASK-127) | exempted by name from the placeholder test until TASK-127 |
+| Remote Desktop (header) | https://pve-compute.doku-lab.net (was "#") | | no destination | opens Proxmox, where the machines are started | mdi/si icons kept in this group (its own style) |
+| Win11 Dev, Win11 Game | RDP launchers | | nothing | none | |
+
+Status lines (custom.js): an HTTP check is red on no answer, 404 or 5xx; 401/403 count as answering (login pages).
+New: when the services collector's data is older than 120 s, or the page has had no snapshot for 120 s (sidecar down,
+or an expired sign-in answering the login page), every line reads "No fresh data · checked N min ago" in red instead
+of keeping its last colour.
+
+Links for the lead to check from the LAN: http://adguard.doku-lab.net, https://wiki.doku-lab.net/docs/guides/garage,
+https://pve-compute.doku-lab.net (Remote Desktop header),
+https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01. On the live page: the AdGuard line
+("2 of 2 answering"), the Hubble line ("2 of 2 ready"), the CI runners line ("1 of 1 reporting"), the Router and
+Workstation icons.
+
+Not done, for the lead: the sidecar still collects Plex every 10 s although no card draws it; credentials for the
+optional widgets above (Argo CD read-only account, Forgejo read-only bot token, Nextcloud NC-Token).
 
 ## Verification
 
-Commands that prove the criteria (also listed in `verification_commands`):
-
 ```
+.venv/bin/python tests/service-integration.py
+.venv/bin/python tests/homepage-k3s.py
+.venv/bin/python tests/homepage.py
 ```
 
 ## Tests
 
-Tests added or updated for this change (paths also listed in `related_tests`):
-
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/service-integration.py | `card_content`: raw address, no DNS answer, plain HTTP, API path, unpublished wiki page, icon family, placeholder or dated text, machine names, retired services, node descriptions against NetBox, machines of an uncompleted task; `members_status`: kinds `urls` and `deployments`, the stale rule in custom.js | `.venv/bin/python tests/service-integration.py` | PASS; on main's cards the new check reports 19 failures, one per defect above |
+| tests/homepage-k3s.py | config digest; cards, widgets and sources agree; now a Validate step | `.venv/bin/python tests/homepage-k3s.py` | PASS |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| offline tests | PASS (service-integration, homepage-k3s, homepage) | cc1cbdc0, d3590384 | 2026-12-08 |
+| links and live status lines | not verified (no contact with homelab services) | list above | 2026-12-08 |
 
 ## Completion summary
 
-_Not completed._
+_Not completed: the live check of the links and status lines is the lead's._

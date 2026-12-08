@@ -123,6 +123,7 @@ gantt
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
 | TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
 | TASK-129 | medium | M026 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) |
+| TASK-133 | medium | M026 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](../tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) |
 
 ### blocked
 
@@ -168,7 +169,6 @@ gantt
 | TASK-122 | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) |
 | TASK-131 | medium | M017 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](../tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) |
 | TASK-132 | medium | M027 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) |
-| TASK-133 | medium | M026 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](../tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) |
 | TASK-072 | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) |
 | TASK-075 | low | M023 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](../tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md) |
 | TASK-076 | low | M023 | [Per-application connection limits on the shared PostgreSQL](../tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md) |

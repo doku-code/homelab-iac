@@ -11356,6 +11356,10 @@
       },
       "backrefs": [
         {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-099",
           "field": "milestone"
         },
@@ -11990,6 +11994,58 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "title": "Homepage v2.8.0 service widgets: credentials each needs",
+      "summary": "Which native Homepage widgets exist for the dashboard's services and what credential each needs; why none was added in TASK-133",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/homepage-v2-8-0-service-widgets-credentials-each-needs.md",
+      "tags": [
+        "reference",
+        "external",
+        "homepage"
+      ],
+      "component": null,
+      "technology": "Homepage (gethomepage), service widgets",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/gethomepage/homepage/tree/v2.8.0/docs/widgets/services",
+      "version": "v2.8.0 (the image pinned in services/homepage/deployment.yaml)",
+      "headings": [
+        "Homepage v2.8.0 service widgets: credentials each needs",
+        "Purpose",
+        "Widgets of the dashboard's services",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-133",
+          "TASK-127"
+        ],
+        "related_milestones": [
+          "M026"
+        ],
+        "related_implementations": [
+          "services/homepage/config/services.yaml",
+          "services/homepage/metrics/server.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-133",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -18571,6 +18627,10 @@
         {
           "from": "TASK-090",
           "field": "related"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
         }
       ]
     },
@@ -20022,6 +20082,10 @@
         {
           "from": "M026",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
         }
       ]
     },
@@ -21649,7 +21713,16 @@
           "M023"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-128",
@@ -21890,7 +21963,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md",
       "tags": [],
       "component": null,
@@ -21904,6 +21977,7 @@
         "Goal",
         "Context",
         "Acceptance criteria",
+        "Audit table (2026-12-08)",
         "Verification",
         "Tests",
         "Evidence",
@@ -21911,13 +21985,33 @@
       ],
       "relations": {
         "related": [
-          "TASK-101"
+          "TASK-101",
+          "TASK-100",
+          "TASK-078",
+          "TASK-127",
+          "REF-homepage-v2-8-0-service-widgets-credentials-each-needs"
+        ],
+        "related_implementations": [
+          "services/homepage/config/services.yaml",
+          "services/homepage/config/custom.js",
+          "services/homepage/metrics/server.py",
+          "services/homepage/metrics/sources.json"
+        ],
+        "related_tests": [
+          "tests/service-integration.py",
+          "tests/homepage-k3s.py",
+          "tests/homepage.py"
         ],
         "milestone": [
           "M026"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_tasks"
+        }
+      ]
     }
   ],
   "by_type": {
@@ -21928,6 +22022,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-garage-v2-admin-api",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
@@ -22551,6 +22646,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
@@ -22679,6 +22775,7 @@
     "homepage": [
       "GUIDE-adding-a-service",
       "M026",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "TASK-027",
       "TASK-039",
       "TASK-062",
@@ -23198,6 +23295,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
