@@ -157,8 +157,10 @@ def exported_tree():
         assert manifest["pages"] == len(pages) and manifest["repositories"][0]["repository"] == export.REPOSITORY
         assert manifest["repositories"][0]["commit"] == export.git_out(ROOT, "rev-parse", "HEAD")
         export_as_verify_reads(first, files)
+        folders_have_pages(first, files)
         assert export.MANIFEST.startswith("."), "a file whose name starts with a dot is never read by the wiki (storageFiles.isIgnoredPath)"
         generated = {"README", "domains"} | {p for p in pages if p.startswith("domains/")} | {f.lower() for f in index_pages(first)}
+        generated |= {p for p in pages if "index of /" in (Path(first) / f"{p}.md").read_text().split("---", 2)[1]}  # folder_indexes
         for name in [f for f in files if f.endswith(".md")]:
             text = (Path(first) / name).read_text()
             match = export.FRONT_MATTER.match(text)
@@ -219,6 +221,22 @@ def exported_tree():
     assert "GIT_CONFIG_VALUE_0" in source and "--force" not in source, "the token travels in the environment; history is kept"
     pushes = [line for line in source.split("\n") if '"push"' in line]
     assert pushes and not [line for line in pushes if re.search(r'"-f"|"--force|"\+|f"\+|\+refs', line)], "never a forced push"
+
+
+def folders_have_pages(out, files):
+    """Every folder of the export (top-level and second-level ones above all: the menu shows them) has a page at its own
+    path, which the wiki's menu links the folder to; a generated one lists each page and sub-folder it holds, and none
+    offers to create anything."""
+    pages = {f[:-3] for f in files if f.endswith(".md")}
+    folders = {"/".join(p.split("/")[:depth]) for p in pages for depth in range(1, p.count("/") + 1)}
+    assert {f for f in folders if f.count("/") <= 1} <= pages, sorted({f for f in folders if f.count("/") <= 1} - pages)
+    assert folders <= pages, sorted(folders - pages)
+    for folder in folders:
+        text = (Path(out) / f"{folder}.md").read_text()
+        assert "create" not in text.lower().split("---\n", 2)[-1].replace("created", ""), f"{folder}: an index never offers to create"
+        if "index of /" in text:  # written by folder_indexes: one line per page and sub-folder it holds
+            held = {p for p in pages if posixpath.dirname(p) == folder}
+            assert all(f"](/{p})" in text for p in held), f"{folder}: {sorted(p for p in held if f'](/{p})' not in text)}"
 
 
 def index_pages(out):
@@ -335,7 +353,8 @@ def sensitive_and_private():
         out = Path(directory) / "out"
         files = export.build(out, root=root)
         assert {"README.md", "repositories/homelab-iac.md", "docs/a.md", "docs/b.md", "docs.md", "domains.md", "domains/network.md", "domains/procedures.md",
-                "domains/garage.md", export.MANIFEST} == set(files), files
+                "domains/garage.md", "repositories.md", export.MANIFEST} == set(files), files
+        folders_have_pages(out, files)
         assert not any("private" in f or "untracked" in f or "local" in f for f in files)
         a = (out / "docs/a.md").read_text()
         assert "[b](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
@@ -573,7 +592,7 @@ def freshness():
         with mock.patch.object(fresh.subprocess, "run", lambda argv, *a, **k: seen.append(k.get("env")) or real(argv, *a, **k)):
             state = fresh.freshness(str(remote), now=1_800_000_000, environ={"PATH": os.environ["PATH"], "WM_TOKEN": "synthetic", "HOME": "/root"})
         assert seen and all(env and "WM_TOKEN" not in env and env["HOME"] != "/root" for env in seen), "git never sees the job's token"
-        assert state["current"] and state["behind_since"] is None and state["pages"] == 9 and state["checked_at"] == 1_800_000_000
+        assert state["current"] and state["behind_since"] is None and state["pages"] == 10 and state["checked_at"] == 1_800_000_000
         commit(root, {"terraform/x.tf": "# not documentation\n"}, 1_700_000_300)
         push()
         assert fresh.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing"
@@ -650,6 +669,10 @@ def registry_and_repositories():
         out = Path(directory) / "out"
         files = export.build(out, repositories, root=root)
         assert {"repositories/doku-x.md", "repositories/doku-x/changelog.md", "repositories/doku-x/modules/vm.md"} <= set(files)
+        folders_have_pages(out, files)
+        modules = (out / "repositories/doku-x/modules.md").read_text()
+        assert "title: Modules" in modules and "- [vm](/repositories/doku-x/modules/vm)" in modules, modules
+        assert "](/repositories/doku-x)" in (out / "repositories.md").read_text()
         assert not any("tests" in f or "github" in f for f in files), "tests and hidden folders are not documentation"
         landing = (out / "repositories/doku-x.md").read_text()
         assert f"**Source:** org/doku-x · commit [{tagged[:12]}]({export.FORGEJO}org/doku-x/src/commit/{tagged}/README.md)" in landing

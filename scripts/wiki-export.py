@@ -90,7 +90,7 @@ TRIGGERS = ["README.md", "docs/**", "tasks/**", "milestones/**", "history/**", "
 INDEX_TITLES = {
     "docs": "Documentation", "docs/architecture": "Architecture", "docs/decisions": "Decisions", "docs/guides": "Guides",
     "docs/investigations": "Investigations", "docs/hubs": "Maps", "docs/reference": "Reference", "docs/reference/external": "External references",
-    "docs/issues": "Known issues",
+    "docs/issues": "Known issues", "repositories": "Repositories",
 }
 INDEX_NOTES = {
     "docs/decisions": "Decision records are snapshots: a later decision supersedes an earlier one, it does not edit it.",
@@ -522,6 +522,42 @@ def index(folder, site, home, folders):
         lines.append("")
     description = f"{title}: index of {folder}/ in the {home.short} repository"
     return front_matter(title, description, ["index"], {}) + "\n".join(lines)
+
+
+def page_heading(text):
+    """(title, description) of a page the export wrote, from its front matter."""
+    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    data = (yaml.safe_load(match.group(1)) if match else None) or {}
+    return str(data.get("title") or ""), one_line(data.get("description") or "", 200)
+
+
+def folder_indexes(written):
+    """An index page for every folder of the tree that has none yet. The wiki's menu links a folder to the page at the
+    folder's own path (navigationAutomation.ts, folderCreated: `showLink`), and without one that link answers "This
+    page does not exist yet": so every folder gets a page, listing what it holds, one line each (its sub-folders, then
+    its pages, by title). The folder indexes of docs/ (index) and the domains index are written before and kept."""
+    names = [name[:-3] for name in written if name.endswith(".md")]
+    folders = {"/".join(name.split("/")[:depth]) for name in names for depth in range(1, name.count("/") + 1)}
+    pages, made = set(names), {}
+    titled = lambda path: INDEX_TITLES.get(path, path.rsplit("/", 1)[-1].replace("-", " ").capitalize())  # noqa: E731
+    for folder in sorted(folders - pages):
+        title = titled(folder)
+        lines = [f"# {title}", "", f"Generated: what the wiki holds under `/{folder}`, one line each.", ""]
+        children = sorted(f for f in folders if posixpath.dirname(f) == folder)
+        if children:
+            lines += ["## Sections", ""]
+            for child in children:
+                name = page_heading(written[f"{child}.md"])[0] if child in pages else ""
+                lines.append(f"- [{name or titled(child)}](/{child})")
+            lines.append("")
+        here = sorted((page_heading(written[f"{n}.md"]), n) for n in names if posixpath.dirname(n) == folder and n not in folders)
+        if here:
+            lines += ["## Pages", ""]
+            lines += [f"- [{name or n.rsplit('/', 1)[-1]}](/{n})" + (f": {description}" if description else "")
+                      for (name, description), n in here]
+            lines.append("")
+        made[f"{folder}.md"] = front_matter(title, f"{title}: index of /{folder}", ["index"], {}) + "\n".join(lines)
+    return made
 
 
 def domain_members(site):
@@ -1426,6 +1462,7 @@ def build(out, repositories=(), root=ROOT, warnings=None):
     for repository, source, _, _ in site.documents:
         written[f"{site.pages[(repository.name, source)]}.md"] = render(site, repository, source, set(indexed) if repository is home else set())
     written.update(generated(site, home, indexed, root))
+    written.update(folder_indexes(written))
     written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
