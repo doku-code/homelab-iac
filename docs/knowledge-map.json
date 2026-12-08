@@ -5343,6 +5343,7 @@
         "Message loop",
         "Integrating a change",
         "Renovate pull requests",
+        "A memory-heavy run by hand",
         "Session recovery",
         "Security boundaries",
         "The lead's Auto Mode configuration",
@@ -8119,6 +8120,8 @@
         "Removed and renamed pages",
         "Failure detection",
         "Verifying the rendered pages",
+        "In a browser: `make wiki-browser-check`",
+        "Markdown options",
         "Theme (TASK-129)",
         "Read access and sensitive content",
         "Backup and recovery",
@@ -8131,7 +8134,8 @@
         "the rules (alerts.yml) through the observability VM:",
         "3. the freshness check: make windmill-push (publishes the check's code from this commit), one manual run of",
         "f/wiki/freshness, then enabled: true in windmill/f/wiki/freshness_every_15min.schedule.yaml and make windmill-push again",
-        "4. the wiki holds what the export published, and its pages read as exported"
+        "4. the wiki holds what the export published, and its pages read as exported",
+        "4b. what a reader's browser shows: the negative control first (it must FAIL on not-found), then the pages"
       ],
       "relations": {
         "related": [

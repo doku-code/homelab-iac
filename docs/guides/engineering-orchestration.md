@@ -1181,6 +1181,47 @@ whether the running version is vulnerable.
    lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
    running image without an entry) gets its entry in the same change.
 
+## A memory-heavy run by hand
+
+The rule (operator, 2026-12-08, TASK-130): never start an expensive workload on a degraded cluster, and never launch
+it again after it failed for lack of room. "Look before a heavy run" is a Make target, not a habit: `make
+renovate-run` for a Renovate run, and `make openproject-deploy` runs the same check before it hands OpenProject to
+Argo CD. Both call [`scripts/run-preflight.py`](../../scripts/run-preflight.py) with the workload's memory request
+read from its manifest (`services/renovate/cronjob.yaml`, `services/openproject/values.yaml`), never a copy of it.
+
+- **What it reads**: Alertmanager's alerts now (`ALERTMANAGER_URL`, silenced and inhibited ones included); from the
+  Kubernetes API the nodes (Ready, cordoned, NoSchedule taints, allocatable) and the pods (each Pending or Running
+  pod's effective memory request, init containers included); from VictoriaMetrics each node's available memory. No
+  credential of its own (kubectl's context).
+- **What refuses**, in this order:
+  - a capacity alert, whatever its severity and even silenced or inhibited (a silence hides the message, not the
+    condition): `CAPACITY_ALERTS` in the script, nodes not ready or lost, etcd members, a Proxmox host silent,
+    memory and swap pressure on a k3s node or on a Proxmox host that runs one, k3s not active, a k3s node's disk.
+    The scope comes from the k3s root's declaration (`terraform/stacks/k3s/terraform.tfvars.example`): pve-compute,
+    pve-core and pve-lab, never pve-management, whose standing memory alerts are not the cluster's;
+  - any other critical alert unless a person silenced it (`silencedBy`): an inhibition is only the rule set's
+    de-duplication and still refuses. A standing critical condition elsewhere refuses until it is silenced or fixed;
+  - any node not Ready; no schedulable node with available memory of at least the request plus the margin
+    (MemoryAvailableLow's 15 % of that node's memory, read from `alerts.yml`: the run must not put its node under the
+    warning) and with that much allocatable memory unrequested; for a CronJob, a node running a pod its required
+    pod anti-affinity excludes does not count (a constraint the script does not evaluate refuses).
+  - A read that fails, or answers what it cannot parse, refuses too (exit 2).
+- **Output**: one line per alert and per node with its numbers, then `preflight: ok: …` or `preflight: refused: …`.
+- **No override**: no flag skips a check and no list excuses an alert. A refused run waits for the cause to clear,
+  or the operator decides; the lead does not create the Job with kubectl instead.
+
+`make openproject-deploy` checks the web pod's request on one node. On a redeploy while OpenProject runs, its own pods'
+requests are already counted, so a tight cluster can refuse a no-op redeploy. The target is not needed then: Argo CD
+applies every change merged on main by itself (automated sync, self-heal). It is for the first deployment and for
+re-applying the Application after `make openproject-secrets`; refused, the operator reads `make openproject-status`
+and the preflight's per-node lines and waits for room, or decides.
+
+Not wired (not Make targets, or not a k3s workload this check can judge): the Plane CronJobs' manual Jobs
+([plane.md](plane.md), `create job --from=cronjob/plane-objects-*`, being retired with Plane); the PostgreSQL backup
+and restore drill (`postgresql-backup-now`, `postgresql-restore-drill`: load on the PostgreSQL VMs and a disposable
+VM, not k3s); the OpenProject migration and export (API calls from the workstation). The merge gate has its own
+budget.
+
 ## Session recovery
 
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):

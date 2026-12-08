@@ -18,6 +18,11 @@ VENV := .venv
 # CI supplies an explicit standalone interpreter; local setup keeps its default.
 CONTROLLER_PYTHON ?= python3
 ANSIBLE := $(VENV)/bin/ansible-playbook
+# Alertmanager on infra-observability-01, no credential (its firewall admits the workstation): one definition.
+ALERTMANAGER_URL := http://192.168.0.55:9093
+# The preflight before a memory-heavy manual run in k3s (TASK-130, scripts/run-preflight.py): refused on a critical or a
+# capacity alert, a node not Ready, or no schedulable node with room; exit 1 refused, 2 unreadable. No override.
+RUN_PREFLIGHT = $(VENV)/bin/python scripts/run-preflight.py --alertmanager "$(ALERTMANAGER_URL)"
 INFISICAL_ENV ?= dev
 INFISICAL_DOMAIN ?= https://secrets.doku-lab.net
 INFISICAL_PROJECT_ID ?= $(shell python3 -c 'import json; print(json.load(open(".infisical.json"))["workspaceId"])')
@@ -2497,7 +2502,7 @@ pbs-restore-test:
 # /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
 # proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
 #   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
-PBS_ALERTMANAGER := http://192.168.0.55:9093
+PBS_ALERTMANAGER := $(ALERTMANAGER_URL)
 pbs-alert-check:
 	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
@@ -2681,12 +2686,13 @@ argocd-password:
 
 WIKI_SECRET_INPUTS := WIKI_ADMIN_PASSWORD PG_APP_WIKI_PASSWORD
 
-.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply
+.PHONY: wiki-check wiki-secrets wiki-deploy wiki-configure wiki-export wiki-publish wiki-sync wiki-status wiki-verify wiki-theme wiki-theme-apply wiki-markdown wiki-markdown-apply wiki-markdown-restore wiki-rerender wiki-rerender-apply wiki-browser-check
 
 # Offline: renders the pinned chart with our values and checks route and wiring (needs the chart download).
 wiki-check:
 	$(VENV)/bin/python tests/wiki.py
 	$(VENV)/bin/python tests/forgejo-external-wiki.py
+	$(VENV)/bin/python tests/wiki-browser.py
 
 # The documentation maps (docs/home.md, docs/hubs; TASK-035): their tables and diagrams are written from the
 # files of the repository, nothing is read from a machine. Run docs-maps after changing what a map shows (an
@@ -2751,7 +2757,7 @@ wiki-deploy:
 # services/renovate/README.md.
 # ─────────────────────────────────────────────
 
-.PHONY: renovate-check renovate-secret renovate-deploy
+.PHONY: renovate-check renovate-secret renovate-deploy renovate-run
 
 # Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
 renovate-check:
@@ -2775,6 +2781,18 @@ renovate-coverage-refresh:
 	  --as-of "$$(date -u +%Y-%m-%dT%H:%MZ)"
 	$(MAKE) docs-maps
 	$(VENV)/bin/python tests/renovate-coverage.py
+
+# One run now, by hand (TASK-130): the preflight first, with the CronJob's own memory request and required
+# anti-affinity (read from cronjob.yaml), then no other Renovate run active (concurrencyPolicy does not cover a Job
+# created by hand), then the Job from the CronJob. One shell line: make -i or -k cannot reach the create after a
+# refusal. Refused (preflight exit 1 or 2, or a run active): nothing is created; wait, or the operator decides.
+renovate-run:
+	@set -euo pipefail; $(RUN_PREFLIGHT) --cronjob services/renovate/cronjob.yaml; \
+	  k="kubectl --context doku-lab -n renovate"; \
+	  active="$$($$k get jobs -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{" "}{end}')"; \
+	  [ -z "$$active" ] || { echo "a Renovate run is active ($$active): wait for it to end" >&2; exit 1; }; \
+	  name="renovate-manual-$$(date +%s)"; $$k create job --from=cronjob/renovate "$$name"; \
+	  echo "follow it: $$k logs -f job/$$name -c renovate   (then -c versions)"
 
 # Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
 # doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.
@@ -2903,6 +2921,42 @@ wiki-theme:
 wiki-theme-apply:
 	@test "$(WIKI_THEME_APPROVED)" = yes || (echo "Approve the update of the wiki's theme with WIKI_THEME_APPROVED=yes" >&2; exit 1)
 	$(VENV)/bin/python scripts/wiki-admin.py theme --apply
+
+# The site's Markdown options (TASK-111, docs/guides/wiki.md "Markdown options"): MARKDOWN in scripts/wiki-admin.py,
+# so that the wiki reads the repository's Markdown as Forgejo does (a single newline is a space). wiki-markdown only
+# reads and prints what would change; wiki-markdown-apply saves the site's editors to .local/wiki-editors-*.json, sends
+# them whole with the options changed and reads them back (wiki-configure does it too); wiki-markdown-restore puts such a
+# file back (a plan; with WIKI_MARKDOWN_APPROVED=yes, applied). The stored renders keep the options they were made
+# with: wiki-rerender counts the export's pages, wiki-rerender-apply queues a render of each (WIKI_RERENDER_FLAGS=--all:
+# every page of the wiki); wiki-status shows when no job runs any more, then wiki-verify.
+#   scripts/secrets.py run /wiki -- make wiki-markdown
+#   scripts/secrets.py run /wiki -- make wiki-markdown-apply WIKI_MARKDOWN_APPROVED=yes
+#   scripts/secrets.py run /wiki -- make wiki-markdown-restore WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json [WIKI_MARKDOWN_APPROVED=yes]
+#   scripts/secrets.py run /wiki -- make wiki-rerender-apply WIKI_RERENDER_APPROVED=yes
+wiki-markdown:
+	$(VENV)/bin/python scripts/wiki-admin.py markdown
+
+wiki-markdown-apply:
+	@test "$(WIKI_MARKDOWN_APPROVED)" = yes || (echo "Approve the update of the wiki's Markdown options with WIKI_MARKDOWN_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py markdown --apply
+
+wiki-markdown-restore:
+	@test -n "$(WIKI_MARKDOWN_BACKUP)" || (echo "Name the copy to put back with WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py markdown --restore "$(WIKI_MARKDOWN_BACKUP)" $(if $(filter yes,$(WIKI_MARKDOWN_APPROVED)),--apply)
+
+wiki-rerender:
+	$(VENV)/bin/python scripts/wiki-admin.py rerender $(WIKI_RERENDER_FLAGS)
+
+wiki-rerender-apply:
+	@test "$(WIKI_RERENDER_APPROVED)" = yes || (echo "Approve a new render of the export's pages with WIKI_RERENDER_APPROVED=yes" >&2; exit 1)
+	$(VENV)/bin/python scripts/wiki-admin.py rerender --apply $(WIKI_RERENDER_FLAGS)
+
+# Read-only (TASK-111, TASK-129; docs/guides/wiki.md "In a browser"): a headless Firefox of its own reads the pages,
+# the side menu's addresses and the sign-in as a reader's browser shows them. Exit 1 on a failure, 2 when it cannot run
+# (no password, no geckodriver, port 4477 taken); facts and screenshots in .local/wiki-browser/.
+#   scripts/secrets.py run /wiki -- make wiki-browser-check [WIKI_BROWSER_PAGES="docs/guides/openproject …"]
+wiki-browser-check:
+	$(VENV)/bin/python scripts/wiki-browser-check.py $(WIKI_BROWSER_PAGES)
 
 # Read-only (TASK-111): every page of the export on the branch `wiki` against the page the wiki holds: present, nothing
 # more, title, stored source, stored render (headings, table cells, code, links) and rendering defects. Exit 1 on any
@@ -3328,9 +3382,11 @@ openproject-deploy:
 	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
 	  [[ "$$repos" == *" $(OPENPROJECT_REPO) "* && "$$spaces" == *" openproject "* ]] || { \
 	    echo "Argo CD's project platform does not allow $(OPENPROJECT_REPO) and the namespace openproject yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
-	@$(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
-	kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml
-	$(call ARGOCD_WAIT,openproject)
+	@set -euo pipefail; $(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory; \
+	  $(MAKE) --no-print-directory openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes; \
+	  echo "kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml"; \
+	  kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml; \
+	  $(call ARGOCD_WAIT,openproject)
 
 # Read-only: Argo CD's view, the workloads and their resource use, the health check, and /mcp refusing a call without
 # a token (expected: HTTP 401). No credential is read.

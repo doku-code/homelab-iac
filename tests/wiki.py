@@ -8,6 +8,7 @@ no workflow publishes the Forgejo built-in wiki again.
 Needs `helm` and the chart download; no cluster, wiki or Forgejo access.
 """
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -157,8 +158,10 @@ def exported_tree():
         assert manifest["pages"] == len(pages) and manifest["repositories"][0]["repository"] == export.REPOSITORY
         assert manifest["repositories"][0]["commit"] == export.git_out(ROOT, "rev-parse", "HEAD")
         export_as_verify_reads(first, files)
+        folders_have_pages(first, files)
         assert export.MANIFEST.startswith("."), "a file whose name starts with a dot is never read by the wiki (storageFiles.isIgnoredPath)"
         generated = {"README", "domains"} | {p for p in pages if p.startswith("domains/")} | {f.lower() for f in index_pages(first)}
+        generated |= {p for p in pages if "index of /" in (Path(first) / f"{p}.md").read_text().split("---", 2)[1]}  # folder_indexes
         for name in [f for f in files if f.endswith(".md")]:
             text = (Path(first) / name).read_text()
             match = export.FRONT_MATTER.match(text)
@@ -219,6 +222,22 @@ def exported_tree():
     assert "GIT_CONFIG_VALUE_0" in source and "--force" not in source, "the token travels in the environment; history is kept"
     pushes = [line for line in source.split("\n") if '"push"' in line]
     assert pushes and not [line for line in pushes if re.search(r'"-f"|"--force|"\+|f"\+|\+refs', line)], "never a forced push"
+
+
+def folders_have_pages(out, files):
+    """Every folder of the export (top-level and second-level ones above all: the menu shows them) has a page at its own
+    path, which the wiki's menu links the folder to; a generated one lists each page and sub-folder it holds, and none
+    offers to create anything."""
+    pages = {f[:-3] for f in files if f.endswith(".md")}
+    folders = {"/".join(p.split("/")[:depth]) for p in pages for depth in range(1, p.count("/") + 1)}
+    assert {f for f in folders if f.count("/") <= 1} <= pages, sorted({f for f in folders if f.count("/") <= 1} - pages)
+    assert folders <= pages, sorted(folders - pages)
+    for folder in folders:
+        text = (Path(out) / f"{folder}.md").read_text()
+        assert "create" not in text.lower().split("---\n", 2)[-1].replace("created", ""), f"{folder}: an index never offers to create"
+        if "index of /" in text:  # written by folder_indexes: one line per page and sub-folder it holds
+            held = {p for p in pages if posixpath.dirname(p) == folder}
+            assert all(f"](/{p})" in text for p in held), f"{folder}: {sorted(p for p in held if f'](/{p})' not in text)}"
 
 
 def index_pages(out):
@@ -335,7 +354,8 @@ def sensitive_and_private():
         out = Path(directory) / "out"
         files = export.build(out, root=root)
         assert {"README.md", "repositories/homelab-iac.md", "docs/a.md", "docs/b.md", "docs.md", "domains.md", "domains/network.md", "domains/procedures.md",
-                "domains/garage.md", export.MANIFEST} == set(files), files
+                "domains/garage.md", "repositories.md", export.MANIFEST} == set(files), files
+        folders_have_pages(out, files)
         assert not any("private" in f or "untracked" in f or "local" in f for f in files)
         a = (out / "docs/a.md").read_text()
         assert "[b](/docs/b)" in a and f"{export.SOURCE_URL}Makefile" in a
@@ -573,7 +593,7 @@ def freshness():
         with mock.patch.object(fresh.subprocess, "run", lambda argv, *a, **k: seen.append(k.get("env")) or real(argv, *a, **k)):
             state = fresh.freshness(str(remote), now=1_800_000_000, environ={"PATH": os.environ["PATH"], "WM_TOKEN": "synthetic", "HOME": "/root"})
         assert seen and all(env and "WM_TOKEN" not in env and env["HOME"] != "/root" for env in seen), "git never sees the job's token"
-        assert state["current"] and state["behind_since"] is None and state["pages"] == 9 and state["checked_at"] == 1_800_000_000
+        assert state["current"] and state["behind_since"] is None and state["pages"] == 10 and state["checked_at"] == 1_800_000_000
         commit(root, {"terraform/x.tf": "# not documentation\n"}, 1_700_000_300)
         push()
         assert fresh.freshness(str(remote))["current"], "a commit outside the export's paths changes nothing"
@@ -650,6 +670,10 @@ def registry_and_repositories():
         out = Path(directory) / "out"
         files = export.build(out, repositories, root=root)
         assert {"repositories/doku-x.md", "repositories/doku-x/changelog.md", "repositories/doku-x/modules/vm.md"} <= set(files)
+        folders_have_pages(out, files)
+        modules = (out / "repositories/doku-x/modules.md").read_text()
+        assert "title: Modules" in modules and "- [vm](/repositories/doku-x/modules/vm)" in modules, modules
+        assert "](/repositories/doku-x)" in (out / "repositories.md").read_text()
         assert not any("tests" in f or "github" in f for f in files), "tests and hidden folders are not documentation"
         landing = (out / "repositories/doku-x.md").read_text()
         assert f"**Source:** org/doku-x · commit [{tagged[:12]}]({export.FORGEJO}org/doku-x/src/commit/{tagged}/README.md)" in landing
@@ -774,7 +798,11 @@ class FakeWiki(admin.Wiki):
         super().__init__("https://wiki.test")
         self.site = "site-1"
         self.writes = []
-        self.site_settings = {"title": "Default Site", "description": ""}
+        # A new site's editors (backend/models/sites.ts createSite, 3.8.1): the Markdown options as the live site has them.
+        self.site_settings = {"title": "Default Site", "description": "", "editors": {"markdown": {"isActive": True, "config": {
+            "allowHTML": True, "cjkFriendly": True, "lineBreaks": True, "linkify": True, "multimdTable": True, "quotes": "english",
+            "tabWidth": 2, "minimap": False, "typographer": False, "underline": True, "wikiLinks": True, "inlineMath": "katex"}},
+            "asciidoc": {"isActive": True, "config": {"math": "katex", "minimap": False}}}}
         self.storage = {"localePrefix": True, "stripLeadingH1": False, "mapReadmeToHome": False, "syncInterval": "5m"}
         self.target = {"id": "git-1", "module": "git", "isEnabled": False, "config": {"authType": "ssh", "repoUrl": "", "syncMode": "sync"},
                        "contentTypes": {"activeTypes": ["pages", "images"]}}
@@ -805,7 +833,14 @@ class FakeWiki(admin.Wiki):
             self.theme.update(body)
             return {"ok": True, "message": "Site theme updated successfully."}
         if path == "/_api/sites/site-1" and method == "PUT":
-            self.site_settings.update(body)
+            # The config blob is merged, not assigned (models/sites.ts updateSite: lodash mergeWith, arrays replaced).
+            def merge(into, patch):
+                for key, value in patch.items():
+                    if isinstance(value, dict) and isinstance(into.get(key), dict):
+                        merge(into[key], value)
+                    else:
+                        into[key] = copy.deepcopy(value)
+            merge(self.site_settings, body)
             return {"ok": True}
         if path == "/_api/sites/site-1/storage" and method == "GET":
             return {**self.storage, "targets": [dict(self.target)]}
@@ -918,10 +953,208 @@ def theme_configuration():
     # An unknown version gets no version-bound setting; configure applies the theme before the pull.
     assert "underlineLinks" not in admin.theme(admin.version_of("unknown")) and admin.version_of("v3.8.1-rc.1") == (3, 8, 1)
     text = (ROOT / "scripts/wiki-admin.py").read_text()
-    assert "configure_theme, pull):" in text
+    assert "configure_theme, configure_markdown, pull):" in text
     assert admin.main(["theme", "--force"]) == 2 and admin.main(["status", "--apply"]) == 2
     assert 'test "$(WIKI_THEME_APPROVED)" = yes' in recipe("wiki-theme-apply") and "wiki-admin.py theme --apply" in recipe("wiki-theme-apply")
     assert "wiki-admin.py theme" in recipe("wiki-theme") and "--apply" not in recipe("wiki-theme")
+
+
+def markdown_configuration():
+    """The site's Markdown options read the repository's Markdown as Forgejo does (a single newline is a space): planned
+    without writing, applied as a partial update of editors.markdown.config, read back, idempotent; then every page
+    rendered again through the render queue."""
+    assert admin.MARKDOWN["lineBreaks"] is False and admin.MARKDOWN["underline"] is False and admin.MARKDOWN["wikiLinks"] is False
+    assert admin.MARKDOWN["allowHTML"] is True, "the export writes a table cell's code as an HTML <code> element"
+    backups_dir = tempfile.TemporaryDirectory(prefix="wiki-editors-")
+    backups = Path(backups_dir.name)
+    with mock.patch.object(admin, "BACKUPS", backups):
+        wiki = FakeWiki()
+        before = copy.deepcopy(wiki.site_settings["editors"])
+        wiki.read_only = True
+        plan = admin.configure_markdown(wiki, apply=False)
+        assert plan == "markdown: would update lineBreaks=False, underline=False, wikiLinks=False", plan
+        assert wiki.writes == [] and list(backups.iterdir()) == [], "the plan writes nothing, in the wiki or on disk"
+        wiki.read_only = False
+        done = admin.configure_markdown(wiki)
+        assert done.startswith("markdown: updated lineBreaks, underline, wikiLinks, read back; the editors before are in ") and "rerender" in done, done
+        ((method, path, body),) = wiki.writes
+        sent = copy.deepcopy(before)
+        sent["markdown"]["config"].update(lineBreaks=False, underline=False, wikiLinks=False)
+        assert (method, path, body) == ("PUT", "/_api/sites/site-1", {"editors": sent}), "the whole editors object, only three keys changed"
+        (saved,) = backups.iterdir()
+        assert saved.stat().st_mode & 0o777 == 0o600 and saved.name in done
+        assert json.loads(saved.read_text()) == {"site": "site-1", "saved": saved.name[13:-5], "editors": before}
+        wiki.writes.clear()
+        assert admin.configure_markdown(wiki) == f"markdown: unchanged ({len(admin.MARKDOWN)} options)" and wiki.writes == []
+        # Put back: planned without writing, then the saved editors whole (the current ones saved first), read back.
+        wiki.read_only = True
+        plan = admin.restore_markdown(wiki, saved, apply=False)
+        assert plan == f"markdown: would put back the editors of {saved} (they differ first at editors.markdown.config.lineBreaks)", plan
+        assert wiki.writes == [] and len(list(backups.iterdir())) == 1
+        wiki.read_only = False
+        assert admin.restore_markdown(wiki, saved).startswith(f"markdown: put back the editors of {saved}, read back")
+        assert wiki.site_settings["editors"] == before and len(list(backups.iterdir())) == 2
+        assert admin.restore_markdown(wiki, saved) == f"markdown: the site's editors already are those of {saved}"
+        other = backups / "wiki-editors-other.json"
+        other.write_text(json.dumps({"site": "site-2", "editors": before}))
+        elsewhere = Path(backups_dir.name + "-x") / saved.name  # a sibling folder whose name starts like the copies folder
+        elsewhere.parent.mkdir()
+        elsewhere.write_text(saved.read_text())
+        link = backups / "wiki-editors-link.json"
+        link.symlink_to(saved)
+        renamed = backups / "editors.json"
+        renamed.write_text(saved.read_text())
+        not_ours = "is not one of the copies in"
+        wiki.writes.clear()
+        for bad, says in ((other, "holds the editors of site 'site-2'"), (backups / "wiki-editors-none.json", "is not a copy of the site's editors"),
+                          (elsewhere, not_ours), (link, not_ours), (renamed, not_ours), (backups / ".." / backups.name / renamed.name, not_ours)):
+            try:
+                admin.restore_markdown(wiki, bad)
+                raise AssertionError(f"{bad} must be refused")
+            except admin.Stop as stop:
+                assert says in str(stop), (bad, stop)
+        assert wiki.writes == [], "a refused file sends nothing"
+        for made in (other, link, renamed, elsewhere):
+            made.unlink()
+        elsewhere.parent.rmdir()
+        # A site whose editors are absent, or hold no markdown.config: stop, nothing sent, no copy written.
+        copies = sorted(backups.iterdir())
+        for shape in (None, {}, {"asciidoc": {"config": {}}}, {"markdown": {"isActive": True}}, {"markdown": {"config": {}}},
+                      {"markdown": {"config": "x"}}):
+            bare = FakeWiki()
+            if shape is None:
+                del bare.site_settings["editors"]
+            else:
+                bare.site_settings["editors"] = shape
+            for apply in (False, True):
+                try:
+                    admin.configure_markdown(bare, apply=apply)
+                    raise AssertionError(f"editors {shape!r} must stop")
+                except admin.Stop as stop:
+                    assert "no editors.markdown.config" in str(stop) and "nothing sent" in str(stop), stop
+            assert bare.writes == [] and sorted(backups.iterdir()) == copies, shape
+        # A PUT the wiki refuses: the error names the copy written before it.
+        refusing = FakeWiki()
+        original_send = refusing.send
+
+        def refuse(method, path, body=None, expect=(200,)):
+            if method == "PUT" and path == "/_api/sites/site-1":
+                raise admin.Stop(f"{method} {path}: HTTP 400 Bad Request")
+            return original_send(method, path, body, expect)
+        refusing.send = refuse
+        try:
+            admin.configure_markdown(refusing)
+            raise AssertionError("a refused update must fail")
+        except admin.Stop as stop:
+            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            assert "the update was refused" in str(stop) and "HTTP 400" in str(stop) and str(newest) in str(stop), stop
+
+        def server(wiki, keep):
+            """A wiki whose PUT /_api/sites/{id} replaces each top-level key it is given (no merge), then `keep` edits it."""
+            original = wiki.send
+
+            def send(method, path, body=None, expect=(200,)):
+                if method == "PUT" and path == "/_api/sites/site-1":
+                    wiki.writes.append((method, path, copy.deepcopy(body)))
+                    wiki.site_settings.update(copy.deepcopy(body))
+                    keep(wiki.site_settings)
+                    return {"ok": True}
+                return original(method, path, body, expect)
+            wiki.send = send
+            return wiki
+
+        # A server that replaces `editors` instead of merging loses nothing: the whole object is what is sent.
+        wiki = server(FakeWiki(), lambda site: None)
+        admin.configure_markdown(wiki)
+        assert wiki.site_settings["editors"]["asciidoc"] == before["asciidoc"] and wiki.site_settings["editors"]["markdown"]["isActive"]
+        assert {k: v for k, v in wiki.site_settings["editors"]["markdown"]["config"].items() if k not in admin.MARKDOWN} == {
+            k: v for k, v in before["markdown"]["config"].items() if k not in admin.MARKDOWN}
+        # One that drops a key fails the read-back, names the key, and says where the editors before are.
+        wiki = server(FakeWiki(), lambda site: site["editors"]["markdown"]["config"].pop("quotes"))
+        try:
+            admin.configure_markdown(wiki)
+            raise AssertionError("a key the wiki did not keep must fail the read-back")
+        except admin.Stop as stop:
+            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            assert "first at editors.markdown.config.quotes" in str(stop) and f"markdown --restore {newest} --apply" in str(stop), stop
+        # And one that drops another editor than Markdown's fails as well: the whole object is compared.
+        wiki = server(FakeWiki(), lambda site: site["editors"].pop("asciidoc"))
+        try:
+            admin.configure_markdown(wiki)
+            raise AssertionError("an editor the wiki did not keep must fail the read-back")
+        except admin.Stop as stop:
+            assert "first at editors.asciidoc" in str(stop), stop
+        # The first differing key, in sorted order, at any depth.
+        assert admin.first_change({"a": {"b": 1, "c": 2}}, {"a": {"b": 1, "c": 3}}) == "editors.a.c"
+        assert admin.first_change({"a": 1}, {"a": 1, "b": 2}) == "editors.b" and admin.first_change({"a": [1]}, {"a": [1]}) is None
+    backups_dir.cleanup()
+    # status names the jobs the wiki runs (the render queue's drain among them): the re-render is done when none runs.
+    wiki = RenderedWiki({"home": {"title": "Home", "content": "x", "render": "<p>x</p>"}})
+    wiki.active = 2
+    wiki.target["isEnabled"] = True
+    original = wiki.send
+    answers = {"/_api/sites/site-1/storage/status": {"targets": [{"id": "git-1", "state": {"status": "ok"}}]},
+               "/_api/system/metrics": {"isEnabled": True, "path": "/metrics"}}
+    wiki.send = lambda m, p, b=None, e=(200,): answers[p] if p in answers else original(m, p, b, e)
+    with mock.patch.object(admin, "exported", lambda: None):
+        assert "\njobs running: 2\n" in admin.status(wiki)
+    # rerender: the export's pages by default (a hand-made page is not ours), every page of the tree with --all (paged);
+    # it names the status a refusal had and stops there, saying how many were queued.
+    tree_dir = tempfile.TemporaryDirectory(prefix="wiki-rerender-")
+    tree = Path(tree_dir.name)
+    for name in ("README.md", "docs.md", "docs/a.md", "docs/b.md", "docs/new.md"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text("x\n")
+    with mock.patch.object(admin, "TREE_LIMIT", 2):
+        wiki = RenderedWiki({p: {"title": p, "content": "x", "render": "<p>x</p>"} for p in ("home", "docs", "docs/a", "docs/b", "docs/c")})
+        wiki.read_only = True
+        assert admin.rerender(wiki, apply=False, tree=tree) == \
+            "rerender: would queue 4 page(s) of the export (1 not in the wiki: run `make wiki-sync` first)" and wiki.queued == []
+        assert admin.rerender(wiki, apply=False, every=True) == "rerender: would queue 5 page(s) of the wiki" and wiki.queued == []
+        wiki.read_only = False
+        assert admin.rerender(wiki, tree=tree).startswith("rerender: 4 page(s) of the export")
+        assert wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-home"], "only the export's pages"
+        wiki.queued.clear()
+        assert admin.rerender(wiki, every=True).startswith("rerender: 5 page(s) of the wiki queued")
+        assert wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-docs/c", "id-home"]
+        # The page read back is the one asked for (as verify checks): another path is not queued, counted as absent.
+        wiki.queued.clear()
+        straight = wiki.send
+
+        def misdirect(method, path, body=None, expect=(200,)):
+            answer = straight(method, path, body, expect)
+            if method == "GET" and isinstance(answer, dict) and answer.get("path") == "docs/b":
+                answer = {**answer, "path": "docs/elsewhere"}
+            return answer
+        wiki.send = misdirect
+        assert admin.rerender(wiki, tree=tree).startswith("rerender: 3 page(s) of the export (2 not in the wiki")
+        assert "id-docs/b" not in wiki.queued and len(wiki.queued) == 3
+        wiki.send = straight
+        for status, message, says in ((503, "Rendering needs the Puppeteer extension", "Rerender All Pages"),
+                                      (429, "Too Many Requests", "rate limit"), (401, "Unauthorized", "session was refused")):
+            wiki.queued.clear()
+            wiki.render_refused = (status, message, 2)
+            try:
+                admin.rerender(wiki, tree=tree)
+                raise AssertionError(f"HTTP {status} must stop the run")
+            except admin.Stop as stop:
+                assert f"2 of 4 page(s) queued, then POST" in str(stop) and f"HTTP {status}" in str(stop) and says in str(stop), stop
+                assert status == 503 or "Puppeteer" not in str(stop), "only a 503 is blamed on Puppeteer"
+    tree_dir.cleanup()
+    for options, valid in ((["--apply"], True), (["--restore", "f.json"], True), (["--restore", "f.json", "--apply"], True),
+                           (["--restore"], False), (["--restore", "--apply"], False), (["--all"], False)):
+        assert bool(admin.markdown_options(options)) == valid, options
+    for options, valid in ((["--apply"], True), (["--all", "--apply"], True), (["--tree", "d"], True), (["--tree", "d", "--apply"], True),
+                           (["--tree", "d", "--all"], False), (["--tree"], False), (["--apply", "--apply"], False), (["--json"], False)):
+        assert bool(admin.rerender_options(options)) == valid, options
+    text = (ROOT / "scripts/wiki-admin.py").read_text()
+    assert "configure_theme, configure_markdown, pull):" in text, "configure sets the options before the pull"
+    with mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": ""}), contextlib.redirect_stderr(io.StringIO()):
+        assert admin.main(["markdown", "--force"]) == 2 and admin.main(["rerender", "--json"]) == 2
+    for target, flag in (("wiki-markdown-apply", "WIKI_MARKDOWN_APPROVED"), ("wiki-rerender-apply", "WIKI_RERENDER_APPROVED")):
+        assert f'test "$({flag})" = yes' in recipe(target) and "--apply" in recipe(target), target
+    assert "--apply" not in recipe("wiki-markdown") and "--apply" not in recipe("wiki-rerender") and "APPROVED" not in recipe("wiki-rerender")
+    assert '--restore "$(WIKI_MARKDOWN_BACKUP)" $(if $(filter yes,$(WIKI_MARKDOWN_APPROVED)),--apply)' in recipe("wiki-markdown-restore")
 
 
 def documentation_maps():
@@ -1035,18 +1268,43 @@ class RenderedWiki(FakeWiki):
         self.held = pages  # path -> {"title", "content", "render"}
         self.reads = []
         self.active = 0  # jobs the wiki runs (the render queue's drain among them)
+        self.left_behind = {}  # folder -> entries: folders an earlier import left, with no page of their own
+        self.queued = []  # pages asked to be rendered again
+
+    def folders(self):
+        """The folders of the tree: every folder above a held page, and those left behind."""
+        found = dict(self.left_behind)
+        for p in self.held:
+            for depth in range(1, p.count("/") + 1):
+                folder = "/".join(p.split("/")[:depth])
+                found[folder] = sum(1 for q in self.held if posixpath.dirname(q) == folder) + sum(
+                    1 for f in found if posixpath.dirname(f) == folder)
+        return found
 
     def send(self, method, path, body=None, expect=(200,)):
         if method == "GET" and path == "/_api/system/info":
             return {"pagesTotal": len(self.held), "activeWorkers": self.active}
         if method == "GET" and path.startswith("/_api/sites/site-1/tree?"):
             query = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
-            assert query["types"] == "page" and int(query["depth"]) == admin.TREE_DEPTH
-            items = [{"id": f"id-{p}", "type": "page", "folderPath": posixpath.dirname(p), "fileName": posixpath.basename(p),
-                      "title": page["title"]} for p, page in sorted(self.held.items())]
+            assert query["types"] in ("page", "folder") and int(query["depth"]) == admin.TREE_DEPTH
+            if query["types"] == "page":
+                items = [{"id": f"id-{p}", "type": "page", "folderPath": posixpath.dirname(p), "fileName": posixpath.basename(p),
+                          "title": page["title"]} for p, page in sorted(self.held.items())]
+            else:
+                items = [{"id": f"folder-{f}", "type": "folder", "folderPath": posixpath.dirname(f), "fileName": posixpath.basename(f),
+                          "childrenCount": n} for f, n in sorted(self.folders().items())]
             start = int(query["offset"])
-            self.reads.append("tree")
+            self.reads.append("tree" if query["types"] == "page" else "folders")
             return items[start:start + int(query["limit"])]
+        rendered = re.fullmatch(r"/_api/sites/site-1/pages/(id-.+)/render", path)  # the fake's ids hold the path
+        if method == "POST" and rendered:
+            # 202: the page joins the render queue (api/pages.ts, RE-RENDER PAGE); 503 without the Puppeteer extension.
+            refused = getattr(self, "render_refused", None)  # (status, message) the route answers instead
+            if refused and len(self.queued) >= refused[2]:
+                raise admin.Stop(f"{method} {path}: HTTP {refused[0]} {refused[1]}")
+            assert 202 in expect
+            self.queued.append(rendered.group(1))
+            return {"ok": True, "message": "Page queued for rendering."}
         if method == "GET" and path.startswith("/_api/sites/site-1/pages/"):
             hashed, query = path[len("/_api/sites/site-1/pages/"):].split("?", 1)
             assert "withContent=true" in query.split("&") and 404 in expect
@@ -1066,6 +1324,9 @@ CLEAN_RENDER = ('<h2 id="section">Section</h2><table><thead><tr><th>A</th><th>B<
 # path -> (export body, what the wiki holds: (title, stored source, stored render) or None, expected kinds)
 VERIFY_CASES = {
     "home": (CLEAN_SOURCE, ("Home", CLEAN_SOURCE, CLEAN_RENDER), set()),
+    "docs": ("Index.", ("Docs", "Index.", "<p>Index.</p>"), set()),  # the index page of the folder docs
+    # A folder an earlier import left behind, without a page at its path (the live /tasks and /milestones): reported.
+    "tasks": (None, None, {"folder-without-page"}),
     "docs/a": ("Text with a [link](/home).", ("A", "Text with a [link](/home).", '<p>Text with a <a href="/home">link</a>.</p>'), set()),
     "docs/table": ("| A | B |\n|---|---|\n| 1 | 2 |", ("Table", "| A | B |\n|---|---|\n| 1 | 2 |", "<p>| A | B |\n|---|---|\n| 1 | 2 |</p>"),
                    {"render", "table-as-text"}),
@@ -1121,6 +1382,31 @@ VERIFY_CASES = {
     "docs/pipecell": ("| A | B |\n|---|---|\n| `logging` \\| `file` \\| `s3` | x |", ("Pipecell", None,
                       "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>logging</code> | "
                       "<code>file</code> | <code>s3</code></td><td>x</td></tr></tbody></table>"), set()),
+    # A wrapped paragraph as the site stored it with lineBreaks on (the lead's browser check, 2026-12-08): reported. The
+    # breaks a source asks for (two spaces, a backslash, a <br> tag) and a <br> in a table cell are not.
+    "docs/softbreak": ("Its one dependency, PyYAML,\ncomes from PyPI.", ("Softbreak", None,
+                       "<p>Its one dependency, PyYAML,<br>\ncomes from PyPI.</p>"), {"soft-break"}),
+    "docs/hardbreak": ("Asked  \nfor\\\nhere<br>too.\n\n| A |\n|---|\n| a<br>b |\n\n- a  \n  b", ("Hardbreak", None,
+                       "<p>Asked<br>\nfor<br>\nhere<br>too.</p><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>a<br>b</td></tr>"
+                       "</tbody></table><ul><li>a<br>\nb</li></ul>"), set()),
+    # A wrapped list item rendered with a break: reported (this repository wraps list items everywhere).
+    "docs/listbreak": ("- a wrapped\n  item", ("Listbreak", None, "<ul><li>a wrapped<br>\nitem</li></ul>"), {"soft-break"}),
+    # Two trailing spaces in an indented code block ask for nothing: they cannot hide a paragraph's break.
+    "docs/indentbreak": ("Para\nwrapped.\n\n    code  \n    more", ("Indentbreak", None,
+                         "<p>Para<br>\nwrapped.</p><pre><code>code  \nmore\n</code></pre>"), {"render", "soft-break"}),  # render: verify reads fenced code only
+    # A break a list item asks for that renders as none (before a nested list) does not cancel a paragraph's: counted
+    # per kind of container.
+    "docs/cancelbreak": ("Para\nwrapped.\n\n- a\\\n  - b", ("Cancelbreak", None,
+                         "<p>Para<br>\nwrapped.</p><ul><li>a\\<ul><li>b</li></ul></li></ul>"), {"soft-break"}),
+    # A list item inside a blockquote asks for its break as a list item: nothing to report.
+    "docs/quotebreak": ("> - a  \n>   b", ("Quotebreak", None, "<blockquote><ul><li>a<br>\nb</li></ul></blockquote>"), set()),
+    # A <br> in a table row without outer pipes is the table's, not a paragraph's: it cannot hide one.
+    "docs/pipelessbreak": ("A | B\n--- | ---\na<br>b | c\n\nPara\nwrapped.", ("Pipelessbreak", None,
+                           "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>a<br>b</td><td>c</td></tr></tbody></table>"
+                           "<p>Para<br>\nwrapped.</p>"), {"render", "soft-break"}),  # render: verify reads piped tables only
+    # `* * *`, `- - -` and `___` are rules, not list items: the paragraphs after them ask for their breaks as paragraphs.
+    "docs/rulebreak": ("* * *\nOne  \ntwo.\n\n- - -\nThree  \nfour.\n\n___\nFive  \nsix.", ("Rulebreak", None,
+                       "<hr><p>One<br>\ntwo.</p><hr><p>Three<br>\nfour.</p><hr><p>Five<br>\nsix.</p>"), set()),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1151,15 +1437,16 @@ def verify_command():
     held = lambda cases: {p: dict(zip(("title", "content", "render"), (w[0], b if w[1] is None else w[1], w[2])))  # noqa: E731
                           for p, (b, w, _) in cases.items() if w}
     with mock.patch.object(admin, "TREE_LIMIT", 2), tempfile.TemporaryDirectory(prefix="wiki-verify-test-") as directory:
-        clean = {p: VERIFY_CASES[p] for p in ("home", "docs/a")}
+        clean = {p: VERIFY_CASES[p] for p in ("home", "docs", "docs/a")}
         verify_tree(Path(directory) / "clean", clean)
         wiki = RenderedWiki(held(clean))
         summary, differences = admin.verify(wiki, Path(directory) / "clean")
-        assert differences == [] and "2 pages, the wiki lists 2" in summary and "no difference" in summary, (summary, differences)
+        assert differences == [] and "3 pages, the wiki lists 3" in summary and "no difference" in summary, (summary, differences)
         assert "not a browser view" in summary and wiki.writes == []
 
         verify_tree(Path(directory) / "all", VERIFY_CASES)
         wiki = RenderedWiki(held(VERIFY_CASES))
+        wiki.left_behind = {p: 0 for p, (b, w, _) in VERIFY_CASES.items() if b is None and w is None}
         summary, differences = admin.verify(wiki, Path(directory) / "all")
         found = {}
         for path, kind, _ in differences:
@@ -1167,11 +1454,12 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 13, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 18, "only reads; the tree is paged until a short answer"
+        assert wiki.reads.count("folders") == 2, "the folders too: 2 folders in pages of 2, then the short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "17 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "23 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
@@ -1215,8 +1503,8 @@ def verify_command():
         wiki.active = 1
         assert "queued" not in admin.verify(wiki, Path(directory) / "clean")[0], "said only when a render differs"
 
-        verify_tree(Path(directory) / "count", clean, count=3)
-        assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 3, "files": 2})]
+        verify_tree(Path(directory) / "count", clean, count=4)
+        assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 4, "files": 3})]
     # Read-only: once verify has begun, anything but a GET is refused before it reaches the wiki.
     wiki.writes.clear()
     for method in ("PUT", "POST", "DELETE", "PATCH"):
@@ -1590,6 +1878,7 @@ def main():
     windmill_freshness()
     configuration()
     theme_configuration()
+    markdown_configuration()
     wiki_forms()
     brace_rule()
     bracket_rule()
