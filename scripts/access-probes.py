@@ -9,8 +9,9 @@ Per probed name, from the observability VM on the LAN, through the LAN's DNS and
   check="http"  the name's URL with the module of its declaration (page, sign_in, refusal), the certificate verified;
                 each declared machine path with the module machine (2xx, 401 or 403 from the application, no redirect)
   check="dns"   the LAN's shared DNS address asked for the name: one A answer, the declared one
-Every target carries the labels host, access, door (edge, cluster or direct, from the declared answer), check and
-path: one series per name, path and measure. Retired and not-operational names are not probed.
+Every target carries the labels host, access, door (edge, cluster or direct, from the declared answer), check,
+path and, on a name that is a monitored host, monitored (its instance): one series per name, path and measure.
+Retired and not-operational names are not probed.
 """
 import re
 import sys
@@ -27,7 +28,7 @@ LAN_DNS = "192.168.0.20:53"
 DOORS = {"192.168.0.21": "edge", "192.168.0.45": "cluster"}  # the edge pair's shared address, k3s ingress (kube-vip)
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
-FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status"}
+FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored"}
 # What a refusal may be: the protocol's own refusal of an anonymous GET. Never 404: the edge answers it for a route it
 # does not have, so a lost route would pass.
 REFUSALS = (400, 401, 403, 405)
@@ -61,7 +62,7 @@ def declarations():
         found.append({"host": entry["domain"], "answer": entry["answer"], "access": access,
                       "door": DOORS.get(entry["answer"], "direct"), "scheme": scheme, "path": path,
                       "url": f"{scheme}://{entry['domain']}{path}", "machine": list(entry.get("machine", [])),
-                      "reason": entry.get("reason", ""), "status": status})
+                      "reason": entry.get("reason", ""), "status": status, "monitored": entry.get("monitored", "")})
     return found
 
 
@@ -119,7 +120,7 @@ def http_targets(names):
     for n in names:
         if n["access"] not in PROBED:
             continue
-        base = {"host": n["host"], "door": n["door"], "check": "http"}
+        base = {"host": n["host"], "door": n["door"], "check": "http", **({"monitored": n["monitored"]} if n["monitored"] else {})}
         found.append((f"access-{slug(n['host'])}", n["url"], module_of(n), {**base, "access": n["access"], "path": n["path"]}))
         for path in n["machine"]:
             found.append((f"access-{slug(n['host'], path)}", f"{n['scheme']}://{n['host']}{path}", "machine",

@@ -823,7 +823,9 @@ def outage_rules():
         names = []
         for side in ("source_matchers", "target_matchers"):
             matcher, *others = item[side]
-            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) for o in others), others
+            # Plain equalities; besides a bare value, one exact name of the access probes (TASK-104: host="auth.doku-lab.net"
+            # for Authentik's own paths), never a regex or a negation.
+            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) or re.fullmatch(r'host="[a-z0-9-]+\.doku-lab\.net"', o) for o in others), others
             match = re.fullmatch(r'alertname(=~?)"([^"]+)"', matcher)
             assert match, matcher
             side_names = match.group(2).split("|") if match.group(1) == "=~" else [match.group(2)]
@@ -1449,7 +1451,10 @@ def charts_and_collectors():
     watcher = render_agent("infra-observability-01")
     assert infra.strip() in watcher and 'replacement  = "infra-observability-01"' in watcher
     assert 'url = "http://127.0.0.1:8428/api/v1/write"' in watcher and 'url = "http://127.0.0.1:3100/loki/api/v1/push"' in watcher
-    assert "doku-lab.net/api/v1/write" not in watcher
+    # No write url through the edge (the access probe's GET of https://metrics.doku-lab.net/api/v1/write, TASK-104, is
+    # a probe address, not where the VM writes).
+    assert not re.search(r'url\s*=\s*"https?://[a-z.-]*doku-lab\.net/(api/v1/write|loki/api/v1/push)"', watcher)
+    assert 'address = "https://metrics.doku-lab.net/api/v1/write"' in watcher or "access-metrics" not in watcher
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"

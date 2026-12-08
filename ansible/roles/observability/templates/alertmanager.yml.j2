@@ -83,15 +83,32 @@ inhibit_rules:
     target_matchers: ['alertname="PodContainerRestarted"']
     equal: [namespace, pod]
   # Accessibility (TASK-104): a front door down, the LAN's DNS down or Authentik's sign-in page gone is one alert,
-  # not one per name behind it (the labels door and access come from ansible/vars/dns.yml).
+  # not one per name behind it (the labels door and access come from ansible/vars/dns.yml). A door down does not hold
+  # AccessDnsAnswerChanged: the DNS probes ask the resolver directly, through no door.
   - source_matchers: ['alertname="EdgeDown"']
-    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow|AuthentikSignInUnavailable"', 'door="edge"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessSlow|AuthentikSignInUnavailable"', 'door="edge"']
+  # Every sign-in chain ends at auth.doku-lab.net, through the edge: with the edge down the cluster's sign-in names fail
+  # too. Held by EdgeDown directly, not through AuthentikSignInUnavailable (itself held by EdgeDown): Alertmanager's
+  # documentation does not say that an inhibited alert still inhibits.
+  - source_matchers: ['alertname="EdgeDown"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'access="sign-in"']
   - source_matchers: ['alertname="ClusterIngressDown"']
-    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow"', 'door="cluster"']
+    target_matchers: ['alertname=~"AccessNotAsDeclared|AccessCertificateExpiring|AccessSlow"', 'door="cluster"']
   - source_matchers: ['alertname="LanDnsDown"']
     target_matchers: ['alertname=~"AccessNotAsDeclared|AccessDnsAnswerChanged|AccessSlow|AuthentikSignInUnavailable"']
+  # Authentik down: every sign-in name, and auth.doku-lab.net's own machine paths (health, OpenID discovery).
   - source_matchers: ['alertname="AuthentikSignInUnavailable"']
     target_matchers: ['alertname="AccessNotAsDeclared"', 'access="sign-in"']
+  - source_matchers: ['alertname="AuthentikSignInUnavailable"']
+    target_matchers: ['alertname="AccessNotAsDeclared"', 'host="auth.doku-lab.net"']
+  # A name that is a monitored host (pve-core, ...): the host's silence is the cause; AccessNotAsDeclared carries the
+  # host's instance (label monitored). Both host alerts fire for a Proxmox host; either holds it.
+  - source_matchers: ['alertname="ProxmoxHostSilent"']
+    target_matchers: ['alertname="AccessNotAsDeclared"']
+    equal: [instance]
+  - source_matchers: ['alertname="HostSilent"']
+    target_matchers: ['alertname="AccessNotAsDeclared"']
+    equal: [instance]
   - source_matchers: ['alertname="EdgeCertificateExpiring"']
     target_matchers: ['alertname="AccessCertificateExpiring"', 'door="edge"']
   - source_matchers: ['alertname="OpenProjectWorkerUnavailable"']

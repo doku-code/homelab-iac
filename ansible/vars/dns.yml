@@ -32,6 +32,8 @@ adguard_service_address: 192.168.0.20
 #             counts an anonymous /api/ as one: tests/access.py keeps a list of such paths)
 #   status    the refusal's status (metrics 400 and logs 405 are expected, not yet seen live: VictoriaMetrics does
 #             not check the method of its write path, Loki documents only POST; S3 403 for anonymous access)
+#   monitored the name IS a monitored host (its agent's instance): HostSilent / ProxmoxHostSilent for it hold its
+#             AccessNotAsDeclared (one alert when the host is down; the card and the board still count it as failed)
 #   reason    why a retired or not-operational name is not probed
 adguard_rewrites:
   - {domain: plex.doku-lab.net, answer: 192.168.0.21, access: page, path: /web/index.html, machine: [/identity]}
@@ -42,7 +44,7 @@ adguard_rewrites:
   - {domain: home.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   - {domain: truenas.doku-lab.net, answer: 192.168.0.21, access: page}
   - {domain: cloud.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/status.php]}
-  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version]}
+  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-lab}
   - {domain: vault.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/alive]}
   - {domain: git.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/version, /v2/]}
   - {domain: pbs.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "being installed (TASK-066): not presented as operational before its checklist is done"}
@@ -62,10 +64,10 @@ adguard_rewrites:
   - {domain: plane.doku-lab.net, answer: 192.168.0.45, access: retired, reason: "decommissioning (TASK-126): OpenProject replaced it; the route stays until then"}
   - {domain: openproject.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/v3/]}
   - {domain: auth.doku-lab.net, answer: 192.168.0.21, access: sign-in, machine: [/-/health/ready/, /application/o/grafana/.well-known/openid-configuration]}
-  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version]}
-  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version]}
-  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version]}
-  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version]}
+  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-management}
+  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-core}
+  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-infra}
+  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-compute}
   - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/health]}
   - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/status]}
   - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}

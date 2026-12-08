@@ -263,9 +263,10 @@ groups:
     rules:
       # The value is the last HTTP status: 0 is no answer (connection, TLS, DNS) or a redirect loop; 200 on a page means
       # it ended on Authentik's sign-in, 200 on a sign-in name that it ended on another page; 30x on a machine path or a
-      # refusal is a redirect where none may be.
+      # refusal is a redirect where none may be. A name that is a monitored host (label monitored, ansible/vars/dns.yml)
+      # carries that host's instance, so HostSilent / ProxmoxHostSilent for it hold this alert (alertmanager.yml.j2).
       - alert: AccessNotAsDeclared
-        expr: 'probe_http_status_code{check="http"} and probe_success{check="http"} == 0'
+        expr: 'label_replace(probe_http_status_code{check="http"}, "instance", "$1", "monitored", "(.+)") and on(job) probe_success{check="http"} == 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.host }}{{ $labels.path }} (declared {{ $labels.access }}) has not answered as declared for 5 minutes: last status {{ $value }} (0: no answer, TLS, or a redirect loop; docs/guides/tracing-a-failed-request.md)"}
@@ -275,9 +276,10 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "https://auth.doku-lab.net does not lead to Authentik's sign-in page for 5 minutes: nobody can sign in to Homepage, Hubble, the media tools or the OpenID Connect applications"}
-      # One certificate per front door (the edge's and the cluster's wildcard): one alert each, not one per name.
+      # One certificate per front door (the edge's and the cluster's wildcard): one alert each, not one per name. A
+      # sign-in chain's last hop is auth.doku-lab.net (the edge's certificate), not its door's: not counted.
       - alert: AccessCertificateExpiring
-        expr: 'min by (door) (probe_ssl_earliest_cert_expiry{check="http"}) - time() < 14 * 86400'
+        expr: 'min by (door) (probe_ssl_earliest_cert_expiry{check="http", access!="sign-in"}) - time() < 14 * 86400'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "A certificate served through the {{ $labels.door }} front door ends in {{ $value | humanizeDuration }}: its renewal fails (edge: make edge-status; cluster: cert-manager's Certificate)"}

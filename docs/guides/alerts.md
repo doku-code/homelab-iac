@@ -150,10 +150,17 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.
-- Accessibility (TASK-104): `EdgeDown` holds the `Access…` alerts and `AuthentikSignInUnavailable` of the names
-  behind the edge (`door="edge"`), `ClusterIngressDown` those behind k3s's ingress (`door="cluster"`), `LanDnsDown`
-  all of them, `AuthentikSignInUnavailable` the `AccessNotAsDeclared` of every sign-in name, and
-  `EdgeCertificateExpiring` the edge's `AccessCertificateExpiring`. An outage of the edge or of Authentik is one alert.
+- Accessibility (TASK-104): `EdgeDown` holds `AccessNotAsDeclared`, `AccessCertificateExpiring`, `AccessSlow` and
+  `AuthentikSignInUnavailable` of the names behind the edge (`door="edge"`) and, directly, the `AccessNotAsDeclared`
+  of every sign-in name (their chain ends at `auth.doku-lab.net`, through the edge, whatever their door: Alertmanager's
+  documentation does not say that an inhibited alert still inhibits, although its inhibitor caches every source
+  alert, `inhibit/inhibit.go`); `ClusterIngressDown` those behind k3s's ingress (`door="cluster"`); neither holds
+  `AccessDnsAnswerChanged` (the DNS probes go through no door). `LanDnsDown` holds all of them;
+  `AuthentikSignInUnavailable` the `AccessNotAsDeclared` of every sign-in name and of `auth.doku-lab.net`'s own
+  machine paths; `HostSilent` and `ProxmoxHostSilent` the `AccessNotAsDeclared` of a name that is that host
+  (`monitored` in `ansible/vars/dns.yml`, carried as `instance`; the card and the board still count it as failed);
+  `EdgeCertificateExpiring` the edge's `AccessCertificateExpiring`. An outage of the edge, of Authentik or of a
+  Proxmox host is one alert (`tests/access.py` checks both readings of the inhibition).
 
 ## Accessibility (TASK-104)
 
@@ -167,7 +174,7 @@ Each user-facing name, as a person or a machine meets it: what it is declared to
 | `AccessNotAsDeclared` | warning | a name or machine path has not answered as declared for 5 minutes; the value is its last HTTP status (0: no answer, TLS, a redirect loop; 200 on a page: it ended on Authentik's sign-in; 200 on a sign-in name: it ended elsewhere; 30x on a machine path: a redirect) | the accessibility dashboard's row, then the access lines of [tracing a failed request](tracing-a-failed-request.md) |
 | `AuthentikSignInUnavailable` | critical | `https://auth.doku-lab.net` does not lead to Authentik's sign-in page for 5 minutes: nobody signs in anywhere | `docker compose ps` and `docker compose logs server` in `/opt/authentik` on infra-identity-01; the edge's route `auth` |
 | `ClusterIngressDown` | critical | 192.168.0.45:443 accepts no connection for 2 minutes: every name of an application in k3s is down | Traefik's pods in `kube-system`, kube-vip, `KubernetesApiDown` |
-| `AccessCertificateExpiring` | warning, daily | a certificate served through a front door ends within 14 days (one alert per door) | edge: `make edge-status`; cluster: cert-manager's Certificate |
+| `AccessCertificateExpiring` | warning, daily | a certificate served through a front door ends within 14 days (one alert per door; sign-in chains not counted: their last hop is Authentik's, at the edge) | edge: `make edge-status`; cluster: cert-manager's Certificate |
 | `AccessDnsAnswerChanged` | warning, daily | the LAN's DNS has not answered a name with exactly its declared address for 10 minutes | `dig @192.168.0.20 <name>`; `make dns-configure` restores Git's answers |
 | `AccessSlow` | warning, daily | a name answers as declared but took over 3 s on average for 15 minutes | the dashboard's answer time; the backend's own metrics |
 

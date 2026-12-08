@@ -261,8 +261,10 @@ def probe_config(names, by_host):
     assert len({t["name"] for t in http}) == len(http) and len({t["name"] for t in dns}) == len(dns)
     for t in http + dns:
         labels = t["labels"]
-        assert set(labels) == {"host", "access", "door", "check", "path"}, labels
         n = by_host[labels["host"]]
+        extra = {"monitored"} if n["monitored"] and labels["check"] == "http" else set()
+        assert set(labels) == {"host", "access", "door", "check", "path"} | extra, labels
+        assert labels.get("monitored", n["monitored"] if extra else "") == (n["monitored"] if extra else ""), labels
         assert n["access"] in probes.PROBED and labels["door"] == n["door"], labels
         assert labels["access"] in ("machine", n["access"]) and "?" not in labels["path"]
     for t in dns:
@@ -411,8 +413,16 @@ def alerts(rules, series):
 
 
 def delivered(found, inhibit):
+    """What reaches the channel. Alertmanager's inhibitor caches every alert matching a rule's source matchers, held
+    or not (inhibit/inhibit.go, processAlert); its documentation does not say so, so a cause must also give one alert
+    when an inhibited alert inhibits nothing (strict). Both are asserted equal by the scenarios."""
     held = obs.inhibited(found, inhibit)
-    return [a for a in found if a not in held]
+    loose = [a for a in found if a not in held]
+    # Strict: a target is held only by a source that is itself delivered.
+    strict = [t for t in found if t in loose or not obs.inhibited(loose + [t], inhibit)]
+    assert [a["alertname"] for a in strict] == [a["alertname"] for a in loose], (
+        "a cause holds its consequences only through an inhibited alert", [a["alertname"] for a in strict])
+    return loose
 
 
 def rules_behaviour(http, dns, by_host):
@@ -441,11 +451,25 @@ def rules_behaviour(http, dns, by_host):
     assert names_of(found, "AccessNotAsDeclared") == ["wiki.doku-lab.net/"] and len(found) == 1, found
     value = obs.PromQL(by_name["AccessNotAsDeclared"]["expr"]).evaluate(probe_series(http, dns, failing={wiki["name"]}) + healthy, END)
     assert [v for _, v in value] == [200.0], "the alert's value is the status the name answered"
+    wiki_instance = "prometheus.exporter.blackbox.access"
     # The edge down: every name behind it fails (no answer), Authentik's sign-in with them; delivered: EdgeDown alone.
     edge = {t["name"] for t in http + dns if t["labels"]["door"] == "edge" and t["labels"]["check"] == "http"}
     found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
     assert len(names_of(found, "AccessNotAsDeclared")) == len(edge) > 20 and names_of(found, "AuthentikSignInUnavailable"), found
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"], [a["alertname"] for a in delivered(found, inhibit)]
+    # Transitive: with the edge down the cluster's sign-in names fail too (their chain ends at auth.doku-lab.net, through
+    # the edge); held by EdgeDown directly, so still one alert under the strict reading (delivered() checks both).
+    cluster_sign_in = {t["name"] for t in http if t["labels"]["door"] == "cluster" and t["labels"]["access"] == "sign-in"}
+    assert cluster_sign_in, "some sign-in names are behind the cluster's door"
+    found = alerts(rules, probe_series(http, dns, failing=edge | cluster_sign_in, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    assert {a["host"] + a["path"] for a in found if a.get("door") == "cluster"} == {
+        t["labels"]["host"] + t["labels"]["path"] for t in http if t["name"] in cluster_sign_in}
+    assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"]
+    # A door down never holds a changed DNS answer (the DNS probes go through no door).
+    changed = next(t for t in dns if t["labels"]["host"] == "wiki" + DOMAIN)
+    found = alerts(rules, probe_series(http, dns, failing=edge, dns_failing={changed["name"]}, status=0)
+                   + [door("edge", False), door("cluster", False), door("dns", True)])
+    assert "AccessDnsAnswerChanged" in [a["alertname"] for a in delivered(found, inhibit)]
     # The cluster's ingress down: ClusterIngressDown alone.
     cluster = {t["name"] for t in http if t["labels"]["door"] == "cluster"}
     found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True)])
@@ -460,6 +484,27 @@ def rules_behaviour(http, dns, by_host):
     found = alerts(rules, probe_series(http, dns, failing=sign_in, status=502) + healthy)
     assert len(names_of(found, "AccessNotAsDeclared")) == len(sign_in) >= 4
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["AuthentikSignInUnavailable"]
+    # Authentik down: its sign-in page and its own machine paths (health, OpenID discovery) fail with every sign-in name;
+    # one delivered alert.
+    auth = {t["name"] for t in http if t["labels"]["host"] == "auth" + DOMAIN}
+    assert len(auth) >= 3
+    found = alerts(rules, probe_series(http, dns, failing=sign_in | auth, status=502) + healthy)
+    assert {a["access"] for a in found if a["alertname"] == "AccessNotAsDeclared"} == {"sign-in", "machine"}
+    assert [a["alertname"] for a in delivered(found, inhibit)] == ["AuthentikSignInUnavailable"]
+    # A monitored host down (pve-core, down today): its page and API fail; HostSilent and ProxmoxHostSilent fire for it;
+    # the host's alerts only, nothing per access probe. Another name failing at the same time is not held.
+    core = {t["name"] for t in http if t["labels"]["host"] == "pve-core" + DOMAIN}
+    assert len(core) == 2 and all(t["labels"].get("monitored") == "pve-core" for t in http if t["name"] in core)
+    host_alerts = [{"alertname": name, "severity": "critical", "instance": "pve-core"} for name in ("HostSilent", "ProxmoxHostSilent")]
+    found = alerts(rules, probe_series(http, dns, failing=core | {wiki["name"]}, status=0) + healthy)
+    assert sorted(a["instance"] for a in found if a["alertname"] == "AccessNotAsDeclared") == sorted(["pve-core", "pve-core", wiki_instance])
+    assert sorted(a["alertname"] + a.get("host", "") for a in delivered(found + host_alerts, inhibit)) == [
+        "AccessNotAsDeclaredwiki.doku-lab.net", "HostSilent", "ProxmoxHostSilent"]
+    # Each host alert alone is enough; another host's silence holds nothing of pve-core's.
+    for one in host_alerts:
+        assert sorted(a["alertname"] for a in delivered(found + [one], inhibit)) == ["AccessNotAsDeclared", one["alertname"]]
+    other = [{"alertname": "ProxmoxHostSilent", "severity": "critical", "instance": "pve-infra"}]
+    assert [a["alertname"] for a in delivered(found + other, inhibit)].count("AccessNotAsDeclared") == 3
     # One DNS answer changed: one warning, for that name.
     git = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
     found = alerts(rules, probe_series(http, dns, dns_failing={git["name"]}) + healthy)
@@ -467,6 +512,13 @@ def rules_behaviour(http, dns, by_host):
     # Certificates ending in 10 days: one alert per front door, not one per name; the edge's is EdgeCertificateExpiring's.
     found = alerts(rules, probe_series(http, dns, certificate_days=10) + healthy)
     assert names_of(found, "AccessCertificateExpiring") == ["cluster", "edge"], found
+    # A sign-in chain ends on auth.doku-lab.net's certificate (the edge's), whatever its door: not counted. Only the
+    # sign-in probes' certificates ending: nothing fires.
+    short = obs.PromQL(by_name["AccessCertificateExpiring"]["expr"])
+    certificate = "probe_ssl_earliest_cert_expiry"
+    mixed = [x for x in probe_series(http, dns) if x[0]["__name__"] != certificate or x[0]["access"] != "sign-in"]
+    mixed += [x for x in probe_series(http, dns, certificate_days=10) if x[0]["__name__"] == certificate and x[0]["access"] == "sign-in"]
+    assert short.evaluate(mixed, END) == [], "sign-in chains do not count"
     edge_certificate = {"alertname": "EdgeCertificateExpiring", "severity": "warning", "instance": "infra-edge-01"}
     assert [a.get("door") for a in delivered(found + [edge_certificate], inhibit) if a["alertname"] == "AccessCertificateExpiring"] == ["cluster"]
     # Slow but as declared: one warning; a probe that fails is AccessNotAsDeclared's, not also slow.
