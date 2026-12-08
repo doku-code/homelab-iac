@@ -750,11 +750,11 @@ def dashboard_identity():
     token = recipe("homepage-pbs-token")
     assert 'test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes' in token and "scripts/secrets.py set /homepage" in token
     assert "secrets.py set /pbs" not in token and "echo $$lines" not in token and "echo \"$$lines" not in token
-    assert "could not be read (exit $$rc): nothing created" in token and "exit 10" in token
+    assert "could not be read (exit $$rc): nothing done" in token and "exit 10" in token
     makefile = (ROOT / "Makefile").read_text()
     assert f"PBS_DASHBOARD_DESCRIPTION := {defaults['pbs_dashboard_description']}" in makefile
     dry = subprocess.run(["make", "-n", "homepage-pbs-token", "HOMEPAGE_PBS_TOKEN_APPROVED=yes"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    program = re.search(r"\.venv/bin/python -c '([^']+)'", dry).group(1)
+    program = next(p for p in re.findall(r"\.venv/bin/python -c '([^']+)'", dry) if "answer" in p)
     for answer, out, code in (
             ({"changed": True, "actions": ["generate token x"], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 0),
             ({"failed": True, "msg": "boom", "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 1),
@@ -763,6 +763,171 @@ def dashboard_identity():
         assert (ran.stdout, ran.returncode) == (out, code) and "synthetic" not in ran.stderr, (answer, ran)
     ran = subprocess.run([sys.executable, "-c", program], input="ssh: connect refused", capture_output=True, text=True)
     assert ran.returncode == 1 and ran.stdout == "" and "no answer" in ran.stderr
+
+# make homepage-pbs-token in a sandbox (TASK-127 review): `ssh` runs the real pbs-apply.py on a FakePBS kept in a file,
+# scripts/secrets.py is a store in a file. Nothing leaves the temporary directory.
+FAKE_SSH = """#!/usr/bin/env python3
+import importlib.util, json, os, sys
+state_dir = os.environ["FAKE_PBS_DIR"]
+command = sys.argv[-1]
+os.makedirs(state_dir, exist_ok=True)
+with open(os.path.join(state_dir, "calls"), "a") as log:
+    log.write(command + "\\n")
+if command.startswith("cat "):
+    sys.stdout.write(open(os.path.join(state_dir, "description.json")).read())
+    sys.exit(0)
+assert command == "/usr/local/sbin/pbs-apply", command
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+root = os.environ["FAKE_ROOT"]
+tests = load("pbs_tests", os.path.join(root, "tests/pbs.py"))
+apply = load("pbs_apply", os.path.join(root, "ansible/roles/pbs/files/pbs-apply.py"))
+fake = tests.FakePBS()
+saved = os.path.join(state_dir, "server.json")
+if os.path.exists(saved):
+    data = json.load(open(saved))
+    fake.state, fake.tokens = data["state"], data["tokens"]
+fail = os.path.join(state_dir, "fail-token-acl")
+def runner(argv):
+    if argv[1:3] == ["acl", "update"] and "!" in argv[argv.index("--auth-id") + 1] and os.path.exists(fail):
+        os.remove(fail)
+        raise apply.Failure("acl update: unable to acquire lock (synthetic)")
+    return fake(argv)
+server = apply.Server(runner=runner, environ={})
+try:
+    answer = server.apply(json.load(sys.stdin))
+except apply.Failure as error:
+    answer = server.answer(str(error))
+json.dump({"state": fake.state, "tokens": fake.tokens}, open(saved, "w"))
+print(json.dumps(answer))
+sys.exit(1 if answer.get("failed") else 0)
+"""
+FAKE_SECRETS = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+store = os.environ["FAKE_STORE"]
+values = json.load(open(store)) if os.path.exists(store) else {}
+if os.environ.get("FAKE_STORE_UNREADABLE") == "1":
+    sys.exit(3)
+if sys.argv[1] == "run":
+    assert sys.argv[2:4] == ["/homepage", "--"], sys.argv
+    sys.exit(subprocess.run(sys.argv[4:], env=dict(os.environ, **values)).returncode)
+assert sys.argv[1:3] == ["set", "/homepage"], sys.argv
+for line in sys.stdin.read().splitlines():
+    name, _, value = line.partition("=")
+    values[name] = value
+json.dump(values, open(store, "w"))
+print("stored: " + ", ".join(sorted(values)))
+"""
+
+
+def token_target(tmp):
+    """make homepage-pbs-token: kept when stored (rights repaired, no rotation), generated when the store has none or the
+    server lost it, replaced only with HOMEPAGE_PBS_TOKEN_ROTATE=yes; a failed run says so, exits 1 and the next repairs."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    work, server_dir, store = tmp / "work", tmp / "pbs", tmp / "store.json"
+    (work / "scripts").mkdir(parents=True)
+    (work / "bin").mkdir()
+    for name, text in (("bin/ssh", FAKE_SSH), ("scripts/secrets.py", FAKE_SECRETS)):
+        (work / name).write_text(text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1))
+        (work / name).chmod(0o755)
+    (work / ".venv").symlink_to(ROOT / ".venv")
+    (work / "services").symlink_to(ROOT / "services")
+    (work / ".infisical.json").write_text('{"workspaceId": "none"}')
+    description = identities_for(defaults, {})["dashboard"]
+
+    def server(fresh=False):
+        if fresh and server_dir.exists():
+            for f in server_dir.iterdir():
+                f.unlink()
+        server_dir.mkdir(exist_ok=True)
+        (server_dir / "description.json").write_text(json.dumps(description))
+        return server_dir
+
+    def run(*extra, unreadable=False):
+        if (server_dir / "calls").exists():
+            (server_dir / "calls").unlink()
+        env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_PBS_DIR=str(server_dir), FAKE_ROOT=str(ROOT),
+                   FAKE_STORE=str(store), PBS_ROOT_SSH_PRIVATE_KEY=base64.b64encode(b"synthetic key").decode(),
+                   FAKE_STORE_UNREADABLE="1" if unreadable else "0")
+        ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token",
+                              "HOMEPAGE_PBS_TOKEN_APPROVED=yes", *extra], capture_output=True, text=True, env=env)
+        calls = (server_dir / "calls").read_text().splitlines() if (server_dir / "calls").exists() else []
+        secret = json.loads(store.read_text()).get("HOMEPAGE_PBS_TOKEN") if store.exists() else None
+        assert not secret or (secret not in ran.stdout and secret not in ran.stderr), "the secret is never printed"
+        return ran, calls, secret
+
+    def fake_state():
+        return json.loads((server_dir / "server.json").read_text())
+
+    token_rights = {(a["path"], a["role"], a["auth_id"]) for a in description["acls"] if "!" in a["auth_id"]}
+
+    def rights():
+        return {(a["path"], a["roleid"], a["ugid"]) for a in fake_state()["state"]["acl"] if a["ugid"] == "homepage@pbs!dashboard" and a["propagate"] is False}
+
+    # Unreadable store: nothing asked of the server.
+    server(fresh=True)
+    ran, calls, _ = run(unreadable=True)
+    assert ran.returncode != 0 and calls == [] and "could not be read" in ran.stderr, ran
+    # Fresh: generated, stored, deploy next.
+    ran, calls, first = run()
+    assert ran.returncode == 0 and first and "next: make homepage-deploy" in ran.stdout, (ran.stdout, ran.stderr)
+    assert calls == ["cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights
+    # Again: kept, nothing generated, the propagate flag corrected when someone changed it.
+    state = fake_state()
+    for acl in state["state"]["acl"]:
+        acl["propagate"] = True
+    (server_dir / "server.json").write_text(json.dumps(state))
+    ran, _, again = run()
+    assert ran.returncode == 0 and again == first and "token kept" in ran.stdout and "generate token" not in ran.stderr, (ran.stdout, ran.stderr)
+    assert rights() == token_rights and "(propagate false)" in ran.stderr
+    # The token's rights fail after it was generated: its secret is stored, the run fails without "deploy"; the next run
+    # (secret in the store) grants the rights without generating another token.
+    server(fresh=True)
+    store.unlink()
+    (server_dir / "fail-token-acl").write_text("")
+    ran, _, kept = run()
+    assert ran.returncode != 0 and kept and "run this target again" in ran.stderr and "homepage-deploy" not in ran.stdout, (ran.stdout, ran.stderr)
+    assert rights() != token_rights
+    ran, _, repaired = run()
+    assert ran.returncode == 0 and repaired == kept and "generate token" not in ran.stderr and rights() == token_rights, (ran.stdout, ran.stderr)
+    # A rebuilt server, the old secret still in the store: the missing token is generated and its secret replaces it.
+    server(fresh=True)
+    ran, _, rebuilt = run()
+    assert ran.returncode == 0 and rebuilt == fake_state()["tokens"]["homepage@pbs!dashboard"] and "generate token homepage@pbs!dashboard" in ran.stderr, (ran.stdout, ran.stderr)
+    assert "delete token" not in ran.stderr and rights() == token_rights
+    # Rotation only when asked.
+    ran, _, rotated = run("HOMEPAGE_PBS_TOKEN_ROTATE=yes")
+    assert ran.returncode == 0 and rotated == fake_state()["tokens"]["homepage@pbs!dashboard"] and rights() == token_rights, (ran.stdout, ran.stderr)
+    assert "delete token homepage@pbs!dashboard" in ran.stderr and "generate token homepage@pbs!dashboard" in ran.stderr
+    # The check of what the token reads: the secret only on curl's standard input, never in its arguments or the output;
+    # one status per path, the system report among them; refused without the secret in the environment.
+    curl = work / "bin/curl"
+    curl.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+with open(os.environ["FAKE_CURL_LOG"], "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
+sys.stdout.write("403" if sys.argv[-1].endswith("/report") else "200")
+""")
+    curl.chmod(0o755)
+    log = tmp / "curl.log"
+    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value")
+    ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True, env=env)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert ran.returncode == 0 and "synthetic-token-value" not in ran.stdout + ran.stderr, ran
+    assert ran.stdout.splitlines()[-1] == "403 nodes/localhost/report" and len(ran.stdout.splitlines()) == len(calls) == 5, ran.stdout
+    for call in calls:
+        assert not any("synthetic-token-value" in a for a in call["argv"]) and "-H" in call["argv"] and "@-" in call["argv"], call
+        assert call["stdin"] == "Authorization: PBSAPIToken=homepage@pbs!dashboard:synthetic-token-value\n", call
+        assert call["argv"][-1].startswith("https://192.168.0.15:8007/api2/json/"), call
+    without = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True,
+                             env={k: v for k, v in env.items() if k != "HOMEPAGE_PBS_TOKEN"})
+    assert without.returncode != 0 and "scripts/secrets.py run /homepage" in without.stderr, without
+    # A server without the role's description: nothing done.
+    (server_dir / "description.json").write_text(json.dumps(dict(description, tokens=[])))
+    ran, calls, _ = run()
+    assert ran.returncode != 0 and calls == ["cat /etc/pbs-apply/dashboard-token.json"] and "nothing done" in ran.stderr, ran
 
 
 def failures_keep_secrets(apply, description):
@@ -2358,6 +2523,8 @@ def main():
     role()
     helper()
     dashboard_identity()
+    with tempfile.TemporaryDirectory() as tmp:
+        token_target(Path(tmp))
     coverage()
     with tempfile.TemporaryDirectory() as tmp:
         proxmox(Path(tmp))
