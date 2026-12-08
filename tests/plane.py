@@ -604,9 +604,9 @@ def documentation():
 def main():
     pins()
     missing = [tool for tool in ("helm", "kubectl") if not shutil.which(tool)]
-    if "helm" in missing:
-        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
-    if missing:
+    if missing:  # a chart that cannot be downloaded fails below either way: this test has no download SKIPPED
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", \
+            f"{' and '.join(missing)} not installed, and CHART_RENDER_REQUIRED=1 requires the rendering"  # tests/chart_render.py
         # Everything rendered needs both: the chart's own envFrom for plane-minio-wl and plane-minio-bucket-1, both
         # positions of the switch, the CronJobs, the store variables and the explicit-secrets render.
         print(f"SKIPPED rendered, explicit_secrets: {' and '.join(missing)} not installed (chart render and kustomize)")

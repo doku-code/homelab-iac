@@ -365,6 +365,7 @@ def render_live():
     result = subprocess.run(["helm", "template", "openproject", chart["chart"], "--repo", chart["repoURL"], "--version", chart["targetRevision"],
                              "--namespace", NAMESPACE, "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "the chart could not be downloaded, and CHART_RENDER_REQUIRED=1 requires the rendering (the runner needs egress to the chart repository): " + result.stderr.strip()[-300:]  # tests/chart_render.py
         print(f"SKIPPED: the live chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
         return None
     assert result.returncode == 0, result.stderr[-800:]

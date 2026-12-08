@@ -388,8 +388,9 @@ jobs:
       # chart cannot be downloaded, and every other check runs. The merge gate's steps unit has no helm on its PATH and
       # no network, so there the renderings are always SKIPPED: a wrong chart version or repository shows only where
       # helm renders. The ci-base image gets helm (services/ci-images/base/Dockerfile); the change that moves the
-      # runners to that image also sets CHART_RENDER_REQUIRED: "1" in this job's env:, after which a missing helm fails
-      # every chart test here instead of skipping. Until then the chart renderings run only where a person has helm.
+      # runners to that image also sets CHART_RENDER_REQUIRED: "1" in this job's env:, after which a missing helm or a
+      # chart download that fails (the runners need egress to the chart repositories) fails every chart test here
+      # instead of skipping. Until then the chart renderings run only where a person has helm.
       - name: Test the k3s services offline (Argo CD, Headlamp, cert-manager, Plane)
         run: |
           set -euo pipefail

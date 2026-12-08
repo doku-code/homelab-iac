@@ -410,8 +410,10 @@ After the publication:
 1. `make ci-base-digest CI_BASE_VERSION=<version>` (anonymous) prints `git.doku-lab.net/doku-code/ci-base:<version>@sha256:<digest>`,
    equal to the run's last line. Put it into `ci_runner_ci_base_image` (`configure-ci-runner.yml`), one line, through
    the merge gate. In the same change, once the image carries helm, set `CHART_RENDER_REQUIRED: "1"` in the `env:`
-   of validate.yml's job: from then on a missing helm fails the chart tests instead of printing SKIPPED
-   (tests/chart_render.py; the merge gate, which has no helm, keeps skipping them).
+   of validate.yml's job: from then on a missing helm, or a chart that cannot be downloaded, fails the chart tests
+   instead of printing SKIPPED (tests/chart_render.py; the merge gate, which has no helm, keeps skipping them). The
+   runners then need egress to the chart repositories (the repositories and OCI registries the Argo CD applications
+   and the Makefile's chart pins name).
 2. Configure ci-runner-02, then ci-runner-01, each while idle (as above). On each, `sudo grep -c '@sha256:' /etc/forgejo-runner/config.yml`
    counts every label, and the first job's log pulls the image by digest.
 3. cem's image: `ssh debian@192.168.0.33 "sudo podman image inspect git.doku-lab.net/cem/cem-ci:1.0.3 --format '{{.Digest}}'"`
