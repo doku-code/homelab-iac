@@ -48,13 +48,16 @@ kubectl --context doku-lab -n renovate logs job/<name printed above> -c versions
 ```
 
 `make renovate-run` (TASK-130) looks before the run: [`scripts/run-preflight.py`](../../scripts/run-preflight.py)
-with the pod's memory request read from [`cronjob.yaml`](cronjob.yaml) (1536Mi today). A run needs more than a
-gigabyte on one node; on 2026-12-08 a Job created by hand while a k3s server was down and critical alerts were firing
-could not be placed well and failed. The target refuses, and creates nothing, on any critical alert or capacity alert
-firing, a node not Ready, or no schedulable node with room; then it refuses while another Renovate run is active
-(`concurrencyPolicy: Forbid` covers only the CronJob's own scheduled runs, not a Job created by hand: two runs would
-work on the same branches at once). There is no override: a refused run waits, or the operator decides. What the
-preflight reads: [a memory-heavy run by hand](../../docs/guides/engineering-orchestration.md#a-memory-heavy-run-by-hand).
+with the pod's memory request and its required anti-affinity read from [`cronjob.yaml`](cronjob.yaml) (1536Mi
+today, never beside OpenProject's web pod). A run needs more than a gigabyte on one node; on 2026-12-08 a Job created
+by hand while a k3s server was down and critical alerts were firing could not be placed well and failed. The target
+refuses, and creates nothing, on a capacity alert (silenced or not: a silence hides the message, not the condition),
+any other critical alert that no one silenced, a node not Ready, or no schedulable node with room that the
+anti-affinity allows; then it refuses while another Renovate run is active (`concurrencyPolicy: Forbid` covers only
+the CronJob's own scheduled runs, not a Job created by hand: two runs would work on the same branches at once). A Job
+the CronJob created a moment earlier may not show as active yet: the window is seconds, and a second run would only
+duplicate the work. There is no override: a refused run waits, or the operator decides. What the preflight reads:
+[a memory-heavy run by hand](../../docs/guides/engineering-orchestration.md#a-memory-heavy-run-by-hand).
 
 The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
 
