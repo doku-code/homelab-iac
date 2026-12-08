@@ -3463,6 +3463,35 @@ netbox-inventory:
 	@test -n "$${NETBOX_READ_TOKEN:-}" || { echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1; }
 	NETBOX_TOKEN="$$NETBOX_READ_TOKEN" $(VENV)/bin/ansible-inventory -i ansible/inventories/netbox.yml --graph
 
+# Operating-system patch state per host, read-only (TASK-132, docs/guides/operating-system-patching.md): simulated apt,
+# file times; nothing installed, written or restarted on a host. Hosts from NetBox (read-only token), the Proxmox nodes
+# and the PBS VM; OS_PATCHING_INVENTORY replaces that list. Writes $(OS_PATCHING_DIR)/report.json and metrics.prom;
+# OS_PATCHING_PUSH=yes also sends the metrics to VictoriaMetrics' import API (scripts/job_metrics.py).
+#   scripts/secrets.py run /netbox -- make os-patching-report [OS_PATCHING_PUSH=yes] [OS_PATCHING_ARGS=--limit ...]
+# A host that fails or is unreachable (the stopped PBS VM) makes ansible-playbook exit non-zero: the metrics of the
+# hosts that answered are still written (and pushed), then the target fails with ansible's exit code. The previous
+# report is removed first, so metrics never come from an old one; no report (every host failed) means no metrics.
+# os-patching-check: offline, the inventory's classes, the guide's table and the playbook's syntax.
+OS_PATCHING_INVENTORY ?= -i ansible/inventories/netbox.yml -i ansible/inventories/proxmox-hosts.yml -i ansible/inventories/pbs.yml
+OS_PATCHING_DIR ?= $(CURDIR)/.local/os-patching
+.PHONY: os-patching-report os-patching-check
+os-patching-report:
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; \
+	if [ -n "$${NETBOX_READ_TOKEN:-}" ]; then export NETBOX_TOKEN="$$NETBOX_READ_TOKEN"; \
+	else case "$(OS_PATCHING_INVENTORY)" in *netbox.yml*) echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1;; esac; fi; \
+	rm -f "$(OS_PATCHING_DIR)/report.json" "$(OS_PATCHING_DIR)/metrics.prom"; rc=0; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml \
+	  -e os_patching_report_dir="$(OS_PATCHING_DIR)" $(OS_PATCHING_ARGS) || rc=$$?; \
+	if [ -f "$(OS_PATCHING_DIR)/report.json" ]; then \
+	  $(VENV)/bin/python scripts/os-patching.py metrics "$(OS_PATCHING_DIR)/report.json" --out "$(OS_PATCHING_DIR)/metrics.prom" $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,) || { test "$$rc" -ne 0 || rc=1; }; \
+	else echo "No report written: no metrics" >&2; test "$$rc" -ne 0 || rc=1; fi; \
+	exit $$rc
+
+os-patching-check:
+	$(ANSIBLE) ansible/playbooks/report-os-patching.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/os-patching.py
+
 # ─────────────────────────────────────────────
 # Windmill on k3s (M009, ADR-005): forms, schedules and flows that read their data from NetBox (ADR-016).
 # Official chart, kept in sync by Argo CD (services/argocd/apps/windmill.yaml), database "windmill" on the

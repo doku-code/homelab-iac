@@ -76,8 +76,10 @@ def main():
         assert parsed["_meta"]["hostvars"]["server-2"]["stage_a_vm_id"] == 902
         assert parsed["_meta"]["hostvars"]["server-2"]["ansible_host"] == "192.0.2.12"
         node = parsed["_meta"]["hostvars"]["server-2"]["proxmox_node"]
-        assert node in parsed["proxmox"]["hosts"]
-        assert parsed["_meta"]["hostvars"][node]["ansible_host"] == "192.168.0.14"
+        # The legacy `proxmox` group lists no host (TASK-132): its pve-lab at 192.168.0.14 is pve-compute now, so
+        # start-k3s-lab.yml's assertion (proxmox_node in groups['proxmox']) refuses before any delegation.
+        assert node not in parsed.get("proxmox", {}).get("hosts", [])
+        assert "192.168.0.14" not in json.dumps(parsed["_meta"]["hostvars"])
     with tempfile.TemporaryDirectory(prefix="stage-a-guards-") as home:
         # Drop all runtime credentials and Make overrides; denial happens before any command.
         env = {"PATH": os.environ["PATH"], "HOME": home}
