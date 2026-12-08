@@ -53,8 +53,8 @@ You are the primary agent: you read the documentation path, pick the task, imple
   uncommitted work or unresolved findings. Record the session model/effort in the work package's assignment comment.
 - Standing authorization and the operator's decision list: ADR-021. Program roadmap, milestones, repository and
   package registry: `docs/architecture/dokulab-program.md`. Workers run as `claude-worker` in clones under
-  `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential (the OpenProject worker account's token only after the permission boundary is
-  verified, docs/guides/openproject-structure.md step 7, and then by the lead's TASK-096 decision).
+  `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential, except the OpenProject
+  worker account's token (shared by every worker session, role DokuLab Worker; docs/guides/agent-worker-rules.md).
 - Continuous loop: when an agent finishes, verify its report and diff, review, reconcile CI, merge, publish,
   integrate, record evidence, assign the next ready task; checkpoints to the operator are not stopping points.
 - No review or report ceremony that does not change a decision; never create work only to fill agent slots.
