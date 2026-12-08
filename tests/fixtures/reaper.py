@@ -96,7 +96,8 @@ def _below(path: str, roots: list[str]) -> bool:
 
 def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | None = None) -> list[int]:
     """The processes of this account, this one and its ancestors aside, that carry MARK in the environment they were
-    started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` or `pids`, or that have their
+    started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups`, that are one of `pids`
+    ((pid, start time) pairs: a number reused by a later process is not the same process), or that have their
     working directory or an open file below `roots`. A process forked without exec (a pool worker) shows the
     environment of the program it forked from: it is found by its pid or group, not by the mark.
     With `since` (now() when the scope opened), the pid, group and directory selectors match only a process that
@@ -104,7 +105,7 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     directory or the group is never the run's. The mark needs no such filter: it is made of this run's pid and random
     bytes when install() runs, so only a process started by the run after that can carry it."""
     roots = [os.path.realpath(r) for r in roots]
-    groups, pids = set(groups), set(pids)
+    groups, pids = set(groups), dict(pids)
     skip, pid = set(), os.getpid()
     while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
         skip.add(pid)
@@ -118,7 +119,7 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
             continue
         pid = int(name)
         recent = since is None or (_starttime(pid) or -1) >= since
-        if pid in pids and recent and not _zombie(pid):
+        if pid in pids and _starttime(pid) == pids[pid] and not _zombie(pid):
             found.append(pid)
             continue
         value = _environ_mark(pid) if mark else None
@@ -212,7 +213,9 @@ class Scope:
     def adopt(self, pid: int) -> None:
         """A process left alive on purpose: its process group when that is not this process's own, and the pid,
         found again (with the mark and the directories) when the scope ends."""
-        self.pids.add(pid)
+        start = _starttime(pid)
+        if start is not None:
+            self.pids.add((pid, start))
         with contextlib.suppress(OSError):
             if os.getpgid(pid) != os.getpgid(0):
                 self.groups.add(os.getpgid(pid))
@@ -223,7 +226,7 @@ class Scope:
         return reap(self.mark, self.roots, self.groups, self.pids, since=self.since)
 
 
-def _children() -> set[int]:
+def _children() -> set[tuple[int, int]]:
     """The children this process forked without exec (a process pool's workers: the same command line as this one).
     A child that runs another program is found by its mark or not at all: the owner never ends a process only
     because it started it."""
@@ -233,7 +236,7 @@ def _children() -> set[int]:
         with contextlib.suppress(OSError, ValueError, IndexError):
             if name.isdigit() and int(Path(f"/proc/{name}/stat").read_text().rsplit(")", 1)[1].split()[1]) == me \
                     and Path(f"/proc/{name}/cmdline").read_bytes() == own:
-                found.add(int(name))
+                found.add((int(name), int(_stat(int(name))[19])))
     return found
 
 

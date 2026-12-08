@@ -190,6 +190,26 @@ def check_scope_refusals(base: Path) -> int:
     return len(refused)
 
 
+def check_pid_identity(base: Path) -> None:
+    """An adopted pid or a forked worker is the process with that number AND its start time (TASK-122 review, minor 5):
+    once it ends, a new process that receives the number is another one and is never signalled."""
+    import reaper
+    sleeper = subprocess.Popen(["sleep", "120"], cwd=base)
+    try:
+        start = reaper._starttime(sleeper.pid)
+        assert start is not None
+        assert reaper.find(pids={(sleeper.pid, start)}) == [sleeper.pid], "the adopted process itself is found"
+        assert reaper.find(pids={(sleeper.pid, start - 1)}) == [], "a process that reused the number is not"
+        directory = base / "identity"
+        directory.mkdir()
+        adopted = reaper.Scope("identity-test", [directory])
+        adopted.adopt(sleeper.pid)
+        assert (sleeper.pid, start) in adopted.pids, adopted.pids
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -304,6 +324,7 @@ def main():
         shutil.rmtree(kept)
 
         refusals = check_scope_refusals(base)
+        check_pid_identity(base)
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):
