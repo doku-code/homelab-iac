@@ -84,11 +84,9 @@ def temporary_files(relative: str, text: str) -> None:
 # function passed around as a value (getattr, functools.partial); asyncio's and pexpect's process functions; a tool
 # named only inside a file the command reads. Those stay the reviewer's.
 BOUNDED_TOOLS = {"make", "tofu", "terraform"}
-TOOL_RUNS_OTHERWISE = {
-    ("tests/garage-backend.py", "tf"): "live only; its terraform runs use the built-in terraform_data (no provider "
-                                       "plugin) and never set hold, so the local-exec (count 0) starts nothing: the "
-                                       "timeout's kill leaves nothing behind",
-}
+# (file, function) -> the reason that call cannot leave a process behind. Empty: the one entry,
+# tests/garage-backend.py's tf(), went with that test (a live evaluation of a guest that no longer exists).
+TOOL_RUNS_OTHERWISE: dict[tuple[str, str], str] = {}
 SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
 OS_CALLS = {"system", "popen"}
 _WORD = re.compile(r"[^\s;|&()<>`'\"=]+")
