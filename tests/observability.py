@@ -244,7 +244,7 @@ class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
     + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, min_over_time, last_over_time (the
-    newest sample of the window), absent_over_time, quantile_over_time (linear interpolation
+    newest sample of the window), avg_over_time, absent_over_time, quantile_over_time (linear interpolation
     between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
     evaluation time, as Prometheus), rate (the increase between the first and last sample of the
     window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
@@ -327,7 +327,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "last_over_time", "absent_over_time",
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "last_over_time", "absent_over_time",
                      "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
             self.take()
             self.take("(")
@@ -441,6 +441,8 @@ class PromQL:
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "min_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(min(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "avg_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, sum(values) / len(values)) for labels, values in self.eval(args[0], series, at) if values]
             if name == "quantile_over_time":
                 q = self.eval(args[0], series, at)
                 result = []
@@ -821,7 +823,9 @@ def outage_rules():
         names = []
         for side in ("source_matchers", "target_matchers"):
             matcher, *others = item[side]
-            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) for o in others), others
+            # Plain equalities; besides a bare value, one exact name of the access probes (TASK-104: host="auth.doku-lab.net"
+            # for Authentik's own paths), never a regex or a negation.
+            assert all(re.fullmatch(r'[a-z_]+="[a-z-]+"', o) or re.fullmatch(r'host="[a-z0-9-]+\.doku-lab\.net"', o) for o in others), others
             match = re.fullmatch(r'alertname(=~?)"([^"]+)"', matcher)
             assert match, matcher
             side_names = match.group(2).split("|") if match.group(1) == "=~" else [match.group(2)]
@@ -1447,7 +1451,10 @@ def charts_and_collectors():
     watcher = render_agent("infra-observability-01")
     assert infra.strip() in watcher and 'replacement  = "infra-observability-01"' in watcher
     assert 'url = "http://127.0.0.1:8428/api/v1/write"' in watcher and 'url = "http://127.0.0.1:3100/loki/api/v1/push"' in watcher
-    assert "doku-lab.net/api/v1/write" not in watcher
+    # No write url through the edge (the access probe's GET of https://metrics.doku-lab.net/api/v1/write, TASK-104, is
+    # a probe address, not where the VM writes).
+    assert not re.search(r'url\s*=\s*"https?://[a-z.-]*doku-lab\.net/(api/v1/write|loki/api/v1/push)"', watcher)
+    assert 'address = "https://metrics.doku-lab.net/api/v1/write"' in watcher or "access-metrics" not in watcher
     assert "host=/var/run/postgresql&user=alloy" in member and '"__address__" = "192.168.0.61:8008"' in member
     dsn = re.search(r'data_source_names = \["([^"]+)"\]', member).group(1)
     assert dsn.startswith("postgresql:///postgres?") and "password" not in dsn and "@" not in dsn, "local socket, no password"
@@ -1504,7 +1511,7 @@ def charts_and_collectors():
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.
-    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups", "versions"]
+    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups", "versions", "accessibility"]
     check = subprocess.run([sys.executable, str(ROOT / "scripts/grafana-dashboards.py"), "--check"], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)

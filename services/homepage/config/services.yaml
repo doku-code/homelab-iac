@@ -19,6 +19,14 @@
         icon: grafana.png
         href: https://grafana.doku-lab.net
         description: Metrics and logs · VictoriaMetrics · Loki
+    # The accessibility overview (TASK-104): every name as a person or a machine meets it (DNS, TLS, the expected page,
+    # sign-in or refusal), from the access probes that ansible/vars/dns.yml declares. Its status line counts the probes
+    # that pass their declared module (metrics/sources.json, kind "probes").
+    - Accessibility:
+        id: accessibility-service
+        icon: grafana.png
+        href: https://grafana.doku-lab.net/d/accessibility
+        description: Every name as a person meets it · DNS, TLS, sign-in
     - NetBox:
         id: netbox-service
         icon: netbox.png

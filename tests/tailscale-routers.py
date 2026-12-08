@@ -112,6 +112,10 @@ assert data["_meta"]["hostvars"]["ts-router-02"]["ansible_host"] == "192.168.0.2
         shutil.copytree(src / "tests", dst / "tests")
         # Deliberately no operator environment, credentials, backend or private inputs.
         clean = {"PATH": os.environ["PATH"], "HOME": str(base), "TF_IN_AUTOMATION": "1"}
+        # The merge gate's provider mirror (TASK-119), when the run has one: init then asks no registry, whose
+        # timeout failed this step in the gate on 2026-12-08. It names no credential and no backend.
+        if os.environ.get("TF_CLI_CONFIG_FILE"):
+            clean["TF_CLI_CONFIG_FILE"] = os.environ["TF_CLI_CONFIG_FILE"]
         for args in [["init", "-backend=false", "-input=false", "-lockfile=readonly"], ["validate"], ["test", "-no-color"]]:
             subprocess.run(["terraform", f"-chdir={dst}", *args], env=clean, check=True)
     print("PASS: two-router mock plans, allocation rejection, first-registration/secret guards and idempotent preferences")

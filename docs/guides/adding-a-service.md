@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, service, homepage]
-related: [TASK-062, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
+related: [TASK-062, TASK-104, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
-source_paths: [tests/service-integration.py, tests/data-services.py, services/data-services-exceptions.yaml, services/homepage/config/services.yaml, services/homepage/metrics/sources.json, AGENTS.md]
+source_paths: [tests/service-integration.py, tests/access.py, ansible/vars/dns.yml, tests/data-services.py, services/data-services-exceptions.yaml, services/homepage/config/services.yaml, services/homepage/metrics/sources.json, AGENTS.md]
 ---
 
 # Adding a service
@@ -38,6 +38,13 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
       schedule's interval plus the Job's deadline, so one missed run shows as late), or a widget of its own.
 - [ ] **DNS, TLS and route**: the name in `ansible/vars/dns.yml`; a Traefik route in k3s with the wildcard
       certificate, or an entry in `ansible/vars/edge.yml` for a backend outside k3s (`tests/edge.py`).
+- [ ] **Accessibility evidence** (TASK-104): each name's `access` in its line of `ansible/vars/dns.yml`: `page`
+      (its own page or login page), `sign-in` (forward authentication: someone not signed in ends on Authentik's
+      sign-in page) or `refusal` (a machine endpoint), plus the `machine:` paths machines use (APIs, registry,
+      health), which never redirect to a sign-in. Run `scripts/access-probes.py` and `scripts/grafana-dashboards.py`;
+      `tests/access.py` fails for a routed name without a declaration and for a declaration that the catalog, the
+      card, the route or Authentik's lists contradict. After deployment the evidence is the name's rows on the
+      *Accessibility* dashboard as declared (not a healthy pod), recorded in the task with the time it was read.
 - [ ] **Authentication** as ADR-017: Authentik blueprint, its name in `AUTHENTIK_CLIENTS` (or
       `AUTHENTIK_FORWARD_AUTH`) and its entry in `tests/authentik.py`; local administrator kept.
 - [ ] **Credentials** in the secret store (Phase, `scripts/secrets.py`), written to the cluster by an approved

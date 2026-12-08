@@ -156,6 +156,41 @@ LATER = {
         ("TASK-127: the PBS exporter's kept series (the server's CPU, memory and system disk instead of job results)",
          re.compile(r'\t\tregex +=  ?"up\|pbs_\([a-z_|]+\)"|// (only\. Datastore size and use, the last backup and verification of '
                     r"each guest, .*|disk\. The exporter reports no job result \(tests/pbs\.py EXPORTER_METRICS\)\.)")),
+        ("TASK-104: the cluster ingress probe, the seven web probes by name retired for the access probes, three more "
+         "probe measures kept (the generated access block itself is left out below: tests/access.py owns it)",
+         re.compile("|".join(re.escape(line) for line in (
+             "\t// The other front door (ADR-020): Traefik in k3s on the cluster's shared address, which every name of an",
+             '\t// application in k3s answers (TASK-104: its loss is one alert, ClusterIngressDown, not one per name).',
+             '\ttarget {',
+             '\t\tname    = "cluster-ingress"',
+             '\t\taddress = "192.168.0.45:443"',
+             '\t\tmodule  = "tcp"',
+             '\t}',
+             '',
+             '// By address (the backend itself, behind no front door) and the two application health checks the access probes do',
+             "// not ask (openproject /health_checks/default, phase /api/health). What is reached by name is the access probes'",
+             '// (TASK-104, below): grafana, authentik, netbox, wiki, vaultwarden, forgejo and nextcloud were retired from here,',
+             '// each asked by the access probes at the same URL (or its page), so a failure is one alert, not two.',
+             '\t\tname    = "grafana"',
+             '\t\taddress = "https://grafana.doku-lab.net/api/health"',
+             '\t\tmodule  = "http"',
+             '\t\tname    = "authentik"',
+             '\t\taddress = "https://auth.doku-lab.net/-/health/ready/"',
+             '\t\tname    = "netbox"',
+             '\t\taddress = "https://netbox.doku-lab.net/login/"',
+             '\t\tname    = "wiki"',
+             '\t\taddress = "https://wiki.doku-lab.net/"',
+             '\t\tname    = "vaultwarden"',
+             '\t\taddress = "https://vault.doku-lab.net/alive"',
+             '\t\tname    = "forgejo"',
+             '\t\taddress = "https://git.doku-lab.net/api/v1/version"',
+             '\t\tname    = "nextcloud"',
+             '\t\taddress = "https://cloud.doku-lab.net/status.php"',
+             "// One series per probe and measure. The access probes (TASK-104) add what a person meets: the certificate's end,",
+             '// the redirects followed, and whether the body check (sign-in page or not) failed.',
+             '\t\tregex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds)"',
+             '\t\tregex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds|ssl_earliest_cert_expiry|http_redirects|failed_due_to_regex)"',
+         )))),
     ],
 }
 
@@ -165,6 +200,9 @@ def test_other_hosts_unchanged(head, base):
     for host, text in head.items():
         if host == WORKSTATION:
             continue
+        # The access probes' block is generated from ansible/vars/dns.yml and checked by tests/access.py
+        # (scripts/access-probes.py --check): a name added there changes it without touching the workstation.
+        text = re.sub(r"(?s)// BEGIN access probes.*?// END access probes\n", "", text)
         changed = [line[2:] for line in difflib.ndiff(base[host].splitlines(), text.splitlines()) if line[:2] in ("+ ", "- ")]
         for line in changed:
             allowed = [why for why, pattern in LATER.get(host, []) if pattern.fullmatch(line)]
