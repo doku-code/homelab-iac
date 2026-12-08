@@ -4905,6 +4905,21 @@ mkfifo "$fifo"
 exec 3<&0
 if [ "$kind" = prepare ] && [ -e "$G/corrupt" ]; then
   LC_ALL=C sed 's/validate\.yml: third/validate.yml: thirX/' <&3 | env -i "${envs[@]}" sh -c "$cmd" > "$fifo" &
+elif [ "$kind" = prepare ] && { [ -e "$G/resign" ] || [ -e "$G/swapbundle" ]; }; then
+  # The transfer rewritten consistently on the way: a changed plan with a manifest that matches it, or the same ref
+  # holding another commit.
+  w=$(mktemp -d "$G/rewrite.XXXXXX")
+  tar -x -f - -C "$w" <&3
+  if [ -e "$G/resign" ]; then
+    sed -i 's/validate\.yml: third/validate.yml: thirX/' "$w/code/plan/plan.tsv"
+    (cd "$w/code" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum --) > "$w/manifest"
+  else
+    sha=$(printf '%s\n' "$cmd" | grep -o "'sha=[0-9a-f]*'" | tr -d "'" | cut -d= -f2)
+    git init -q "$w/other" && git -C "$w/other" -c user.name=x -c user.email=x@example.invalid commit -q --allow-empty -m other
+    git -C "$w/other" update-ref "refs/heads/gate/$sha" HEAD
+    git -C "$w/other" bundle create -q "$w/candidate.bundle" "refs/heads/gate/$sha"
+  fi
+  tar -C "$w" -cf - manifest code candidate.bundle | env -i "${envs[@]}" sh -c "$cmd" > "$fifo" &
 else
   env -i "${envs[@]}" sh -c "$cmd" <&3 > "$fifo" &
 fi
@@ -5107,11 +5122,15 @@ def check_integration_remote(tmp: Path):
         assert f"removed the leftover {root / name}" in out, out
     guest_clean(root)
 
-    # A candidate that changes the guest's helper changes the gate.
-    worker_branch(lead, env, "task/helper", {"scripts/merge-gate-remote.sh": REMOTE.read_text() + "# changed\n"})
+    # A candidate that changes the guest's helper changes the gate; accepted, main's helper still runs on the guest.
+    worker_branch(lead, env, "task/helper", {"scripts/merge-gate-remote.sh": REMOTE.read_text() + "echo candidate-helper-ran\n"})
     rc, out = integrate(lead, env, "task/helper")
     assert rc == 1 and "THE GATE ITSELF CHANGED" in out and "scripts/merge-gate-remote.sh" in out, out
     drop_worktrees(lead, env)
+    rc, out = integrate(lead, env, "task/helper", "--accept-gate-change")
+    assert rc == 0 and "candidate-helper-ran" not in out, out
+    assert stamp_lines(stamps, git(lead, env, "rev-parse", "main"))["host_ssh"].endswith(
+        "helper_sha256=" + hashlib.sha256(REMOTE.read_bytes()).hexdigest()), out
 
 
 def check_integration_remote_failures(tmp: Path):
@@ -5165,6 +5184,24 @@ def check_integration_remote_failures(tmp: Path):
     assert "a file of the code copy differs from the manifest" in out and gate_calls(tmp) == [], out
     (guest / "corrupt").unlink()
     guest_clean(root)
+    # Rewritten consistently on the way (a plan and a manifest that agree with each other, not with the lead), or the
+    # ref holding another commit: refused by the lead's figures.
+    (guest / "resign").write_text("")
+    out = refused(f"the transfer to {GUEST} does not match what the lead sent", "--gate-host", GUEST)
+    assert "the manifest differs from the lead's (sha256)" in out and gate_calls(tmp) == [], out
+    (guest / "resign").unlink()
+    guest_clean(root)
+    (guest / "swapbundle").write_text("")
+    out = refused(f"the transfer to {GUEST} does not match what the lead sent", "--gate-host", GUEST)
+    assert "the bundle's commit is not " in out and gate_calls(tmp) == [], out
+    (guest / "swapbundle").unlink()
+    guest_clean(root)
+    # The guest's tools do not pass main's parser's check there.
+    conf.write_text(good.replace("tools=none", f"tools={tmp / 'no-tools'}"))
+    out = refused(f"{GUEST} is not fit to run a unit", "--gate-host", GUEST)
+    assert "do not match the pins of main's parser" in out and gate_calls(tmp) == [], out
+    conf.write_text(good)
+    guest_clean(root)
     # The guest not idle: a process of the gate account there.
     (guest / "pgrep.busy").write_text("")
     out = refused(f"{GUEST} is not fit to run a unit", "--gate-host", GUEST)
@@ -5181,7 +5218,9 @@ def check_integration_remote_failures(tmp: Path):
     mode.write_text("hang")
     (guest / "running").write_text("")
     (tmp / "unit.release").unlink(missing_ok=True)
+    began = time.monotonic()
     refused(f"the main steps unit on {GUEST} did not end within 3s (timeout", "--gate-host", GUEST)
+    assert time.monotonic() - began < 60, "the lead's bound, not the unit, ended the session"
     (guest / "running").unlink()
     assert (tmp / "unit.release").exists() and (guest / "stopped").read_text().startswith("merge-gate-"), "stopped"
     guest_clean(root)

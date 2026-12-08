@@ -5312,6 +5312,7 @@
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
         "scripts/merge-gate-report.py",
+        "scripts/merge-gate-remote.sh",
         "scripts/install-hooks.sh",
         ".githooks/pre-push"
       ],
@@ -5382,6 +5383,7 @@
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
           "scripts/merge-gate-report.py",
+          "scripts/merge-gate-remote.sh",
           "scripts/install-hooks.sh",
           ".githooks/pre-push"
         ]
