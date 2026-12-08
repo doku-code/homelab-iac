@@ -2384,11 +2384,19 @@ def test_cycle_export_warning():
     cy.EXPORT_DIR.mkdir(parents=True)
     stale = at - datetime.timedelta(hours=25)
     (cy.EXPORT_DIR / f"openproject-export-{stale:%Y%m%dT%H%M%SZ}.json").write_text("{}")
+    (cy.EXPORT_DIR / f"openproject-export-{stale:%Y%m%dT%H%M%SZ}.md").write_text("x")
     (cy.EXPORT_DIR / f"openproject-export-{at:%Y%m%dT%H%M%SZ}.md").write_text("only the Markdown")
     (cy.EXPORT_DIR / f".openproject-export-{at:%Y%m%dT%H%M%SZ}.json.1.part").write_text("{}")
     code, text = cycle_cmd(fake, clients, "cycle")
     assert code == 0 and f"(the newest is from {stale:%Y-%m-%dT%H:%MZ})" in text and "run make openproject-export" in text, text
-    (cy.EXPORT_DIR / f"openproject-export-{at - datetime.timedelta(hours=1):%Y%m%dT%H%M%SZ}.json").write_text("{}")
+    fresh = f"openproject-export-{at - datetime.timedelta(hours=1):%Y%m%dT%H%M%SZ}"
+    (cy.EXPORT_DIR / f"openproject-export-scratch-{at:%Y%m%dT%H%M%SZ}.json").write_text("{}")
+    (cy.EXPORT_DIR / f"openproject-export-scratch-{at:%Y%m%dT%H%M%SZ}.md").write_text("x")
+    (cy.EXPORT_DIR / f"{fresh}.json").write_text("{}")
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 0 and f"(the newest is from {stale:%Y-%m-%dT%H:%MZ})" in text, \
+        ("a scratch export and a JSON without its Markdown do not count", text)
+    (cy.EXPORT_DIR / f"{fresh}.md").write_text("x")
     code, text = cycle_cmd(fake, clients, "cycle")
     assert code == 0 and "warning:" not in text, text
 

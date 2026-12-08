@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Offline: the Alloy agent on the workstation mgmt-control-01 (TASK-120), rendered by the role for every kind of host.
 
-- The other hosts' configuration is byte-identical to the role's at BASE, the commit before the workstation joined:
-  rendered from both, compared. A later change that means to change the other hosts' agent moves BASE to its own
-  parent in the same change (the history is complete in CI, fetch-depth 0, and in the merge gate).
+- The other hosts' configuration is the role's at BASE, the commit before the workstation joined: rendered from both,
+  compared line by line. A later change that means to change another host's agent names its lines in LATER in the
+  same change (the history is complete in CI, fetch-depth 0, and in the merge gate).
 - The workstation's journal: its rendered relabel rules are evaluated, in their order and with RE2's full-match, on a
   table of journal entries that says what is collected and what is not (the kernel, the units listed, systemd's state
   changes; not the user sessions, the agents' scopes, sudo, the gate's output, a desktop program).
@@ -18,6 +18,7 @@ before it writes the file), and the journal's field names on the workstation (th
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -148,11 +149,28 @@ ENTRIES = [
 ]
 
 
+# Later changes that meant to change another host's agent, each as the lines it may add or remove on that host. BASE
+# cannot move past TASK-120 (the workstation's configuration must differ from BASE's), so such a change is named here.
+LATER = {
+    "infra-observability-01": [
+        ("TASK-127: the PBS exporter's kept series (the server's CPU, memory and system disk instead of job results)",
+         re.compile(r'\t\tregex +=  ?"up\|pbs_\([a-z_|]+\)"|// (only\. Datastore size and use, the last backup and verification of '
+                    r"each guest, .*|disk\. The exporter reports no job result \(tests/pbs\.py EXPORTER_METRICS\)\.)")),
+    ],
+}
+
+
 def test_other_hosts_unchanged(head, base):
+    used = set()
     for host, text in head.items():
         if host == WORKSTATION:
             continue
-        assert text == base[host], f"{host}: its agent configuration changed (the workstation's change must not touch it)"
+        changed = [line[2:] for line in difflib.ndiff(base[host].splitlines(), text.splitlines()) if line[:2] in ("+ ", "- ")]
+        for line in changed:
+            allowed = [why for why, pattern in LATER.get(host, []) if pattern.fullmatch(line)]
+            assert allowed, f"{host}: its agent configuration changed (the workstation's change must not touch it): {line[:120]!r}"
+            used.update(allowed)
+    assert used == {why for entries in LATER.values() for why, _ in entries}, "an entry of LATER that no host's change uses: remove it"
     assert head[WORKSTATION] != base[WORKSTATION]
 
 
@@ -524,7 +542,7 @@ def main():
     test_no_process_collection(head)
     test_workstation_write_path(head)
     test_playbook_and_make()
-    print(f"PASS: the other {len(head) - 1} hosts' agent configuration is byte-identical to {BASE[:12]}'s; the workstation's journal "
+    print(f"PASS: the other {len(head) - 1} hosts' agent configuration is {BASE[:12]}'s except the named later changes; the workstation's journal "
           f"allow-list ({len(ENTRIES)} entries), its process stages run on {len(PROCESSED)} entries, no process collection, its write path")
 
 

@@ -1446,7 +1446,7 @@ def charts_and_collectors():
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.
-    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health"]
+    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups"]
     check = subprocess.run([sys.executable, str(ROOT / "scripts/grafana-dashboards.py"), "--check"], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)

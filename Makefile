@@ -3596,7 +3596,7 @@ proxmox-sso:
 # ─────────────────────────────────────────────
 HOMEPAGE_PVE_HOST ?= 192.168.0.10
 
-.PHONY: homepage-k3s-check homepage-pve-token homepage-jellyfin-key homepage-deploy
+.PHONY: homepage-k3s-check homepage-pve-token homepage-pbs-token homepage-pbs-token-check homepage-jellyfin-key homepage-deploy
 
 # Offline: renders the manifests and checks cards, widgets, route, sign-in and the widget API on canned data.
 homepage-k3s-check:
@@ -3613,6 +3613,64 @@ homepage-pve-token:
 	  | $(VENV)/bin/python -c 'import json, sys; t = json.load(sys.stdin); print("HOMEPAGE_PVE_TOKEN=%s=%s" % (t["full-tokenid"], t["value"]))' \
 	  | scripts/secrets.py set /homepage
 
+# The dashboard's read-only token on Proxmox Backup Server for the PBS card's widget (TASK-127), its secret written to
+# the store (HOMEPAGE_PBS_TOKEN at /homepage) without being printed. The role pbs (make pbs-configure) creates the user
+# homepage@pbs with its three audit rights and leaves the token's description on the server; every run of this target
+# hands that description to the server's helper, which (re)creates the user, grants the user and the token their rights
+# again and corrects their propagate flag. The token itself:
+#   - /homepage holds its secret: kept (stored: true). A token missing on the server (rebuilt) is generated anew and
+#     its new secret replaces the store's useless one; a token that exists is never rotated.
+#   - /homepage holds none, or HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
+# Refuses when /homepage cannot be read. A failed run says what was stored and exits 1; run it again (it repairs).
+#   scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes [HOMEPAGE_PBS_TOKEN_ROTATE=yes]
+PBS_DASHBOARD_DESCRIPTION := /etc/pbs-apply/dashboard-token.json
+# The description on stdin, its one token marked stored or not (PBS_TOKEN_STORED=true|false) on stdout.
+PBS_DESCRIPTION_PY = import json, os, sys; \
+	description = json.load(sys.stdin); \
+	tokens = description.get("tokens", []); \
+	len(tokens) == 1 or sys.exit("the description on the server names %d tokens, not one: role pbs applied? make pbs-configure" % len(tokens)); \
+	tokens[0]["stored"] = {"true": True, "false": False}[os.environ["PBS_TOKEN_STORED"]]; \
+	print(json.dumps(description))
+# The helper's JSON answer on stdin: its actions to stderr, its secrets as NAME=value lines to stdout (for the store
+# only), exit 1 when it failed or did not answer.
+PBS_ANSWER_PY = import json, sys; \
+	text = sys.stdin.read(); \
+	answer = json.loads(text) if text.strip().startswith("{") else sys.exit("no answer from the server (role pbs applied? make pbs-configure)"); \
+	[print(action, file=sys.stderr) for action in answer.get("actions", [])]; \
+	[print("%s=%s" % item) for item in answer.get("secrets", {}).items()]; \
+	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else 0)
+PBS_SSH = ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST)
+homepage-pbs-token:
+	@test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes || (echo "Approve the dashboard's read-only token on Proxmox Backup Server with HOMEPAGE_PBS_TOKEN_APPROVED=yes" >&2; exit 1)
+	$(call PBS_WITH_KEY,rc=0; scripts/secrets.py run /homepage -- sh -c 'test -z "$${HOMEPAGE_PBS_TOKEN:-}" || exit 10' || rc=$$?; \
+	  if [ "$$rc" -eq 10 ]; then stored=true; elif [ "$$rc" -eq 0 ]; then stored=false; else echo "/homepage could not be read (exit $$rc): nothing done" >&2; exit 1; fi; \
+	  if [ "$(HOMEPAGE_PBS_TOKEN_ROTATE)" = yes ]; then stored=false; echo "HOMEPAGE_PBS_TOKEN_ROTATE=yes: the token is replaced"; \
+	  elif [ "$$stored" = true ]; then echo "HOMEPAGE_PBS_TOKEN is in the store: the token is not rotated; the user and the rights are checked"; fi; \
+	  description="$$($(PBS_SSH) 'cat $(PBS_DASHBOARD_DESCRIPTION)' | PBS_TOKEN_STORED=$$stored $(VENV)/bin/python -c '$(PBS_DESCRIPTION_PY)')" \
+	    || { echo "no usable description at $(PBS_DASHBOARD_DESCRIPTION) on $(PBS_HOST): nothing done (role pbs applied? make pbs-configure)" >&2; exit 1; }; \
+	  answer="$$(printf '%s' "$$description" | $(PBS_SSH) /usr/local/sbin/pbs-apply)" || true; \
+	  prc=0; lines="$$(printf '%s' "$$answer" | $(VENV)/bin/python -c '$(PBS_ANSWER_PY)')" || prc=$$?; unset answer; \
+	  if [ -n "$$lines" ]; then printf '%s\n' "$$lines" | scripts/secrets.py set /homepage >/dev/null \
+	    || { echo "the new token's secret could not be stored: the token on PBS is useless; run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes" >&2; exit 1; }; \
+	    echo "a new HOMEPAGE_PBS_TOKEN is stored under /homepage"; fi; \
+	  if [ "$$prc" -ne 0 ]; then echo "the run failed (above): run this target again; it repairs the user and the rights without rotating the token" >&2; exit $$prc; fi; \
+	  if [ -n "$$lines" ]; then echo "next: make homepage-deploy (the dashboard reads the new token at its start)"; else echo "token kept; user and rights as described"; fi)
+
+# What the dashboard's token can read beyond the widget's three paths (TASK-127 review): the HTTP status of each, with
+# the token from the store's /homepage in the environment, never on a command line or printed (curl reads the header on
+# stdin). 200 on nodes/localhost/report means the token reads PBS's system report (hosts, network, datastore, user and
+# ACL configuration): record it in TASK-127; the operator decides whether that is acceptable. TLS is not verified (-k),
+# as the widget's own requests are not (the certificate is self-signed).
+#   scripts/secrets.py run /homepage -- make homepage-pbs-token-check
+PBS_TOKEN_CHECK_PATHS := status/datastore-usage nodes/localhost/status nodes/localhost/tasks nodes/localhost/rrd?timeframe=hour&cf=AVERAGE nodes/localhost/report
+homepage-pbs-token-check:
+	@set -eu; : "$${HOMEPAGE_PBS_TOKEN:?run under scripts/secrets.py run /homepage -- make …}"; \
+	for path in $(foreach p,$(PBS_TOKEN_CHECK_PATHS),'$(p)'); do \
+	  code="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
+	    | curl -sk -o /dev/null -w '%{http_code}' --max-time 20 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
+	  printf '%s %s\n' "$$code" "$$path"; done
+PBS_DASHBOARD_TOKENID := homepage@pbs!dashboard
+
 # The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
 # (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.
 #   scripts/secrets.py run /media -- make homepage-jellyfin-key HOMEPAGE_JELLYFIN_KEY_APPROVED=yes
@@ -3622,10 +3680,11 @@ homepage-jellyfin-key:
 	if scripts/secrets.py run /homepage -- bash -c 'test -n "$${HOMEPAGE_JELLYFIN_API_KEY:-}"' 2>/dev/null; then echo "HOMEPAGE_JELLYFIN_API_KEY is already in the store: nothing created"; exit 0; fi; \
 	MEDIA_ADMIN_USER=admin $(VENV)/bin/python scripts/homepage-jellyfin-key.py | scripts/secrets.py set /homepage
 
-# Writes the two Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
+# Writes the three Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
 # restarts it when a Secret changed. Every value is optional; a widget without its credential says so on the
 # page. Read from the environment:
 #   HOMEPAGE_PVE_TOKEN (make homepage-pve-token); PVE_EXPORTER_USER, _TOKEN_NAME, _TOKEN_VALUE (old host, path /);
+#   HOMEPAGE_PBS_TOKEN (make homepage-pbs-token): Secret homepage-widgets, read by Homepage itself, not the widget API;
 #   HOMEPAGE_PLEX_TOKEN, HOMEPAGE_QBIT_USERNAME, HOMEPAGE_QBIT_PASSWORD, HOMEPAGE_JELLYFIN_API_KEY (make homepage-jellyfin-key);
 #   HOMEPAGE_PERSONAL_SERVICES_B64, HOMEPAGE_PERSONAL_WIDGETS_B64: base64 of the YAML added to services.yaml
 #   and widgets.yaml (links and location that do not belong in a public repository).
@@ -3634,13 +3693,16 @@ homepage-deploy:
 	@test "$(HOMEPAGE_DEPLOY_APPROVED)" = yes || (echo "Approve the dashboard deployment with HOMEPAGE_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@kubectl --context doku-lab create namespace homepage --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n homepage"; \
-	version() { $$k get secret homepage-metrics homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
+	version() { $$k get secret homepage-metrics homepage-widgets homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
 	before="$$(version)"; legacy=""; \
 	if [ -n "$${PVE_EXPORTER_TOKEN_VALUE:-}" ]; then legacy="$${PVE_EXPORTER_USER}!$${PVE_EXPORTER_TOKEN_NAME}=$${PVE_EXPORTER_TOKEN_VALUE}"; fi; \
 	$$k create secret generic homepage-metrics --dry-run=client -o yaml \
 	  --from-env-file=<(printf 'PVE_TOKEN=%s\nPVE_LEGACY_TOKEN=%s\nPLEX_TOKEN=%s\nQBIT_USERNAME=%s\nQBIT_PASSWORD=%s\nJELLYFIN_API_KEY=%s\n' \
 	    "$${HOMEPAGE_PVE_TOKEN:-}" "$$legacy" "$${HOMEPAGE_PLEX_TOKEN:-}" "$${HOMEPAGE_QBIT_USERNAME:-}" "$${HOMEPAGE_QBIT_PASSWORD:-}" "$${HOMEPAGE_JELLYFIN_API_KEY:-}") \
 	  | $$k apply -f - >/dev/null; echo "secret/homepage-metrics applied"; \
+	$$k create secret generic homepage-widgets --dry-run=client -o yaml \
+	  --from-env-file=<(printf 'PBS_TOKEN=%s\n' "$${HOMEPAGE_PBS_TOKEN:-}") \
+	  | $$k apply -f - >/dev/null; echo "secret/homepage-widgets applied"; \
 	$$k create secret generic homepage-personal --dry-run=client -o yaml \
 	  --from-file=services.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_SERVICES_B64:-}" | base64 -d) \
 	  --from-file=widgets.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_WIDGETS_B64:-}" | base64 -d) \

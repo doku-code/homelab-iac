@@ -273,12 +273,13 @@ def in_hierarchy(config: dict, project_name: str) -> bool:
 # -- the state file (reconciliation) ----------------------------------------------------------------------------------
 def export_warning(at: datetime.datetime) -> str | None:
     """The warning line when the newest complete export (its name's UTC stamp) is older than EXPORT_MAX_AGE, or none
-    exists; None otherwise."""
+    exists; None otherwise. Complete: the JSON with its Markdown beside it (a run killed between the two links leaves
+    the JSON alone); a scratch export's name carries its prefix and never matches."""
     stamps = []
     with contextlib.suppress(OSError):
         for entry in EXPORT_DIR.iterdir():
             found = EXPORT_NAME.match(entry.name)
-            if found and entry.is_file():
+            if found and entry.is_file() and entry.with_suffix(".md").is_file():
                 stamps.append(datetime.datetime.strptime(found.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc))
     newest = max(stamps, default=None)
     if newest is not None and at - newest <= EXPORT_MAX_AGE:

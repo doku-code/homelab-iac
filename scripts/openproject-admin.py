@@ -213,7 +213,10 @@ def elements(answer) -> list[dict]:
 
 
 def collection(s: web.Session, step: str, path: str, filters: list | None = None) -> list[dict]:
-    out, offset = [], 1
+    """Every element, page by page, or Stop: the answer's `total` must be stated and met exactly (a server that caps
+    the page size, an empty page while elements remain, a total that moves or more elements than it are refused, so
+    nothing decides on a partial list)."""
+    out, offset, first = [], 1, None
     while True:
         params = {"pageSize": "200", "offset": str(offset)}
         if filters is not None:
@@ -221,7 +224,15 @@ def collection(s: web.Session, step: str, path: str, filters: list | None = None
         answer = s.api(step, "GET", f"{path}?{urllib.parse.urlencode(params)}") or {}
         page = elements(answer)
         out += page
-        if len(page) < 200 or len(out) >= int(answer.get("total") or 0):
+        total = answer.get("total")
+        if not isinstance(total, int) or isinstance(total, bool):
+            raise Stop(f"{step}: GET {path}: the answer states no total; a partial list is not used")
+        first = total if first is None else first
+        if total != first:
+            raise Stop(f"{step}: GET {path}: the total changed from {first} to {total} while reading; run again")
+        if len(out) >= total or not page:
+            if len(out) != total:
+                raise Stop(f"{step}: GET {path}: read {len(out)} of {total} element(s); a partial list is not used")
             return out
         offset += 1
 
@@ -1262,12 +1273,15 @@ class Admin:
                 self.r.ok("project", ident, "absent")
 
 
-    def scratch_archive(self):
+    def scratch_archive(self, prefix: str):
         """The scratch hierarchy out of every non-administrator's work package queries without deleting anything
         (TASK-097): an archived project's work packages are outside every permission scope but the administrator's
         (18.0.1 app/models/projects/scopes/allowed_to.rb joins projects.active = true; the reference document). The
         projects are the configuration's, prefixed; a subproject that is not one of them stops everything (archiving
-        a parent archives its active subprojects). Subprojects first, the parent last; each read back."""
+        a parent archives its active subprojects), and so does a target whose name lacks the scratch tag `[<prefix
+        without its dash>] ` that the structure tool gives every scratch project (openproject_config.with_prefix).
+        The lists are read whole or not at all (collection). Subprojects first, the parent last; each read back, so a
+        run that stops leaves the archived ones archived and a rerun resumes."""
         self.start()
         listed = {value: collection(self.s, "projects", "projects", [{"active": {"operator": "=", "values": [value]}}])
                   for value in ("t", "f")}
@@ -1285,6 +1299,13 @@ class Admin:
             self.r.problem("project", self.config["projects"]["parent"]["identifier"],
                            f"has subprojects outside the scratch hierarchy ({', '.join(sorted(strangers))}), which "
                            "archiving would archive too: nothing archived")
+            return
+        tag = f"[{prefix.rstrip('-')}] "
+        untagged = sorted(i for i in scratch if i in present and not str(present[i].get("name") or "").startswith(tag))
+        if untagged:
+            for ident in untagged:
+                self.r.problem("project", ident, f"its name does not start with {tag.strip()!r}: not a scratch project "
+                               "the structure tool made; nothing archived")
             return
         parent = scratch[0]
         for ident in [*scratch[1:], parent]:
@@ -1359,7 +1380,7 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
         if args.command.startswith("demo"):
             admin.demo()
         elif args.command.startswith("scratch-archive"):
-            admin.scratch_archive()
+            admin.scratch_archive(args.prefix)
         else:
             admin.run()
     except (web.WebError, Refused, Stop, oc.ConfigError) as error:

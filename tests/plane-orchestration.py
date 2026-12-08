@@ -1580,6 +1580,10 @@ def test_windmill():
             printed.clear()
             assert reconcile.main() == {"mode": "disabled"}
             assert printed[-1] == json.dumps({"plane_reconcile": {"mode": "disabled", "ownership": "git"}}), printed
+            reported = []
+            with mock.patch.object(reconcile, "report", reported.append):
+                assert reconcile.main() == {"mode": "disabled"}
+            assert reported == [False], "a disabled run is not reported healthy (a schedule re-enabled by mistake shows)"
             try:
                 reconcile.main(dry_run=False)
             except RuntimeError as error:

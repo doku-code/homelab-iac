@@ -1,6 +1,7 @@
 # Rendered by the role pbs into part of the helper's description: one user and one token per client with
 # DatastoreBackup on its namespace only (a token's rights are the intersection of its own and its user's), the
-# exporter's read-only identity, and Admin for the people named in pbs_admins. `stored` tells the helper whether the
+# exporter's read-only identity, the dashboard's user with its three audit rights (its token: `dashboard` at the end),
+# and Admin for the people named in pbs_admins. `stored` tells the helper whether the
 # secret store holds a token's secret (the client's: in the environment of the run, loaded from /pbs; the exporter's:
 # its environment file on the server); a token whose secret is not stored is replaced, never kept useless.
 users:
@@ -8,6 +9,7 @@ users:
   - {userid: "{{ client.name }}@pbs", comment: "{{ client.comment }}"}
 {% endfor %}
   - {userid: "{{ pbs_metrics_user }}", comment: "Prometheus exporter (read-only)"}
+  - {userid: "{{ pbs_dashboard_user }}", comment: "Homepage dashboard widget (audit only)"}
 tokens:
 {% for client in pbs_clients %}
   - {userid: "{{ client.name }}@pbs", name: "{{ client.token }}", comment: "{{ client.comment }}", store_as: "{{ client.store_as }}", stored: {{ (lookup('ansible.builtin.env', client.store_as) | length > 0) | string | lower }}}
@@ -20,6 +22,9 @@ acls:
 {% endfor %}
   - {path: /, role: Audit, auth_id: "{{ pbs_metrics_user }}"}
   - {path: /, role: Audit, auth_id: "{{ pbs_metrics_user }}!{{ pbs_metrics_token }}"}
+{% for right in pbs_dashboard_rights %}
+  - {{ right | combine({'auth_id': pbs_dashboard_user}) | to_json }}
+{% endfor %}
 {% for person in pbs_admins %}
   - {path: /, role: Admin, auth_id: "{{ person }}"}
 {% endfor %}
@@ -32,4 +37,18 @@ prune_jobs:
   - {id: "{{ pbs_datastore }}-restore-test", store: "{{ pbs_datastore }}", ns: "{{ pbs_restore_test_namespace }}", schedule: "{{ pbs_prune.schedule }}", keep-last: 1}
 {% for entry in pbs_namespace_prune %}
   - {{ {'id': pbs_datastore ~ '-' ~ entry.id, 'store': pbs_datastore, 'ns': entry.namespace, 'max-depth': 0, 'schedule': pbs_prune.schedule} | combine(entry.prune) | to_json }}
+{% endfor %}
+# The dashboard's token, for `make homepage-pbs-token` only: the role writes this part to pbs_dashboard_description on
+# the server and leaves it out of its own run, which never generates this token (its secret belongs to /homepage, a path
+# that run does not load). stored: false because the target runs only when /homepage holds no secret: a token left
+# without one is replaced. The user and its rights again, so the target also works on a server the role has not run on since.
+dashboard:
+  users:
+    - {userid: "{{ pbs_dashboard_user }}", comment: "Homepage dashboard widget (audit only)"}
+  tokens:
+    - {userid: "{{ pbs_dashboard_user }}", name: "{{ pbs_dashboard_token }}", comment: "Homepage widget, read-only", store_as: "{{ pbs_dashboard_store_as }}", stored: false}
+  acls:
+{% for right in pbs_dashboard_rights %}
+    - {{ right | combine({'auth_id': pbs_dashboard_user}) | to_json }}
+    - {{ right | combine({'auth_id': pbs_dashboard_user ~ '!' ~ pbs_dashboard_token}) | to_json }}
 {% endfor %}

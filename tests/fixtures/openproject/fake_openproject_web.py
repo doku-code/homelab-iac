@@ -49,6 +49,8 @@ class Fake:
         self.signed_in: list[tuple[str, str]] = []   # (login, password) of each successful sign-in
         self.failures: list[tuple[str, re.Pattern]] = []
         self.ignored: list[tuple[str, re.Pattern]] = []
+        self.short_collections = False   # a fault: an API collection answers one element fewer than its total
+        self.archive_ignored: set[str] = set()   # a fault: a PATCH active:false of these identifiers answers 200, archives nothing
         self.dropped: dict[str, set[str]] = {}
         self.required: dict[str, set[str]] = {}
         self.random_password_checked = False        # a variant: the random-password box rendered checked
@@ -150,8 +152,8 @@ class Fake:
         projects = self.config["projects"]
         idents = [projects["parent"]["identifier"]] + [s["identifier"] for s in projects["repositories"].values()]
         for ident in idents:
-            if not any(p["identifier"] == prefix + ident for p in self.projects.values()):
-                self.add_project(prefix + ident, ident, admin_member=True)
+            if not any(p["identifier"] == prefix + ident for p in self.projects.values()):   # a scratch name is tagged
+                self.add_project(prefix + ident, (f"[{prefix.rstrip('-')}] " if prefix else "") + ident, admin_member=True)
         for spec in self.config["users"].values():
             if not any(u["login"] == spec["login"] for u in self.users.values()):
                 self.add_user(spec["login"])
@@ -732,8 +734,9 @@ class Fake:
         filters = json.loads(query.get("filters", ["[]"])[0])
 
         def coll(items):
-            return self.json(200, {"_type": "Collection", "total": len(items), "count": len(items),
-                                   "_embedded": {"elements": items}})
+            shown = items[:-1] if self.short_collections and items else items
+            return self.json(200, {"_type": "Collection", "total": len(items), "count": len(shown),
+                                   "_embedded": {"elements": shown}})
 
         if path == "/users/me":
             return self.json(200, self.user_json(user))
@@ -764,7 +767,9 @@ class Fake:
                 return 204, [], b""
             if verb == "PATCH":   # only archiving is modelled: `active` (18.0.1 archives active subprojects with it)
                 assert set(payload) == {"active"}, payload
-                if payload["active"] is False:
+                if payload["active"] is False and project["identifier"] in self.archive_ignored:
+                    pass
+                elif payload["active"] is False:
                     todo = [project["id"]]
                     while todo:
                         pid = todo.pop()

@@ -19,7 +19,8 @@ or format character, no bidi override), so the JSON holds the text whole and ine
 every ASCII punctuation character of one-line values and writes descriptions and comments as indented blocks, so
 nothing from the instance renders as Markdown or HTML.
 
-Output: `openproject-export-<UTC>.json` (complete) and `.md` (for a person, without OpenProject) under `--out`
+Output: `openproject-export-<UTC>.json` (complete) and `.md` (for a person, without OpenProject) under `--out`,
+`openproject-export-<prefix><UTC>.*` for a scratch hierarchy
 (default `.local/openproject-export/`, git-ignored: comments are people's text and are not published from here;
 an `--out` outside `.local/` is refused). Both files or neither: written under temporary names and linked to their
 final names only when both are complete; never overwritten; a directory it creates is 0700, an existing one keeps its
@@ -315,14 +316,14 @@ def out_refusal(out_dir: Path) -> str | None:
     return None
 
 
-def write(out_dir: Path, data: dict, when: datetime.datetime) -> tuple[Path, Path]:
+def write(out_dir: Path, data: dict, when: datetime.datetime, prefix: str = "") -> tuple[Path, Path]:
     """Both files or neither: each is written under a temporary name (O_EXCL, 0600) and linked to its final name only
     when both are complete; a final name that exists is never overwritten (link refuses it). A directory this creates
     is 0700 (people's text, as plane-export's); an existing one keeps its mode."""
     if not out_dir.exists():
         out_dir.mkdir(parents=True, mode=0o700)
         os.chmod(out_dir, 0o700)   # mkdir's mode is masked by the umask
-    stamp = when.strftime("%Y%m%dT%H%M%SZ")
+    stamp = f"{prefix}{when:%Y%m%dT%H%M%SZ}"   # a scratch export is named apart: it never counts as the real one's
     json_path, md_path = out_dir / f"openproject-export-{stamp}.json", out_dir / f"openproject-export-{stamp}.md"
     bodies = ((json_path, json.dumps(data, ensure_ascii=False, indent=1) + "\n"), (md_path, markdown(data)))
     temporary: list[Path] = []
@@ -388,7 +389,7 @@ def main(argv: list[str] | None = None, client: op.Client | None = None, out=Non
                        "attachments": sum(len(w["attachments"]) for w in packages)},
             "requests": {term: reader.count[term] for term in TERMS}, "complete": True}
     try:
-        paths = write(args.out, data, when)
+        paths = write(args.out, data, when, args.prefix or "")
     except OSError as error:
         print(f"openproject-export: {type(error).__name__}: {error}; nothing written", file=out)
         return 1

@@ -1,6 +1,8 @@
 ---
 # Proxmox Backup Server (TASK-066): repository, datastore disk, datastore and jobs, identities and namespaces, sign-in
-# and the exporter (its metrics are how failures and fill level reach Alertmanager). Run as root over SSH by `make pbs-configure`; never touches root@pam.
+# and the exporter (its metrics are how the server's state, fill level and each guest's last backup and verification
+# reach Alertmanager; no job result: services/observability/alerts.yml, group backups). Run as root over SSH by
+# `make pbs-configure`; never touches root@pam.
 
 - name: Read the installed Proxmox Backup Server version
   ansible.builtin.command: dpkg-query -W -f=${Version} proxmox-backup-server
@@ -244,12 +246,30 @@
         - "{{ {'id': pbs_datastore ~ '-verify', 'store': pbs_datastore} | combine(pbs_verify) }}"
       openid: "{{ [pbs_oidc | combine({'rotate-client-key': pbs_oidc_rotate_client_key})] if pbs_oidc_client_key | length > 0 else [] }}"
 
+# The dashboard's token is not this run's (its secret goes to /homepage): its description waits on the server for
+# `make homepage-pbs-token`, which hands it to the same helper. No secret in it; root only all the same.
+- name: Create the directory of the dashboard token's description
+  ansible.builtin.file:
+    path: "{{ pbs_dashboard_description | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Describe the dashboard's token for make homepage-pbs-token (user, token, audit rights; no secret)
+  ansible.builtin.copy:
+    dest: "{{ pbs_dashboard_description }}"
+    content: "{{ pbs_identities.dashboard | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+
 # The helper always answers JSON with the secrets it generated, failed or not: they are written below before the
 # run fails, so a token PBS shows once is never lost to a later error.
 - name: Make the configuration match
   ansible.builtin.command: /usr/local/sbin/pbs-apply
   args:
-    stdin: "{{ pbs_description | combine(pbs_identities) | to_json }}"
+    stdin: "{{ pbs_description | combine(pbs_identities | dict2items | rejectattr('key', 'equalto', 'dashboard') | items2dict) | to_json }}"
   environment:
     PBS_OIDC_CLIENT_KEY: "{{ pbs_oidc_client_key }}"
   register: pbs_applied
