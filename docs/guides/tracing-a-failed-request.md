@@ -1,22 +1,63 @@
 ---
 id: GUIDE-tracing-a-failed-request
 title: Tracing a failed request
-summary: From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.
+summary: How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is redacted before Loki.
 type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-05
-tags: [guide, observability, loki, logging, traefik, authentik]
-topics: [access-log, redaction, alloy, loki]
-related: [TASK-103, ADR-017, ADR-020]
-source_paths: [services/observability/redaction.alloy, services/observability/cluster.alloy, ansible/roles/alloy_agent, tests/log-redaction.py]
+updated: 2026-12-08
+tags: [guide, observability, loki, logging, traefik, authentik, probes]
+topics: [access-log, redaction, alloy, loki, accessibility, blackbox]
+related: [TASK-103, TASK-104, ADR-017, ADR-020]
+source_paths: [services/observability/redaction.alloy, services/observability/cluster.alloy, ansible/roles/alloy_agent, tests/log-redaction.py, ansible/vars/dns.yml, scripts/access-probes.py, tests/access.py]
 ---
 
 # Tracing a failed request
 
-A person clicks a card and gets nothing. This page says where each hop of that request leaves a line in Loki,
-what is removed from every line before it gets there, and how the pieces were rolled out (TASK-103).
+A person clicks a card and gets nothing. This page says how every name is checked the way a person meets it
+(TASK-104), where each hop of that request leaves a line in Loki, what is removed from every line before it gets
+there, and how the pieces were rolled out (TASK-103).
+
+## Synthetic access checks (TASK-104)
+
+A healthy pod, a readiness probe or an internal API call is not evidence that a person can use a service: the evidence
+is the path a person or a machine really takes (DNS, TLS, the front door, the sign-in, the application). Every name
+the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](../../ansible/vars/dns.yml), what is met there:
+
+| `access` | What is met | Probe module (`infrastructure.alloy`, block `access`) |
+|---|---|---|
+| `page` | a page, after any redirect of the application itself (`/` to its own login page is fine) | `page`: redirects followed, a 2xx at the end, and not Authentik's sign-in page |
+| `sign-in` | someone not signed in ends on Authentik's sign-in page (forward authentication; `auth` itself) | `sign_in`: redirects followed, a 2xx at the end that is Authentik's flow page (`ak-flow-executor`) |
+| `refusal` | a machine endpoint that refuses an anonymous request (the write paths, S3) | `refusal`: no redirect followed, 400-405 |
+| `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
+| `retired` | still routed until its removal (Plane): not probed, not presented | none |
+| `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
+
+A probe follows at most ten redirects, so a loop fails; the certificate is verified (no `insecure_skip_verify`);
+no probe sends a credential, a cookie or a form, so none signs in or produces a failed sign-in. Each probed name also
+has a DNS probe that asks 192.168.0.20 for it and wants exactly the declared answer. All run every minute from
+infra-observability-01, a machine on the LAN like a person's. The labels `host`, `access`, `door` (edge, cluster,
+direct), `check` (http, dns) and `path` come from the declaration: one series per name, path and measure, never a
+label from a response or a redirect's query.
+
+- **Adding or changing a name**: edit its line in `ansible/vars/dns.yml` (with its answer), run
+  `scripts/access-probes.py` (writes the block of `services/observability/infrastructure.alloy`) and
+  `scripts/grafana-dashboards.py`, then `.venv/bin/python tests/access.py`. The test fails for a routed name, a
+  catalog site, a card or a blueprint whose name has no declaration, for a forward-authenticated name that is not
+  `sign-in`, for machine paths behind forward authentication, and for a card that presents a retired name or a
+  not-operational one as in service. The probes reach the VM with `make observability-agents` (the role
+  `alloy_agent` includes the file).
+- **Removing Plane** after its decommissioning: delete its line in `dns.yml` (with its route and its exemption in
+  `tests/service-integration.py`), rerun the two scripts.
+- **Reading it**: the dashboard *Accessibility* (`https://grafana.doku-lab.net/d/accessibility`, the Accessibility
+  card on Homepage) has one row per name and machine path: as declared now, the last status, redirects, answer time,
+  days to the certificate's end, the DNS answer and seven days of it. The alerts are in the
+  [alert guide](alerts.md#accessibility-task-104): a front door, the LAN's DNS or Authentik's sign-in down is one
+  alert, not one per name.
+- **What it does not show**: a signed-in session (that is [`scripts/sso-check.py`](../../scripts/sso-check.py), on
+  demand), what a machine can do with its credential, names reached only by address (the existing `web` probes and
+  `ServiceNotAnswering` keep those), and the view from outside the LAN (the public tunnel).
 
 ## What never reaches Loki
 

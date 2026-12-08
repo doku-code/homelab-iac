@@ -4948,7 +4948,9 @@
         "ansible/roles/observability/templates/alertmanager.yml.j2",
         "services/observability/kube-state-metrics.yaml",
         "services/observability/infrastructure.alloy",
-        "ansible/roles/alloy_agent"
+        "ansible/roles/alloy_agent",
+        "scripts/access-probes.py",
+        "ansible/vars/dns.yml"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4973,6 +4975,7 @@
         "The outage of 2026-12-07 and what was missing",
         "The new alerts",
         "One cause, one alert",
+        "Accessibility (TASK-104)",
         "Kubernetes alerts with kube-state-metrics down",
         "Other gaps read during the review",
         "Collection and deployment",
@@ -4995,14 +4998,18 @@
       "relations": {
         "related": [
           "ADR-020",
-          "GUIDE-name-resolution-on-guests"
+          "GUIDE-name-resolution-on-guests",
+          "GUIDE-tracing-a-failed-request",
+          "TASK-104"
         ],
         "source_paths": [
           "services/observability/alerts.yml",
           "ansible/roles/observability/templates/alertmanager.yml.j2",
           "services/observability/kube-state-metrics.yaml",
           "services/observability/infrastructure.alloy",
-          "ansible/roles/alloy_agent"
+          "ansible/roles/alloy_agent",
+          "scripts/access-probes.py",
+          "ansible/vars/dns.yml"
         ]
       },
       "backrefs": []
@@ -7898,21 +7905,26 @@
     {
       "id": "GUIDE-tracing-a-failed-request",
       "title": "Tracing a failed request",
-      "summary": "From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.",
+      "summary": "How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is redacted before Loki.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "access-log",
         "redaction",
         "alloy",
-        "loki"
+        "loki",
+        "accessibility",
+        "blackbox"
       ],
       "applies_to": [],
       "source_paths": [
         "services/observability/redaction.alloy",
         "services/observability/cluster.alloy",
         "ansible/roles/alloy_agent",
-        "tests/log-redaction.py"
+        "tests/log-redaction.py",
+        "ansible/vars/dns.yml",
+        "scripts/access-probes.py",
+        "tests/access.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -7925,7 +7937,8 @@
         "loki",
         "logging",
         "traefik",
-        "authentik"
+        "authentik",
+        "probes"
       ],
       "component": null,
       "technology": null,
@@ -7935,12 +7948,14 @@
       "version": null,
       "headings": [
         "Tracing a failed request",
+        "Synthetic access checks (TASK-104)",
         "What never reaches Loki",
         "Rollout: the redaction alone (first step, before any new source)"
       ],
       "relations": {
         "related": [
           "TASK-103",
+          "TASK-104",
           "ADR-017",
           "ADR-020"
         ],
@@ -7948,10 +7963,18 @@
           "services/observability/redaction.alloy",
           "services/observability/cluster.alloy",
           "ansible/roles/alloy_agent",
-          "tests/log-redaction.py"
+          "tests/log-redaction.py",
+          "ansible/vars/dns.yml",
+          "scripts/access-probes.py",
+          "tests/access.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -20628,6 +20651,14 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-tracing-a-failed-request",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_tasks"
         }
@@ -23654,6 +23685,7 @@
       "TASK-092"
     ],
     "probes": [
+      "GUIDE-tracing-a-failed-request",
       "TASK-104"
     ],
     "processes": [

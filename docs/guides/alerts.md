@@ -9,8 +9,8 @@ created: 2026-12-07
 updated: 2026-12-08
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
-related: [ADR-020, GUIDE-name-resolution-on-guests]
-source_paths: [services/observability/alerts.yml, ansible/roles/observability/templates/alertmanager.yml.j2, services/observability/kube-state-metrics.yaml, services/observability/infrastructure.alloy, ansible/roles/alloy_agent]
+related: [ADR-020, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
+source_paths: [services/observability/alerts.yml, ansible/roles/observability/templates/alertmanager.yml.j2, services/observability/kube-state-metrics.yaml, services/observability/infrastructure.alloy, ansible/roles/alloy_agent, scripts/access-probes.py, ansible/vars/dns.yml]
 ---
 
 # Alerts: what fires, what to read first
@@ -150,6 +150,29 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.
+- Accessibility (TASK-104): `EdgeDown` holds the `Access…` alerts and `AuthentikSignInUnavailable` of the names
+  behind the edge (`door="edge"`), `ClusterIngressDown` those behind k3s's ingress (`door="cluster"`), `LanDnsDown`
+  all of them, `AuthentikSignInUnavailable` the `AccessNotAsDeclared` of every sign-in name, and
+  `EdgeCertificateExpiring` the edge's `AccessCertificateExpiring`. An outage of the edge or of Authentik is one alert.
+
+## Accessibility (TASK-104)
+
+Each user-facing name, as a person or a machine meets it: what it is declared to be in `ansible/vars/dns.yml`
+(`access`), probed every minute from infra-observability-01 through the LAN's DNS and the name's front door
+([tracing a failed request](tracing-a-failed-request.md#synthetic-access-checks-task-104)). The labels `host`,
+`access`, `door` (edge, cluster, direct) and `path` say which name and what was expected.
+
+| Alert | Severity | Means | Read first |
+|---|---|---|---|
+| `AccessNotAsDeclared` | warning | a name or machine path has not answered as declared for 5 minutes; the value is its last HTTP status (0: no answer, TLS, a redirect loop; 200 on a page: it ended on Authentik's sign-in; 200 on a sign-in name: it ended elsewhere; 30x on a machine path: a redirect) | the accessibility dashboard's row, then the access lines of [tracing a failed request](tracing-a-failed-request.md) |
+| `AuthentikSignInUnavailable` | critical | `https://auth.doku-lab.net` does not lead to Authentik's sign-in page for 5 minutes: nobody signs in anywhere | `docker compose ps` and `docker compose logs server` in `/opt/authentik` on infra-identity-01; the edge's route `auth` |
+| `ClusterIngressDown` | critical | 192.168.0.45:443 accepts no connection for 2 minutes: every name of an application in k3s is down | Traefik's pods in `kube-system`, kube-vip, `KubernetesApiDown` |
+| `AccessCertificateExpiring` | warning, daily | a certificate served through a front door ends within 14 days (one alert per door) | edge: `make edge-status`; cluster: cert-manager's Certificate |
+| `AccessDnsAnswerChanged` | warning, daily | the LAN's DNS has not answered a name with exactly its declared address for 10 minutes | `dig @192.168.0.20 <name>`; `make dns-configure` restores Git's answers |
+| `AccessSlow` | warning, daily | a name answers as declared but took over 3 s on average for 15 minutes | the dashboard's answer time; the backend's own metrics |
+
+Retired names (Plane) and names that are not operational (PBS while it is installed, dropper) are not probed: no
+alert can come from them, and the dashboard lists them as such.
 
 ## Kubernetes alerts with kube-state-metrics down
 
