@@ -3555,7 +3555,7 @@ proxmox-sso:
 # ─────────────────────────────────────────────
 HOMEPAGE_PVE_HOST ?= 192.168.0.10
 
-.PHONY: homepage-k3s-check homepage-pve-token homepage-jellyfin-key homepage-deploy
+.PHONY: homepage-k3s-check homepage-pve-token homepage-pbs-token homepage-jellyfin-key homepage-deploy
 
 # Offline: renders the manifests and checks cards, widgets, route, sign-in and the widget API on canned data.
 homepage-k3s-check:
@@ -3571,6 +3571,32 @@ homepage-pve-token:
 	ssh -o BatchMode=yes root@$(HOMEPAGE_PVE_HOST) 'set -e; pveum user list --output-format json | grep -q "\"homepage@pve\"" || pveum user add homepage@pve --comment "Dashboard, read-only (homelab-iac TASK-027)"; pveum acl modify / --users homepage@pve --roles PVEAuditor; pveum user token add homepage@pve metrics --privsep 0 --comment "Widget API of the dashboard" --output-format json' \
 	  | $(VENV)/bin/python -c 'import json, sys; t = json.load(sys.stdin); print("HOMEPAGE_PVE_TOKEN=%s=%s" % (t["full-tokenid"], t["value"]))' \
 	  | scripts/secrets.py set /homepage
+
+# The dashboard's read-only token on Proxmox Backup Server for the PBS card's widget (TASK-127), written to the store
+# (HOMEPAGE_PBS_TOKEN at /homepage) without being printed. The role pbs (make pbs-configure) creates the user
+# homepage@pbs with its three audit rights and leaves the token's description on the server; this target hands that
+# description to the server's helper, which generates the token (replacing one whose secret the store lost) and grants
+# it the same rights. Does nothing when the store already holds one; refuses when /homepage cannot be read.
+#   scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes
+PBS_DASHBOARD_DESCRIPTION := /etc/pbs-apply/dashboard-token.json
+# The helper's JSON answer on stdin: its actions to stderr, its secrets as NAME=value lines to stdout (for the store
+# only), exit 1 when it failed or did not answer.
+PBS_ANSWER_PY = import json, sys; \
+	text = sys.stdin.read(); \
+	answer = json.loads(text) if text.strip().startswith("{") else sys.exit("no answer from the server (role pbs applied? make pbs-configure)"); \
+	[print(action, file=sys.stderr) for action in answer.get("actions", [])]; \
+	[print("%s=%s" % item) for item in answer.get("secrets", {}).items()]; \
+	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else 0)
+homepage-pbs-token:
+	@test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes || (echo "Approve the dashboard's read-only token on Proxmox Backup Server with HOMEPAGE_PBS_TOKEN_APPROVED=yes" >&2; exit 1)
+	$(call PBS_WITH_KEY,rc=0; scripts/secrets.py run /homepage -- sh -c 'test -z "$${HOMEPAGE_PBS_TOKEN:-}" || exit 10' || rc=$$?; \
+	  if [ "$$rc" -eq 10 ]; then echo "HOMEPAGE_PBS_TOKEN is already in the store: nothing created"; exit 0; fi; \
+	  if [ "$$rc" -ne 0 ]; then echo "/homepage could not be read (exit $$rc): nothing created" >&2; exit 1; fi; \
+	  answer="$$(ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST) '/usr/local/sbin/pbs-apply < $(PBS_DASHBOARD_DESCRIPTION)')" || true; \
+	  prc=0; lines="$$(printf '%s' "$$answer" | $(VENV)/bin/python -c '$(PBS_ANSWER_PY)')" || prc=$$?; unset answer; \
+	  if [ -n "$$lines" ]; then printf '%s\n' "$$lines" | scripts/secrets.py set /homepage >/dev/null \
+	    || { echo "the new token's secret could not be stored: the token on PBS is useless; run this target again (it is replaced)" >&2; exit 1; }; \
+	    echo "HOMEPAGE_PBS_TOKEN stored under /homepage; run make homepage-deploy"; fi; exit $$prc)
 
 # The dashboard's API key in Jellyfin for the Jellyfin card (streams, library figures), written to the store
 # (HOMEPAGE_JELLYFIN_API_KEY at /homepage) without being printed. Does nothing when the store already holds one.

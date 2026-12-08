@@ -144,6 +144,9 @@ def identities_for(defaults, environment, **overrides):
     env.filters["combine"] = lambda a, b: {**a, **b}
     env.filters["to_json"] = json.dumps
     values = {**defaults, "pbs_datastore": "main", "pbs_exporter_token_lost": False, "pbs_clients": SETTINGS["clients"], **overrides}
+    # Ansible renders the defaults' own templates lazily: the dashboard's rights name the datastore.
+    values["pbs_dashboard_rights"] = [{k: env.from_string(v).render(**values) if isinstance(v, str) else v for k, v in right.items()}
+                                      for right in values["pbs_dashboard_rights"]]
     return yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(**values))
 
 
@@ -449,10 +452,12 @@ def role():
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
     values = dict(defaults, pbs_datastore="main", pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
     identities = identities_for(defaults, {}, pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
-    assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs"]
+    assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs", "homepage@pbs"]
     assert {(a["path"], a["role"], a["auth_id"]) for a in identities["acls"]} == {
         ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs"), ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve"),
-        ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik")}
+        ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik"),
+        ("/datastore/main", "DatastoreAudit", "homepage@pbs"), ("/system/status", "Audit", "homepage@pbs"),
+        ("/system/tasks", "Audit", "homepage@pbs")}
     assert identities["tokens"][0] == {"userid": "doku-lab@pbs", "name": "pve", "comment": "Proxmox VE cluster doku-lab (storage pbs)",
                                        "store_as": "PBS_DOKU_LAB_TOKEN_SECRET", "stored": False}
     assert identities["tokens"][1]["stored"] is True, "the exporter's environment file exists"
@@ -544,7 +549,13 @@ class FakePBS:
             self.state["acl"] = [a for a in self.state["acl"] if a["ugid"] != tokenid]
             return ""
         if kind == "acl":
-            self.state["acl"].append({"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"]})
+            # acl update sets an existing entry's propagate flag; a new entry propagates unless told otherwise.
+            entry = next((a for a in self.state["acl"] if (a["path"], a["roleid"], a["ugid"]) == (rest[0], rest[1], single["auth-id"])), None)
+            if entry is None:
+                entry = {"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"], "propagate": True}
+                self.state["acl"].append(entry)
+            if "propagate" in single:
+                entry["propagate"] = {"true": True, "false": False}[single["propagate"]]
             return ""
         key = {"datastore": "name", "user": "userid", "openid": "realm", "webhook": "name", "matcher": "name"}.get(kind, "id")
         if verb == "create":
@@ -563,6 +574,7 @@ def helper():
     apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     identities = identities_for(defaults, {})  # a fresh server: the store holds no client secret yet
+    identities.pop("dashboard")  # the role's run leaves it out (tasks/main.yml): make homepage-pbs-token's part
     description = {
         "datastores": [{"name": "main", "path": "/mnt/datastore/main", "gc-schedule": "sun 05:30",
                         "notification-mode": "notification-system", "comment": "c", "namespaces": ["doku-lab/restore-test", "doku-lab"]}],
@@ -598,7 +610,8 @@ def helper():
     (retention,) = [j for j in fake.state["prune-job"] if j["id"] == "main-doku-lab"]
     assert (retention["keep-last"], retention["keep-daily"], retention["keep-weekly"], retention["keep-monthly"], retention["max-depth"]) == ("3", "7", "3", "1", "0")
     assert {(a["path"], a["roleid"], a["ugid"]) for a in fake.state["acl"]} >= {("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve")}
-    assert not [a for a in fake.state["acl"] if a["path"] == "/datastore/main"], "no client holds rights on the whole datastore"
+    on_store = {(a["roleid"], a["ugid"]) for a in fake.state["acl"] if a["path"] == "/datastore/main"}
+    assert on_store == {("DatastoreAudit", "homepage@pbs")}, f"no client holds rights on the whole datastore; the dashboard audits it: {on_store}"
     (realm,) = fake.state["openid"]
     assert realm["client-key"] == "synthetic-oidc" and realm["issuer-url"] == "https://auth.doku-lab.net/application/o/pbs/"
     assert not [c for c in fake.calls if any(w in c for w in ("remove", "delete"))], "nothing removed"
@@ -606,6 +619,7 @@ def helper():
     assert len(secret_calls) == 1 and "create" in secret_calls[0]
     # A second run, its secrets now in the store, changes nothing and creates no token (secrets cannot be read back).
     description = dict(description, **identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "stored"}))
+    description.pop("dashboard")
     fake.calls.clear()
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(description)
     assert again == {"changed": False, "actions": [], "secrets": {}}, again
@@ -617,6 +631,7 @@ def helper():
     # A token whose secret the store lacks (said explicitly: stored false) is replaced, and its rights granted again
     # (PBS drops a deleted token's ACL entries); the only deletion there is.
     lost = dict(description, **identities_for(defaults, {}, pbs_exporter_token_lost=True))
+    lost.pop("dashboard")
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(lost)
     assert [a for a in again["actions"] if "token" in a or "!" in a] == [
         "delete token doku-lab@pbs!pve (the secret store holds no secret for it; replaced)", "generate token doku-lab@pbs!pve",
@@ -661,6 +676,93 @@ def helper():
     apply.Server(runner=reused, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"},
                  isdir=lambda p: p.endswith("/.chunks"), mkdir=lambda store, ns: None).apply(description)
     assert reused.state["datastore"][0]["reuse-datastore"] == "true"
+
+
+# What each role grants (pbs-api-types acl.rs, PBS 4.x): only the roles this file may meet. A role not listed here fails.
+ROLE_PRIVILEGES = {
+    "DatastoreAudit": {"Datastore.Audit"},
+    "Audit": {"Sys.Audit", "Datastore.Audit"},
+}
+# The paths the widget calls (Homepage v2.8.0 src/widgets/proxmoxbackupserver/widget.js) and the right PBS checks for
+# each (proxmox-backup src/api2/status/mod.rs, node/status.rs, node/tasks.rs): the minimum, and enough.
+WIDGET_PATHS = {
+    "status/datastore-usage": ("/datastore/main", "Datastore.Audit"),
+    "nodes/localhost/status": ("/system/status", "Sys.Audit"),
+    "nodes/localhost/tasks": ("/system/tasks", "Sys.Audit"),
+}
+
+
+def dashboard_identity():
+    """The dashboard's identity (TASK-127): audit rights only, on exactly the paths the widget needs, not propagated, the
+    same for the user and its token; the token is generated only by make homepage-pbs-token, its secret for /homepage."""
+    apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    identities = identities_for(defaults, {})
+    user, tokenid = "homepage@pbs", "homepage@pbs!dashboard"
+    dashboard = identities["dashboard"]
+    granted = {}
+    for acl in identities["acls"] + dashboard["acls"]:
+        if acl["auth_id"] in (user, tokenid):
+            assert acl["role"] in ROLE_PRIVILEGES, f"{acl['role']}: not an audit role"
+            assert acl.get("propagate") is False, acl
+            granted.setdefault(acl["auth_id"], {}).setdefault(acl["path"], set()).update(ROLE_PRIVILEGES[acl["role"]])
+    # Nothing but Sys.Audit and Datastore.Audit, anywhere; the token exactly as its user (the intersection is all of it).
+    assert set(granted) == {user, tokenid} and granted[user] == granted[tokenid], granted
+    privileges = {p for paths in granted.values() for privs in paths.values() for p in privs}
+    assert privileges == {"Sys.Audit", "Datastore.Audit"}, privileges
+    assert set(granted[user]) == {path for path, _ in WIDGET_PATHS.values()}, granted[user]
+    for endpoint, (path, privilege) in WIDGET_PATHS.items():
+        assert privilege in granted[user][path], endpoint
+    assert "/" not in granted[user] and "/datastore/main/doku-lab" not in granted[user], "nothing broader, nothing on backups"
+    # The role's own run never generates it (its secret is not for /pbs): only the description for the target has it.
+    assert tokenid not in {f"{t['userid']}!{t['name']}" for t in identities["tokens"]}
+    assert dashboard["tokens"] == [{"userid": user, "name": "dashboard", "comment": "Homepage widget, read-only",
+                                    "store_as": "HOMEPAGE_PBS_TOKEN", "stored": False}]
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    assert "rejectattr('key', 'equalto', 'dashboard')" in by_name["Make the configuration match"]["args"]["stdin"]
+    described = by_name["Describe the dashboard's token for make homepage-pbs-token (user, token, audit rights; no secret)"]["ansible.builtin.copy"]
+    assert described["dest"] == "{{ pbs_dashboard_description }}" and described["mode"] == "0600" and "pbs_identities.dashboard" in described["content"]
+    # The helper on that description: the token generated, its secret returned under HOMEPAGE_PBS_TOKEN only, its rights
+    # after it, none propagated; run again with the secret stored: nothing; a differing propagate flag is corrected.
+    fake = FakePBS()
+    answer = apply.Server(runner=fake, environ={}).apply(dashboard)
+    assert set(answer["secrets"]) == {"HOMEPAGE_PBS_TOKEN"} and not answer.get("failed"), answer
+    verbs = [" ".join(c[1:4]) for c in fake.calls]
+    generated = verbs.index("user generate-token homepage@pbs")
+    grants = [c for c in fake.calls if c[1:3] == ["acl", "update"]]
+    assert len(grants) == 6 and all(c[-2:] == ["--propagate", "false"] for c in grants), grants
+    assert all(fake.calls.index(c) > generated for c in grants if "!" in c[c.index("--auth-id") + 1])
+    assert {(a["path"], a["roleid"], a["ugid"], a["propagate"]) for a in fake.state["acl"]} == {
+        (right["path"], right["role"], who, False) for right in dashboard["acls"] for who in (right["auth_id"],)}
+    again = apply.Server(runner=fake, environ={}).apply(dict(dashboard, tokens=[dict(dashboard["tokens"][0], stored=True)]))
+    assert again == {"changed": False, "actions": [], "secrets": {}}, again
+    fake.state["acl"][0]["propagate"] = True
+    again = apply.Server(runner=fake, environ={}).apply(dict(dashboard, tokens=[dict(dashboard["tokens"][0], stored=True)]))
+    assert again["actions"] == [f"grant DatastoreAudit on /datastore/main to {user} (propagate false)"], again
+    try:
+        apply.Server(runner=FakePBS(), environ={}).apply({"acls": [dict(dashboard["acls"][0], propagate="no")]})
+        raise AssertionError("propagate must be a boolean")
+    except apply.Failure as error:
+        assert "propagate is true or false" in str(error)
+    # The target: approved, refuses an unreadable /homepage, stores only in /homepage, never prints the secret, and
+    # hands the server the description the role wrote.
+    token = recipe("homepage-pbs-token")
+    assert 'test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes' in token and "scripts/secrets.py set /homepage" in token
+    assert "secrets.py set /pbs" not in token and "echo $$lines" not in token and "echo \"$$lines" not in token
+    assert "could not be read (exit $$rc): nothing created" in token and "exit 10" in token
+    makefile = (ROOT / "Makefile").read_text()
+    assert f"PBS_DASHBOARD_DESCRIPTION := {defaults['pbs_dashboard_description']}" in makefile
+    dry = subprocess.run(["make", "-n", "homepage-pbs-token", "HOMEPAGE_PBS_TOKEN_APPROVED=yes"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    program = re.search(r"\.venv/bin/python -c '([^']+)'", dry).group(1)
+    for answer, out, code in (
+            ({"changed": True, "actions": ["generate token x"], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 0),
+            ({"failed": True, "msg": "boom", "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 1),
+            ({"changed": False, "actions": [], "secrets": {}}, "", 0)):
+        ran = subprocess.run([sys.executable, "-c", program], input=json.dumps(answer), capture_output=True, text=True)
+        assert (ran.stdout, ran.returncode) == (out, code) and "synthetic" not in ran.stderr, (answer, ran)
+    ran = subprocess.run([sys.executable, "-c", program], input="ssh: connect refused", capture_output=True, text=True)
+    assert ran.returncode == 1 and ran.stdout == "" and "no answer" in ran.stderr
 
 
 def failures_keep_secrets(apply, description):
@@ -2175,6 +2277,7 @@ def main():
     datastore_disk()
     role()
     helper()
+    dashboard_identity()
     coverage()
     with tempfile.TemporaryDirectory() as tmp:
         proxmox(Path(tmp))

@@ -185,11 +185,21 @@ class Server:
         self.secrets[name] = value
 
     def acls(self, wanted):
-        live = {(a["path"], a["roleid"], a["ugid"]) for a in self.read("acl", "list")}
+        """An entry may say `propagate` (true or false); without it PBS's default (true) is taken and not compared.
+        acl update on an existing entry sets its propagate flag, so a differing flag is one more update."""
+        live = {(a["path"], a["roleid"], a["ugid"]): a.get("propagate") for a in self.read("acl", "list")}
         for entry in wanted:
-            if (entry["path"], entry["role"], entry["auth_id"]) not in live:
-                self.change(f"grant {entry['role']} on {entry['path']} to {entry['auth_id']}",
-                            [PBM, "acl", "update", entry["path"], entry["role"], "--auth-id", entry["auth_id"]])
+            key = (entry["path"], entry["role"], entry["auth_id"])
+            said = "propagate" in entry
+            if said and not isinstance(entry["propagate"], bool):
+                raise Failure(f"acl {entry['path']} {entry['role']} {entry['auth_id']}: propagate is true or false")
+            # acl list always shows the flag; absent, it is PBS's default (true).
+            if key in live and (not said or same_value(entry["propagate"], True if live[key] is None else live[key])):
+                continue
+            flag = "true" if said and entry["propagate"] else "false"
+            options = ["--propagate", flag] if said else []
+            self.change(f"grant {entry['role']} on {entry['path']} to {entry['auth_id']}" + (f" (propagate {flag})" if said else ""),
+                        [PBM, "acl", "update", entry["path"], entry["role"], "--auth-id", entry["auth_id"], *options])
 
     def openid(self, wanted):
         live = {r["realm"]: r for r in self.read("openid", "list")}
