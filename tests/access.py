@@ -82,9 +82,10 @@ def declaration(names):
         # Plain HTTP only where the name is not behind a front door (AdGuard's own address, Home Assistant's direct name).
         assert n["scheme"] == "https" or (n["scheme"] == "http" and n["door"] == "direct"), f"{host}: plain HTTP behind a front door"
         assert n["door"] != "direct" or n["answer"] not in probes.DOORS, host
-    # The operator's binding cases: Plane retired (not presented, removed with its line), PBS not presented as operational.
+    # The operator's binding cases: Plane retired while its line exists (removing it is deleting that line, nothing
+    # else), PBS not presented as operational.
     by_host = {n["host"]: n for n in names}
-    assert by_host["plane" + DOMAIN]["access"] == "retired"
+    assert by_host.get("plane" + DOMAIN, {"access": "retired"})["access"] == "retired"
     assert by_host["pbs" + DOMAIN]["access"] == "not-operational"
     # Machine endpoints are never behind a sign-in: the write paths, S3, and the APIs a machine uses.
     for name in ("metrics", "logs", "s3"):
@@ -201,8 +202,13 @@ def consistency_self_test(by_host, data):
     assert any("forward authentication" in f for f in consistency(wrong, data)), "a forward-auth name declared page"
     machine = {**by_host, "s3" + DOMAIN: dict(by_host["s3" + DOMAIN], access="sign-in")}
     assert any("s3.doku-lab.net: declared sign-in" in f for f in consistency(machine, data)), "a machine endpoint declared sign-in"
-    shown = dict(data, cards={**data["cards"], "plane-service": ("plane" + DOMAIN, "Projects")})
-    assert any("retired" in f for f in consistency(by_host, shown)), "a card for the retired name"
+    # A synthetic retired name (not one of the declaration: removing a real retired name never touches this test).
+    gone = "retired-synthetic" + DOMAIN
+    retired = {**by_host, gone: dict(by_host["wiki" + DOMAIN], host=gone, access="retired", reason="synthetic", machine=[], door="direct")}
+    data = dict(data, exempt=data["exempt"] | {gone})
+    assert consistency(retired, data) == [], "a retired name without card or route is fine"
+    shown = dict(data, cards={**data["cards"], "retired-synthetic-service": (gone, "Old")})
+    assert any("retired" in f for f in consistency(retired, shown)), "a card for a retired name"
     operational = dict(data, cards={**data["cards"], "pbs-service": ("pbs" + DOMAIN, "Guest backups")})
     assert any("as operational" in f for f in consistency(by_host, operational)), "PBS presented as operational"
     catalog = dict(data, catalog={**data["catalog"], "new": ["new" + DOMAIN]})
