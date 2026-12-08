@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes the generated parts of the documentation maps (docs/home.md, docs/hubs/*.md; TASK-035) and of the Renovate
-guide (services/renovate/README.md: the dependency coverage inventory, scripts/renovate-coverage.py; TASK-130).
+guide (services/renovate/README.md: the dependency coverage inventory, scripts/renovate-coverage.py; TASK-130), and
+the component list the Renovate CronJob turns into version metrics (services/renovate/components.json; TASK-131).
 
 A map answers one question about the platform (what runs where, what deploys what, which name answers where).
 Its tables and diagrams are not typed by hand: each block between
@@ -415,14 +416,25 @@ def view_maps(page):
     return table(["Map", "Answers"], [(link(data["title"], path, page), data.get("summary", "")) for path, data in hubs])
 
 
-def view_renovate_coverage(page):
-    """The dependency coverage inventory (TASK-130): scripts/renovate-coverage.py, from services/renovate/coverage.yaml
-    and the snapshots beside it."""
+def renovate_coverage():
     import importlib.util
     spec = importlib.util.spec_from_file_location("renovate_coverage", ROOT / "scripts/renovate-coverage.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.view(page)
+    return module
+
+
+def view_renovate_coverage(page):
+    """The dependency coverage inventory (TASK-130): scripts/renovate-coverage.py, from services/renovate/coverage.yaml
+    and the snapshots beside it."""
+    return renovate_coverage().view(page)
+
+
+def generated_files():
+    """Whole files written from the same facts as a block: the component list of the version metrics (TASK-131),
+    which the Renovate CronJob reads (services/renovate/versions.py)."""
+    module = renovate_coverage()
+    return {module.COMPONENTS: module.components_text()}
 
 
 VIEWS = {name[len("view_"):].replace("_", "-"): function for name, function in sorted(globals().items()) if name.startswith("view_")}
@@ -463,6 +475,12 @@ def main():
             stale.append(path.relative_to(ROOT).as_posix())
             if not args.check:
                 path.write_text(new, encoding="utf-8")
+    for name, text in generated_files().items():
+        path = ROOT / name
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            stale.append(name)
+            if not args.check:
+                path.write_text(text, encoding="utf-8")
     if args.check and stale:
         sys.exit("Not what the repository says: " + ", ".join(stale) + ". Run `make docs-maps` and commit the result.")
     print(("stale: " if args.check else "rewritten: ") + (", ".join(stale) or "nothing"))

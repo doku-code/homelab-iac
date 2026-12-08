@@ -215,6 +215,53 @@ def view(page):
     return head + "\n".join(table)
 
 
+COMPONENTS = "services/renovate/components.json"
+
+
+def slug(name):
+    """A component's id in the version metrics (services/renovate/versions.py): its inventory name, lowercase, any other
+    character a dash, at most 60 characters (tests/versions.py checks they stay unique)."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60].rstrip("-")
+
+
+def gated():
+    """The packages renovate.json holds for the operator's approval whatever the update type (the platform's base)."""
+    config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+    return sorted({name for rule in config["packageRules"] if rule.get("dependencyDashboardApproval") is True
+                   and not rule.get("matchUpdateTypes") for name in rule.get("matchPackageNames", [])})
+
+
+def image_of(row, version):
+    """{namespace, repository} where the pin is the tag of one image written literally in a k3s manifest (`image:
+    REPOSITORY:TAG[@digest]`), so that the tag a container runs (kube-state-metrics' image_spec) compares with it;
+    else None (a chart version, a Helm value, a binary, a host)."""
+    namespace = row.get("namespace") or (re.fullmatch(r"k3s \(([a-z0-9-]+)\)", row["runs"]) or [None, None])[1]
+    tag = version.split("@sha256:", 1)[0]
+    if not namespace or not deps_of(row) or not row["file"].startswith("services/") or not tag or tag.startswith("sha256:"):
+        return None
+    text = (ROOT / row["file"]).read_text(encoding="utf-8")
+    found = set(re.findall(r'^\s*(?:-\s*)?image:\s*"?([^\s"@]+):' + re.escape(tag) + r'(?:@sha256:[0-9a-f]{64})?"?\s*(?:#.*)?$', text, re.M))
+    return {"namespace": namespace, "repository": found.pop()} if len(found) == 1 else None
+
+
+def components():
+    """services/renovate/components.json: what versions.py needs in the CronJob, where neither this tree nor PyYAML
+    is: per component its id, files, dependencies, pin, chosen class, application, risk and image; renovate.json's
+    update rules that the report does not apply."""
+    risky, entries = set(gated()), []
+    for row in load_rows():
+        _, version = pin_of(row)
+        entries.append({"id": slug(row["component"]), "component": row["component"], "files": [row["file"]] + row.get("covers", []),
+                        "deps": deps_of(row), "desired": version, "class": row.get("class"),
+                        "constraint": bool(row.get("constraint")), "app": row.get("app"),
+                        "risk": "platform-base" if risky & set(deps_of(row)) else "ordinary", "image": image_of(row, version)})
+    return {"repository": "Homelab/homelab-iac", "rules": update_rules(), "components": entries}
+
+
+def components_text():
+    return json.dumps(components(), indent=1, sort_keys=True) + "\n"
+
+
 def tracked_files():
     """The files git tracks (never an untracked one), as they are on disk."""
     run = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)

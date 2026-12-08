@@ -57,7 +57,9 @@ def cronjob():
     assert pod["automountServiceAccountToken"] is False, "Renovate needs no Kubernetes API"
     assert "serviceAccountName" not in pod and "hostNetwork" not in pod
     assert pod["securityContext"]["runAsNonRoot"] is True and pod["securityContext"]["runAsUser"] != 0
-    (container,) = pod["containers"]
+    # Renovate is the init container; the container versions runs only after it exited 0 (TASK-131).
+    (container,) = pod["initContainers"]
+    assert container["name"] == "renovate" and "restartPolicy" not in container, "a plain init container, not a sidecar"
     assert re.fullmatch(r"ghcr\.io/renovatebot/renovate:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), \
         "the image is pinned by version and digest"
     security = container["securityContext"]
@@ -76,9 +78,19 @@ def cronjob():
     assert env["RENOVATE_CONFIG_FILE"] == f"{mounts['config']}/config.js"
     assert "emptyDir" in volumes["work"], "the cache lives with the pod; no host path, no Docker socket"
     assert not any("hostPath" in v or "persistentVolumeClaim" in v for v in volumes.values())
+    (versions,) = pod["containers"]
+    assert versions["name"] == "versions" and versions["command"] == ["python", "-B", f"{mounts['config']}/versions.py"]
+    assert re.fullmatch(r"docker\.io/library/python:[0-9.]+-alpine[0-9.]+@sha256:[0-9a-f]{64}", versions["image"])
+    assert "env" not in versions and "envFrom" not in versions, "no token, no environment: it reads two files and pushes"
+    own = versions["securityContext"]
+    assert own["allowPrivilegeEscalation"] is False and own["readOnlyRootFilesystem"] is True and own["capabilities"] == {"drop": ["ALL"]}
+    assert {m["name"]: (m["mountPath"], m.get("readOnly")) for m in versions["volumeMounts"]} == {
+        "config": (mounts["config"], True), "work": (mounts["work"], True)}, "reads the report, writes nothing"
+    assert versions["resources"]["limits"]["memory"]
     (config,) = [o for o in objects if o["kind"] == "ConfigMap"]
-    assert config["metadata"]["name"] == "renovate-config" and set(config["data"]) == {"config.js"}
-    assert config["data"]["config.js"] == (DIR / "config.js").read_text()
+    assert config["metadata"]["name"] == "renovate-config" and set(config["data"]) == {"config.js", "versions.py", "components.json"}
+    for name in config["data"]:
+        assert config["data"][name] == (DIR / name).read_text()
     automerge_free(objects, "services/renovate")
     return mounts["work"]
 
