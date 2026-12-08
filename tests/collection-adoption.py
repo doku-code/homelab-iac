@@ -219,6 +219,16 @@ def test_third_party_install_retries():
             assert set(lines) == {f"collection install -r collections/requirements.yml -p {tmp / 'collections'}"}, lines
             assert ("again in 0 s" in result.stderr) == (fails > 0), result.stderr
             assert ("ansible-galaxy failed 3 times" in result.stderr) == (expected_rc != 0), result.stderr
+        # A count that is not a whole number from 1 (empty, a word, 0) fails at once instead of retrying forever.
+        for attempts in ("", "three", "0", "-1", "2x"):
+            calls = tmp / "calls-odd"
+            calls.write_text("")
+            result = subprocess.run(
+                ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
+                 "GALAXY_RETRY_PAUSE=0", f"GALAXY_INSTALL_ATTEMPTS={attempts}", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
+                capture_output=True, text=True, timeout=30,
+                env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": "9"})
+            assert result.returncode != 0 and calls.read_text() == "" and "must be a whole number" in result.stderr, (attempts, result.stderr)
 
 
 def test_nfs_server_files_byte_identical():
