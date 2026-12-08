@@ -1882,6 +1882,8 @@ def cycle_world():
     import openproject_cycle as cy
     cy.STATE_DIR = Path(scratch.install()) / "openproject"
     shutil.rmtree(cy.STATE_DIR, ignore_errors=True)
+    cy.EXPORT_DIR = Path(scratch.install()) / "openproject-export"
+    shutil.rmtree(cy.EXPORT_DIR, ignore_errors=True)
     fake, add, blocks = ready_world()
     fake.journal = True
     cy.now = lambda: fake.clock + datetime.timedelta(hours=1)
@@ -2363,6 +2365,28 @@ def test_cycle_reconciliation():
     cy.STATE_DIR.unlink()
 
 
+def test_cycle_export_warning():
+    """TASK-097 (ADR-030): until TASK-070 closes, the real hierarchy's cycle warns when the newest work package export
+    is older than 24 h or missing; a warning, not a problem (exit unchanged), before the last line; never for a prefix."""
+    import openproject_cycle as cy
+    fake, add, clients, uid, wp = cycle_world()
+    at = cy.now()
+    code, text = cycle_cmd(fake, clients, "cycle")
+    lines_ = text.strip().splitlines()
+    assert code == 0 and lines_[-1].startswith("cycle: ") and lines_[-2].startswith("warning: no work package export in "
+                                                                                     "the last 24 h (there is none)"), text
+    cy.EXPORT_DIR.mkdir(parents=True)
+    stale = at - datetime.timedelta(hours=25)
+    (cy.EXPORT_DIR / f"openproject-export-{stale:%Y%m%dT%H%M%SZ}.json").write_text("{}")
+    (cy.EXPORT_DIR / f"openproject-export-{at:%Y%m%dT%H%M%SZ}.md").write_text("only the Markdown")
+    (cy.EXPORT_DIR / f".openproject-export-{at:%Y%m%dT%H%M%SZ}.json.1.part").write_text("{}")
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 0 and f"(the newest is from {stale:%Y-%m-%dT%H:%MZ})" in text and "run make openproject-export" in text, text
+    (cy.EXPORT_DIR / f"openproject-export-{at - datetime.timedelta(hours=1):%Y%m%dT%H%M%SZ}.json").write_text("{}")
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 0 and "warning:" not in text, text
+
+
 def test_cycle_aggregation():
     """TASK-096: OpenProject merges a comment followed at once by a status change of the same author into one activity
     and creates its notification after the aggregation window: the cycle shows it once, as unread, never as missed
@@ -2838,7 +2862,7 @@ def main():
              test_checklist, test_permission_table, test_mcp_checks, test_text_check, test_rendered_fixture, test_ready,
              test_ready_query_checked, test_ready_refusals, test_ready_scale, test_lead_notifications, test_cycle_inbox,
              test_cycle_ack, test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
-             test_cycle_aggregation, test_cycle_journal_netting,
+             test_cycle_aggregation, test_cycle_export_warning, test_cycle_journal_netting,
              test_cycle_unreachable_and_refused, test_operator_account, test_users_and_memberships_fail_closed,
              test_cycle_operator,
              test_wiring)

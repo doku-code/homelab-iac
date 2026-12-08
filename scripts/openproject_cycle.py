@@ -17,7 +17,8 @@ notifications (GET /api/v3/notifications, `readIAN = f`) are what the others did
   and assignee changes from its `details`, the comment as plain text cut at COMMENT_WIDTH), and the reconciliation
   ("missed", below). Problems (exit 1): a work package assigned to the worker account without a session line, a
   session line on a candidate that is not assigned (an assignment stopped after its line), one session holding two
-  active assignments. Requests: one activities read per candidate, active assignment and work package with unread
+  active assignments. A `warning:` line (not a problem) when the real hierarchy's newest `make openproject-export` is
+  older than 24 h or missing (ADR-030, until TASK-070 closes). Requests: one activities read per candidate, active assignment and work package with unread
   notifications.
 - `ack`: marks exactly the named notifications read, one by one, each one read back; never the bulk endpoint. Each id
   is handled by itself: one that is not the lead's (404), already read or failing is reported, the others go on.
@@ -92,6 +93,11 @@ PREFERENCES = "users/me/preferences"
 # grow, and its notification may not exist yet.
 MARGIN = datetime.timedelta(minutes=10)
 STATE_DIR = rd.LOCAL / "openproject"
+# ADR-030: until TASK-070 closes, the lead keeps a work package export no older than this (make openproject-export);
+# the cycle of the real hierarchy warns when the newest one under EXPORT_DIR is older or missing (no timer, no service).
+EXPORT_DIR = rd.LOCAL / "openproject-export"
+EXPORT_MAX_AGE = datetime.timedelta(hours=24)
+EXPORT_NAME = re.compile(r"^openproject-export-(\d{8}T\d{6}Z)\.json$")
 LOCK_NAME = "assign.lock"   # assign and release, one at a time on this workstation (the tests shorten LOCK_WAIT)
 LOCK_WAIT = 30.0
 STATE_FORMAT = "homelab-iac-openproject-cycle/2"
@@ -265,6 +271,23 @@ def in_hierarchy(config: dict, project_name: str) -> bool:
 
 
 # -- the state file (reconciliation) ----------------------------------------------------------------------------------
+def export_warning(at: datetime.datetime) -> str | None:
+    """The warning line when the newest complete export (its name's UTC stamp) is older than EXPORT_MAX_AGE, or none
+    exists; None otherwise."""
+    stamps = []
+    with contextlib.suppress(OSError):
+        for entry in EXPORT_DIR.iterdir():
+            found = EXPORT_NAME.match(entry.name)
+            if found and entry.is_file():
+                stamps.append(datetime.datetime.strptime(found.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc))
+    newest = max(stamps, default=None)
+    if newest is not None and at - newest <= EXPORT_MAX_AGE:
+        return None
+    age = f"the newest is from {newest:%Y-%m-%dT%H:%MZ}" if newest else "there is none"
+    return (f"warning: no work package export in the last {int(EXPORT_MAX_AGE.total_seconds() // 3600)} h ({age}): "
+            "run make openproject-export (ADR-030: until TASK-070 closes, the lead's copy outside OpenProject)")
+
+
 def state_path(prefix: str | None) -> Path:
     if prefix and not SLUG.match(prefix.rstrip("-")):
         raise Refused("--prefix: lower-case letters, digits and '-'")
@@ -455,6 +478,9 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
         print(f"note: {note}", file=out)
     for problem in problems:
         print(f"problem: {problem}", file=out)
+    warning = None if prefix else export_warning(now())
+    if warning:
+        print(warning, file=out)
     print(f"cycle: {len(active)} active, {len(notifications)} unread on {len(groups)} resource(s), {len(missed)} missed, "
           f"{len(problems)} problem(s); {count.line()}", file=out)
     return 1 if (code or problems) else 0
