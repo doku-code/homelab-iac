@@ -12,8 +12,8 @@ replicaCount: 1
 # services/argocd/apps/wiki.yaml (tests/renovate.py and tests/wiki.py check that the two versions are equal).
 image:
   repository: ghcr.io/requarks/wiki
-  tag: "3.5.0"
-  digest: "sha256:3de0495234db06fc3ad78b8a6dc71ff297b55ed0d3b37d61eb0fbfe767f6e5b6"
+  tag: "3.8.1"
+  digest: "sha256:6cca7e54cedf22297b490174cb6072ca2ba0a0fa12c7d3941fa1b320736dc674"
 
 config:
   # Nothing leaves the LAN: no update check, no icon downloads.
