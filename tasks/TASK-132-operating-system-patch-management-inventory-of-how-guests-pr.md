@@ -12,13 +12,15 @@ tags: [patching, operations, observability, inventory]
 depends_on: []
 related: [GUIDE-operating-system-patching, TASK-131, TASK-130]
 related_decisions: []
-related_implementations: [services/os-patching/inventory.yaml, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml, ansible/inventories/homelab.yml, ansible/inventories/runner-bootstrap.yml, ansible/inventories/garage.yml, ansible/inventories/tfstate.yml]
-related_tests: [tests/os-patching.py, tests/stage-a.py]
+related_implementations: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, services/observability/alerts.yml, services/observability/dashboards/os-patching.json, scripts/grafana-dashboards.py, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, ansible/inventories/runner-migration.yml, ansible/inventories/homelab.yml, ansible/inventories/runner-bootstrap.yml, ansible/inventories/garage.yml, ansible/inventories/tfstate.yml]
+related_tests: [tests/os-patching.py, tests/observability.py, tests/stage-a.py]
 tests_justification: ""
 verification_commands:
   - .venv/bin/python tests/os-patching.py
   - .venv/bin/python scripts/os-patching.py table --check
   - .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/report-os-patching.yml
+  - .venv/bin/python tests/observability.py
+  - .venv/bin/python scripts/grafana-dashboards.py --check
 evidence:
 - '2026-12-08 05:36Z: review round 2: mergeable, and the report may be run against the live hosts (read-only: no become, no cache file, containers not collected). The reviewer''s new finding confirmed by the lead with a two-play sample (ansible-playbook --list-hosts): a limit without localhost skips the controller play, so no report is written; the Make comment and the guide now give the limit as <host>:localhost. Not yet run against a host'
 program:
@@ -71,7 +73,14 @@ correction each (operator's directive of 2026-12-08, section 24).
       fails with Ansible's code; no become and no apt cache write; the containers and Tailscale routers
       `collected: false` with the reason; the kernel's ctime; the stale inventories homelab.yml (`pve-lab` .14),
       runner-bootstrap.yml, garage.yml and tfstate.yml emptied, one commit each.
-- [ ] The lead runs the report once and records the observed state (a worker has no credentials).
+- [x] The lead runs the report once and records the observed state (a worker has no credentials): done by the lead
+      on 2026-12-08, recorded under Evidence as the lead's.
+- [x] Round 3 (lead's brief of 2026-12-08): a daily user timer on the workstation (`os-patching-report.timer`,
+      installed by `make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes`) with the exit-code rule
+      `OS_PATCHING_PARTIAL_OK=yes` and its own freshness series; four warnings (report stale 36 h, host not collected
+      3 days, security pending a week apart without automatic updates, reboot pending 14 days per class) repeated
+      once a day; the Grafana dashboard `os-patching`; no Homepage card.
+- [ ] The lead installs the timer and deploys the rules and the dashboard; the first pushed report is read in Grafana.
 
 ## Verification
 
@@ -80,13 +89,15 @@ correction each (operator's directive of 2026-12-08, section 24).
 .venv/bin/python scripts/os-patching.py table --check
 .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/report-os-patching.yml
 scripts/secrets.py run /netbox -- make os-patching-report        # the lead; live, read-only
+make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes   # the lead; the workstation's user timer
 ```
 
 ## Tests
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/os-patching.py | classes complete (not_collected_because); exactly-one membership; play pattern matches `collected`; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only (no become, no apt cache file, ctime); version key never raises; probe and playbook run against the local machine; make target with a stand-in ansible-playbook (exit 4 keeps metrics and fails, no report means no metrics, exit 0 passes) | `.venv/bin/python tests/os-patching.py` | 11 tests passed (worker, 2026-12-08) |
+| tests/os-patching.py | classes complete (not_collected_because); exactly-one membership; play pattern matches `collected`; stale entries; runner-migration.yml empty; guide table current; bounded metrics; playbook and probe read-only (no become, no apt cache file, ctime); version key never raises; probe and playbook run against the local machine; make target with a stand-in ansible-playbook (exit 4 keeps metrics and fails, no report means no metrics, exit 0 passes; with OS_PATCHING_PARTIAL_OK: 2 or 4 with a report succeed, no report, a failed push or exit 1/3/5/99/250 fail); the timer and service units; the four alerts on today's state (0 alerts on the first report, 5 after three, 9 after a week, 12 in 3 messages after 14 days) | `.venv/bin/python tests/os-patching.py` | 13 tests passed (worker, 2026-12-08) |
+| tests/observability.py | the os-patching rules and dashboard ask only for series scripts/os-patching.py writes, with its labels; daily repeat on the default receiver; "not collected" is a value mapping, empty cells otherwise | `.venv/bin/python tests/observability.py` | passed (worker, 2026-12-08) |
 | tests/stage-a.py | the legacy `proxmox` group no longer resolves a node to 192.168.0.14 | `.venv/bin/python tests/stage-a.py` | not run whole: it first needs the doku.infra collection (homelab Forgejo); the changed block run alone with ansible-inventory passed |
 
 ## Evidence
@@ -97,8 +108,12 @@ scripts/secrets.py run /netbox -- make os-patching-report        # the lead; liv
 | tests/os-patching.py after review round 1 | 11 tests passed | worker branch worktree-task-132-os-patching | 2026-12-08 |
 | configure-workstation-host.yml `--list-hosts` with the default inventory | hosts (0) (was pve-lab at 192.168.0.14) | ff069f75 | 2026-12-08 |
 | playbook against the worker's own machine (local connection, unprivileged), normal and `--check` | host ok=2 changed=0; report.json written 0600; 9 measures plus the collection time, class from the test group | manual run in the job's scratch directory | 2026-12-08 |
-| live report on the homelab | not verified: needs the lead (NetBox token, SSH) | `make os-patching-report` | |
+| live report on the homelab, one host (the lead's observation) | exit 0; report.json and metrics.prom written | `make os-patching-report OS_PATCHING_ARGS='--limit pve-lab:localhost'` (the lead) | 2026-12-08 |
+| live report on the homelab, all hosts, no push (the lead's observation) | exit 2 in 28 s; 16 hosts collected; unreachable: pbs (stopped), pve-core (down since 04:02Z, hardware) and its guests dns-01, k3s-server-02, pg-01; nine hosts not collected by design (home_assistant, edge, vaultwarden, media); every collected Debian VM with unattended-upgrades enabled and upgraded that day; ten VMs reboot_required with a running kernel older than the newest installed; the four reachable Proxmox nodes 18-19 pending (3-4 security), no unattended-upgrades, last upgrade 11-12 days before; mgmt-control-01 (Ubuntu 26.04) 63 pending, 0 security | `make os-patching-report` (the lead) | 2026-12-08 |
+| round 3 offline checks | see the worker's report for round 3: tests/os-patching.py 13 passed, tests/observability.py passed, grafana-dashboards --check clean | branch task/task-132-report-timer | 2026-12-08 |
+| timer installed, alerts and dashboard deployed | not verified: the lead's (`make os-patching-report-install`, `make observability-configure`) | | |
 
 ## Completion summary
 
-_Not completed._ Remaining: the lead's first live report, then the decisions of the guide's open list.
+_Not completed._ Remaining: the lead installs the timer and deploys the rules and dashboard, then the decisions of
+the guide's open list (item 1: a role that makes automatic updates Git's, proposed).

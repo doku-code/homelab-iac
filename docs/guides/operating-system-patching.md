@@ -1,7 +1,7 @@
 ---
 id: GUIDE-operating-system-patching
 title: "Operating-system patching: how each class of host is patched, read and restarted"
-summary: "Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only report, its metrics, proposed alerts and what is not managed"
+summary: "Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only daily report, its metrics, alerts and dashboard, and what is not managed"
 type: guide
 status: current
 importance: 3
@@ -9,7 +9,7 @@ created: 2026-12-08
 updated: 2026-12-08
 tags: [guide, patching, operations, observability]
 topics: [unattended-upgrades, reboot-required, kernel, maintenance-window, patch-management, apt]
-source_paths: [services/os-patching/inventory.yaml, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, tests/os-patching.py]
+source_paths: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, services/observability/alerts.yml, tests/os-patching.py]
 related: [TASK-132, TASK-131, TASK-130, GUIDE-proxmox-hosts, ADR-016, ADR-020]
 ---
 
@@ -25,7 +25,7 @@ group of the Ansible inventories, of the OpenTofu roots, of NetBox's devices and
 targets is in exactly one class or listed as stale (`tests/os-patching.py`). The table is generated:
 `scripts/os-patching.py table` after a change of the file (`--check` verifies it).
 
-## What is true today (2026-12-08, read from the repository, not from hosts)
+## What is true today (2026-12-08: the repository, and the lead's first report)
 
 - **No role in this repository configures operating-system updates.** No `unattended-upgrades` configuration, no
   reboot policy, no maintenance window exists in Git; `doku.infra.headless_baseline` refreshes the apt cache and
@@ -34,6 +34,11 @@ targets is in exactly one class or listed as stale (`tests/os-patching.py`). The
 - The roles hold what they pin (`dpkg --set-selections hold`: Alloy everywhere, Jellyfin on the media container), so
   automatic updates never move those packages; their versions are the repository's and Renovate's.
 - Nothing reboots automatically anywhere. Reboots are the operator's, by hand.
+- The lead's first full report (2026-12-08, without push): every collected Debian VM had unattended-upgrades enabled
+  and had upgraded that day; ten VMs needed a reboot for a newer kernel; the four reachable Proxmox nodes had 18 or
+  19 upgrades pending (3 or 4 for security), no unattended-upgrades, and their last upgrade 11 to 12 days before;
+  the workstation had 63 pending, none for security. The PBS VM (stopped), `pve-core` (down, hardware) and its three
+  guests gave no result. The enabled state is the image's default, observed, not configured from Git (open item 1).
 
 ## Classes
 
@@ -104,14 +109,37 @@ scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_ARGS='--li
 scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_PUSH=yes
 ```
 
-Result: `.local/os-patching/report.json` (0600; per host its groups, OS and the fields above, and `not_collected`:
-every inventory host that gave no result) and `.local/os-patching/metrics.prom`. `--check` is safe: the probe runs
+Result: `.local/os-patching/report.json` (0600; per host its groups, OS and the fields above; `not_collected`:
+every inventory host that gave no result, with its groups in `not_collected_groups`, so its class says whether a
+result was expected; `limit`: the run's `--limit`) and `.local/os-patching/metrics.prom`. `--check` is safe: the probe runs
 in check mode too, since it only reads.
 
-A host that fails or does not answer (today the stopped PBS VM) makes `ansible-playbook` exit non-zero: the target
-still writes, and with `OS_PATCHING_PUSH=yes` pushes, the metrics of the hosts that answered, then fails with
-Ansible's exit code. The previous report is removed before each run, so an old report never becomes metrics; when no
-host answered, no report is written and nothing is pushed.
+A host that fails or does not answer (today the stopped PBS VM) makes `ansible-playbook` exit 2 or 4: the target
+still writes, and with `OS_PATCHING_PUSH=yes` pushes, the metrics of the hosts that answered. By hand it then fails
+with Ansible's exit code. The previous report is removed before each run, so an old report never becomes metrics; when
+no host answered, no report is written and nothing is pushed. A failed push exits 1 with the reason.
+
+### The daily timer
+
+`os-patching-report.timer` (`services/os-patching/`, a user timer on the workstation on the pattern of
+`netbox-autosync`) runs the report every day at 09:00 (up to 15 minutes later; `Persistent=true` catches up a day
+the workstation was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
+read-only NetBox token from the secret store when it runs (`scripts/secrets.py run /netbox`); no credential is in the
+unit or in Git. It runs `make os-patching-report OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`, and with
+`OS_PATCHING_PARTIAL_OK=yes` the exit code means:
+
+| `ansible-playbook` | report written | push | unit |
+|---|---|---|---|
+| 0 | yes | succeeded | succeeds |
+| 2 (a host failed) or 4 (a host did not answer) | yes | succeeded | succeeds: a partial report, normal (`not_collected`) |
+| any | no | none | fails: nothing to read |
+| any | yes | failed | fails, with the push's error (never hidden behind a partial report) |
+| 1, 3, 5, 99, 250 (error, interrupted, options, internal) | yes | succeeded | fails with that code |
+
+The job's freshness is its own series, `homelab_os_patch_report_timestamp_seconds`, not
+`scripts/job-success-metric.py`: `AutomationJobStale` wants a success every 30 minutes and would fire after each
+daily run. Install (the lead, once): `make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes`; check with
+`systemctl --user list-timers os-patching-report.timer` and `journalctl --user -u os-patching-report`.
 
 Not reached, by design (each class says why, `not_collected_because`): the LXC containers (their roots sign in as
 root, `netbox.yml` gives every guest the image's user, and the report adds no access path), the Tailscale routers (in
@@ -130,69 +158,58 @@ same as Alloy's) and `class` (the inventory class) only, one series per host and
 `homelab_os_patch_package_lists_timestamp_seconds`, `homelab_os_patch_kernel_running_is_newest` (not in containers),
 `homelab_os_patch_collected_timestamp_seconds`. A measure the host cannot give is left out, not sent as 0.
 
+Per host also `homelab_os_patch_os_info` (label `os`) and `homelab_os_patch_kernel_info` (labels `running` and
+`newest`), value 1, and `homelab_os_patch_host_collected`: 1 for a host that answered, 0 for a host whose class
+expects a result (`collected: true`, or unclassified) and that gave none; nothing for a host left out by design. The
+run's own series: `homelab_os_patch_report_timestamp_seconds{job="os-patching"}` and
+`homelab_os_patch_report_hosts{job="os-patching",state="collected|not_collected_expected|not_collected_by_design"}`.
+A run with `--limit` reached part of the inventory on purpose: it pushes its hosts' series only, no 0 and no run series.
+
 Why the import API and not each host's textfile collector: a textfile on every host is a change on every host (a
 directory, a timer, and Alloy's textfile collector, today only on the PostgreSQL members for pgBackRest), which this
-read-only report must not make. The samples are pushed at irregular times: query them with `last_over_time(…[2d])` or
-`min_over_time`, never with an instant selector (VictoriaMetrics finds a sample only within minutes of it).
+read-only report must not make. The samples arrive once a day: query them through a window of a day or more
+(`max_over_time(…[1d])`, `last_over_time(…[3d])`), never with an instant selector (VictoriaMetrics finds a sample only
+within minutes of it).
 
-## Proposed alerts (not applied)
+## Alerts and dashboard
 
-`services/observability/alerts.yml` has no switch to keep a rule off, so the proposals are here. One alert per class,
-never per package or per host. They are meaningful only once the report runs at least daily (open item 2); until
-then they would fire on stale data or not at all. N = 7 days for security upgrades, 14 days for a pending reboot.
+Four warnings in `services/observability/alerts.yml` (group `os-patching`), on the default receiver, repeated once a
+day (their route in `alertmanager.yml.j2`, as the CI regression warnings; warning is the lowest severity there is).
+Alerts of one name go out as one message:
 
-```yaml
-  - name: os-patching
-    rules:
-      # Security upgrades pending at every report for 7 days (at least 5 reports in the window): the host was not
-      # patched for security in a week, whatever arrived when. One alert per class; $value hosts.
-      - alert: SecurityUpgradesPendingLong
-        expr: 'count by (class) (min_over_time(homelab_os_patch_security_upgrades_pending[7d]) > 0 and count_over_time(homelab_os_patch_security_upgrades_pending[7d]) >= 5)'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have had security upgrades pending for 7 days (.local/os-patching/report.json; docs/guides/operating-system-patching.md)"}
-      # A reboot required for more than 14 days, by the time the need arose (reboot-required's time, or the newest
-      # installed kernel's).
-      - alert: RebootPendingLong
-        expr: 'count by (class) ((time() - last_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds[2d])) > 14 * 86400 and last_over_time(homelab_os_patch_reboot_required[2d]) == 1)'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have needed a reboot for over 14 days (window of the class: docs/guides/operating-system-patching.md)"}
-      # Only with a daily collection: without it, the two above are blind.
-      - alert: OsPatchReportStale
-        expr: '(time() - max(last_over_time(homelab_os_patch_collected_timestamp_seconds[14d])) > 2 * 86400) or absent_over_time(homelab_os_patch_collected_timestamp_seconds[14d])'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "No operating-system patch report for over 2 days: SecurityUpgradesPendingLong and RebootPendingLong are blind"}
-      # A host that answered once and has stayed in not_collected since (stopped, unreachable, its probe failing): its
-      # series go absent and the two alerts above say nothing about it. Reports still arrive (else the rule above
-      # fires), and this host's last is over 2 days older than the newest. One alert per class.
-      - alert: OsPatchHostNotReported
-        expr: 'count by (class) (last_over_time(homelab_os_patch_collected_timestamp_seconds[14d]) < scalar(max(last_over_time(homelab_os_patch_collected_timestamp_seconds[14d]))) - 2 * 86400)'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have not been in the patch report for over 2 days (not_collected in .local/os-patching/report.json)"}
-```
+| Alert | Fires when | Today's state, unchanged (`tests/os-patching.py`) |
+|---|---|---|
+| `OsPatchReportStale` | no full report for 36 hours, or none in 7 days (also: timer never installed) | 0 |
+| `OsPatchHostNotCollected` | a host whose class expects a result gave none at every report of the last 3 days, at least three: 3 days since it last answered | 0 on the first report; 5 (pbs, pve-core and its three guests) from the third |
+| `OsPatchSecurityPendingWithoutAutomaticUpdates` | security upgrades pending at the last report and at the report 7 days before, on a host with automatic updates off | 0 until a week of reports; then the 4 reachable Proxmox nodes |
+| `OsPatchRebootPendingLong` | one alert per class: its hosts whose reboot has been needed for more than 14 days | 0; after 14 days, 3 (debian-service-vms, k3s-servers, postgresql-members) for the ten VMs |
 
-A host that never answered has no series at all and raises nothing: it is only in the report's `not_collected` list
-(the PBS VM while it is stopped, for instance). Read that list after each run. A host absent for 14 days drops out of
-`OsPatchHostNotReported` too.
+So today gives no alert, and the state left as it is gives two messages a day after a week, three after 14 days.
+The probe cannot say when a pending security update appeared (apt's simulation has no date), so the security rule is
+"pending a week apart", not "one update pending for a week": two different updates a week apart also fire it. A host
+that answers again leaves `OsPatchHostNotCollected` with that report; a reboot ends its part of the reboot rule with
+the next report (the since series stops). `tests/os-patching.py` evaluates the four rules on these series with
+`tests/observability.py`'s evaluator; `tests/observability.py` checks they ask only for the report's series.
 
-Applying them needs the metric names in `tests/observability.py`'s allow-lists and `make observability-configure`.
+Dashboard: Grafana `os-patching` (generated by `scripts/grafana-dashboards.py`): the report's age and host counts,
+one row per host (OS, pending, security pending, reboot required and for how long, running and newest kernel,
+automatic updates, last upgrade, last collected), and the counts over time. A host that gave no result reads
+"not collected" in the Collected column and its other cells stay empty, never 0. No Homepage card is added; the
+natural place for a link is the existing Grafana card (`grafana-service` in `services/homepage/config/services.yaml`): the lead decides.
 
 ## Open list: unmanaged or inconsistent, with the smallest correction
 
 Done in TASK-132 (changes no host): the inventory, this page, the report, the tests, and item 7.
 
-1. **Nothing configures automatic updates** on the Debian VMs, and whether the cloud image enables
-   `unattended-upgrades` is assumed. Smallest correction: run the report once; then one small role (or a task in
-   `doku.infra.headless_baseline`) that states the origins (security only), `Automatic-Reboot "false"` and the
-   timers explicitly, so the behaviour is Git's and not the image's.
-2. **The report runs only by hand**, so the alerts above cannot work. Smallest correction: a daily user timer on the
-   workstation (as `netbox-autosync`) running `make os-patching-report OS_PATCHING_PUSH=yes`; it needs the read-only
-   NetBox token and SSH to the hosts, which the lead holds: the lead's decision. Alternative without the
-   workstation: the probe as a timer on each host writing a textfile for Alloy (a change on every host, and Alloy's
-   textfile directory made general, since the PostgreSQL members use theirs for pgBackRest).
+1. **Nothing in Git configures automatic updates** on the Debian VMs. The lead's report of 2026-12-08 observed
+   unattended-upgrades enabled on every collected Debian VM: the cloud image's default, not Git's. Proposed, not
+   done: one small role (or a task in `doku.infra.headless_baseline`) that states the origins (security only),
+   `Automatic-Reboot "false"` and the timers explicitly, so the behaviour is Git's and not the image's.
+2. **The daily report**: the lead applies the timer on the workstation (`make os-patching-report-install
+   OS_PATCHING_TIMER_APPROVED=yes`, then the rules, route and dashboard with `make observability-configure
+   OBSERVABILITY_CONFIGURE_APPROVED=yes`); until then
+   the report runs by hand and `OsPatchReportStale` fires once the rules are deployed. Alternative not taken:
+   the probe as a timer on each host writing a textfile for Alloy (a change on every host).
 3. **The LXC containers** (edge pair, Vaultwarden, media, the Tailscale routers) have no update mechanism at all, as
    far as the repository says. Smallest correction: the same role as item 1, applied to containers too.
 4. **No maintenance window is defined** for any class. Smallest correction: the operator picks the windows; the
@@ -239,4 +256,6 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
 Nothing on this page was read from a host by TASK-132: the worker that wrote it has no credentials. The probe was run
 once, read-only and unprivileged, on the machine it was written on, to check that it runs and what it prints. The
 mechanisms marked assumed, the stale entries (taken from `docs/handoff.md` and NetBox's `retired` list) and the
-proposed alert expressions (not evaluated by vmalert) are unverified until the lead's first report.
+alerts are unverified on live data: their expressions were evaluated offline only (tests/observability.py's
+evaluator, not vmalert or VictoriaMetrics), the dashboard was not opened in Grafana, and the timer unit was not
+installed or started. The lead's observations above are the lead's, recorded as reported.
