@@ -327,6 +327,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet | api-reference | current | Windmill 1.864.1 | [Windmill 1.864 schedule failure handling and the VictoriaMetrics import API](reference/external/windmill-1-864-schedule-failure-handling-and-the-victoriamet.md) |
 
+### ansible-core
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-ansible-core-2-21-inventory-sources-that-fail-to-parse | cli-reference | current | 2.21.7 (ansible 14.4.0, requirements-controller.txt) | [ansible-core 2.21: inventory sources that fail to parse](reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse.md) |
+
 ### bpg/proxmox OpenTofu provider, Proxmox VE storage API
 
 | ID | Type | Status | Version | Title |
@@ -420,7 +426,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-openproject-cutover-runbook** [OpenProject cutover runbook](guides/openproject-cutover-runbook.md) (current) `guide, openproject, plane, cutover, orchestration` — TASK-097: the operator's ten cutover steps as lead commands with the expected last lines, stop conditions, the rollback to Plane and the proof that no write reaches Plane
 - **GUIDE-openproject-migration** [Migrating the task records into OpenProject](guides/openproject-migration.md) (current) `guide, openproject, program, migration` — scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.
 - **GUIDE-openproject-structure** [OpenProject structure as code](guides/openproject-structure.md) (current) `guide, openproject, program` — The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.
-- **GUIDE-operating-system-patching** [Operating-system patching: how each class of host is patched, read and restarted](guides/operating-system-patching.md) (current) `guide, patching, operations, observability` — Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only report, its metrics, proposed alerts and what is not managed
+- **GUIDE-operating-system-patching** [Operating-system patching: how each class of host is patched, read and restarted](guides/operating-system-patching.md) (current) `guide, patching, operations, observability` — Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only daily report, its metrics, alerts and dashboard, and what is not managed
 - **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
 - **GUIDE-postgresql-backups** [PostgreSQL backups: pgBackRest into Garage, key custody, restore drill](guides/postgresql-backups.md) (current) `guide, postgresql, patroni, backup, pgbackrest, garage, recovery` — Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist
 - **GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move** [PostgreSQL major-version upgrade: how the shared cluster moves to a new version and back](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md) (current) `guide, postgresql, patroni, upgrade` — What make postgresql-upgrade does, what it leaves behind, how to go back, and what the move from 17 to 18 on 2026-11-27 showed.
@@ -452,7 +458,7 @@ _No commit records. Generate with `harness history sync`._
 - **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
 - **alloy**: TASK-020, TASK-120
-- **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
+- **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
 - **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
 - **archive**: ADR-007
@@ -473,7 +479,7 @@ _No commit records. Generate with `harness history sync`._
 - **cilium**: ADR-019, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-041
 - **claude-code**: GUIDE-engineering-orchestration, TASK-047
 - **cleanup**: TASK-121
-- **cli**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
+- **cli**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
 - **compose**: ADR-006
 - **compute**: TASK-013
@@ -498,7 +504,7 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: GUIDE-alerts, TASK-018, TASK-021
-- **external**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
 - **forward-auth**: TASK-027
@@ -523,7 +529,7 @@ _No commit records. Generate with `harness history sync`._
 - **infisical**: ADR-004, TASK-019
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
-- **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
+- **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
 - **investigation**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
@@ -587,7 +593,7 @@ _No commit records. Generate with `harness history sync`._
 - **records**: TASK-114
 - **recovery**: ADR-020, ADR-024, ARCH-backup-and-recovery, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **registry**: TASK-114
 - **release**: TASK-110
 - **releases**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
@@ -679,6 +685,7 @@ _No commit records. Generate with `harness history sync`._
 - **TrueNAS middleware JSON-RPC API (WebSocket)**: REF-truenas-25-10-7-virtual-machine-api
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics
 - **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **ansible-core**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse
 - **bpg/proxmox OpenTofu provider, Proxmox VE storage API**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file
 - **forgejo**: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr
 - **forgejo-runner**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai

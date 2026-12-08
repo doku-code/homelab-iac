@@ -226,36 +226,151 @@ def test_guide_table_current():
 
 
 def test_metrics_bounded():
-    report = {"collected_at": 1800000000, "hosts": {
-        "pg-01": {"groups": ["pg_standby"], "probe": {
+    report = {"collected_at": 1800000000, "limit": "", "hosts": {
+        "pg-01": {"os": "Debian GNU/Linux 13 (trixie)", "groups": ["pg_standby"], "probe": {
             "upgrades_pending": 4, "security_upgrades_pending": 1, "reboot_required": True,
             "reboot_required_since_timestamp": 1799000000, "unattended_upgrades_enabled": False,
             "unattended_upgrades_last_success_timestamp": None, "last_upgrade_timestamp": 1798000000,
-            "package_lists_timestamp": 1799900000, "kernel": {"running_is_newest": False}}},
+            "package_lists_timestamp": 1799900000,
+            "kernel": {"running": "6.12.57+deb13-amd64", "newest_installed": "6.12.63+deb13-amd64", "running_is_newest": False}}},
         "edge-01": {"groups": ["edge"], "probe": {
             "upgrades_pending": 0, "security_upgrades_pending": 0, "reboot_required": False,
             "reboot_required_since_timestamp": None, "unattended_upgrades_enabled": False,
             "kernel": {"running_is_newest": None}}},
         "pve-core": {"groups": ["proxmox_hosts"], "probe": {"upgrades_pending": None}},
         "mystery": {"groups": ["nothing"], "probe": {"upgrades_pending": 2}},
-    }}
+    }, "not_collected": ["ha-01", "pbs", "stray"],
+        "not_collected_groups": {"ha-01": ["home_assistant"], "pbs": ["pbs_servers"], "stray": []}}
     text = os_patching.metrics(report, INVENTORY)
     series = text.splitlines()
     assert len(series) == len(set(series))
-    pattern = re.compile(r'^homelab_os_patch_[a-z_]+\{job="os-patching",instance="([a-z0-9-]+)",class="([a-z-]+)"\} (\d+)$')
+    per_host = re.compile(r'^homelab_os_patch_[a-z_]+\{job="os-patching",instance="([a-z0-9-]+)",class="([a-z-]+)"\} (\d+)$')
+    info = re.compile(r'^homelab_os_patch_(os_info\{job="os-patching",instance="[a-z0-9-]+",class="[a-z-]+",os="[^"]+"\}'
+                      r'|kernel_info\{job="os-patching",instance="[a-z0-9-]+",class="[a-z-]+",running="[^"]+",newest="[^"]+"\}) 1$')
+    run = re.compile(r'^homelab_os_patch_(report_timestamp_seconds\{job="os-patching"\} \d+'
+                     r'|report_hosts\{job="os-patching",state="(collected|not_collected_expected|not_collected_by_design)"\} \d+)$')
     for line in series:
-        assert pattern.match(line), line
+        assert per_host.match(line) or info.match(line) or run.match(line), line
     assert 'homelab_os_patch_reboot_required{job="os-patching",instance="pg-01",class="postgresql-members"} 1' in series
     assert 'homelab_os_patch_kernel_running_is_newest{job="os-patching",instance="pg-01",class="postgresql-members"} 0' in series
     assert 'homelab_os_patch_security_upgrades_pending{job="os-patching",instance="pg-01",class="postgresql-members"} 1' in series
+    assert ('homelab_os_patch_kernel_info{job="os-patching",instance="pg-01",class="postgresql-members",'
+            'running="6.12.57+deb13-amd64",newest="6.12.63+deb13-amd64"} 1') in series
+    assert 'homelab_os_patch_os_info{job="os-patching",instance="pg-01",class="postgresql-members",os="Debian GNU/Linux 13 (trixie)"} 1' in series
     assert not any("unattended_upgrades_last_success" in s and "pg-01" in s for s in series), "None is left out"
     assert not any("kernel_running_is_newest" in s and "edge-01" in s for s in series), "containers have no kernel series"
-    assert [s for s in series if 'instance="pve-core"'in s] == [
-        'homelab_os_patch_collected_timestamp_seconds{job="os-patching",instance="pve-core",class="proxmox-ve"} 1800000000']
+    assert [s for s in series if 'instance="pve-core"' in s] == [
+        'homelab_os_patch_collected_timestamp_seconds{job="os-patching",instance="pve-core",class="proxmox-ve"} 1800000000',
+        'homelab_os_patch_host_collected{job="os-patching",instance="pve-core",class="proxmox-ve"} 1']
     assert 'class="unclassified"' in text and 'instance="mystery"' in text
-    # One series per host and measure: at most len(MEASURES) + 1 per host.
+    # Not collected: 0 for a host whose class expects a report (or that has no class), nothing for one left out by design.
+    assert 'homelab_os_patch_host_collected{job="os-patching",instance="pbs",class="proxmox-backup-server"} 0' in series
+    assert 'homelab_os_patch_host_collected{job="os-patching",instance="stray",class="unclassified"} 0' in series
+    assert not any('instance="ha-01"' in s for s in series)
+    assert [s for s in series if s.startswith("homelab_os_patch_report_")] == [
+        'homelab_os_patch_report_timestamp_seconds{job="os-patching"} 1800000000',
+        'homelab_os_patch_report_hosts{job="os-patching",state="collected"} 4',
+        'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"} 2',
+        'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"} 1']
+    # Bounded: per host the measures, its time, collected, and two info series; labels never carry a package.
     for host in report["hosts"]:
-        assert sum(f'instance="{host}"' in s for s in series) <= len(os_patching.MEASURES) + 1
+        assert sum(f'instance="{host}"' in s for s in series) <= len(os_patching.MEASURES) + 4
+    # A run with --limit: its hosts' series only, no 0 for the hosts it left out and no freshness of a full report.
+    limited = os_patching.metrics(dict(report, limit="pg-01:localhost"), INVENTORY)
+    assert "report_" not in limited and not any(l.startswith("homelab_os_patch_host_collected") and l.endswith(" 0") for l in limited.splitlines())
+    assert 'instance="pbs"' not in limited and 'instance="pg-01"' in limited
+    # The floor: a report with no host collected, or, with netbox.yml among its sources, none of a class NetBox
+    # supplies, is no report: its hosts' series, no host marked missing, no freshness.
+    sources = ["netbox.yml", "proxmox-hosts.yml", "pbs.yml"]
+    empty = dict(report, hosts={}, sources=sources)
+    assert os_patching.floor_problem(empty, INVENTORY) == "no host collected"
+    assert os_patching.floor_problem(dict(empty, sources=["proxmox-hosts.yml"]), INVENTORY) == "no host collected"
+    assert os_patching.metrics(empty, INVENTORY) == ""
+    static = dict(report, hosts={"pve-core": report["hosts"]["pve-core"]}, sources=sources)
+    assert "NetBox" in os_patching.floor_problem(static, INVENTORY)
+    text = os_patching.metrics(static, INVENTORY)
+    assert "report_" not in text and not any(l.endswith(" 0") and "host_collected" in l for l in text.splitlines())
+    assert 'instance="pve-core"' in text, "the hosts that answered are still written"
+    assert os_patching.floor_problem(dict(static, sources=["proxmox-hosts.yml", "pbs.yml"]), INVENTORY) is None, "NetBox not asked"
+    assert os_patching.floor_problem(dict(report, sources=sources), INVENTORY) is None
+
+
+def test_static_classes():
+    """The floor's static classes are exactly the classes of the hosts of the static inventories the report reads."""
+    hosts, _ = static_inventories()
+    classes = {os_patching.class_of(host, sorted(groups), INVENTORY)
+               for name in ("ansible/inventories/proxmox-hosts.yml", "ansible/inventories/pbs.yml")
+               for host, groups in hosts[name].items()}
+    assert classes == set(os_patching.STATIC_CLASSES), classes
+    default = re.search(r"^OS_PATCHING_INVENTORY \?= (.+)$", (ROOT / "Makefile").read_text(), re.M).group(1)
+    assert default.split() == ["-i", "ansible/inventories/netbox.yml", "-i", "ansible/inventories/proxmox-hosts.yml",
+                               "-i", "ansible/inventories/pbs.yml"], default
+
+
+def test_timer_units():
+    """The daily timer, on the pattern of netbox-autosync: a oneshot user unit that reads the read-only NetBox token from
+    the secret store when it runs (nothing in the file), pushes, and lets a partial report succeed."""
+    import configparser
+
+    def unit(path):
+        parser = configparser.ConfigParser(interpolation=None, strict=True)
+        parser.optionxform = str
+        parser.read_string((ROOT / path).read_text())
+        return parser
+
+    service, timer = unit("services/os-patching/os-patching-report.service"), unit("services/os-patching/os-patching-report.timer")
+    pattern = unit("services/netbox/autosync/netbox-autosync.service")
+    assert dict(service["Service"]) == {
+        "Type": "oneshot", "WorkingDirectory": "@REPOSITORY@", "Environment": "PATH=@PATH@",
+        "ExecStart": "/bin/bash -c 'scripts/secrets.py run /netbox -- make --no-print-directory os-patching-report "
+                     "OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes'",
+        "UnsetEnvironment": "OS_PATCHING_ARGS OS_PATCHING_INVENTORY OS_PATCHING_DIR OS_PATCHING_METRICS_URL "
+                            "OS_PATCHING_TIMER_APPROVED MAKEFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES "
+                            "ANSIBLE_CONFIG ANSIBLE_BECOME",
+        "TimeoutStartSec": "20min"}
+    # Exact: every variable the recipe reads is on the command line, cleared, or fixed with := (an environment value
+    # never overrides a := assignment); make's own flags, which can carry assignments, are cleared.
+    makefile = (ROOT / "Makefile").read_text()
+    report_recipe = makefile.split("\nos-patching-report:\n")[1].split("\n\n")[0]
+    pinned = set(re.findall(r"(\w+)=", service["Service"]["ExecStart"].split("os-patching-report", 1)[1]))
+    cleared = set(service["Service"]["UnsetEnvironment"].split())
+    for name in set(re.findall(r"\$\((\w+)\)", report_recipe)) - {"CURDIR", "MAKE"}:
+        fixed = re.search(rf"^{name} :=", makefile, re.M)
+        assert name in pinned | cleared or fixed, f"{name}: the user manager's environment could set it"
+    assert {"MAKEFLAGS", "MAKEOVERRIDES"} <= cleared and "OS_PATCHING_METRICS_URL" in cleared
+    assert {"ANSIBLE_CONFIG", "ANSIBLE_BECOME"} <= cleared, "another configuration file or become would change what the run does"
+    assert {k: pattern["Service"][k] for k in ("Type", "WorkingDirectory", "Environment")} == {
+        k: service["Service"][k] for k in ("Type", "WorkingDirectory", "Environment")}
+    # Its freshness is its own push: job-success-metric.py would feed AutomationJobStale, which wants 30 minutes.
+    assert "ExecStartPost" not in service["Service"]
+    assert service["Unit"]["After"] == "network-online.target"
+    assert dict(timer["Timer"]) == {"OnCalendar": "*-*-* 09:00:00", "RandomizedDelaySec": "15min", "Persistent": "true"}
+    assert dict(timer["Install"]) == {"WantedBy": "timers.target"}
+    text = (ROOT / "services/os-patching/os-patching-report.service").read_text()
+    assert not re.search(r"(?i)token\s*=|password|secret=|https?://", text), "no credential or address in the unit"
+    recipe = makefile.split("\nos-patching-report-install:\n")[1].split("\n\n")[0]
+    assert 'test "$(OS_PATCHING_TIMER_APPROVED)" = yes' in recipe
+    assert "s#@REPOSITORY@#$(CURDIR)#g" in recipe and "s#@PATH@#" in recipe and "command -v phase" in recipe
+    assert "install -m 0644 services/os-patching/os-patching-report.timer" in recipe
+    assert "systemctl --user enable --now os-patching-report.timer" in recipe and 'loginctl enable-linger "$(USER)"' in recipe
+    assert "secrets.py" not in recipe and "TOKEN" not in recipe
+    # systemd reads the rendered unit (when systemd-analyze is here; system mode, which needs no user manager): no
+    # unknown key, no syntax error. A unit with an unknown key shows the check sees one.
+    analyze = shutil.which("systemd-analyze")
+    if not analyze:
+        print("SKIPPED unit verification: no systemd-analyze")
+        return
+    with tempfile.TemporaryDirectory() as directory:
+
+        def problems(name, content):
+            path = Path(directory) / name
+            path.write_text(content)
+            result = subprocess.run([analyze, "verify", str(path)], capture_output=True, text=True, timeout=60, check=False)
+            return [l for l in result.stderr.splitlines() if re.search(r"Unknown key|Unknown section|Invalid|Failed to parse|Missing", l)]
+
+        assert problems("bogus.service", "[Service]\nType=oneshot\nNoSuchKey=1\nExecStart=/bin/true\n"), "the check sees nothing"
+        found = problems("os-patching-report.service", text.replace("@REPOSITORY@", str(ROOT)).replace("@PATH@", "/usr/bin:/bin"))
+        assert not found, found
 
 
 def test_playbook_read_only():
@@ -338,40 +453,82 @@ def test_playbook_runs_here():
             assert 'instance="probe-here",class="debian-service-vms"' in text
         else:
             assert report["not_collected"] == ["probe-here"], report  # not an apt host
+        assert report["sources"] == ["hosts.yml"] and report["limit"] == ""
+        # Through the Make target, with the real ansible-playbook: a source no plugin parses beside the good one is
+        # fatal (without the setting it is a warning and the run goes on with the good source).
+        broken = Path(directory) / "broken.yml"
+        broken.write_text("plugin: no.such.collection.inventory\n")
+        result = reaper.run(["make", "--no-print-directory", "os-patching-report", f"OS_PATCHING_INVENTORY=-i {inventory} -i {broken}",
+                             f"OS_PATCHING_DIR={out}", "OS_PATCHING_PUSH=", "OS_PATCHING_PARTIAL_OK=yes"],
+                            cwd=ROOT, env=env, capture_output=True, text=True, timeout=600, check=False)
+        assert result.returncode != 0 and "No report written" in result.stderr, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "Failed to parse" in result.stdout + result.stderr and not (out / "report.json").exists()
+        warned = subprocess.run([str(playbook), "-i", str(inventory), "-i", str(broken), str(PLAYBOOK), "--list-hosts"],
+                                capture_output=True, text=True, env=env, timeout=300, check=False, cwd=ROOT)
+        assert warned.returncode == 0 and "Failed to parse" in warned.stdout + warned.stderr, "the default only warns"
 
 
 FAKE_ANSIBLE = """#!/bin/sh
-# Stand-in for ansible-playbook: writes a report into the directory passed with -e, then exits with $FAKE_RC.
+# Stand-in for ansible-playbook: writes a report into the directory passed with -e, then exits with $FAKE_RC. With
+# FAKE_UNPARSED=yes an inventory source cannot be parsed: as ansible-core 2.21, fatal (exit 1, nothing run) when
+# ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED is true, else a warning and the report of the other sources.
 for arg in "$@"; do case "$arg" in os_patching_report_dir=*) dir="${arg#os_patching_report_dir=}";; esac; done
+if [ "$FAKE_UNPARSED" = yes ]; then
+  echo "[WARNING]: Failed to parse inventory with 'auto' plugin" >&2
+  case "$ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED" in True|true|yes|1) exit 1;; esac
+fi
 if [ "$FAKE_WRITE" = yes ]; then mkdir -p "$dir"; printf '%s' "$FAKE_REPORT" > "$dir/report.json"; fi
 exit "$FAKE_RC"
 """
 
 
+def lead_report(hosts=None):
+    """The lead's report of 2026-12-08 in the report's shape: 16 collected (15 named in the lead's brief, the
+    sixteenth assumed ci-runner-01), 5 that did not answer, all three sources."""
+    groups = {**{h: [g] for h, g in (("deploy-runner-01", "deploy_runner"), ("dns-02", "dns"), ("infra-identity-01", "authentik"),
+                                      ("infra-observability-01", "observability"), ("mgmt-secrets-01", "phase"),
+                                      ("storage-01", "storage"), ("ci-runner-01", "ci_runner"), ("mgmt-control-01", "mgmt_control"))},
+              **{h: ["k3s_cluster"] for h in ("k3s-server-01", "k3s-server-03")}, **{h: ["postgresql"] for h in ("pg-02", "pg-03")},
+              **{h: ["proxmox_hosts"] for h in PROXMOX}}
+    missing = {"pbs": ["pbs_servers"], "pve-core": ["proxmox_hosts"], "dns-01": ["dns"], "k3s-server-02": ["k3s_cluster"],
+               "pg-01": ["postgresql"]}
+    chosen = groups if hosts is None else {h: groups[h] for h in hosts}
+    return {"collected_at": 1800000000, "limit": "", "sources": ["netbox.yml", "proxmox-hosts.yml", "pbs.yml"],
+            "hosts": {h: {"groups": g, "probe": {"upgrades_pending": 1, "security_upgrades_pending": 0}} for h, g in chosen.items()},
+            "not_collected": sorted(missing), "not_collected_groups": missing}
+
+
 def test_make_target_keeps_metrics_and_exit_code():
+    """Without OS_PATCHING_PARTIAL_OK (by hand): any failure fails, metrics of the hosts that answered still written.
+    With it (the timer): exit 2 or 4 with a report is a partial report and succeeds; no report, a failed push or any
+    other ansible-playbook code fails, and a failed push is never hidden behind a partial report."""
     python = ROOT / ".venv/bin/python"
     if not shutil.which("make") or not python.exists():
         print("SKIPPED make target: no make or no .venv/bin/python")
         return
-    report = json.dumps({"collected_at": 1800000000, "hosts": {"k3s-server-01": {"groups": ["k3s_cluster"], "probe": {
-        "upgrades_pending": 3, "security_upgrades_pending": 1}}}, "not_collected": ["pbs"]})
+    report = json.dumps({"collected_at": 1800000000, "limit": "", "hosts": {"k3s-server-01": {"groups": ["k3s_cluster"], "probe": {
+        "upgrades_pending": 3, "security_upgrades_pending": 1}}}, "not_collected": ["pbs"], "not_collected_groups": {"pbs": ["pbs_servers"]}})
     with tempfile.TemporaryDirectory() as directory:
         fake = Path(directory) / "ansible-playbook"
         fake.write_text(FAKE_ANSIBLE)
         fake.chmod(0o755)
         out = Path(directory) / "out"
 
-        def run(rc, write):
+        def run(rc, write, partial="", push="", given=None, unparsed=""):
+            # A push that cannot succeed offline: a file URL to nothing (urllib raises, as for a refused connection).
             env = {"PATH": os.environ["PATH"], "HOME": directory, "FAKE_RC": str(rc), "FAKE_WRITE": write,
-                   "FAKE_REPORT": report}
+                   "FAKE_REPORT": json.dumps(given) if given else report, "FAKE_UNPARSED": unparsed,
+                   "OS_PATCHING_METRICS_URL": f"file://{directory}/no-such-import-api"}
             return reaper.run(["make", "--no-print-directory", "os-patching-report", f"ANSIBLE={fake}",
-                                   "OS_PATCHING_INVENTORY=-i none.yml", f"OS_PATCHING_DIR={out}", "OS_PATCHING_PUSH="],
-                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, check=False)
+                               "OS_PATCHING_INVENTORY=-i none.yml", f"OS_PATCHING_DIR={out}", f"OS_PATCHING_PUSH={push}",
+                               f"OS_PATCHING_PARTIAL_OK={partial}"],
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, check=False)
 
         result = run(4, "yes")  # one host unreachable: ansible-playbook exits 4 after writing the report
         assert result.returncode != 0 and "Error 4" in result.stderr, (result.returncode, result.stderr)
         metrics = (out / "metrics.prom").read_text()
         assert 'homelab_os_patch_upgrades_pending{job="os-patching",instance="k3s-server-01",class="k3s-servers"} 3' in metrics
+        assert 'homelab_os_patch_host_collected{job="os-patching",instance="pbs",class="proxmox-backup-server"} 0' in metrics
 
         result = run(2, "no")  # every host failed, no report: the old one is not turned into metrics
         assert result.returncode != 0 and not (out / "report.json").exists() and not (out / "metrics.prom").exists()
@@ -380,6 +537,232 @@ def test_make_target_keeps_metrics_and_exit_code():
         result = run(0, "yes")
         assert result.returncode == 0, result.stderr
         assert (out / "metrics.prom").exists()
+
+        result = run(0, "yes", push="yes")  # by hand, the push failed: fails with the reason, the file is kept
+        assert result.returncode != 0 and "failed" in result.stderr and (out / "metrics.prom").exists(), result.stderr
+
+        # The timer's rule: (ansible-playbook's code, report written, push) -> the unit succeeds.
+        cases = {(0, "yes", ""): True, (2, "yes", ""): True, (4, "yes", ""): True,
+                 (2, "no", ""): False, (4, "no", ""): False, (0, "no", ""): False,
+                 (1, "yes", ""): False, (3, "yes", ""): False, (5, "yes", ""): False, (99, "yes", ""): False, (250, "yes", ""): False,
+                 (0, "yes", "yes"): False, (2, "yes", "yes"): False, (4, "yes", "yes"): False}
+        for (rc, write, push), succeeds in cases.items():
+            result = run(rc, write, partial="yes", push=push)
+            assert (result.returncode == 0) == succeeds, (rc, write, push, result.returncode, result.stderr)
+            if succeeds and rc:
+                assert f"Partial report: ansible-playbook exited {rc}" in result.stderr
+            if not succeeds and rc not in (0, 2, 4):
+                assert f"Error {rc}" in result.stderr, (rc, result.stderr)
+            if push and write == "yes":
+                assert "failed" in result.stderr and (out / "metrics.prom").exists(), result.stderr
+
+        # Today's partial result (16 collected, 5 did not answer: exit 2 or 4) is a report; the timer succeeds.
+        for rc in (2, 4):
+            result = run(rc, "yes", partial="yes", given=lead_report())
+            assert result.returncode == 0, result.stderr
+            metrics = (out / "metrics.prom").read_text()
+            assert 'homelab_os_patch_report_hosts{job="os-patching",state="collected"} 16' in metrics
+            assert 'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"} 5' in metrics
+        # NetBox's source cannot be parsed: fatal (the recipe exports the setting), no report, the unit fails.
+        for partial in ("yes", ""):
+            result = run(0, "yes", partial=partial, given=lead_report(PROXMOX), unparsed="yes")
+            assert result.returncode != 0 and not (out / "report.json").exists() and "No report written" in result.stderr, result.stderr
+        # Zero hosts collected (SSH broken in the unit: every host unreachable, exit 4): fails, no freshness written.
+        result = run(4, "yes", partial="yes", given=lead_report([]))
+        assert result.returncode != 0 and "Error 3" in result.stderr and "no host collected" in result.stderr, (result.returncode, result.stderr)
+        assert "report_timestamp" not in (out / "metrics.prom").read_text()
+        # NetBox parsed but returned no host: only the static sources' hosts collected. Fails, no freshness, no 0.
+        result = run(0, "yes", partial="yes", given=lead_report(PROXMOX))
+        assert result.returncode != 0 and "Error 3" in result.stderr and "NetBox" in result.stderr, (result.returncode, result.stderr)
+        metrics = (out / "metrics.prom").read_text()
+        assert "report_timestamp" not in metrics and 'instance="pve-lab"' in metrics
+        assert not [l for l in metrics.splitlines() if l.startswith("homelab_os_patch_host_collected") and l.endswith(" 0")]
+        result = run(0, "yes", given=lead_report(PROXMOX))  # by hand too
+        assert result.returncode != 0 and "Error 3" in result.stderr, result.stderr
+
+
+def _observability():
+    spec = importlib.util.spec_from_file_location("observability_rules", ROOT / "tests/observability.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# Today's state as the lead read it on 2026-12-08 (all hosts, no push): every collected Debian VM upgraded today with
+# automatic updates; ten of them need a reboot (a newer kernel installed); the four reachable Proxmox nodes have 3 or 4
+# security upgrades pending and no unattended-upgrades; the workstation has 63 pending, none for security; pbs (stopped),
+# pve-core (down, hardware) and its three guests gave no result.
+REBOOT = {"deploy-runner-01": "debian-service-vms", "dns-02": "debian-service-vms", "infra-identity-01": "debian-service-vms",
+          "infra-observability-01": "debian-service-vms", "mgmt-secrets-01": "debian-service-vms", "storage-01": "debian-service-vms",
+          "k3s-server-01": "k3s-servers", "k3s-server-03": "k3s-servers", "pg-02": "postgresql-members", "pg-03": "postgresql-members"}
+PROXMOX = ("pve-management", "pve-infra", "pve-lab", "pve-compute")
+MISSING = {"pbs": "proxmox-backup-server", "pve-core": "proxmox-ve", "dns-01": "debian-service-vms",
+           "k3s-server-02": "k3s-servers", "pg-01": "postgresql-members"}
+DAY = 86400
+# The timer: 09:00 plus up to 15 minutes; yesterday 09:01, today 09:14, alternating (the reviewer's case).
+JITTER = (60, 14 * 60)
+
+
+def report_times(days, missed=(), stop=None):
+    """The report times of `days` days (day 0 is the first report), the timer's delay alternating, none on a missed day."""
+    return [d * DAY + 9 * 3600 + JITTER[d % 2] for d in range(days) if d not in missed and (stop is None or d < stop)]
+
+
+def todays_state(days, missed=(), stop=None, rebooted=None, back=None):
+    """The series of daily reports that all read today's state. `rebooted` (host, day): its reboot reported from that
+    day; `back` (host, day): the host answers again from that day."""
+    times = report_times(days, missed, stop)
+    series = []
+
+    def daily(measure, host, klass, value):
+        labels = {"__name__": f"homelab_os_patch_{measure}", "job": "os-patching", "instance": host, "class": klass}
+        samples = [(t, float(value(t) if callable(value) else value)) for t in times]
+        samples = [(t, v) for t, v in samples if v == v]  # NaN: not pushed at that report
+        if samples:
+            series.append((labels, samples))
+
+    def after(host, change):
+        return lambda t: change is not None and change[0] == host and t >= change[1] * DAY
+
+    since = float(9 * 3600 + JITTER[0])  # the need began at the first report (the lead's day)
+    hosts = {**{h: (c, 0, 1, True) for h, c in REBOOT.items()}, **{h: ("proxmox-ve", 3, 0, False) for h in PROXMOX},
+             "mgmt-control-01": ("admin-workstation", 0, 1, False), "ci-runner-01": ("debian-service-vms", 0, 1, False)}
+    for host, (klass, security, automatic, reboot) in hosts.items():
+        done = after(host, rebooted)
+        daily("host_collected", host, klass, 1)
+        daily("security_upgrades_pending", host, klass, security)
+        daily("unattended_upgrades_enabled", host, klass, automatic)
+        daily("upgrades_pending", host, klass, 1)
+        daily("reboot_required", host, klass, lambda t, r=reboot, d=done: 0 if d(t) else int(r))
+        daily("collected_timestamp_seconds", host, klass, lambda t: t)
+        if reboot:
+            daily("reboot_required_since_timestamp_seconds", host, klass, lambda t, d=done: float("nan") if d(t) else since)
+    for host, klass in MISSING.items():
+        answered = after(host, back)
+        daily("host_collected", host, klass, lambda t, a=answered: 1 if a(t) else 0)
+        daily("upgrades_pending", host, klass, lambda t, a=answered: 2 if a(t) else float("nan"))
+        daily("collected_timestamp_seconds", host, klass, lambda t, a=answered: t if a(t) else float("nan"))
+    series.append(({"__name__": "homelab_os_patch_report_timestamp_seconds", "job": "os-patching"}, [(t, float(t)) for t in times]))
+    return series
+
+
+def _rules():
+    return {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"]
+            if g["name"] == "os-patching" for r in g["rules"]}
+
+
+def simulate(series, rules, end, step=300):
+    """vmalert over [0, end], every `step` seconds: per rule, the firing label sets at each day's 23:00 and every
+    resolution (a firing alert no longer active), as (rule, key, time)."""
+    observability = _observability()
+    days, resolved = {}, []
+    for name, rule in rules.items():
+        query, wait = observability.PromQL(rule["expr"]), observability.duration(rule["for"])
+        since, firing = {}, set()
+        for at in range(0, end + 1, step):
+            active = {observability.PromQL.key(labels, None) for labels, _ in query.evaluate(series, at)}
+            for key in list(since):
+                if key not in active:
+                    if key in firing:
+                        resolved.append((name, dict(key).get("instance") or dict(key).get("class") or "", at))
+                        firing.discard(key)
+                    del since[key]
+            for key in active:
+                since.setdefault(key, at)
+                if at - since[key] >= wait:
+                    firing.add(key)
+            if at % DAY == 23 * 3600:
+                days.setdefault(at // DAY, {})[name] = sorted(dict(k).get("instance") or dict(k).get("class") or "" for k in firing)
+    return days, resolved
+
+
+def counts(day):
+    return {name: len(keys) for name, keys in day.items() if keys}
+
+
+def test_alerts_on_todays_state():
+    """Today's state, unchanged, through 16 days of daily reports at 09:00 plus the timer's delay, evaluated every 5
+    minutes (between yesterday's 09:01 and today's 09:14 too): day 1 nothing; day 3 the five hosts that gave no result;
+    day 8 and the four Proxmox nodes; day 15 and the ten VMs waiting for a reboot as three alerts, one per class.
+    Nothing resolves and fires again, with or without a day missed."""
+    rules = _rules()
+    days, resolved = simulate(todays_state(16), rules, 16 * DAY - 1)
+    assert not resolved, resolved
+    assert counts(days[0]) == {}, days[0]
+    assert counts(days[2]) == {"OsPatchHostNotCollected": 5} and days[2]["OsPatchHostNotCollected"] == sorted(MISSING), days[2]
+    assert counts(days[7]) == {"OsPatchHostNotCollected": 5, "OsPatchSecurityPendingWithoutAutomaticUpdates": 4}, days[7]
+    assert days[7]["OsPatchSecurityPendingWithoutAutomaticUpdates"] == sorted(PROXMOX)
+    assert counts(days[13]) == counts(days[7]), "13 days and 14 hours: not yet"
+    assert counts(days[14]) == {"OsPatchHostNotCollected": 5, "OsPatchSecurityPendingWithoutAutomaticUpdates": 4,
+                                "OsPatchRebootPendingLong": 3}, days[14]
+    assert days[14]["OsPatchRebootPendingLong"] == ["debian-service-vms", "k3s-servers", "postgresql-members"]
+    assert all(rules[n]["labels"]["severity"] == "warning" for n in rules), "no critical: the ten VMs do not page"
+    assert counts(days[1]) == {} and counts(days[6]) == {"OsPatchHostNotCollected": 5}
+    print("today's state: alerts on day 1, 3, 8, 15: " + ", ".join(str(sum(counts(days[d]).values())) for d in (0, 2, 7, 14))
+          + f" (messages a day: {', '.join(str(len(counts(days[d]))) for d in (0, 2, 7, 14))}); none resolves and fires again")
+
+    # One day without a report (day 9, the workstation off): only the stale rule fires, once, until the next report.
+    days, resolved = simulate(todays_state(16, missed=(9,)), rules, 16 * DAY - 1)
+    assert [r[:2] for r in resolved] == [("OsPatchReportStale", "")], resolved
+    assert 10 * DAY + 9 * 3600 <= resolved[0][2] <= 10 * DAY + 9 * 3600 + 20 * 60, resolved
+    assert days[9]["OsPatchReportStale"] == [""] and "OsPatchReportStale" not in counts(days[10])
+    assert counts(days[15]) == {"OsPatchHostNotCollected": 5, "OsPatchSecurityPendingWithoutAutomaticUpdates": 4,
+                                "OsPatchRebootPendingLong": 3}, days[15]
+    assert {n: v for n, v in counts(days[9]).items() if n != "OsPatchReportStale"} == counts(days[8]), "the others hold"
+
+    # The report stops: stale 36 hours after the last one, not before; never installed is stale too.
+    stopped = todays_state(8, stop=5)
+    observability = _observability()
+    last = report_times(5)[-1]
+    assert not observability.firing(rules["OsPatchReportStale"], stopped, last + 36 * 3600)
+    assert observability.firing(rules["OsPatchReportStale"], stopped, last + 37 * 3600 + 60)
+    assert observability.firing(rules["OsPatchReportStale"], [], 6 * DAY)
+
+    # A host that answers again leaves at its report; a reboot ends its part of the class alert at its report.
+    days, resolved = simulate(todays_state(17, back=("pbs", 16), rebooted=("pg-02", 15)), rules, 17 * DAY - 1)
+    assert {(n, k) for n, k, _ in resolved} == {("OsPatchHostNotCollected", "pbs")}, resolved
+    assert all(16 * DAY + 9 * 3600 <= t <= 16 * DAY + 9 * 3600 + 20 * 60 for _, _, t in resolved), resolved
+    assert days[16]["OsPatchRebootPendingLong"] == ["debian-service-vms", "k3s-servers", "postgresql-members"], "pg-03 still waits"
+
+    # Manual runs with push, hours apart, cannot raise OsPatchHostNotCollected for a host the timer collected yesterday.
+    manual = todays_state(3)
+    for labels, samples in manual:
+        if labels["__name__"] == "homelab_os_patch_host_collected" and labels["instance"] == "pve-lab":
+            samples[-1:] = [(samples[-1][0] + h * 3600, 0.0) for h in range(0, 4)]
+    days, _ = simulate(manual, {"OsPatchHostNotCollected": rules["OsPatchHostNotCollected"]}, 3 * DAY - 1)
+    assert "pve-lab" not in days[2]["OsPatchHostNotCollected"], days[2]
+
+
+def test_dashboard_host_table():
+    """The host table as the guide says: a host that stopped answering reads "not collected" with its value cells
+    empty (Last collected excepted); Reboot pending for is empty once Reboot required is no."""
+    observability = _observability()
+    board = json.loads((ROOT / "services/observability/dashboards/os-patching.json").read_text())
+    (table,) = [p for p in board["panels"] if p["type"] == "table"]
+    names = {o["matcher"]["options"]: i for i, o in enumerate(table["fieldConfig"]["overrides"])}
+    columns = dict(zip(["Collected", "OS", "Pending", "Security pending", "Reboot required", "Reboot pending for", "Kernel",
+                        "Automatic updates", "Last upgrade", "Last collected"], [t["expr"] for t in table["targets"]]))
+    assert set(names) <= set(columns)
+    # pbs answered on day 0 and 1, then stopped; pg-02 was rebooted on day 2.
+    series = todays_state(4, back=("pbs", 0), rebooted=("pg-02", 2))
+    for labels, samples in series:
+        if labels.get("instance") == "pbs" and labels["__name__"] == "homelab_os_patch_host_collected":
+            samples[:] = [(t, 1.0 if t < 2 * DAY else 0.0) for t, _ in samples]
+        if labels.get("instance") == "pbs" and labels["__name__"] != "homelab_os_patch_host_collected":
+            samples[:] = [(t, v) for t, v in samples if t < 2 * DAY]
+    at = 3 * DAY + 12 * 3600
+
+    def cell(column, host):
+        expr = columns[column].replace('class=~"$class"', 'class=~".+"')
+        values = [v for labels, v in observability.PromQL(expr).evaluate(series, at) if labels.get("instance") == host]
+        return values[0] if values else None
+
+    assert cell("Collected", "pbs") == 0 and cell("Pending", "pbs") is None and cell("Last upgrade", "pbs") is None
+    assert cell("Last collected", "pbs") is not None, "when it last answered"
+    assert cell("Collected", "pve-core") == 0 and cell("Pending", "pve-core") is None
+    assert cell("Reboot required", "pg-02") == 0 and cell("Reboot pending for", "pg-02") is None
+    assert cell("Reboot required", "pg-03") == 1 and cell("Reboot pending for", "pg-03") > 3 * DAY
+    assert cell("Pending", "pve-lab") == 1 and cell("Security pending", "pve-lab") == 3
 
 
 if __name__ == "__main__":

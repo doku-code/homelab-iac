@@ -6816,7 +6816,7 @@
     {
       "id": "GUIDE-operating-system-patching",
       "title": "Operating-system patching: how each class of host is patched, read and restarted",
-      "summary": "Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only report, its metrics, proposed alerts and what is not managed",
+      "summary": "Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only daily report, its metrics, alerts and dashboard, and what is not managed",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6830,9 +6830,12 @@
       "applies_to": [],
       "source_paths": [
         "services/os-patching/inventory.yaml",
+        "services/os-patching/os-patching-report.service",
+        "services/os-patching/os-patching-report.timer",
         "ansible/playbooks/report-os-patching.yml",
         "ansible/playbooks/files/os-patching-probe.py",
         "scripts/os-patching.py",
+        "services/observability/alerts.yml",
         "tests/os-patching.py"
       ],
       "last_verified": null,
@@ -6854,20 +6857,22 @@
       "version": null,
       "headings": [
         "Operating-system patching: how each class of host is patched, read and restarted",
-        "What is true today (2026-12-08, read from the repository, not from hosts)",
+        "What is true today (2026-12-08: the repository, and the lead's first report)",
         "Classes",
         "Reading the state: the read-only report",
         "Read-only; the NetBox inventory reaches every VM Git defines, proxmox-hosts.yml the five nodes, pbs.yml the PBS VM.",
         "One host first: the limit names localhost too, because the play that writes the report runs on the controller.",
         "Same as the first, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):",
+        "The daily timer",
         "Metrics",
-        "Proposed alerts (not applied)",
+        "Alerts and dashboard",
         "Open list: unmanaged or inconsistent, with the smallest correction",
         "Not verified"
       ],
       "relations": {
         "related": [
           "TASK-132",
+          "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
           "TASK-131",
           "TASK-130",
           "GUIDE-proxmox-hosts",
@@ -6876,13 +6881,20 @@
         ],
         "source_paths": [
           "services/os-patching/inventory.yaml",
+          "services/os-patching/os-patching-report.service",
+          "services/os-patching/os-patching-report.timer",
           "ansible/playbooks/report-os-patching.yml",
           "ansible/playbooks/files/os-patching-probe.py",
           "scripts/os-patching.py",
+          "services/observability/alerts.yml",
           "tests/os-patching.py"
         ]
       },
       "backrefs": [
+        {
+          "from": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
+          "field": "related"
+        },
         {
           "from": "TASK-132",
           "field": "related"
@@ -11650,6 +11662,59 @@
         {
           "from": "TASK-132",
           "field": "milestone"
+        }
+      ]
+    },
+    {
+      "id": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
+      "title": "ansible-core 2.21: inventory sources that fail to parse",
+      "summary": "ansible-core 2.21.7 (ansible 14.4.0): an unparsable inventory source only warns unless INVENTORY_ANY_UNPARSED_IS_FAILED is true; exit 1 then",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "ansible",
+        "inventory"
+      ],
+      "component": null,
+      "technology": "ansible-core",
+      "priority": null,
+      "milestone": null,
+      "source": "`ansible-config list` of the pinned ansible-core (its base.yml), and two runs of ansible-playbook --list-hosts",
+      "version": "2.21.7 (ansible 14.4.0, requirements-controller.txt)",
+      "headings": [
+        "ansible-core 2.21: inventory sources that fail to parse",
+        "Purpose",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-operating-system-patching"
+        ],
+        "related_tasks": [
+          "TASK-132"
+        ],
+        "related_implementations": [
+          "Makefile"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
         }
       ]
     },
@@ -22217,7 +22282,13 @@
           "TASK-130"
         ],
         "related_implementations": [
+          "Makefile",
           "services/os-patching/inventory.yaml",
+          "services/os-patching/os-patching-report.service",
+          "services/os-patching/os-patching-report.timer",
+          "services/observability/alerts.yml",
+          "services/observability/dashboards/os-patching.json",
+          "scripts/grafana-dashboards.py",
           "ansible/playbooks/report-os-patching.yml",
           "ansible/playbooks/files/os-patching-probe.py",
           "scripts/os-patching.py",
@@ -22229,6 +22300,7 @@
         ],
         "related_tests": [
           "tests/os-patching.py",
+          "tests/observability.py",
           "tests/stage-a.py"
         ],
         "milestone": [
@@ -22239,6 +22311,10 @@
         {
           "from": "GUIDE-operating-system-patching",
           "field": "related"
+        },
+        {
+          "from": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
+          "field": "related_tasks"
         }
       ]
     },
@@ -22385,6 +22461,7 @@
       "ARCH-platform"
     ],
     "cli-reference": [
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -22709,6 +22786,7 @@
     "ansible": [
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "TASK-009",
       "TASK-014",
       "TASK-015",
@@ -22849,6 +22927,7 @@
       "TASK-121"
     ],
     "cli": [
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -22987,6 +23066,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -23165,6 +23245,7 @@
       "INV-new-proxmox-cluster-inventory",
       "M000",
       "M013",
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "TASK-002",
       "TASK-003",
       "TASK-023",
@@ -23647,6 +23728,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",

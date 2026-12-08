@@ -5,9 +5,17 @@ report of ansible/playbooks/report-os-patching.yml as bounded metrics.
   os-patching.py table [--check]          write (or check) the generated table of docs/guides/operating-system-patching.md
   os-patching.py metrics REPORT [--out FILE] [--push]
                                           Prometheus text from .local/os-patching/report.json: one series per host and
-                                          measure, labels job, instance and class only (no package name, no version);
+                                          measure, labels job, instance and class only (no package name); two info
+                                          series per host carry its OS and its running and newest kernel as labels;
+                                          `host_collected` is 1 for a host that answered and 0 for one whose class
+                                          expects a result and that gave none (nothing for a host left out by design);
+                                          and the run's own series: its time and its count of hosts per state (a run
+                                          with --limit gives neither those nor the 0s).
                                           --push sends it to VictoriaMetrics' import API (scripts/job_metrics.py;
-                                          OS_PATCHING_METRICS_URL overrides the address, `off` disables the push)
+                                          OS_PATCHING_METRICS_URL overrides the address, `off` disables the push);
+                                          a failed push exits 1 with the reason; a report below the floor
+                                          (no host collected, or none from NetBox when netbox.yml is a source)
+                                          exits 3 after writing its hosts' series without the run's series
 
 Offline except --push. The class of a host is the inventory class one of whose groups the host is in (the report
 carries each host's groups), else the class that names the host; "unclassified" otherwise, which the guide's open list
@@ -109,7 +117,62 @@ def metrics(report: dict, inventory: dict) -> str:
                 continue
             lines.append(f"{PREFIX}{measure}{{{labels}}} {int(bool(value)) if kind == 'bool' else int(value)}")
         lines.append(f"{PREFIX}collected_timestamp_seconds{{{labels}}} {int(report['collected_at'])}")
-    return "\n".join(lines) + ("\n" if lines else "")
+        lines.append(f"{PREFIX}host_collected{{{labels}}} 1")
+        if entry.get("os", "").strip():
+            lines.append(f'{PREFIX}os_info{{{labels},os="{_quote(entry["os"].strip())}"}} 1')
+        kernel = probe.get("kernel") or {}
+        if kernel.get("running"):
+            newest = kernel.get("newest_installed") or "unknown"
+            lines.append(f'{PREFIX}kernel_info{{{labels},running="{_quote(kernel["running"])}",newest="{_quote(newest)}"}} 1')
+    if report.get("limit") or floor_problem(report, inventory):
+        # A run with --limit reached only part of the inventory on purpose, and a run below the floor says more about
+        # the workstation than about the hosts: the series of the hosts that answered, no absence, no freshness.
+        return "\n".join(lines) + ("\n" if lines else "")
+    states = {"collected": len(report.get("hosts", {})), "not_collected_expected": 0, "not_collected_by_design": 0}
+    groups = report.get("not_collected_groups", {})
+    for host in sorted(report.get("not_collected", [])):
+        name, wanted = expected(host, groups.get(host, []), inventory)
+        if wanted:
+            states["not_collected_expected"] += 1
+            lines.append(f'{PREFIX}host_collected{{job="{JOB}",instance="{host}",class="{name}"}} 0')
+        else:
+            states["not_collected_by_design"] += 1
+    lines.append(f'{PREFIX}report_timestamp_seconds{{job="{JOB}"}} {int(report["collected_at"])}')
+    for state, count in states.items():
+        lines.append(f'{PREFIX}report_hosts{{job="{JOB}",state="{state}"}} {count}')
+    return "\n".join(lines) + "\n"
+
+
+# The classes the static inventories supply (proxmox-hosts.yml, pbs.yml); every other collected class comes from
+# netbox.yml. tests/os-patching.py checks this against the inventory files.
+STATIC_CLASSES = ("proxmox-ve", "proxmox-backup-server")
+
+
+def floor_problem(report: dict, inventory: dict) -> str | None:
+    """Why a report is not a report, or None. No host collected: the workstation could not reach any (SSH, the
+    network, the unit's environment). With netbox.yml among the sources, no collected host of a class NetBox supplies:
+    NetBox answered with no host (an unparsable source is already fatal in the Make target). One host is the floor:
+    it catches an empty NetBox answer without failing a day on which most VMs are down, which the per-host alert
+    reports."""
+    hosts = report.get("hosts", {})
+    if not hosts:
+        return "no host collected"
+    if report.get("limit") or "netbox.yml" not in report.get("sources", []):
+        return None
+    if not {class_of(h, e.get("groups", []), inventory) for h, e in hosts.items()} - set(STATIC_CLASSES):
+        return "no host of a class NetBox supplies was collected: did netbox.yml return no host?"
+    return None
+
+
+def _quote(value) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def expected(host: str, groups: list[str], inventory: dict) -> tuple[str, bool]:
+    """The host's class, and whether that class expects a result from the report (`collected: true`, or unclassified)."""
+    name = class_of(host, groups, inventory)
+    item = next((c for c in inventory["classes"] if c["id"] == name), None)
+    return name, item is None or bool(item["collected"])
 
 
 def _job_metrics():
@@ -156,7 +219,15 @@ def main(argv: list[str] | None = None) -> int:
         job_metrics = _job_metrics()
         url = job_metrics.url_from("OS_PATCHING_METRICS_URL")
         if url:
-            job_metrics.push(text, url)
+            try:
+                job_metrics.push(text, url)
+            except (OSError, ValueError) as error:
+                print(f"push to {url} failed: {error}", file=sys.stderr)
+                return 1
+    problem = floor_problem(report, inventory)
+    if problem:
+        print(f"not a report ({problem}): no freshness and no host marked missing were written", file=sys.stderr)
+        return 3
     return 0
 
 
