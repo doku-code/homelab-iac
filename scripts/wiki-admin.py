@@ -288,6 +288,7 @@ VERIFY_REPORT = Path(__file__).resolve().parent.parent / ".local/wiki-verify.jso
 TREE_DEPTH, TREE_LIMIT = 10, 1000
 FRONT_MATTER = re.compile(r"\A---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\Z)")
 LEADING_H1 = re.compile(r"\A#[ \t]+(.+?)[ \t#]*(?:\r?\n|\Z)")
+LEADING_SETEXT_H1 = re.compile(r"\A([^\r\n]+)\r?\n=+[ \t]*(?:\r?\n|\Z)")  # storageFiles.ts, after the ATX form
 MD_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 MD_LINK = re.compile(r"(?<!!)\[((?:[^\[\]\n]|\[[^\]\n]*\])*)\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)")
 FENCE = re.compile(r"^ *(`{3,}|~{3,})")
@@ -498,9 +499,9 @@ def expected(raw):
         meta["title"] = json.loads(found.group(1)) if found and found.group(1).startswith('"') else (
             found.group(1).strip("'") if found else None)
     body = body.strip()
-    heading = LEADING_H1.match(body)
+    heading = LEADING_H1.match(body) or LEADING_SETEXT_H1.match(body)
     title = meta.get("title")
-    if heading:
+    if heading and heading.group(1).strip():
         title, body = heading.group(1).strip(), (body[heading.end():].strip() or body)
     return title, body
 

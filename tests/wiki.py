@@ -1359,6 +1359,11 @@ def bracket_rule():
     # The page title: Wiki.js's import takes the leading heading's raw text (storageFiles.ts takeLeadingH1); a later
     # heading is a section and is escaped.
     assert form("# T [x]\n\n## S [y]") == "# T [x]\n\n## S \\[y\\]"
+    # A setext H1 is the title too (takeLeadingH1 tries it after the ATX form), on both sides; a later one is a section.
+    assert form("---\ntitle: T\n---\n\nT [x]\n===\n\nbody [y]") == "---\ntitle: T\n---\n\nT [x]\n===\n\nbody \\[y\\]"
+    assert form("# T\n\nS [x]\n===") == "# T\n\nS \\[x\\]\n==="
+    assert admin.expected("---\ntitle: \"other\"\n---\n\nT [x]\n===\n\nbody [y]") == ("T [x]", "body [y]")
+    assert admin.expected("---\ntitle: \"other\"\n---\n\n# T [x]\n\nbody") == ("T [x]", "body")
     assert export.escaped_brackets(form("a [b] and `\\[c\\]`, [d [e]]")) == [(1, "[b]"), (1, "[d [e]]"), (1, "[e]")]
     # Nothing in this step stops the export: a chain of any length takes one pass, no pass limit to reach.
     long_chain = "a" + "".join(f"[{i}]" for i in range(200))

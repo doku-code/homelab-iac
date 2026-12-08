@@ -899,6 +899,7 @@ LIST_ITEM = re.compile(r"^([-*+]|\d{1,9}[.)])( +|$)")
 TASK_MARKER = re.compile(r"\[[ xX]\] ")
 HEADING_MARK = re.compile(r"^ {0,3}#{1,6}(?: +|$)")
 LEADING_H1 = re.compile(r"^#[ \t]+")
+SETEXT_H1_UNDERLINE = re.compile(r"^=+[ \t]*$")
 INLINE_DESTINATION = re.compile(r"\]\((?:<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
 BARE_URL = re.compile(r"(?:https?|ftp)://[^\s<>]*|www\.[^\s<>]*")
 
@@ -946,8 +947,12 @@ def inline_texts(text):
         first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
     while first < len(lines) and not lines[first].strip():
         first += 1
+    # the title (storageFiles.ts takeLeadingH1 takes its text as written, from the trimmed body): an ATX H1, else a
+    # setext one, its text over a line of `=`
     if first < len(lines) and LEADING_H1.match(lines[first].strip()):
-        first += 1  # the title (storageFiles.ts takeLeadingH1 takes its text as written)
+        first += 1
+    elif first + 1 < len(lines) and lines[first].strip() and SETEXT_H1_UNDERLINE.match(lines[first + 1]):
+        first += 2
     labels, blocks, block = set(), [], []
     fence, comment, html, code, depth_before, blank_before, item_indent = None, None, None, False, 0, True, None
     skip_next = False
