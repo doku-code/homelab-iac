@@ -234,23 +234,44 @@ def ci_base_image(publish_workflow):
 
 
 CURL_FLAGS = re.compile(r"-[fsSL]+|--fail|--silent|--show-error|--location")
+DOWNLOADED_TOOLS = {"GITLEAKS": 1, "HELM": 1}  # the image downloads exactly these, once each
+
+
+def _strict_check(tool: str, path: str) -> str:
+    return f"printf '%s  %s\\n' \"${tool}_SHA256\" {path} | sha256sum --check --strict"
 
 
 def download_problems(dockerfile: str) -> list[str]:
-    """The image's download rule (TASK-134 review r3): every download is `curl <-fsSL flags> -o <path> <one URL
-    containing ${<TOOL>_VERSION}>` (in either order), the very next `&&` command is
-    `printf '%s  %s\\n' "$<TOOL>_SHA256" <path> | sha256sum --check --strict` of the same TOOL (GITLEAKS for the
-    gitleaks release), ARG <TOOL>_SHA256 is 64 hex digits, and no earlier command names the path. No wget, no ADD of a
-    URL; curl elsewhere only as `curl --version` or in the apt-get install line."""
-    problems, seen = [], []
-    text = dockerfile.replace("\\\n", " ")
-    for line in text.splitlines():
-        if re.match(r"\s*(ADD|COPY)\b.*\b(https?|ftp)://", line, re.I):
-            problems.append(f"a URL in {line.split()[0]}: download it with curl and check it")
+    """The image's download rule (TASK-134 reviews r3, r4). Every download is `curl <-fsSL flags> -o <path> <one URL
+    containing ${<TOOL>_VERSION}>` (in either order), the very next `&&` command is `printf '%s  %s\\n'
+    "$<TOOL>_SHA256" <path> | sha256sum --check --strict` of the same TOOL (GITLEAKS for the gitleaks release), no
+    earlier command names the path, and the downloaded tools are exactly DOWNLOADED_TOOLS. The value the check reads is
+    the committed one: <TOOL>_SHA256 occurs on exactly two instruction lines, its `ARG <TOOL>_SHA256=<64 hex>` and its
+    check (no ENV, export or second ARG). Nothing can lose the check's failure or hide a download: a RUN that downloads
+    has no `;`, `||`, `&` and no `|` but the check's own; no heredoc RUN, no `# escape=` directive (continuations are
+    joined with blanks after the backslash allowed); no `://` on an instruction line but in the validated curl
+    commands (the FROM reference has no scheme); no wget, no ADD of a URL, no `COPY --from=` naming an image; curl
+    elsewhere only as `curl --version` or in the apt-get install line."""
+    problems, seen, tools, urls_ok = [], [], {}, []
+    if re.search(r"^#\s*escape\s*=", dockerfile, re.M | re.I):
+        problems.append("a `# escape=` directive: the rule reads `\\` as the escape character")
+    text = re.sub(r"\\[ \t]*\n", " ", dockerfile)
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    stages = {m.lower() for m in re.findall(r"^FROM\s+\S+\s+AS\s+(\S+)", text, re.M | re.I)}
+    for line in lines:
+        instruction = line.split()[0].upper()
+        if instruction in ("ADD", "COPY") and re.search(r"\b(https?|ftp)://", line, re.I):
+            problems.append(f"a URL in {instruction}: download it with curl and check it")
+        for source in re.findall(r"--from=(\S+)", line) if instruction in ("ADD", "COPY") else []:
+            if source.lower() not in stages:
+                problems.append(f"COPY --from={source}: not a stage of this file")
         if re.search(r"\bwget\b", line):
             problems.append(f"wget: {line.strip()[:80]}")
-    for run in re.findall(r"^RUN (.*)$", text, flags=re.M):
+        if instruction == "RUN" and "<<" in line:
+            problems.append(f"a heredoc RUN: {line.strip()[:80]}")
+    for run in [line[4:] for line in lines if line.split()[0].upper() == "RUN"]:
         commands = [c.strip() for c in run.split("&&")]
+        downloads = False
         for i, command in enumerate(commands):
             if not re.search(r"\bcurl\b", command):
                 seen.append(command)
@@ -258,6 +279,7 @@ def download_problems(dockerfile: str) -> list[str]:
             if command == "curl --version" or re.match(r"apt-get install [^;|`$()<>]*$", command):
                 seen.append(command)
                 continue
+            downloads = True
             try:
                 words = shlex.split(command)
             except ValueError:
@@ -268,47 +290,104 @@ def download_problems(dockerfile: str) -> list[str]:
             flags = [w for w in rest if w not in ("-o", path)]
             version = re.search(r"\$\{([A-Z0-9]+)_VERSION\}", urls[0]) if len(urls) == 1 else None
             if (not words or words[0] != "curl" or len(urls) != 1 or not path or not version
-                    or not all(CURL_FLAGS.fullmatch(f) for f in flags) or re.search(r"[|;<>`]|\$\(", command)):
+                    or not all(CURL_FLAGS.fullmatch(f) for f in flags) or re.search(r"[|;<>`&]|\$\(", command)):
                 problems.append(f"not `curl -fsSL -o <path> <one URL with ${{<TOOL>_VERSION}}>`: {command[:100]}")
                 continue
             tool = version.group(1)
+            tools[tool] = tools.get(tool, 0) + 1
+            urls_ok.append(urls[0])
             if "gitleaks" in urls[0] and tool != "GITLEAKS":
                 problems.append(f"the gitleaks download is versioned by {tool}_VERSION, not GITLEAKS_VERSION")
-            check = commands[i + 1] if i + 1 < len(commands) else ""
-            if check != f"printf '%s  %s\\n' \"${tool}_SHA256\" {path} | sha256sum --check --strict":
-                problems.append(f"{path}: the next command is not its strict check against ${tool}_SHA256: {check[:100]}")
-            if not re.search(rf"^ARG {tool}_SHA256=[0-9a-f]{{64}}$", dockerfile, re.M):
-                problems.append(f"{tool}_SHA256: no committed sha256")
+            following = commands[i + 1] if i + 1 < len(commands) else ""
+            if following != _strict_check(tool, path):
+                if "sha256sum" in following:
+                    problems.append(f"{path}: not its strict check against ${tool}_SHA256: {following[:100]}")
+                elif path in following:
+                    problems.append(f"{path} is used before its strict check: {following[:100]}")
+                else:
+                    problems.append(f"{path}: the next command is not its strict check: {following[:100]}")
             if any(path in earlier for earlier in seen):
                 problems.append(f"{path} is named before its download")
             seen.append(command)
+            name = f"{tool}_SHA256"
+            uses = sum(len(re.findall(rf"\b{name}\b", line)) for line in lines)
+            if uses != 2 or not any(re.fullmatch(rf"ARG {name}=[0-9a-f]{{64}}", line.strip()) for line in lines):
+                problems.append(f"{name} occurs {uses} times on instruction lines: exactly its ARG of 64 hex digits and "
+                                "its check, so the check reads the committed value")
+        if downloads:
+            checks = [c for c in commands if c.endswith("| sha256sum --check --strict")]
+            for command in commands:
+                masked = command.replace("| sha256sum --check --strict", "") if command in checks else command
+                if re.search(r"[;&|]", masked):
+                    problems.append(f"`;`, `||`, `&` or a `|` other than the check's in a RUN that downloads: {command[:100]}")
+    for line in lines:
+        rest = line
+        for url in urls_ok:
+            rest = rest.replace(url, "")
+        if "://" in rest:
+            problems.append(f"a URL outside the validated downloads: {line.strip()[:100]}")
+    if tools != DOWNLOADED_TOOLS:
+        problems.append(f"the downloaded tools are {tools}, not exactly {DOWNLOADED_TOOLS}")
     return problems
 
 
 def download_rule_cases(dockerfile: str) -> None:
-    """Copies of the Dockerfile that break the rule, each one refused."""
+    """Copies of the Dockerfile that break the rule, each one refused for its own reason."""
     helm = 'curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" -o /tmp/helm.tar.gz'
-    check = "printf '%s  %s\\n' \"$HELM_SHA256\" /tmp/helm.tar.gz | sha256sum --check --strict"
-    assert helm in dockerfile and check in dockerfile
+    check = _strict_check("HELM", "/tmp/helm.tar.gz")
+    run_helm = "RUN " + helm
+    assert helm in dockerfile and check in dockerfile and run_helm in dockerfile
     url = '"https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"'
+    hexes = "0" * 64
+    helm_block = dockerfile[dockerfile.index(run_helm):dockerfile.index("rm /tmp/helm.tar.gz") + len("rm /tmp/helm.tar.gz\n")]
     cases = {
-        "curl piped to tar": dockerfile.replace(helm, f"curl -fsSL {url} | tar -xz -C /tmp"),
-        "--output": dockerfile.replace(helm, f"curl -fsSL {url} --output /tmp/helm.tar.gz"),
-        "-Lo": dockerfile.replace(helm, f"curl -fsSLo /tmp/helm.tar.gz {url}"),
-        "wget": dockerfile.replace(helm, f"wget -q -O /tmp/helm.tar.gz {url}"),
-        "ADD with a URL": dockerfile.replace("RUN curl -fsSL \"https://get.helm.sh",
-                                             "ADD https://get.helm.sh/helm.tar.gz /tmp/x.tar.gz\nRUN curl -fsSL \"https://get.helm.sh"),
-        "a second URL": dockerfile.replace(helm, helm + " -O https://example.invalid/x"),
-        "another tool's ARG": dockerfile.replace(check, check.replace("$HELM_SHA256", "$GITLEAKS_SHA256")),
-        "bash <path> before the check": dockerfile.replace(helm, helm + " && \\\n    bash /tmp/helm.tar.gz"),
-        "gitleaks bound to another ARG": dockerfile.replace('"$GITLEAKS_SHA256" /tmp/gitleaks.tar.gz',
-                                                            '"$HELM_SHA256" /tmp/gitleaks.tar.gz'),
-        "no strict": dockerfile.replace(check, check.replace(" --strict", "")),
-        "check not next": dockerfile.replace(helm, helm + " && \\\n    true"),
+        "curl piped to tar": (dockerfile.replace(helm, f"curl -fsSL {url} | tar -xz -C /tmp"), "not `curl -fsSL"),
+        "--output": (dockerfile.replace(helm, f"curl -fsSL {url} --output /tmp/helm.tar.gz"), "not `curl -fsSL"),
+        "-Lo": (dockerfile.replace(helm, f"curl -fsSLo /tmp/helm.tar.gz {url}"), "not `curl -fsSL"),
+        "a second URL": (dockerfile.replace(helm, helm + " -O https://example.invalid/x"), "not `curl -fsSL"),
+        "wget": (dockerfile.replace(helm, f"wget -q -O /tmp/helm.tar.gz {url}"), "wget:"),
+        "ADD with a URL": (dockerfile.replace(run_helm, "ADD https://get.helm.sh/helm.tar.gz /tmp/x.tar.gz\n" + run_helm),
+                           "a URL in ADD"),
+        "another tool's ARG": (dockerfile.replace(check, check.replace("$HELM_SHA256", "$GITLEAKS_SHA256")),
+                               "not its strict check against $HELM_SHA256"),
+        "no --strict": (dockerfile.replace(check, check.replace(" --strict", "")), "not its strict check against $HELM_SHA256"),
+        "gitleaks bound to another ARG": (dockerfile.replace('"$GITLEAKS_SHA256" /tmp/gitleaks.tar.gz', '"$HELM_SHA256" /tmp/gitleaks.tar.gz'),
+                                          "not its strict check against $GITLEAKS_SHA256"),
+        "bash <path> before the check": (dockerfile.replace(helm, helm + " && \\\n    bash /tmp/helm.tar.gz"),
+                                         "/tmp/helm.tar.gz is used before its strict check"),
+        "check not next": (dockerfile.replace(helm, helm + " && \\\n    true"), "the next command is not its strict check"),
+        "named before its download": (dockerfile.replace(run_helm, "RUN ls /tmp/helm.tar.gz\n" + run_helm),
+                                      "/tmp/helm.tar.gz is named before its download"),
+        "gitleaks versioned by another variable": (dockerfile.replace("v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}",
+                                                                      "v${HELM_VERSION}/gitleaks_${HELM_VERSION}"),
+                                                   "versioned by HELM_VERSION, not GITLEAKS_VERSION"),
+        "export of the checksum": (dockerfile.replace(run_helm, f"RUN export HELM_SHA256={hexes} && " + helm),
+                                   "HELM_SHA256 occurs 3 times"),
+        "ENV of the checksum": (dockerfile.replace(run_helm, f"ENV HELM_SHA256={hexes}\n" + run_helm),
+                                "HELM_SHA256 occurs 3 times"),
+        "a second ARG": (dockerfile.replace(run_helm, f"ARG HELM_SHA256={hexes}\n" + run_helm), "HELM_SHA256 occurs 3 times"),
+        "; true masks the check": (dockerfile.replace("chmod 0755 /usr/local/bin/helm", "chmod 0755 /usr/local/bin/helm; true"),
+                                   "in a RUN that downloads"),
+        "|| true": (dockerfile.replace("chmod 0755 /usr/local/bin/helm", "chmod 0755 /usr/local/bin/helm || true"),
+                    "in a RUN that downloads"),
+        "a background &": (dockerfile.replace("chmod 0755 /usr/local/bin/helm", "chmod 0755 /usr/local/bin/helm &"),
+                           "in a RUN that downloads"),
+        "blanks after a backslash hide `; true`": (dockerfile.replace(check + " && \\\n", check + " && \\  \n    true; true && \\\n"),
+                                                   "in a RUN that downloads"),
+        "a heredoc RUN": (dockerfile.replace(run_helm, "RUN <<EOF\ncurl -fsSL https://get.helm.sh/x | tar -xz\nEOF\n" + run_helm),
+                          "a heredoc RUN"),
+        "an escape directive": ("# escape=`\n" + dockerfile, "`# escape=` directive"),
+        "a URL elsewhere": (dockerfile.replace(run_helm, "RUN python3 -c \"import urllib.request as u; u.urlretrieve('https://x.invalid/t', '/t')\"\n"
+                                               + run_helm), "a URL outside the validated downloads"),
+        "COPY --from an image": (dockerfile.replace(run_helm, "COPY --from=docker.io/library/alpine:3 /bin/busybox /bin/\n" + run_helm),
+                                 "COPY --from=docker.io/library/alpine:3: not a stage"),
+        "a third download": (dockerfile + helm_block.replace("/tmp/helm.tar.gz", "/tmp/helm2.tar.gz"),
+                             "the downloaded tools are {'GITLEAKS': 1, 'HELM': 2}"),
     }
-    for name, copy_ in cases.items():
+    for name, (copy_, reason) in cases.items():
         assert copy_ != dockerfile, f"the case {name!r} changed nothing"
-        assert download_problems(copy_), f"the download rule accepts {name}"
+        found = download_problems(copy_)
+        assert any(reason in problem for problem in found), f"the download rule's case {name!r}: {reason!r} not in {found}"
 
 
 def trusted_images(variables):
