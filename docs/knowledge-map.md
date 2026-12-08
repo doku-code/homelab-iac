@@ -321,6 +321,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | REF-wiki-js-3-4-requirements-container-settings-and-migration-fr | library-reference | current | 3.4.0 | [Wiki.js 3.4: requirements, container settings and migration from 2.x](reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr.md) |
 | REF-wiki-js-3-5-git-storage-navigation-and-metrics | library-reference | current | 3.5.0 | [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md) |
 
+### Wiki.js front-end Markdown renderer (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-attrs 5.0.1)
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it | api-reference | current | Wiki.js 3.8.1 (frontend/package.json pins the three packages above) | [Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs](reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md) |
+
 ### Windmill (Community Edition), VictoriaMetrics
 
 | ID | Type | Status | Version | Title |
@@ -504,7 +510,7 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: GUIDE-alerts, TASK-018, TASK-021
-- **external**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
 - **forward-auth**: TASK-027
@@ -549,6 +555,7 @@ _No commit records. Generate with `harness history sync`._
 - **management**: ADR-002, ADR-009
 - **map**: GUIDE-home, GUIDE-map-architecture, GUIDE-map-ci-cd, GUIDE-map-decisions, GUIDE-map-dependencies, GUIDE-map-deployment, GUIDE-map-history, GUIDE-map-identity, GUIDE-map-infrastructure, GUIDE-map-network, GUIDE-map-operations, GUIDE-map-services
 - **maps**: TASK-035
+- **markdown**: REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it
 - **mcp**: ADR-027, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-096
 - **media**: GUIDE-media-stack, TASK-036
 - **merge-gate**: INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-090, TASK-118, TASK-119
@@ -593,7 +600,7 @@ _No commit records. Generate with `harness history sync`._
 - **records**: TASK-114
 - **recovery**: ADR-020, ADR-024, ARCH-backup-and-recovery, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
-- **reference**: DOC-infrastructure-inventory, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **registry**: TASK-114
 - **release**: TASK-110
 - **releases**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
@@ -634,8 +641,8 @@ _No commit records. Generate with `harness history sync`._
 - **victoriametrics**: TASK-034, TASK-046
 - **vision**: DOC-project-overview
 - **vm**: REF-truenas-25-10-7-virtual-machine-api
-- **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
-- **wikijs**: ADR-029, TASK-111, TASK-129
+- **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-029, TASK-035, TASK-088
+- **wikijs**: ADR-029, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-111, TASK-129
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
@@ -684,6 +691,7 @@ _No commit records. Generate with `harness history sync`._
 - **TrueNAS SCALE JSON-RPC API**: REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries
 - **TrueNAS middleware JSON-RPC API (WebSocket)**: REF-truenas-25-10-7-virtual-machine-api
 - **Wiki.js**: REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics
+- **Wiki.js front-end Markdown renderer (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-attrs 5.0.1)**: REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it
 - **Windmill (Community Edition), VictoriaMetrics**: REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **ansible-core**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse
 - **bpg/proxmox OpenTofu provider, Proxmox VE storage API**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file

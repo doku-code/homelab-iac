@@ -239,7 +239,7 @@ classes:
       blast radius of any host.
     window: none defined
     proposal: announced, after a configuration backup, with Forgejo's dependants (CI, Argo CD) idle
-    pending_reboot: the web interface; the TrueNAS exporter reports truenas_info{version} only
+    pending_reboot: the web interface; the TrueNAS exporter reports `truenas_info{version}` only
     last_patch: the web interface's update history; truenas_info's version change in VictoriaMetrics
     collected: false
     not_collected_because: an appliance outside the Ansible inventories; its web interface
