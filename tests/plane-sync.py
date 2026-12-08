@@ -29,6 +29,9 @@ FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 spec = importlib.util.spec_from_file_location("plane_sync", ROOT / "scripts/plane-sync.py")
 ps = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ps)
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
 MAKEFILE = (ROOT / "Makefile").read_text()
@@ -554,7 +557,7 @@ def test_make_targets():
         def make(*args, environment=None):
             log.write_text("")
             env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
-                   "FAKE_PLANE_STORE": str(store), "PLANE_SYNC_HARNESS": "true", **windmill.env,
+                   "FAKE_PLANE_STORE": str(store), "PLANE_SYNC_HARNESS": "true", **windmill.env, **plane_writes.env(),
                    "WINDMILL_TOKEN": "placeholder-windmill-token",
                    **(environment or {})}
             result = subprocess.run(["make", "--no-print-directory", "-s", f"DOKU_SECRETS={secrets}", f"PLANE_SYNC_REPORT={report}",
@@ -777,17 +780,23 @@ def test_routing():
 def test_cutover_switch():
     """TASK-097: services/plane/projects.yaml `writes: disabled` turns every Plane-writing target off (a refusal naming
     the cutover, nothing sent, nothing queued) and the plans into a 'disabled' line; plane-export still reads. The
-    committed file says `writes: enabled` on one line, the line the cutover commit changes."""
+    committed file has exactly one `writes:` line, enabled before the cutover and disabled from its commit on (the one
+    line the cutover commit changes, and its revert the rollback's): this test passes on both sides of it, and the
+    refusal agrees with the committed value. The other test worlds write whichever value it is (plane_writes)."""
     plane_projects = ps.plane_projects
-    committed = (ROOT / "services/plane/projects.yaml").read_text()
-    assert committed.count("\nwrites: enabled\n") == 1 and "writes: disabled" not in committed.replace("`writes: disabled`", "")
-    assert plane_projects.writes_refusal() is None, "off by default until the cutover commit"
-    assert plane_projects.problems({**plane_projects.load(), "writes": "off"}), "only enabled or disabled"
+    committed_path = ROOT / "services/plane/projects.yaml"
+    committed = committed_path.read_text()
+    values = re.findall(r"^writes:[ \t]*(\S*)[ \t]*$", committed, re.M)
+    assert len(values) == 1 and values[0] in ("enabled", "disabled"), f"exactly one writes: line, enabled or disabled: {values}"
+    refusal = plane_projects.writes_refusal(plane_projects.load(committed_path))
+    assert (refusal == plane_projects.CUTOVER) if values[0] == "disabled" else refusal is None, (values, refusal)
+    assert plane_projects.problems({**plane_projects.load(committed_path), "writes": "off"}), "only enabled or disabled"
+    assert plane_projects.writes_refusal() is None, "this process reads the enabled copy (tests/fixtures/plane_writes.py)"
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         log, secrets = fake_secrets(tmp)
         config = tmp / "projects.yaml"
-        config.write_text(committed.replace("\nwrites: enabled\n", "\nwrites: disabled\n"))
+        config.write_text(re.sub(r"^writes:.*$", "writes: disabled", committed, flags=re.M))
         store, report, state = tmp / "store.json", tmp / "report.json", tmp / "state"
         env = {"PATH": "/usr/bin:/bin", "HOME": directory, "PYTHONPATH": str(FAKE_SDK), "FAKE_PLANE_STORE": str(store),
                "PLANE_SYNC_HARNESS": "true", "PLANE_PROJECTS_CONFIG": str(config), "PLANE_SYNC_DIR": str(state),

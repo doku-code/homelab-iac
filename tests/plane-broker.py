@@ -41,6 +41,9 @@ sys.path.insert(1, str(ROOT / "scripts"))
 import plane_broker  # noqa: E402
 from doku_plane import stamp as fake_stamp  # noqa: E402
 import plane_projects  # noqa: E402
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 
 READY_LABEL = plane_broker.READY_LABEL
 BLOCKED = "Blocked / Waiting for Approval"
@@ -93,7 +96,7 @@ class World:
         os.chmod(self.relay / "lead-uid", 0o644)
         self.seq = 0
         # Trusted authors pinned by user id: the fake's operator and automation account are both aaaaaaaa-0000-4000-8000-000000000001.
-        config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+        config = plane_writes.enabled()
         config["trusted_authors"] = {"operator": "aaaaaaaa-0000-4000-8000-000000000001", "automation": "aaaaaaaa-0000-4000-8000-000000000001"}
         self.projects = self.tmp / "projects.yaml"
         self.projects.write_text(yaml.safe_dump(config))
@@ -972,7 +975,7 @@ def test_agent_worker_prepare():
             os.chmod(path, mode)
         (relay / "lead-uid").write_text(f"{os.getuid()}\n")
         os.chmod(relay / "lead-uid", 0o644)
-        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1",
+        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1", **plane_writes.env(),
                "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_GROUP": group,
                # Ignored: the relay is fixed in the script, whatever the environment says.
                "PLANE_RELAY_ROOT": str(tmp / "forged"), "PLANE_RELAY_OWNER_UID": str(os.getuid())}

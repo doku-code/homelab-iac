@@ -35,6 +35,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
@@ -79,7 +81,7 @@ class World:
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
                     "PLANE_SYNC_HARNESS": "true", "TEST_PLANE_RELAY_ROOT": str(tmp / "relay"),
-                    "PLANE_BROKER_METRICS_URL": "off"}
+                    "PLANE_BROKER_METRICS_URL": "off", **plane_writes.env()}
 
     def run(self, script, *args, env=None):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], capture_output=True, text=True,
@@ -895,7 +897,7 @@ def migration_world():
             store["items"][key].update(project="HOMEL", sequence_id=n)
         store["seq"] = {"HOMEL": len(store["items"])}
     w.edit(legacy)
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     config["trusted_authors"]["automation"] = AUTOMATION
     w.config = w.tmp / "projects.yaml"
     w.config.write_text(yaml.safe_dump(config))
@@ -1253,7 +1255,7 @@ def test_project_conflict():
         store["projects"]["IAC"]["name"] = "Infrastructure"
         store["foreign_projects"] = ["TOFU", "RENO", "IAC"]
     w.edit(people)
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     (w.tmp / "projects.yaml").write_text(yaml.safe_dump({**config, "adopt": ["RENO", "IAC"]}))
     w.env["PLANE_PROJECTS_CONFIG"] = str(w.tmp / "projects.yaml")
     members = copy.deepcopy(w.plane()["project_members"])
@@ -1425,7 +1427,7 @@ def test_cycle():
     assert json.loads((w.state / "cycle.json").read_text())["at"] == cycle["started_at"] <= board["read_at"], \
         "the next cycle starts from this one's start: a change made while it read the boards is not lost"
     # The automation account is a trusted author, but its own comments are never an operator decision.
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     config["trusted_authors"]["automation"] = AUTOMATION
     (w.tmp / "projects.yaml").write_text(yaml.safe_dump(config))
     w.edit(lambda s: s["items"]["TASK-904"]["comments"].append({"id": "c-auto", "actor": AUTOMATION, "key": None,
@@ -1468,7 +1470,7 @@ def test_agent_worker():
             path.chmod(0o755)
         brief = tmp / "brief.md"
         brief.write_text("brief\n")
-        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1",
+        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1", **plane_writes.env(),
                "AGENT_WORKER_ROOT": str(area), "PLANE_TASK_PYTHON": str(recorder), "DOKU_SECRETS": "fake-secrets --config x"}
 
         def worker(*args, **extra):
@@ -1552,7 +1554,7 @@ def test_windmill():
             shutil.copytree(FIXTURE, root)
             shutil.copytree(ROOT / "scripts", root / "scripts")
             (root / "services/plane").mkdir(parents=True)
-            shutil.copy(ROOT / "services/plane/projects.yaml", root / "services/plane/projects.yaml")
+            shutil.copy(plane_writes.path(), root / "services/plane/projects.yaml")
             return root
 
         def install(root, lib):  # the pinned SDK: here, the fake (the script gives plane-sync a clean environment)
