@@ -390,6 +390,9 @@ jobs:
       - name: Test the dependency coverage inventory (nothing deployed left out of it) offline
         run: .venv/bin/python tests/renovate-coverage.py
 
+      - name: Test the version metrics, their dashboard and the software-lifecycle alerts offline
+        run: .venv/bin/python tests/versions.py
+
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 

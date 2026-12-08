@@ -66,13 +66,14 @@
         icon: openproject.png
         href: https://openproject.doku-lab.net
         description: Engineering management · projects and work packages
-    # Renovate has no interface of its own: the card opens the bot's Forgejo page (its pull requests and
-    # activity); its status line is the last run of the CronJob (metrics/sources.json, kind "cronjob").
+    # Renovate has no interface of its own: the card opens the version dashboard (TASK-131: per component the pin,
+    # upstream, pending pull requests, what runs; it links the bot's Forgejo page); its status line is the last run
+    # of the CronJob (metrics/sources.json, kind "cronjob").
     - Renovate:
         id: renovate-service
         icon: renovate.png
-        href: https://git.doku-lab.net/doku-renovate
-        description: Dependency updates · pull requests, never merges
+        href: https://grafana.doku-lab.net/d/versions
+        description: Dependency updates · versions dashboard, never merges
     - Phase:
         id: phase-service
         icon: phase.png
