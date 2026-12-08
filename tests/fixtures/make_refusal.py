@@ -10,14 +10,15 @@ deploy or write the secret store. So every run here also gets an environment bui
 - make variables on the command line pointing the Makefile's own tool paths at stubs: VENV (and so ANSIBLE,
   PLANE_OBJECTS, DOKU_SECRETS and every `$(VENV)/bin/...`), TOFU and CONTROLLER_PYTHON;
 - HOME: an empty temporary directory (no kubeconfig, no Phase or SSH configuration under it); no KUBECONFIG, no
-  DBUS_* (no keyring), no MAKE* variable except the approving MAKEFLAGS of the second run.
+  DBUS_* (no keyring), no MAKE* variable except the approving MAKEFLAGS of the second run (reaper.run adds only
+  its process mark).
 Each target is run twice, once without approval and once approving it in the environment and in MAKEFLAGS; both must
 be refused by its approval check and leave the marker absent.
 """
-import os
-import subprocess
 import tempfile
 from pathlib import Path
+
+import reaper  # tests/fixtures: make and whatever it starts end together on a timeout
 
 STUBS = ("kubectl", "helm", "ssh", "phase", "ansible-playbook", "tofu", "terraform", "curl", "python", "python3")
 STUB_EXIT = 97
@@ -43,7 +44,7 @@ def refused(root: Path, target: str, guard: str) -> None:
         scratch = {"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
         for env in (scratch, {**scratch, guard: "yes", "MAKEFLAGS": f"{guard}=yes"}):
             assert argv[-1] == f"{guard}=", argv  # the override, before the approving run
-            result = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=120)
+            result = reaper.run(argv, capture_output=True, text=True, env=env, timeout=120)
             assert result.returncode != 0 and "Approve" in result.stderr + result.stdout, \
                 (target, env.get(guard), result.stdout[-500:], result.stderr[-500:])
             assert not marker.exists(), f"{target}: a stubbed tool ran: {marker.read_text()}"
