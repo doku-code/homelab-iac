@@ -33,7 +33,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | M024 | active | high | [CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](../milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md) | blocked: 1, in-progress: 3, planned: 8 | Measured CI capacity for four parallel workstreams: a general-purpose runner pool with pve-lab, trusted publication kept apart, prebuilt runtime images, caching, leaner workflows, runner observability. |
 | M025 | active | high | [OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](../milestones/M025-openproject-replaces-plane-native-mcp-project-hierarchy-and.md) | in-progress: 5, planned: 2 | Replace Plane with self-hosted OpenProject Community Edition on k3s: deployment, migration of every task record, native MCP for lead and workers, cutover, Plane retirement |
 | M026 | active | high | [Platform accessibility and authentication: every service reachable, signed in and verified as a person uses it](../milestones/M026-platform-accessibility-and-authentication-every-service-reac.md) | in-progress: 5, planned: 1 | Inventory, Homepage, DNS, TLS and routes, Authentik, machine credentials, request logs and synthetic checks, so that each service is usable by its human and automated consumers |
-| M027 | active | high | [Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance](../milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md) | completed: 1, in-progress: 8, planned: 4 | Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection |
+| M027 | active | high | [Engineering assurance: verified SDK adoption, shared engineering standards, documentation publication and CI performance](../milestones/M027-engineering-assurance-verified-sdk-adoption-shared-engineeri.md) | completed: 1, in-progress: 9, planned: 4 | Audit what the program built against what is used; then one shared toolkit, Git documentation published to Wiki.js, meaningful releases, and measured CI performance with regression detection |
 | M011 | planned | medium | [Ceph and infrastructure expansion](../milestones/M011-ceph-and-expansion.md) | none | With enough hosts and NVMe devices, Ceph (RBD, CephFS) provides distributed storage through CSI, selected PVCs migrate to it and PostgreSQL replicas spread across hosts. |
 | M012 | planned | medium | [Backups and finalization](../milestones/M012-backups-and-finalization.md) | planned: 3 | Persistent data is inventoried and backed up to TrueNAS with tested, database-aware restores, and the obsolete infrastructure is retired. |
 | M020 | planned | high | [Independent sandbox consumer](../milestones/M020-independent-sandbox-consumer.md) | planned: 1 | Program M05: a separate infrastructure repository consumes only published SDK artifacts, never homelab-iac internals. |
@@ -87,6 +87,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | TASK-118 | in-progress | high | M024 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | The gate and the workers' local runs get an enforced CPU and memory budget, the gate's stacked parallelism and repeated work are audited and removed without weakening a check, heavy validation moves to runner capacity with evidence bound to the candidate, and the gate report gains CPU time, process peak and repeated work |
 | TASK-120 | in-progress | high | M024 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | The workstation is the only managed host without Alloy, so the 2026-12-07 saturation was invisible; host metrics and system logs only, and a CPU and swap alert |
 | TASK-121 | in-progress | medium | M016 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | One dry-run-first command removes an integration worktree under .local/integrate/ and its branch only when merged into main or named, never with uncommitted work |
+| TASK-129 | in-progress | medium | M027 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-charcoal-titanium-theme-through-its-supported.md) | The wiki's theme as data: Wiki.js theme settings from the shared tokens and a small content-variable stylesheet, set by wiki-admin.py with plan, apply and read-back. |
 | TASK-019 | blocked | high | M008 | [Phase on k3s with the shared PostgreSQL and migration from Infisical](../tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md) | Phase Console v2.79.0 runs on k3s with its database on the shared PostgreSQL; scripts/secrets.py selects the store, migrates and verifies; cutover waits for the operator's Phase account. |
 | TASK-030 | blocked | medium | M013 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) | NetBox holds named hardware models, ports, hardware facts, the cables the switch announces and what every guest is, draws diagrams through plugins, and the roots check their plans against it. |
 | TASK-035 | blocked | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) | docs/hubs holds one map per question, with tables and diagrams generated from the repository's own files; the Forgejo wiki opens on docs/home.md and lists the maps in its sidebar. |
@@ -405,7 +406,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-proxmox-installation-media** [Proxmox installation media on the shared storage media](guides/proxmox-installation-media.md) (current) `guide, proxmox, storage, truenas` — The NFS storage media on the NAS holds every ISO, template and import image once; registration, privileges, adding and retiring images, audit, NAS outages, the lead's checklist
 - **GUIDE-tracing-a-failed-request** [Tracing a failed request](guides/tracing-a-failed-request.md) (current) `guide, observability, loki, logging, traefik, authentik` — From a time and a name to the Traefik or edge access line, the Authentik event and the application's log; what is redacted before Loki; the TASK-103 rollout checklist.
 - **GUIDE-truenas-metrics-alerts-and-apps-as-files** [TrueNAS: metrics, alerts, apps and storage as files](guides/truenas-metrics-alerts-and-apps-as-files.md) (current) `guide` — How the NAS is watched, and how its apps and its datasets, zvols and NFS shares are described, compared and applied from the repository
-- **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring, forgejo` — How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, access and backup.
+- **GUIDE-wiki** [Wiki.js documentation portal: publication, navigation, provenance, failure detection and access](guides/wiki.md) (current) `guide, wiki, ci, monitoring, forgejo` — How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, the Charcoal Titanium theme, access and backup.
 
 ### Project reference
 
@@ -418,7 +419,7 @@ _No commit records. Generate with `harness history sync`._
 ## By tag
 
 - **access**: TASK-007
-- **accessibility**: M026, TASK-099, TASK-100, TASK-104
+- **accessibility**: M026, TASK-099, TASK-100, TASK-104, TASK-129
 - **adguard**: TASK-022
 - **administration**: REF-openproject-18-admin-forms
 - **adoption**: INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, TASK-109
@@ -593,7 +594,7 @@ _No commit records. Generate with `harness history sync`._
 - **supply-chain**: ADR-028, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, TASK-113, TASK-119
 - **terraform**: ADR-003
 - **tests**: TASK-122, TASK-123
-- **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
+- **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039, TASK-129
 - **toolkit**: TASK-110
 - **traefik**: GUIDE-tracing-a-failed-request, TASK-021, TASK-022, TASK-042, TASK-103
 - **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, TASK-037, TASK-105
@@ -604,7 +605,7 @@ _No commit records. Generate with `harness history sync`._
 - **vision**: DOC-project-overview
 - **vm**: REF-truenas-25-10-7-virtual-machine-api
 - **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, TASK-029, TASK-035, TASK-088
-- **wikijs**: ADR-029, TASK-111
+- **wikijs**: ADR-029, TASK-111, TASK-129
 - **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
