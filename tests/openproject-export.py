@@ -148,6 +148,8 @@ def test_scratch_and_reader():
     tmp = Path(st.scratch.install()) / "scratch-export"
     code, out = export(clients["lead"], tmp, "--prefix", "scratch-")
     assert code == 0, out
+    assert written(tmp) == ["openproject-export-scratch-20261208T060000Z.json", "openproject-export-scratch-20261208T060000Z.md"], \
+        "a scratch export is named apart (it never satisfies the real hierarchy's freshness warning)"
     data = json.loads(next(tmp.glob("*.json")).read_text())
     assert data["prefix"] == "scratch-" and all(p["identifier"].startswith("scratch-") for p in data["projects"])
     assert {w["id"] for w in data["work_packages"]} >= set(wp.values())

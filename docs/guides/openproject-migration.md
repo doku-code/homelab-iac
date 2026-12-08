@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, openproject, program, migration]
 topics: [openproject, plane, migration, work-packages, mapping, verification]
 source_paths: [scripts/openproject-migrate.py, scripts/plane_content.py, scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/openproject-migrate.py, tests/fixtures/openproject]
@@ -364,10 +364,16 @@ fields, labels and users are the instance's, shared with the real run; versions 
 6. `make openproject-migrate-verify OPENPROJECT_PREFIX=scratch-`. Expected: `verify: equal`, exit 0.
 7. Read three work packages in the browser: one with a table and a task list (TASK-001), one with a Plane comment,
    one with a closed milestone. Check the source link opens the file at the commit and a linked document's wiki link its page.
-8. Remove the scratch hierarchy (nothing automates a deletion): Administration → Projects → `[scratch] DokuLab
-   Engineering — Program Management` → Delete; deleting the parent deletes its subprojects, their work packages,
-   relations, versions and project queries. Then delete the global queries named `[scratch] …` (Work packages →
-   saved views). Labels and users are shared with the real hierarchy and stay. `rm -r .local/openproject/scratch`.
+8. Take the scratch hierarchy out of the lead's queries by **archiving** it, the default (reversible, nothing
+   deleted): `make openproject-admin-scratch-archive-plan OPENPROJECT_PREFIX=scratch-`, then
+   `make openproject-admin-scratch-archive-apply OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=yes OPENPROJECT_PREFIX=scratch-`
+   ([cutover runbook](openproject-cutover-runbook.md#before-the-freeze), which lists the targets and the proof).
+   **Deleting** it (Administration → Projects → `[scratch] DokuLab Engineering — Program Management` → Delete, which
+   deletes its subprojects, their work packages, relations, versions and project queries; then the global queries
+   named `[scratch] …`; then `rm -r .local/openproject/scratch`) is not part of this run: it needs the operator's
+   explicit approval of the exact list (each project identifier from the archive plan and each query name), recorded
+   on its work package before anything is deleted, as the runbook says. Labels and users are shared with the real
+   hierarchy and stay either way.
 
 ## The real run
 

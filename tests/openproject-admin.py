@@ -643,6 +643,55 @@ code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
 check(code == 1 and "outside the scratch hierarchy (someone-else)" in out and not any(p.get("archived") for p in r.fake.projects.values()),
       f"a foreign subproject under the scratch parent stops everything ({code}; {lines(out, 'PROBLEM')})")
 
+# review round 2, finding 5: a partial list is never used, a target must carry the scratch tag, and a run that stops
+# half way (a failed PATCH, a read-back that differs) leaves the archived ones archived and a rerun resumes
+def scratch_world():
+    r = Run()
+    r.fake.structure_apply("scratch-")
+    parent_id = next(pid for pid, p in r.fake.projects.items()
+                     if p["identifier"] == "scratch-" + CONFIG["projects"]["parent"]["identifier"])
+    for pid, p in r.fake.projects.items():
+        if pid != parent_id and p["identifier"].startswith("scratch-"):
+            p["parent"] = parent_id
+    return r
+
+
+def archived_idents(r):
+    return {p["identifier"] for p in r.fake.projects.values() if p.get("archived")}
+
+
+def scratch_count(r):
+    return sum(p["identifier"].startswith("scratch-") for p in r.fake.projects.values())
+
+
+r = scratch_world()
+r.fake.short_collections = True
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 1 and "a partial list is not used" in err and not archived_idents(r),
+      f"a collection shorter than its total stops the run before any write ({code}; {err.strip()})")
+r = scratch_world()
+next(p for p in r.fake.projects.values() if p["identifier"] == "scratch-homelab-iac")["name"] = "homelab iac"
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 1 and "scratch-homelab-iac: PROBLEM its name does not start with '[scratch]'" in out and not archived_idents(r),
+      f"a target without the [scratch] tag stops the run before any write ({code}; {lines(out, 'PROBLEM')})")
+r = scratch_world()
+r.fake.fail("PATCH", r"^/api/v3/projects/\d+$", skip=1)
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+first = archived_idents(r)
+check(code == 1 and len(first) == 1 and "PATCH" in err and "500" in err,
+      f"a failed PATCH stops the run after the one archived before it ({code}; {err.strip()}; {first})")
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 0 and len(archived_idents(r)) == scratch_count(r) and f"{sorted(first)[0]}: archived\n" in out,
+      f"a rerun resumes: the archived one is skipped, the rest archived ({code}; {err.strip()}; {out})")
+r = scratch_world()
+r.fake.archive_ignored = {"scratch-homelab-iac"}
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 1 and "scratch-homelab-iac: archived but not listed as archived on reading back" in err
+      and "scratch-homelab-iac" not in archived_idents(r), f"a read-back that differs stops the run ({code}; {err.strip()})")
+r.fake.archive_ignored = set()
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 0 and len(archived_idents(r)) == scratch_count(r), f"and a rerun completes it ({code}; {err.strip()})")
+
 # the administrator's membership: deleted only when its links name the administrator and this DokuLab project
 r = Run()
 r("apply")

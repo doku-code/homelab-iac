@@ -135,7 +135,9 @@ def main(dry_run: bool = True, ownership: str = "git"):
     except BaseException:
         report(False)
         raise
-    report(True)
+    # A disabled run (the cutover, TASK-097) is not a healthy reconciliation: a schedule re-enabled by mistake after the
+    # cutover shows as failing on the dashboard.
+    report(outcome.get("mode") != "disabled")
     return outcome
 
 
