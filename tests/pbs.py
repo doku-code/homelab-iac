@@ -800,9 +800,16 @@ if command.startswith("cat "):
     sys.stdout.write(open(os.path.join(state_dir, "description.json")).read())
     sys.exit(0)
 saved = os.path.join(state_dir, "server.json")
+if command == "proxmox-backup-manager user list --output-format json":
+    users = json.load(open(saved))["state"]["user"] if os.path.exists(saved) else []
+    print(json.dumps(users))
+    sys.exit(0)
 if command.startswith("proxmox-backup-manager user list-tokens "):
-    assert command == "proxmox-backup-manager user list-tokens homepage@pbs --output-format json 2>/dev/null || true", command
-    tokens = json.load(open(saved))["tokens"] if os.path.exists(saved) else {}
+    assert command == "proxmox-backup-manager user list-tokens homepage@pbs --output-format json", command
+    if os.path.exists(os.path.join(state_dir, "fail-list-tokens")):
+        print("unable to acquire lock (synthetic)", file=sys.stderr)
+        sys.exit(255 if open(os.path.join(state_dir, "fail-list-tokens")).read() == "ssh" else 1)
+    tokens = json.load(open(saved))["tokens"]
     print(json.dumps([{"tokenid": t} for t in tokens if t.startswith("homepage@pbs!")]))
     sys.exit(0)
 assert command == "/usr/local/sbin/pbs-apply", command
@@ -906,8 +913,9 @@ def token_target(tmp):
     # Fresh: generated, stored, deploy next.
     ran, calls, first = run()
     assert ran.returncode == 0 and first and "next: make homepage-deploy" in ran.stdout, (ran.stdout, ran.stderr)
-    listed = "proxmox-backup-manager user list-tokens homepage@pbs --output-format json 2>/dev/null || true"
-    assert calls == [listed, "cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights, calls
+    users = "proxmox-backup-manager user list --output-format json"
+    listed = "proxmox-backup-manager user list-tokens homepage@pbs --output-format json"
+    assert calls == [users, "cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights, calls
     # Again: kept, nothing generated, the propagate flag corrected when someone changed it.
     state = fake_state()
     for acl in state["state"]["acl"]:
@@ -940,8 +948,17 @@ def token_target(tmp):
     store.write_text(json.dumps({k: v for k, v in values.items() if k != "HOMEPAGE_PBS_TOKEN"}))
     before = fake_state()["tokens"]
     ran, calls, none = run()
-    assert ran.returncode != 0 and none is None and calls == [listed] and fake_state()["tokens"] == before, (ran, calls)
+    assert ran.returncode != 0 and none is None and calls == [users, listed] and fake_state()["tokens"] == before, (ran, calls)
     assert "exists on 192.168.0.15 but /homepage holds no secret" in ran.stderr and "HOMEPAGE_PBS_TOKEN_ROTATE=yes" in ran.stderr
+    # The token list cannot be read (a lock, a PBM error, ssh failing): refused, nothing sent after it, the store unchanged;
+    # a failure is never read as "no token".
+    for how in ("pbm", "ssh"):
+        (server_dir / "fail-list-tokens").write_text(how)
+        ran, calls, none = run()
+        assert ran.returncode != 0 and none is None and calls == [users, listed] and fake_state()["tokens"] == before, (how, ran, calls)
+        assert "could not be read" in ran.stderr and "nothing done" in ran.stderr, ran.stderr
+        assert json.loads(store.read_text()) == {k: v for k, v in values.items() if k != "HOMEPAGE_PBS_TOKEN"}
+    (server_dir / "fail-list-tokens").unlink()
     store.write_text(json.dumps(values))
     # Only HOMEPAGE_PBS_TOKEN, only a token secret's shape, reaches the store: a value carrying a second line (another
     # key) is refused whole; another key beside a good one is refused and the run fails.

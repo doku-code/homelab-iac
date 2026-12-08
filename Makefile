@@ -3580,7 +3580,8 @@ homepage-pve-token:
 #   - /homepage holds its secret: kept (stored: true). A token missing on the server (rebuilt) is generated anew and
 #     its new secret replaces the store's useless one; a token that exists is never rotated.
 #   - /homepage holds none: generated when the server has no such token; when it has one, refused (another store
-#     selected, a key removed by hand: the working token is not deleted) unless HOMEPAGE_PBS_TOKEN_ROTATE=yes.
+#     selected, a key removed by hand: the working token is not deleted) unless HOMEPAGE_PBS_TOKEN_ROTATE=yes. The
+#     user is looked up first (user list) and its tokens only when it exists; any failure to read either refuses.
 #   - HOMEPAGE_PBS_TOKEN_ROTATE=yes: replaced (stored: false), the new secret stored.
 # Only HOMEPAGE_PBS_TOKEN is ever written, and only a value of a PBS token secret's shape (a UUID); the description is
 # refused unless it names exactly this user and token. Refuses when /homepage cannot be read. A failed run says what it
@@ -3618,21 +3619,25 @@ PBS_ANSWER_PY = import json, re, sys; \
 	refused and print("refused, not stored: %s (only HOMEPAGE_PBS_TOKEN of the shape of a token secret is stored); the token on PBS may now be useless: run this target again with HOMEPAGE_PBS_TOKEN_ROTATE=yes" % ", ".join(refused), file=sys.stderr); \
 	sys.exit("the server failed: %s" % answer.get("msg") if answer.get("failed") else (1 if refused else 0))
 PBS_SSH = ssh -o BatchMode=yes -i "$$key" -o IdentitiesOnly=yes root@$(PBS_HOST)
-# The server's tokens of the dashboard user on stdin (list-tokens JSON; empty when the user does not exist): exit 10 when
-# the dashboard token is among them.
-PBS_TOKEN_EXISTS_PY = import json, sys; \
-	text = sys.stdin.read().strip() or "[]"; \
-	sys.exit(10 if any(t.get("tokenid") == "$(PBS_DASHBOARD_TOKENID)" for t in json.loads(text)) else 0)
+# A JSON list of objects on stdin (proxmox-backup-manager ... --output-format json): exit 10 when one has PBS_LIST_KEY
+# equal to PBS_LIST_WANT, 0 when none has, 1 on anything else (empty, not JSON, not a list of objects).
+PBS_LISTED_PY = import json, os, sys; \
+	items = json.loads(sys.stdin.read()); \
+	isinstance(items, list) and all(isinstance(i, dict) for i in items) or sys.exit("not a list of objects"); \
+	sys.exit(10 if any(i.get(os.environ["PBS_LIST_KEY"]) == os.environ["PBS_LIST_WANT"] for i in items) else 0)
 homepage-pbs-token:
 	@test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes || (echo "Approve the dashboard's read-only token on Proxmox Backup Server with HOMEPAGE_PBS_TOKEN_APPROVED=yes" >&2; exit 1)
 	$(call PBS_WITH_KEY,rc=0; scripts/secrets.py run /homepage -- sh -c 'test -z "$${HOMEPAGE_PBS_TOKEN:-}" || exit 10' || rc=$$?; \
 	  if [ "$$rc" -eq 10 ]; then stored=true; elif [ "$$rc" -eq 0 ]; then stored=false; else echo "/homepage could not be read (exit $$rc): nothing done" >&2; exit 1; fi; \
 	  if [ "$(HOMEPAGE_PBS_TOKEN_ROTATE)" = yes ]; then stored=false; echo "HOMEPAGE_PBS_TOKEN_ROTATE=yes: the token is replaced"; \
 	  elif [ "$$stored" = true ]; then echo "HOMEPAGE_PBS_TOKEN is in the store: the token is not rotated; the user and the rights are checked"; \
-	  else trc=0; $(PBS_SSH) 'proxmox-backup-manager user list-tokens $(PBS_DASHBOARD_USER) --output-format json 2>/dev/null || true' \
-	    | $(VENV)/bin/python -c '$(PBS_TOKEN_EXISTS_PY)' || trc=$$?; \
+	  else urc=0; $(PBS_SSH) 'proxmox-backup-manager user list --output-format json' \
+	    | PBS_LIST_KEY=userid PBS_LIST_WANT='$(PBS_DASHBOARD_USER)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || urc=$$?; \
+	    trc=0; if [ "$$urc" -eq 10 ]; then $(PBS_SSH) 'proxmox-backup-manager user list-tokens $(PBS_DASHBOARD_USER) --output-format json' \
+	      | PBS_LIST_KEY=tokenid PBS_LIST_WANT='$(PBS_DASHBOARD_TOKENID)' $(VENV)/bin/python -c '$(PBS_LISTED_PY)' || trc=$$?; \
+	    elif [ "$$urc" -ne 0 ]; then echo "the server's users could not be read (exit $$urc): nothing done" >&2; exit 1; fi; \
 	    if [ "$$trc" -eq 10 ]; then echo "$(PBS_DASHBOARD_TOKENID) exists on $(PBS_HOST) but /homepage holds no secret for it: nothing done. Check the selected store (.local/secret-store) and the key; if the secret is really lost run again with HOMEPAGE_PBS_TOKEN_ROTATE=yes (then make homepage-deploy)" >&2; exit 1; \
-	    elif [ "$$trc" -ne 0 ]; then echo "the server's tokens could not be read: nothing done" >&2; exit 1; fi; fi; \
+	    elif [ "$$trc" -ne 0 ]; then echo "the tokens of $(PBS_DASHBOARD_USER) could not be read (exit $$trc): nothing done" >&2; exit 1; fi; fi; \
 	  description="$$($(PBS_SSH) 'cat $(PBS_DASHBOARD_DESCRIPTION)' | PBS_TOKEN_STORED=$$stored $(VENV)/bin/python -c '$(PBS_DESCRIPTION_PY)')" \
 	    || { echo "no usable description at $(PBS_DASHBOARD_DESCRIPTION) on $(PBS_HOST): nothing done (role pbs applied? make pbs-configure)" >&2; exit 1; }; \
 	  answer="$$(printf '%s' "$$description" | $(PBS_SSH) /usr/local/sbin/pbs-apply)" || true; \
