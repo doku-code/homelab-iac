@@ -1629,7 +1629,7 @@ postgresql-upgrade:
 # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on pg-01..03 into the Garage
 # bucket doku-pg-backup, encrypted on the members. Every target that reaches the members uses the access of
 # postgresql-configure (the OpenTofu inventory, SSH as the members' administrator, sudo): no root SSH, no new client.
-.PHONY: postgresql-backup-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
+.PHONY: postgresql-backup-check postgresql-backup-syntax-check postgresql-backup-secrets postgresql-backup-configure postgresql-restart-pending postgresql-backup-now postgresql-backup-expire postgresql-backup-size postgresql-backup-info postgresql-restore-drill
 POSTGRESQL_BACKUP_SECRETS := DOKU_PG_BACKUP_ACCESS_KEY_ID DOKU_PG_BACKUP_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 POSTGRESQL_DRILL_SECRETS := DOKU_PG_BACKUP_READ_ACCESS_KEY_ID DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY PG_BACKUP_CIPHER_PASS
 # `scripts/secrets.py run /postgresql` exports the whole path (superuser and replication passwords, the write key): the
@@ -1642,13 +1642,16 @@ POSTGRESQL_DRILL_ENV_FILTER = keep=" $(POSTGRESQL_DRILL_KEEP_ENV) $(POSTGRESQL_D
 POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
 
-# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax.
-postgresql-backup-check:
+# Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax. The
+# validation runs the syntax checks and each part of the test (POSTGRESQL_BACKUP_PART) as steps of their own (TASK-112).
+postgresql-backup-check: postgresql-backup-syntax-check
+	$(VENV)/bin/python tests/postgresql-backup.py
+
+postgresql-backup-syntax-check:
 	$(ANSIBLE) ansible/playbooks/configure-postgresql-backup.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restart-postgresql-pending.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/restore-drill-postgresql.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(ANSIBLE) ansible/playbooks/postgresql-backup-members.yml --syntax-check -i ansible/inventories/homelab.yml
-	$(VENV)/bin/python tests/postgresql-backup.py
 
 # The repository's encryption passphrase, made once (never replaced, never printed): store path /postgresql, a
 # bootstrap path of the recovery bundle. Export the bundle again afterwards (the guide's key custody).
