@@ -365,7 +365,8 @@ prometheus.relabel "garage" {
 }
 
 // Proxmox Backup Server (TASK-066), a VM on TrueNAS: its exporter (pbs-exporter, ansible/roles/pbs) answers this VM
-// only. Datastore size and use, the last backup and verification of each guest, the last result of each job.
+// only. Datastore size and use, the last backup and verification of each guest, the server's CPU, memory and system
+// disk. The exporter reports no job result (tests/pbs.py EXPORTER_METRICS).
 prometheus.scrape "pbs" {
 	targets = [
 		{"__address__" = "192.168.0.15:10019", "instance" = "pbs"},
@@ -380,7 +381,7 @@ prometheus.relabel "pbs" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|pbs_(up|version|size|used|available|snapshot_count|snapshot_vm_count|snapshot_vm_last_timestamp|snapshot_vm_last_verify|job_last_run_success|job_last_run_end_timestamp_seconds|host_disk_used|host_disk_total)"
+		regex         = "up|pbs_(up|version|size|used|available|snapshot_count|snapshot_vm_count|snapshot_vm_last_timestamp|snapshot_vm_last_verify|host_cpu_usage|host_memory_used|host_memory_total|host_disk_used|host_disk_total)"
 		action        = "keep"
 	}
 }

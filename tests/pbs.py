@@ -2213,6 +2213,69 @@ def alert_check():
             signals.signal(number, handler)
 
 
+# Every metric pbs-exporter 0.11.0 exposes (main.go, every prometheus.NewDesc, read 2026-12-08). No job result among
+# them: a rule on pbs_job_* would never fire (PBSJobFailed did, until TASK-127). A new version: read its main.go again.
+EXPORTER_VERSION = "0.11.0"
+EXPORTER_METRICS = {
+    "pbs_up", "pbs_version", "pbs_available", "pbs_size", "pbs_used", "pbs_snapshot_count", "pbs_snapshot_vm_count",
+    "pbs_snapshot_vm_incomplete_count", "pbs_snapshot_vm_last_timestamp", "pbs_snapshot_vm_last_verify",
+    "pbs_host_subscription_due_timestamp_seconds", "pbs_host_subscription_info", "pbs_host_subscription_status",
+    "pbs_host_cpu_usage", "pbs_host_memory_free", "pbs_host_memory_total", "pbs_host_memory_used", "pbs_host_swap_free",
+    "pbs_host_swap_total", "pbs_host_swap_used", "pbs_host_disk_available", "pbs_host_disk_total", "pbs_host_disk_used",
+    "pbs_host_uptime", "pbs_host_io_wait", "pbs_host_load1", "pbs_host_load5", "pbs_host_load15",
+}
+
+
+def alert_replays(rules):
+    """The rules of TASK-127 on replayed series, with the PromQL evaluator of tests/observability.py."""
+    obs = load("observability_rules", "tests/observability.py")
+    day, start = 86400, 20 * 86400  # a day boundary: start is 00:00 UTC
+    guest = {"job": "pbs", "instance": "pbs", "datastore": "main", "namespace": "doku-lab", "backup_type": "vm", "vm_id": "309", "vm_name": "guest"}
+
+    def verify(state):
+        return [obs.series_of(start, start + 8 * day, {"__name__": "pbs_snapshot_vm_last_verify", **guest}, state, step=240)]
+
+    def daily(failing_from=None, extra=()):
+        """Backups at 01:30 (and at the `extra` times), the verify job at 06:00; from `failing_from` on it fails."""
+        def state(t):
+            backups = [b for d in range(-1, 9) for b in (start + d * day + 5400,)] + list(extra)
+            newest = max(b for b in backups if b <= t)
+            verified = [v for d in range(-1, 9) for v in (start + d * day + 21600,) if newest <= v <= t]
+            if not verified:
+                return 0.0
+            return 0.0 if failing_from is not None and verified[0] >= failing_from else 1.0
+        return state
+
+    rule = rules["PBSBackupNotVerified"]
+    every = lambda series, since, until: next((at for at in range(since, until, 1800) if obs.firing(rule, series, at)), None)  # noqa: E731
+    # A week of good days; then one with a backup by hand at 14:00, unverified until 06:00 the next day: silent.
+    assert every(verify(daily()), start + day, start + 8 * day) is None
+    assert every(verify(daily(extra=[start + 3 * day + 50400])), start + day, start + 8 * day) is None
+    # One failed verification (day 3, 06:00), the next day's backup verified ok: fires at 03:30 on day 4, before that
+    # verification, and is no longer active once it is ok.
+    once = daily(failing_from=start + 3 * day + 21600)
+    one_bad = lambda t: 1.0 if t >= start + 4 * day + 21600 else once(t)  # noqa: E731
+    at = every(verify(one_bad), start + day, start + 8 * day)
+    assert at is not None and start + 4 * day + 3 * 3600 <= at <= start + 4 * day + 4 * 3600, ("first firing, hours", at and (at - start) / 3600)
+    assert not obs.firing(rule, verify(one_bad), start + 4 * day + 7 * 3600)
+    # Verification failing from day 3 on, or the verify job stopped: fires about a day after the 01:30 backup.
+    at = every(verify(daily(failing_from=start + 3 * day + 21600)), start + day, start + 8 * day)
+    assert at is not None and start + 4 * day + 3 * 3600 <= at <= start + 4 * day + 4 * 3600, ("first firing, hours", at and (at - start) / 3600)
+    stopped = every(verify(lambda t: daily()(t) if t < start + 3 * day else (1.0 if t < start + 3 * day + 5400 else 0.0)), start + day, start + 8 * day)
+    assert stopped is not None and stopped <= start + 4 * day + 4 * 3600, stopped
+    # The server's system disk and memory: a level held for 30 minutes fires, a 10-minute spike does not.
+    noon = start + day // 2
+    for name, used, total in (("PBSSystemDiskAbove85", "pbs_host_disk_used", "pbs_host_disk_total"),
+                              ("PBSMemoryHigh", "pbs_host_memory_used", "pbs_host_memory_total")):
+        limit = 0.85 if "Disk" in name else 0.9
+        for over, fires in ((2400, True), (600, False)):
+            series = [obs.series_of(start, start + day, {"__name__": total, "job": "pbs", "instance": "pbs"}, 4e9, step=60),
+                      obs.series_of(start, start + day, {"__name__": used, "job": "pbs", "instance": "pbs"},
+                                    lambda t, over=over: 4e9 * ((limit + 0.02) if noon <= t < noon + over else (limit - 0.1)), step=60)]
+            assert bool(obs.firing(rules[name], series, noon + over - 60)) == fires, (name, over)
+            assert not obs.firing(rules[name], series, noon - 60), name
+
+
 def alerts():
     """The exporter scraped from the observability VM, and every backup alert asks only for what is kept and selects the
     declared namespaces. Moved from tests/observability.py, which needs helm: this part needs nothing but the files, so
@@ -2223,11 +2286,19 @@ def alerts():
     keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
     backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
     assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSJobFailed"}, sorted(backup_rules)
+                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSBackupNotVerified",
+                                 "PBSSystemDiskAbove85", "PBSMemoryHigh"}, sorted(backup_rules)
+    # Only what the pinned exporter has: a rule on a metric it never exposes is silent forever, a cosmetic green.
+    assert str(yaml.safe_load((ROLE / "defaults/main.yml").read_text())["pbs_exporter_version"]) == EXPORTER_VERSION, \
+        "another pbs-exporter: read its main.go and update EXPORTER_METRICS"
+    kept = {"pbs_" + name for name in re.fullmatch(r"up\|pbs_\((.+)\)", keep).group(1).split("|")}
+    assert kept <= EXPORTER_METRICS, f"allow-listed but never exposed by pbs-exporter {EXPORTER_VERSION}: {sorted(kept - EXPORTER_METRICS)}"
     for rule in backup_rules.values():
         for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
+            assert metric in EXPORTER_METRICS, f"{rule['alert']}: {metric} is not a metric of pbs-exporter {EXPORTER_VERSION}"
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
         assert 'job="pbs"' in rule["expr"], rule["alert"]
+    alert_replays(backup_rules)
     assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
     assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
     # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The

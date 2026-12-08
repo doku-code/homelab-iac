@@ -556,9 +556,11 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Cilium on {{ $labels.node }} drops {{ $value | humanize }} packets per second by policy"}
-  # Proxmox Backup Server (TASK-066): its exporter on the server, scraped from this VM (infrastructure.alloy). The
-  # server's own failed jobs also arrive directly from it (notification target alertmanager); these rules cover what
-  # no notification says: the server silent, the datastore filling, a guest whose backup stopped arriving.
+  # Proxmox Backup Server (TASK-066): its exporter on the server (pbs-exporter 0.11.0), scraped from this VM
+  # (infrastructure.alloy): the server silent, the datastore filling, a guest whose backup stopped arriving or did not
+  # verify, the server's own disk and memory. PBS sends no notification, and that exporter reports no job result (no
+  # garbage collection, prune, verify or sync outcome: TASK-127, tests/pbs.py EXPORTER_METRICS): a failed prune or
+  # garbage collection is seen only on the PBS card (failed tasks, 24 h) and in its task log.
   - name: backups
     rules:
       - alert: PBSDown
@@ -597,11 +599,28 @@ groups:
         for: 8d
         labels: {severity: warning}
         annotations: {summary: "Fewer than the 3 k3s servers have a backup in namespace doku-lab/k3s of Proxmox Backup Server"}
-      - alert: PBSJobFailed
-        expr: 'pbs_job_last_run_success{job="pbs"} == 0'
-        for: 5m
+      # Verification (TASK-127): 1 only when the newest finished backup of a guest verified ok; 0 is failed or not yet
+      # verified. The verify job runs daily at 06:00 (role pbs, pbs_verify): a backup made just after it waits almost a
+      # day, so only a day and two hours of 0 is a failure: a failed verification (0 from its backup at 01:30 until the
+      # next one verifies at 06:00 the day after, 28.5 h: fires at 03:30, clears at 06:00 when that one is ok) or a
+      # verify job that does not run.
+      - alert: PBSBackupNotVerified
+        expr: 'pbs_snapshot_vm_last_verify{job="pbs"} == 0'
+        for: 26h
         labels: {severity: warning}
-        annotations: {summary: "The {{ $labels.type }} job {{ $labels.id }} of Proxmox Backup Server failed its last run"}
+        annotations: {summary: "The newest backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) in {{ $labels.namespace }} has not verified ok for over a day"}
+      # The server's own system disk (logs, task logs, configuration; the datastore is apart) and memory, as PBS reads
+      # them (/nodes/localhost/status: used memory is total minus available, so the page cache does not count).
+      - alert: PBSSystemDiskAbove85
+        expr: 'pbs_host_disk_used{job="pbs"} / pbs_host_disk_total{job="pbs"} > 0.85'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The system disk of Proxmox Backup Server is over 85% full"}
+      - alert: PBSMemoryHigh
+        expr: 'pbs_host_memory_used{job="pbs"} / pbs_host_memory_total{job="pbs"} > 0.9'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Proxmox Backup Server has used over 90% of its memory for 30 minutes"}
   # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md): pgBackRest on the members of doku-pg writes
   # the repository's state every 10 minutes (pgbackrest-run metrics, node_exporter's textfile collector, job "node").
   # Every member reads the same repository, and only the primary reports WAL archiving, so the rules take the newest
