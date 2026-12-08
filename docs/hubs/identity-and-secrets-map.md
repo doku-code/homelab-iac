@@ -65,7 +65,7 @@ The table lists paths, never values.
 | `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make plane-objects-cors`, `make plane-objects-cors-plan`, `make truenas-apply`, `make truenas-plan` |
 | `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
-| `/homepage` | `make homepage-deploy`, `make media-connect` |
+| `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |

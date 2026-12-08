@@ -547,7 +547,10 @@ whether the interface answers, and its widget the server's own figures; Grafana'
 
 **No job result is measured.** pbs-exporter 0.11.0 exposes no job metric (its `main.go`; `tests/pbs.py`
 `EXPORTER_METRICS`): the former `PBSJobFailed` asked for `pbs_job_last_run_success`, which no release has, and could never
-fire (removed, TASK-127). A failed prune or garbage collection shows only as the card's *failed tasks (24 h)* and in the
+fire (removed, TASK-127). That removal rests on the release's source and documentation (the code, the README's table and
+every release's notes, read 2026-12-08), not on an observed endpoint, and an earlier reading listed the metric: the
+running exporter's own names are compared with `EXPORTER_METRICS` at checklist step 7 and recorded in TASK-127. If it
+does report job results, the rule comes back. A failed prune or garbage collection shows only as the card's *failed tasks (24 h)* and in the
 task log. Alerting on it needs one of: PBS's own notifications sent to Alertmanager (a webhook target; ADR-024 item 5
 says nothing posts from outside the observability VM, so this is the lead's decision), or the journal of PBS shipped
 by the Alloy agent to Loki with a log rule like `ProxmoxBackupFailed` (task failures as PBS writes them there: not
@@ -677,9 +680,13 @@ never gets the URL, user or token (`cleanServiceGroups` in `src/utils/config/ser
 (`src/utils/proxy/handlers/credentialed.js`). The secret is `{{HOMEPAGE_VAR_PBS_TOKEN}}`, substituted on the server
 from the container's environment (Secret `homepage-widgets`, key `PBS_TOKEN`, written by `make homepage-deploy`).
 Without it the widget shows Homepage's API error, never figures; the status line stays the card's health.
+The token stays on the server, but PBS's answers do not: Homepage passes the response bodies of those three paths to the
+page, so **any signed-in viewer of the dashboard** receives them: up to 100 failed tasks of the last 24 h with their
+UPID, user (an administrator signed in through Authentik included) and worker id (`main:ns/doku-lab/vm/309`, …), and
+the node's status (memory, CPU, load, kernel and PBS versions, root disk). The dashboard is LAN-only behind Authentik.
 
-The identity, `homepage@pbs` and its token `dashboard` (role `pbs`, defaults `pbs_dashboard_*`), holds exactly what
-those paths check in PBS's source:
+The identity, `homepage@pbs` and its token `dashboard` (role `pbs`, defaults `pbs_dashboard_*`), holds the rights
+those paths check in PBS's source, and nothing narrower answers them (the widget asks all three, and one error blanks it):
 
 | Path | PBS checks (source) | Granted (user and token, propagate 0) |
 |---|---|---|
@@ -692,13 +699,32 @@ those paths check in PBS's source:
 or any other identity. `tests/pbs.py` (`dashboard_identity`) fails on any other privilege or path. Read from the source,
 not yet seen live: the first look at the card after step 13 is the check.
 
+**What these rights also open** (PBS source, read 2026-12-08; the widget does not ask for it, the token can):
+
+- `Sys.Audit` on `/system/tasks`: every user's task list (UPID, user, worker id, error text) and every task's log
+  (`nodes/localhost/tasks/{upid}/log`: snapshot paths, client addresses, index names, prune and verify lists)
+  (`src/api2/node/tasks.rs`, `check_task_access`). No stop or change: that needs `Sys.Modify`.
+- `Sys.Audit` on `/system/status`: `nodes/localhost/rrd` (the server's history) and `nodes/localhost/report`, the
+  system report (`src/api2/node/report.rs`, `src/server/report.rs`): `/etc/hostname`, `/etc/hosts`,
+  `/etc/network/interfaces`, the APT sources, `datastore.cfg`, `user.cfg` (user and token ids, no secret), `acl.cfg`,
+  `remote.cfg` (no remote is configured here), the sync, prune, verify, tape, node and traffic-control configurations,
+  `proxmox-backup-manager versions`, `subscription get`, `ldap list`, `openid list` (whether its output includes the
+  realm's client key: not checked), `df -h` and the top processes.
+- `Datastore.Audit` on `/datastore/main`, not propagated: the datastore's status; nothing in a namespace.
+
+Step 13 runs `make homepage-pbs-token-check`, which prints the HTTP status the stored token gets for the widget's three
+paths, `rrd` and `report`, without printing the token. A 200 on `report` is expected from the source; the operator
+decides whether that exposure is acceptable for the card (recorded in TASK-127); if not, the widget goes.
+
 **TLS**: Homepage v2.8.0 verifies no certificate at all: every HTTPS request of its proxy uses an agent with
 `rejectUnauthorized: false` (`src/utils/proxy/http.js`, `getAgent`), with no option to give a CA or a fingerprint.
 Neither the edge name (`pbs.doku-lab.net`, whose backend hop is `tls: insecure` too) nor the address changes that, so
 the widget goes straight to `https://192.168.0.15:8007` (the address in `services/pbs/pbs.yaml`): one unverified hop
 instead of two, and the edge never sees the token. The remaining gap: a machine on the LAN able to answer for
-192.168.0.15 receives an audit-only token (no backup, no change, no restore). Closing it needs Homepage to verify
-certificates (upstream), or the widget dropped.
+192.168.0.15 receives the token, and with it can read, until the token is rotated (`make homepage-pbs-token …
+HOMEPAGE_PBS_TOKEN_ROTATE=yes`), everything listed above: every task and task log, the system report with the network,
+user, ACL and job configuration, the datastore's fill. It cannot back up, restore, change or delete anything. Closing
+the gap needs Homepage to verify certificates (upstream), or the widget dropped.
 
 ## Runbook
 
@@ -712,6 +738,12 @@ certificates (upstream), or the widget dropped.
   chunks again. Run `proxmox-backup-manager verify main` after it; a repeated failure points at the USB disk (TrueNAS pool
   status, scrub).
 - **Certificate renewed or server rebuilt**: `make pbs-proxmox-plan` shows the fingerprint change; apply it.
+- **The PBS card shows an API error** (401 or 403 in Homepage's log): run `scripts/secrets.py run /pbs -- make
+  homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes` again. With the secret in `/homepage` it keeps the token and
+  creates the user, grants the user and token their rights again and corrects their propagate flag; on a rebuilt server
+  (no such token) it generates one and stores its new secret, then `make homepage-deploy`. It replaces a token that
+  exists only with `HOMEPAGE_PBS_TOKEN_ROTATE=yes` (a token thought leaked, or whose secret the store holds wrongly), then
+  `make homepage-deploy`. A failed run says what it stored and exits 1: run it again.
 - **Upgrade**: `apt full-upgrade` on PBS within 4.x (the role refuses another major version), then the restore test.
 
 ## Deployment checklist (the lead, in order)
@@ -884,6 +916,13 @@ scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPRO
 #    prints: the same actions done, then "new token secrets stored under /pbs". Run it again: "Show what changed" is [].
 scripts/secrets.py run /pbs -- make pbs-config-backup
 #    prints: "<sha256>  .local/pbs/config-<date>.tar.gz"
+#    The exporter's real metric names against tests/pbs.py EXPORTER_METRICS (PBSJobFailed's removal; record the line):
+ssh root@192.168.0.15 "python3 -c 'import urllib.request; print(urllib.request.urlopen(\"http://localhost:10019/metrics\").read().decode())'" \
+  | .venv/bin/python tests/pbs.py --exporter-metrics
+#    prints: "pbs-exporter 0.11.0: N metric names; listed but not seen: […]; seen but not listed: none" (exit 0). Names
+#    "listed but not seen" may need data (a backup, a subscription). A name "seen but not listed" (exit 1), above all a
+#    pbs_job_*, means the source reading was wrong: record it in TASK-127, add it to EXPORTER_METRICS and give the job
+#    alert back.
 
 # 8. Encryption keys (the operator types the master passphrase twice), the paper copy, the bundle and its companion.
 scripts/secrets.py run /pbs -- make pbs-keys PBS_KEYS_APPROVED=yes
@@ -984,8 +1023,14 @@ make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-01
 #     the sign-in check; a first real backup by hand (or wait for 01:30).
 scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes
 scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes
-#    prints: "generate token homepage@pbs!dashboard" and six "grant … (propagate false)", then "HOMEPAGE_PBS_TOKEN stored
-#    under /homepage; run make homepage-deploy"; again: "HOMEPAGE_PBS_TOKEN is already in the store: nothing created"
+#    prints: "generate token homepage@pbs!dashboard" and six "grant … (propagate false)", then "a new HOMEPAGE_PBS_TOKEN
+#    is stored under /homepage" and "next: make homepage-deploy …"; again: "HOMEPAGE_PBS_TOKEN is in the store: the
+#    token is not rotated; …", no action, "token kept; user and rights as described"
+scripts/secrets.py run /homepage -- make homepage-pbs-token-check
+#    prints one "<HTTP status> <path>" per line: 200 for status/datastore-usage, nodes/localhost/status,
+#    nodes/localhost/tasks and nodes/localhost/rrd, and the status of nodes/localhost/report (200 expected from the
+#    source: the system report, *What these rights also open*). Record the lines in TASK-127; the operator decides
+#    whether a 200 on the report is acceptable (if not: no widget, remove it and the token).
 ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-pretty
 #    homepage@pbs and homepage@pbs!dashboard: DatastoreAudit on /datastore/main, Audit on /system/status and
 #    /system/tasks, propagate 0, nothing else
