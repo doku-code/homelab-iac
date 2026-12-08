@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [3ba2c7ad398e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3ba2c7ad398ecc8956039e05ecd5db514163126f/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [26a6025a0a09](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/26a6025a0a093be4696b4ad6c5adbb3e6fe71d1a/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -59,7 +59,7 @@ The table lists paths, never values.
 | Path in the secret store | Read by |
 |---|---|
 | `/` | `make homepage-deploy`, `make netbox-discover`, `make observability-configure` |
-| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make netbox-deploy`, `make observability-configure`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
+| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make homepage-pbs-token-check`, `make netbox-deploy`, `make observability-configure`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
 | `/forgejo-packages` | `make sdk-release-upload` |

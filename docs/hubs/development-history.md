@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [b77676869269](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b77676869269030f361f12e435d33345a8e264d0/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [732d6abb6b2b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/732d6abb6b2bf30df7eb47b841548fd62899cb35/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -92,7 +92,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-116 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) | in-progress | M027 | 2026-12-07 |
 | TASK-117 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) | in-progress | M027 | 2026-12-07 |
 | TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-08 |
-| TASK-119 | [Merge gate without public registries at run time: provider and module mirror on the workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | planned | M024 | 2026-12-07 |
+| TASK-119 | [Merge gate without public registries at run time: provider and module mirror on the workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | in-progress | M024 | 2026-12-08 |
 | TASK-122 | [Orphan terraform-provider processes after interrupted validation and test runs](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | planned | M024 | 2026-12-07 |
 | TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-08 |
 | TASK-126 | [Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) | planned | M025 | 2026-12-08 |
@@ -102,7 +102,8 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-130 | [Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) | in-progress | M017 | 2026-12-08 |
 | TASK-131 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) | planned | M017 | 2026-12-08 |
 | TASK-132 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) | planned | M027 | 2026-12-08 |
-| TASK-133 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) | planned | M026 | 2026-12-08 |
+| TASK-133 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) | in-progress | M026 | 2026-12-08 |
+| TASK-134 | [Validation coverage guard: every test file is run by the validation or listed as an exception](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-134-validation-coverage-guard-every-test-file-is-run-by-the-vali.md) | in-progress | M024 | 2026-12-08 |
 <!-- map:tasks:end -->
 
 ## Milestones

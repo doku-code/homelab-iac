@@ -17,7 +17,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side
 
-> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [ceda1fbfe580](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ceda1fbfe58052a1b2fb607dd495e2a9728edef4/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
+> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [c717d7ff5d81](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c717d7ff5d810803bb75d2058e0c50b8dcc869b9/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -83,7 +83,7 @@ All accept `--output-format json` for reading. [verified: Command Syntax appendi
 | `prune-job create <id> --store --schedule [--ns] [--max-depth] --keep-last/daily/weekly/monthly` | retention | `prune.cfg` |
 | `verify-job create <id> --store [--schedule] [--ignore-verified true] [--outdated-after <days>]` | verification | defaults 1 reader, 4 verify threads |
 | `verify <store> [--ns] [--ignore-verified]` | one verification run now | used by the restore test |
-| `user create <userid> [--comment]`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name] |
+| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) [inferred]; `list-tokens` for a user that does not exist exits non-zero [inferred], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
 | `acl update <path> <role> --auth-id <user or token>` | rights | a token's rights are the intersection of its own ACL and its user's |
 | `openid create <realm> --issuer-url --client-id [--client-key] [--username-claim] [--autocreate] [--scopes] [--default]` | sign-in realm | **no group claim** in PBS 4.2: autocreated users have no rights |
 | `cert info` | the certificate and its SHA-256 fingerprint | what Proxmox VE pins |
@@ -220,6 +220,12 @@ disk figures. It has **no job metric** (no `pbs_job_*` in v0.11.0's `main.go` no
 - `proxmox-backup-manager cert info --output-format json` is not confirmed to exist with that output; `scripts/pbs-proxmox.py`
   falls back to `openssl x509 -in /etc/proxmox-backup/proxy.pem -noout -fingerprint -sha256` (the certificate the
   proxy serves). [inferred]
+- **A token secret's shape**: a lowercase UUID, 36 characters, `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`.
+  [inferred, unconfirmed for PBS 4.x: recollection of PBS's `token_shadow` generating `format!("{:x}", Uuid::generate())`,
+  not read at the 4.2 tag]. `make homepage-pbs-token` (TASK-127) stores the dashboard's secret only when it has this
+  shape; a refused value is reported by length and character classes only (`length 36; a-f:… 0-9:… -:4 …`). The first
+  live run confirms it (a stored token) or corrects it from that line: change `PBS_ANSWER_PY` in the Makefile and this
+  entry together, never by rotating again. The role's own tokens (`pbs-apply` for `/pbs`) are not shape-checked.
 - Deleting an API token removes its ACL entries (the helper grants them again after replacing a token). [inferred]
 - `verify <store> --ns <namespace>` limiting a manual verification to one namespace [inferred from the verify job's
   `ns` option]; the restore test also checks the snapshot's verification state as the cluster lists it.
@@ -238,3 +244,4 @@ disk figures. It has **no job metric** (no `pbs_job_*` in v0.11.0's `main.go` no
 | 2026-12-05 | pvesm(1), the PBS storage wiki page, PBS client chapter and command syntax read; pve-manager Backup.pm, Notifications.pm, VZDump.pm, pve-storage PBSPlugin.pm and Config.pm, pve-guest-common VZDump/Plugin.pm read at HEAD; Packages index (proxmox-backup-client 4.2.15-1) | as labelled above |
 | 2026-12-05 | `tests/pbs.py` exercises encryption, key recovery, the drill, the read-only plan and the capacity arithmetic on fakes | pass; not verified against a live PBS 4.2 / PVE 9.2 |
 | 2026-12-05 | pvesm.pm, pve-common JSONSchema.pm, PTY.pm, CLIHandler.pm, RESTHandler.pm read at HEAD; PBS Prune documentation and prune simulator documentation; pbs-datastore paperkey.rs | as labelled above; the remote pvesm command run for real against a fake pvesm in tests/pbs.py |
+| 2026-12-08 | none: the token secret's shape and `user list`/`list-tokens` JSON keys recorded as [inferred] for TASK-127 | to confirm at the first `make homepage-pbs-token` |

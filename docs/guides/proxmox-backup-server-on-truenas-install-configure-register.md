@@ -17,7 +17,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [b346d282a9c7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b346d282a9c7354b396f723424571cefa9483a00/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [c717d7ff5d81](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c717d7ff5d810803bb75d2058e0c50b8dcc869b9/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -662,6 +662,11 @@ Which case needs what:
 the operator expects it may fail again); a second copy (another disk on the NAS, or a PBS sync job to Garage, the
 data already encrypted by the clients) is follow-up work.
 
+**Open item**: the firewall (`ansible/roles/pbs/templates/firewall.nft.j2`) filters the exporter's port 10019 for IPv4
+only (`ip saddr != { 192.168.0.55 } drop`): over IPv6 (link-local or any address the VM takes from the LAN) the
+metrics stay open to the LAN. They carry no secret (guest ids, namespaces, sizes, times). Not changed here: closing it
+(an `ip6 saddr` rule, or listening on the IPv4 address only) is follow-up work.
+
 ## Service integration
 
 | Integration | State |
@@ -685,6 +690,9 @@ never gets the URL, user or token (`cleanServiceGroups` in `src/utils/config/ser
 `fields`, `datastore` only), and the server adds `Authorization: PBSAPIToken=homepage@pbs!dashboard:<secret>`
 (`src/utils/proxy/handlers/credentialed.js`). The secret is `{{HOMEPAGE_VAR_PBS_TOKEN}}`, substituted on the server
 from the container's environment (Secret `homepage-widgets`, key `PBS_TOKEN`, written by `make homepage-deploy`).
+Homepage substitutes `{{HOMEPAGE_VAR_…}}` anywhere in its configuration, so the personal YAML (`HOMEPAGE_PERSONAL_*_B64`
+in `/homepage`, appended to `services.yaml` outside Git and outside `tests/homepage-k3s.py`) must never contain one: a
+placeholder there, in a field the page shows, would hand the token to every viewer.
 Without it the widget shows Homepage's API error, never figures; the status line stays the card's health.
 The token stays on the server, but PBS's answers do not: Homepage passes the response bodies of those three paths to the
 page, so **any signed-in viewer of the dashboard** receives them: up to 100 failed tasks of the last 24 h with their
@@ -715,12 +723,17 @@ not yet seen live: the first look at the card after step 13 is the check.
   `/etc/network/interfaces`, the APT sources, `datastore.cfg`, `user.cfg` (user and token ids, no secret), `acl.cfg`,
   `remote.cfg` (no remote is configured here), the sync, prune, verify, tape, node and traffic-control configurations,
   `proxmox-backup-manager versions`, `subscription get`, `ldap list`, `openid list` (whether its output includes the
-  realm's client key: not checked), `df -h` and the top processes.
+  realm's client key is not read from the source: step 13's `make homepage-pbs-token-check` says it), `df -h` and the
+  top processes.
 - `Datastore.Audit` on `/datastore/main`, not propagated: the datastore's status; nothing in a namespace.
 
 Step 13 runs `make homepage-pbs-token-check`, which prints the HTTP status the stored token gets for the widget's three
-paths, `rrd` and `report`, without printing the token. A 200 on `report` is expected from the source; the operator
-decides whether that exposure is acceptable for the card (recorded in TASK-127); if not, the widget goes.
+paths, `rrd` and `report`, without printing the token. For `report` it also says, without printing the body, how often
+the body names `client-key` and whether it contains the sign-in realm's client key itself (`SSO_PBS_CLIENT_SECRET` from
+`/authentik`, handed to `grep` as a pattern file on a descriptor, never on a command line). A 200 on `report` is
+expected from the source; the operator decides whether that exposure is acceptable for the card (recorded in
+TASK-127); if not, the widget goes. A report that contains the client key makes the token as sensitive as that key: no
+widget, or the realm's key rotated and the report's exposure accepted explicitly.
 
 **TLS**: Homepage v2.8.0 verifies no certificate at all: every HTTPS request of its proxy uses an agent with
 `rejectUnauthorized: false` (`src/utils/proxy/http.js`, `getAgent`), with no option to give a CA or a fingerprint.
@@ -744,12 +757,27 @@ the gap needs Homepage to verify certificates (upstream), or the widget dropped.
   chunks again. Run `proxmox-backup-manager verify main` after it; a repeated failure points at the USB disk (TrueNAS pool
   status, scrub).
 - **Certificate renewed or server rebuilt**: `make pbs-proxmox-plan` shows the fingerprint change; apply it.
-- **The PBS card shows an API error** (401 or 403 in Homepage's log): run `scripts/secrets.py run /pbs -- make
-  homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes` again. With the secret in `/homepage` it keeps the token and
-  creates the user, grants the user and token their rights again and corrects their propagate flag; on a rebuilt server
-  (no such token) it generates one and stores its new secret, then `make homepage-deploy`. It replaces a token that
-  exists only with `HOMEPAGE_PBS_TOKEN_ROTATE=yes` (a token thought leaked, or whose secret the store holds wrongly), then
-  `make homepage-deploy`. A failed run says what it stored and exits 1: run it again.
+- **The PBS card shows an API error**: first `scripts/secrets.py run /homepage -- make homepage-pbs-token-check`
+  (step 13), which says what the stored secret gets from PBS:
+  - **401** on every path: the secret in `/homepage` is not the token's (rotated elsewhere, the store holds another, the
+    token gone). A plain run would keep it ("token kept"), so replace it: `scripts/secrets.py run /pbs -- make
+    homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROVED=yes HOMEPAGE_PBS_TOKEN_ROTATE=yes`, then `make homepage-deploy`.
+  - **403** on a path: a right is missing. Run `scripts/secrets.py run /pbs -- make homepage-pbs-token
+    HOMEPAGE_PBS_TOKEN_APPROVED=yes` again: with the secret in `/homepage` it keeps the token, creates the user, grants
+    the user and token their rights again and corrects their propagate flag.
+  - **200** everywhere but the card still failing: the Secret in k3s is older than the store: `make homepage-deploy`.
+
+  On a rebuilt server (no such token) a plain run generates one and stores its new secret, then `make homepage-deploy`.
+  Without `HOMEPAGE_PBS_TOKEN_ROTATE=yes` it never deletes a token the server holds: when `/homepage` has no secret but
+  PBS has the token, it refuses ("exists on 192.168.0.15 but /homepage holds no secret"); check the selected store
+  (`.local/secret-store`) and the key before rotating. When the server's users or tokens cannot be read (ssh, a lock, a
+  PBM error) it refuses too: a failure never counts as "no token". It stores only `HOMEPAGE_PBS_TOKEN`, only a value
+  shaped like a token secret (a lowercase UUID: an assumption not yet confirmed on PBS 4.x, recorded in the [PBS 4.2
+  reference](../reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)), and refuses a
+  description on the server that is not the dashboard token's alone. A refused value is reported by length and
+  character classes only: run once more with `HOMEPAGE_PBS_TOKEN_ROTATE=yes`; refused a second time the same way, the
+  shape check is wrong: do not rotate again, correct `PBS_ANSWER_PY` and the reference from that line. A failed run
+  says what it stored and exits 1: run it again (an unstored secret: once with `HOMEPAGE_PBS_TOKEN_ROTATE=yes`).
 - **Upgrade**: `apt full-upgrade` on PBS within 4.x (the role refuses another major version), then the restore test.
 
 ## Deployment checklist (the lead, in order)
@@ -922,13 +950,17 @@ scripts/secrets.py run /pbs /authentik -- make pbs-configure PBS_CONFIGURE_APPRO
 #    prints: the same actions done, then "new token secrets stored under /pbs". Run it again: "Show what changed" is [].
 scripts/secrets.py run /pbs -- make pbs-config-backup
 #    prints: "<sha256>  .local/pbs/config-<date>.tar.gz"
-#    The exporter's real metric names against tests/pbs.py EXPORTER_METRICS (PBSJobFailed's removal; record the line):
-ssh root@192.168.0.15 "python3 -c 'import urllib.request; print(urllib.request.urlopen(\"http://localhost:10019/metrics\").read().decode())'" \
+#    The exporter's real metric names against tests/pbs.py EXPORTER_METRICS (PBSJobFailed's removal; record the line).
+#    Over IPv6 loopback: the firewall drops 10019 from every IPv4 source but 192.168.0.55, 127.0.0.1 included (the
+#    exporter listens on :10019, both families). Repeated at step 15, once the nightly jobs ran.
+ssh root@192.168.0.15 "python3 -c 'import urllib.request; print(urllib.request.urlopen(\"http://[::1]:10019/metrics\", timeout=10).read().decode())'" \
   | .venv/bin/python tests/pbs.py --exporter-metrics
 #    prints: "pbs-exporter 0.11.0: N metric names; listed but not seen: […]; seen but not listed: none" (exit 0). Names
 #    "listed but not seen" may need data (a backup, a subscription). A name "seen but not listed" (exit 1), above all a
 #    pbs_job_*, means the source reading was wrong: record it in TASK-127, add it to EXPORTER_METRICS and give the job
-#    alert back.
+#    alert back. No prune, verify or GC job has run yet here, so "none" at this step does not settle it: step 15 does.
+#    A timeout means the exporter does not answer on ::1: run the same read from the observability VM (192.168.0.55)
+#    against http://192.168.0.15:10019/metrics.
 
 # 8. Encryption keys (the operator types the master passphrase twice), the paper copy, the bundle and its companion.
 scripts/secrets.py run /pbs -- make pbs-keys PBS_KEYS_APPROVED=yes
@@ -1032,11 +1064,12 @@ scripts/secrets.py run /pbs -- make homepage-pbs-token HOMEPAGE_PBS_TOKEN_APPROV
 #    prints: "generate token homepage@pbs!dashboard" and six "grant … (propagate false)", then "a new HOMEPAGE_PBS_TOKEN
 #    is stored under /homepage" and "next: make homepage-deploy …"; again: "HOMEPAGE_PBS_TOKEN is in the store: the
 #    token is not rotated; …", no action, "token kept; user and rights as described"
-scripts/secrets.py run /homepage -- make homepage-pbs-token-check
+scripts/secrets.py run /homepage /authentik -- make homepage-pbs-token-check
 #    prints one "<HTTP status> <path>" per line: 200 for status/datastore-usage, nodes/localhost/status,
-#    nodes/localhost/tasks and nodes/localhost/rrd, and the status of nodes/localhost/report (200 expected from the
-#    source: the system report, *What these rights also open*). Record the lines in TASK-127; the operator decides
-#    whether a 200 on the report is acceptable (if not: no widget, remove it and the token).
+#    nodes/localhost/tasks and nodes/localhost/rrd, and for nodes/localhost/report (200 expected from the source: the
+#    system report, *What these rights also open*) '(body not shown): "client-key" named N times; the realm's client
+#    key: PRESENT|absent'. Record the lines in TASK-127; the operator decides whether a 200 on the report is acceptable
+#    (if not: no widget, remove it and the token); PRESENT means the token reads the sign-in realm's client key.
 ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-pretty
 #    homepage@pbs and homepage@pbs!dashboard: DatastoreAudit on /datastore/main, Audit on /system/status and
 #    /system/tasks, propagate 0, nothing else
@@ -1068,6 +1101,10 @@ ssh root@192.168.0.10 pvesm list pbs | grep -E '/31[012]/' || echo 'none in doku
 #    8 days: correct services/observability/alerts.yml and tests/pbs.py to the label seen, and record it in TASK-066.
 #    PBSWeeklyBackupSeriesMissing firing while these three series exist with namespace="doku-lab/k3s" is not a label
 #    problem: more than 8 days passed between step 9 and the first Sunday backup (step 11), and it clears by itself.
+#    The exporter's metric names again, now that the nightly prune, verify and GC jobs ran (step 7's command and
+#    reading); record this line beside step 7's in TASK-127: only this one confirms PBSJobFailed's removal.
+ssh root@192.168.0.15 "python3 -c 'import urllib.request; print(urllib.request.urlopen(\"http://[::1]:10019/metrics\", timeout=10).read().decode())'" \
+  | .venv/bin/python tests/pbs.py --exporter-metrics
 ```
 
 After step 13, record in TASK-066: the capacity output (step 0), the PBS version, the plans' outputs, the restore
