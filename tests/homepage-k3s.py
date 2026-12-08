@@ -176,7 +176,7 @@ def pbs_widget(objects):
     datastore of services/pbs/pbs.yaml; its text says "being installed" until NetBox records the VM as active."""
     (deployment,) = [o for o in objects if o["kind"] == "Deployment"]
     (homepage,) = [c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "homepage"]
-    assert homepage["image"].split(":")[-1].split("@")[0] == PBS_WIDGET_VERSION, "a new Homepage: read its proxmoxbackupserver widget again"
+    assert homepage["image"].split("@")[0].rsplit(":", 1)[-1] == PBS_WIDGET_VERSION, "a new Homepage: read its proxmoxbackupserver widget again"
     services = yaml.safe_load((DIR / "config/services.yaml").read_text())
     cards = {card[name]["id"]: card[name] for group in services for cards in group.values() for card in cards for name in card}
     card = cards["pbs-service"]
