@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [0f68f079f706](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0f68f079f7064a6365606b66e4d5a6717ff6a0ec/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [d20facaf900d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d20facaf900d97843ab43422432aadaf749f1389/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Worker rules: how a delegated worker learns its assignment, reports and records discoveries](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -1201,9 +1201,13 @@ read from its manifest (`services/renovate/cronjob.yaml`, `services/openproject/
     condition): `CAPACITY_ALERTS` in the script, nodes not ready or lost, etcd members, a Proxmox host silent,
     memory and swap pressure on a k3s node or on a Proxmox host that runs one, k3s not active, a k3s node's disk.
     The scope comes from the k3s root's declaration (`terraform/stacks/k3s/terraform.tfvars.example`): pve-compute,
-    pve-core and pve-lab, never pve-management, whose standing memory alerts are not the cluster's;
+    pve-core and pve-lab, never pve-management, whose standing memory alerts are not the cluster's. One of these
+    alerts on a machine outside its scope is printed as `noted (outside the run's scope)` and does not refuse,
+    critical or not: it measures a machine the run puts no load on (until 2026-12-08 pve-management's critical
+    memory alert refused every run in k3s through the next rule);
   - any other critical alert unless a person silenced it (`silencedBy`): an inhibition is only the rule set's
-    de-duplication and still refuses. A standing critical condition elsewhere refuses until it is silenced or fixed;
+    de-duplication and still refuses. A standing critical condition of another kind refuses until it is silenced
+    or fixed;
   - any node not Ready; no schedulable node with available memory of at least the request plus the margin
     (MemoryAvailableLow's 15 % of that node's memory, read from `alerts.yml`: the run must not put its node under the
     warning) and with that much allocatable memory unrequested; for a CronJob, a node running a pod its required
