@@ -22,6 +22,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
+
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/openproject"
 HOST = "openproject.doku-lab.net"
@@ -308,8 +311,8 @@ def make_targets():
             env = {**base, **SYNTHETIC, "PATH": f"{tmp}:{base['PATH']}", "FAKE_KUBECTL_LOG": str(log), "FAKE_KUBECTL_ARGV": str(argv),
                    "OPENPROJECT_SECRETS_APPROVED": "yes", **allowed, **extra}
             env = {k: v for k, v in env.items() if v is not None}
-            result = subprocess.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env,
-                                    stdin=subprocess.DEVNULL, timeout=60)
+            result = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env,
+                                stdin=subprocess.DEVNULL, timeout=60)
             applied = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             lines = argv.read_text() if argv.exists() else ""
             return result, applied, lines

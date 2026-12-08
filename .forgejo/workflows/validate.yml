@@ -380,8 +380,15 @@ jobs:
       - name: Test fresh stateless Homepage offline
         run: .venv/bin/python tests/homepage.py
 
+      # The dashboard on k3s: its config digest too (a stale one reached main on 2026-12-08 without this step).
+      - name: Test the dashboard on k3s (cards, widgets, data sources, config digest, widget API) offline
+        run: .venv/bin/python tests/homepage-k3s.py
+
       - name: Test Renovate manifests and configuration offline
         run: .venv/bin/python tests/renovate.py
+
+      - name: Test the dependency coverage inventory (nothing deployed left out of it) offline
+        run: .venv/bin/python tests/renovate-coverage.py
 
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py

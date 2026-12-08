@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the generated parts of the documentation maps (docs/home.md, docs/hubs/*.md; TASK-035).
+"""Writes the generated parts of the documentation maps (docs/home.md, docs/hubs/*.md; TASK-035) and of the Renovate
+guide (services/renovate/README.md: the dependency coverage inventory, scripts/renovate-coverage.py; TASK-130).
 
 A map answers one question about the platform (what runs where, what deploys what, which name answers where).
 Its tables and diagrams are not typed by hand: each block between
@@ -25,7 +26,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ["docs/home.md", "docs/hubs"]
+PAGES = ["docs/home.md", "docs/hubs", "services/renovate/README.md"]
 BLOCK = re.compile(r"(<!-- map:([a-z0-9-]+):start -->\n)(.*?)(<!-- map:\2:end -->)", re.S)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 HOST_RULE = re.compile(r"Host\(`([a-z0-9.-]+)`\)")
@@ -412,6 +413,16 @@ def view_issues(page):
 def view_maps(page):
     hubs = sorted(documents("docs/hubs"), key=lambda item: (item[1].get("nav_order", 99), item[0]))
     return table(["Map", "Answers"], [(link(data["title"], path, page), data.get("summary", "")) for path, data in hubs])
+
+
+def view_renovate_coverage(page):
+    """The dependency coverage inventory (TASK-130): scripts/renovate-coverage.py, from services/renovate/coverage.yaml
+    and the snapshots beside it."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("renovate_coverage", ROOT / "scripts/renovate-coverage.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.view(page)
 
 
 VIEWS = {name[len("view_"):].replace("_", "-"): function for name, function in sorted(globals().items()) if name.startswith("view_")}

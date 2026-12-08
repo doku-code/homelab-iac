@@ -38,6 +38,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
+import reaper  # noqa: E402 - every process a check starts ends with the check (TASK-122)
 GATE = ROOT / "scripts/merge-gate.sh"
 STEPS = ROOT / "scripts/merge-gate-steps.py"
 INTEGRATE = ROOT / "scripts/lead-integrate.sh"
@@ -461,6 +462,69 @@ def check_real_workflows():
         assert role[name]["url"].startswith("https://") and pin["version"] in role[name]["url"], name
 
 
+def order_of(tasks, name):
+    return [t["name"] for t in tasks].index(name)
+
+
+def check_role_providers(defaults, gate_tasks):
+    """TASK-119: the role's provider mirror. The list comes from the gate's parser over the lock files, never from the
+    role; each zip is the registry's, its published SHA-256 one of the lock files' zh hashes; everything is root-owned
+    and read-only; the configuration is exactly what merge-gate.sh checks; what no lock file names is removed."""
+    names = [t["name"] for t in gate_tasks]
+    imported = next(t for t in gate_tasks if t.get("ansible.builtin.import_tasks") == "merge_gate_providers.yml")
+    assert names.index(imported["name"]) == names.index("Install the gate's tools") + 1
+    assert "agent_gate_provider_lock_roots" not in defaults and defaults["agent_gate_provider_candidate_roots"] == []
+    assert defaults["agent_gate_provider_allow"] == []
+    assert (ROOT / "ansible/roles/agent_worker").resolve().parents[2] == ROOT
+    tasks = yaml.safe_load((ROLE / "tasks/merge_gate_providers.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    listing = by_name["List the providers the lock files name (the gate's parser, on the controller)"]
+    # Main is the checkout the role runs from (its refs/heads/main), never a variable; candidates and the allowance follow.
+    assert listing["ansible.builtin.command"]["argv"] == (
+        "{{ [ansible_playbook_python, '-I', '-B', role_path ~ '/../../../scripts/merge-gate-steps.py', '--provider-locks',"
+        " role_path ~ '/../../..'] + agent_gate_provider_candidate_roots"
+        " + ['--max-new-versions', agent_gate_provider_max_new_versions | string]"
+        " + (agent_gate_provider_allow | map('regex_replace', '^', '--allow-provider=') | list) }}")
+    assert "loop" not in listing and listing["delegate_to"] == "localhost", "every root in one call: main first decides"
+    former = by_name["Refuse the former list of lock roots (main is no longer a variable)"]["ansible.builtin.assert"]
+    assert former["that"] == ["agent_gate_provider_lock_roots is not defined"]
+    assert order_of(tasks, "Refuse the former list of lock roots (main is no longer a variable)") < order_of(tasks, listing["name"])
+    assert defaults["agent_gate_provider_max_new_versions"] == M.MAX_NEW_VERSIONS == 2
+    # The registry's providers.v1 is pasted after https://<host>: only a path on that host is accepted (finding 8).
+    path_check = by_name["Require each provider API to be a path on the registry's own host"]["ansible.builtin.assert"]
+    assert "item.value is match('^/[A-Za-z0-9._~-][A-Za-z0-9._~/-]*$')" in path_check["that"]
+    assert order_of(tasks, "Require each provider API to be a path on the registry's own host") < order_of(
+        tasks, "Ask the registry for the zip of each provider version and its published SHA-256")
+    assert "gate runs" in (ROLE / "tasks/merge_gate_providers.yml").read_text(), "no apply during a gate run (finding 9)"
+    assert "agent_gate_providers:" not in (ROLE / "defaults/main.yml").read_text(), "no version list in the role"
+    ask = by_name["Ask the registry for the zip of each provider version and its published SHA-256"]["ansible.builtin.uri"]
+    assert ask["url"].startswith("https://{{ item.host }}") and ask["url"].endswith(
+        "{{ item.namespace }}/{{ item.type }}/{{ item.version }}/download/{{ item.platform | replace('_', '/') }}")
+    bound = by_name["Require the registry's published SHA-256 to be one of the lock files' zh hashes"]["ansible.builtin.assert"]
+    assert bound["that"] == ["(item.content | from_json).shasum in item.item.zh",
+                             "(item.content | from_json).filename == item.item.zip",
+                             "(item.content | from_json).download_url is match('https://')"]
+    order = [t["name"] for t in tasks]
+    download = by_name["Download each provider zip, checked against the registry's published SHA-256"]
+    assert order.index("Require the registry's published SHA-256 to be one of the lock files' zh hashes") < order.index(download["name"])
+    assert download["ansible.builtin.get_url"]["checksum"] == "sha256:{{ (item.content | from_json).shasum }}"
+    assert download["ansible.builtin.get_url"]["dest"] == "{{ agent_gate_tools_dir }}/providers/{{ item.item.path }}"
+    assert "ansible_check_mode" in download["when"]
+    for task in tasks:
+        for module in ("ansible.builtin.file", "ansible.builtin.get_url", "ansible.builtin.copy"):
+            spec = task.get(module)
+            if spec and spec.get("state") != "absent":
+                assert spec["owner"] == "root" and spec["group"] == "root" and spec["mode"] in ("0755", "0644"), task["name"]
+    prune = by_name["Remove every file no lock file names (a version Renovate replaced, anything else)"]
+    assert prune["ansible.builtin.file"]["state"] == "absent" and "difference(agent_gate_providers" in prune["loop"]
+    config = by_name["Write the gate's CLI configuration (filesystem mirror only, no `direct`; merge-gate.sh points "
+                     "TF_CLI_CONFIG_FILE here)"]["ansible.builtin.copy"]
+    assert config["dest"] == "{{ agent_gate_tools_dir }}/" + M.PROVIDERS_CONFIG
+    tools_dir = defaults["agent_gate_tools_dir"]
+    assert config["content"].replace("{{ agent_gate_tools_dir }}", tools_dir) == M.providers_config(
+        Path(tools_dir) / M.PROVIDERS_DIR), "the role writes exactly the text merge-gate.sh accepts"
+
+
 def check_role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     main_tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -498,6 +562,7 @@ def check_role():
     at = by_name["Deny the gate at jobs"]["ansible.builtin.lineinfile"]
     assert at["create"] is False and "owner" not in at and "mode" not in at
     assert "creates:" not in tool_text and "versions/{{ agent_gate_tool.key }}" in tool_text
+    check_role_providers(defaults, gate_tasks)
     integrate = INTEGRATE.read_text()
     for default in ("${MERGE_GATE_USER:-claude-gate}", "${MERGE_GATE_ROOT:-/srv/merge-gate}",
                     f"${{MERGE_GATE_TOOLS:-{defaults['agent_gate_tools_dir']}}}", "gate_runs=$gate_root/runs"):
@@ -879,7 +944,8 @@ def check_parser(tmp: Path):
     # What the gate's patch may touch, from the repository's own harness and docs-maps.
     new, pages = M.generated_files(ROOT / "tools/agent-harness", ROOT)
     assert "docs/knowledge-map.md" in new and "docs/knowledge-map.json" in new and "docs/dashboard.md" in new, new
-    assert pages == ["docs/home.md", "docs/hubs/*.md"], pages
+    # The Renovate guide holds a generated block too (the coverage inventory, TASK-130).
+    assert pages == ["docs/home.md", "docs/hubs/*.md", "services/renovate/README.md"], pages
     check_maps_patch_rules(new, pages)
 
 
@@ -946,6 +1012,9 @@ def make_tool_tree(tools: Path):
     }
     for name in ("raw", "zipped", "tarred"):
         (tools / "bin" / name).write_bytes(payload[name])
+    # The provider mirror as the role leaves it, holding no provider yet (TASK-119).
+    (tools / M.PROVIDERS_DIR).mkdir()
+    (tools / M.PROVIDERS_CONFIG).write_text(M.providers_config(tools / M.PROVIDERS_DIR))
     (tools / "py/bin").mkdir(parents=True)
     (tools / "py/lib").mkdir()
     (tools / "py/bin/python").write_bytes(b"interp")
@@ -983,6 +1052,260 @@ def check_tools(tmp: Path):
     # The real pins: the CLI refuses a directory without them before anything else.
     result = run([sys.executable, str(STEPS), "--check-tools", str(tmp / "nowhere")], tmp, os.environ, check=False)
     assert result.returncode == 1 and "TOOL" in result.stderr
+
+
+def lock_text(source, version, zh, h1=("h1:K8NuSgN6Yz3bm72phs75M4x46pQru2L+gSUs8mncCxM=",)):
+    hashes = "".join(f'    "{h}",\n' for h in (*h1, *(f"zh:{z}" for z in zh)))
+    return (f'# This file is maintained automatically by "tofu init".\n\nprovider "{source}" {{\n'
+            f'  version     = "{version}"\n  constraints = "{version}"\n  hashes = [\n{hashes}  ]\n}}\n')
+
+
+def check_providers(tmp: Path):
+    """TASK-119: the lock files read as data, the mirror the role lays out, and every refusal naming the role."""
+    # The repository's own lock files: one version of one provider on both registries, each with zh hashes.
+    locks, problems = M.provider_locks(ROOT, committed=M.commit_of(ROOT, "HEAD"))
+    assert problems == [], problems
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.terraform.lock.hcl"], capture_output=True,
+                             text=True, check=True).stdout.split()
+    assert tracked and sorted(f for e in locks.values() for f in e["files"]) == sorted(tracked), "every lock file, read once"
+    assert {k[0] for k in locks} <= set(M.PROVIDER_HOSTS) and all(len(e["zh"]) >= 1 for e in locks.values())
+    # The CLI's list (run over toy repositories in check_provider_roots: a gate's checkout has no refs/heads/main).
+    listed = M.provider_entries(locks)
+    assert {(e["host"], e["namespace"], e["type"], e["version"]) for e in listed} == set(locks)
+    assert all(e["zip"] == M.provider_zip(e["type"], e["version"]) and e["platform"] == "linux_amd64"
+               and e["path"] == f"{e['host']}/{e['namespace']}/{e['type']}/{e['zip']}" for e in listed)
+
+    # A toy repository and the mirror as the role installs it (owned by this uid instead of root).
+    repo, tools = tmp / "repo", tmp / "tools"
+    archive_bytes = b"PK-the-registry-zip"
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    other = "0" * 64
+    write_files(repo, {"stacks/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [other, digest]),
+                       "stacks/b/.terraform.lock.hcl": lock_text("registry.terraform.io/bpg/proxmox", "0.112.0", [digest]),
+                       # Never read: the repository's own metadata.
+                       ".git/x/.terraform.lock.hcl": lock_text("evil.example/x/y", "9.9.9", [other])})
+    mirror = tools / M.PROVIDERS_DIR
+    for host in M.PROVIDER_HOSTS:
+        where = mirror / host / "bpg/proxmox"
+        where.mkdir(parents=True)
+        (where / M.provider_zip("proxmox", "0.112.0")).write_bytes(archive_bytes)
+    (tools / M.PROVIDERS_CONFIG).write_text(M.providers_config(mirror))
+    for path in [tools, *tools.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    uid = os.getuid()
+    problems, served = M.check_providers(repo, tools, uid)
+    assert problems == [] and len(served) == 2 and all(f"sha256:{digest}" in s for s in served), (problems, served)
+    assert 'filesystem_mirror' in M.providers_config(mirror) and "direct" not in M.providers_config(mirror)
+    assert any("uid 0" in p for p in M.check_providers(repo, tools, 0)[0]) or uid == 0, "root ownership by default"
+
+    def refused(words, root=repo):
+        problems = M.check_providers(root, tools, uid)[0]
+        assert any(all(w in p for w in words) for p in problems), (words, problems)
+
+    # Lock files tofu would read and this reader cannot vouch for are refused, never skipped (finding 4): under a dot
+    # directory (a root there is still a root), a symlink, an indented or unclosed block; and one over 1 MB (finding 3).
+    hidden = repo / "stacks/a/.terraform/x/.terraform.lock.hcl"
+    write_files(repo, {"stacks/a/.terraform/x/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [digest])})
+    refused(["stacks/a/.terraform/x/.terraform.lock.hcl", "under a dot directory"])
+    hidden.unlink()
+    link = repo / "stacks/c/.terraform.lock.hcl"
+    link.parent.mkdir()
+    link.symlink_to(repo / "stacks/b/.terraform.lock.hcl")
+    refused(["stacks/c/.terraform.lock.hcl", "symlink"])
+    link.unlink()
+    for name, text, words in (
+            ("indented", "\n".join("  " + line if line else line for line in lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", [digest]).split("\n")), ["outside a provider block, not a comment"]),
+            ("unclosed", 'provider "registry.opentofu.org/bpg/proxmox" {\n  version = "0.112.0"\n', ["never closed"]),
+            ("large", "# " + "x" * (M.LOCK_MAX_BYTES + 1) + "\n", ["bytes, more than 1048576"])):
+        write_files(repo, {f"stacks/{name}/.terraform.lock.hcl": text})
+        refused([f"stacks/{name}/.terraform.lock.hcl", *words])
+        (repo / f"stacks/{name}/.terraform.lock.hcl").unlink()
+    # A few MB that never close a block: read in linear time (the old lazy pattern took hours on this).
+    # A file just under the cap that opens one block and never closes it: every line is scanned, refused in time.
+    pathological = tmp / "pathological"
+    body = 'provider "a" {\n' + "  x\n" * ((M.LOCK_MAX_BYTES - 20) // 4)
+    assert M.LOCK_MAX_BYTES - 8 < len(body) <= M.LOCK_MAX_BYTES
+    write_files(pathological, {"s/.terraform.lock.hcl": body})
+    started = time.monotonic()
+    problems = M.provider_locks(pathological)[1]
+    assert problems == ["s/.terraform.lock.hcl: a provider block this reader cannot read (provider 'a' is never closed)"], problems
+    assert time.monotonic() - started < 2
+    shutil.rmtree(pathological)
+    assert M.check_providers(repo, tools, uid)[0] == []
+
+    # The mirror's own files: a symlinked archive, a symlinked or writable configuration, a writable directory (finding 6).
+    zip_b = mirror / "registry.terraform.io/bpg/proxmox" / M.provider_zip("proxmox", "0.112.0")
+    real_zip = tmp / "elsewhere.zip"
+    zip_b.rename(real_zip)
+    zip_b.symlink_to(real_zip)
+    refused(["registry.terraform.io/bpg/proxmox 0.112.0", "is not in the gate's provider mirror"])
+    zip_b.unlink()
+    real_zip.rename(zip_b)
+    config = tools / M.PROVIDERS_CONFIG
+    real_config = tmp / "elsewhere.tfrc"
+    real_config.write_text(config.read_text())
+    config.unlink()
+    config.symlink_to(real_config)
+    refused(["missing", M.PROVIDERS_APPLY])
+    config.unlink()
+    config.write_text(real_config.read_text())
+    config.chmod(0o666)
+    refused([str(config), "not group/other-writable"])
+    config.chmod(0o644)
+    namespace_dir = mirror / "registry.opentofu.org/bpg"
+    namespace_dir.chmod(0o777)
+    refused([str(namespace_dir), "not group/other-writable"])
+    namespace_dir.chmod(0o755)
+    assert M.check_providers(repo, tools, uid)[0] == []
+    # Candidate paths reach the unit's output without control characters (finding 7).
+    escape = repo / "stacks/esc\x1b[2Jape/.terraform.lock.hcl"
+    write_files(repo, {escape.relative_to(repo): lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", [digest])})
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--check-providers", str(repo), str(tools)], tmp, os.environ, check=False)
+    assert result.returncode == 1 and "stacks/esc[2Jape" in result.stderr and "\x1b" not in result.stderr + result.stdout, result.stderr
+    shutil.rmtree(escape.parent)
+
+    # A version bump in one lock file (Renovate): refused before any step, naming the role's command.
+    bumped = repo / "stacks/b/.terraform.lock.hcl"
+    bumped.write_text(lock_text("registry.terraform.io/bpg/proxmox", "0.113.0", [digest]))
+    refused(["registry.terraform.io/bpg/proxmox 0.113.0", "stacks/b/.terraform.lock.hcl", "is not in the gate's provider mirror",
+             M.PROVIDERS_APPLY])
+    bumped.write_text(lock_text("registry.terraform.io/bpg/proxmox", "0.112.0", [digest]))
+    # A tampered zip in the mirror, or a lock file that names other bytes.
+    zip_a = mirror / "registry.opentofu.org/bpg/proxmox" / M.provider_zip("proxmox", "0.112.0")
+    zip_a.write_bytes(b"tampered")
+    refused(["matches none of the zh: hashes", M.PROVIDERS_APPLY])
+    zip_a.write_bytes(archive_bytes)
+    zip_a.chmod(0o664)
+    refused(["not group/other-writable"])
+    zip_a.chmod(0o644)
+    # A configuration that is not exactly the role's (another mirror, a `direct` block), or none.
+    config = tools / M.PROVIDERS_CONFIG
+    config.write_text(M.providers_config(mirror).replace("  filesystem_mirror", "  direct {}\n  filesystem_mirror"))
+    refused(["is not the configuration the gate expects"])
+    config.unlink()
+    refused(["missing", M.PROVIDERS_APPLY])
+    config.write_text(M.providers_config(mirror))
+    config.chmod(0o644)
+    assert M.check_providers(repo, tools, uid)[0] == []
+    # What the reader refuses: another registry, an odd name or version, no zh hash, a block it cannot read.
+    for text, words in ((lock_text("evil.example/bpg/proxmox", "0.112.0", [digest]), ["is not on registry.opentofu.org"]),
+                        (lock_text("registry.opentofu.org/bpg/../x", "0.112.0", [digest]), ["is not on"]),
+                        (lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0-rc1", [digest]), ["MAJOR.MINOR.PATCH"]),
+                        (lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", []), ["no zh: hash"]),
+                        ('provider "registry.opentofu.org/bpg/proxmox" { version = "0.112.0" }\n', ["cannot read"])):
+        odd = tmp / "odd"
+        write_files(odd, {"s/.terraform.lock.hcl": text})
+        assert any(all(w in p for w in words) for p in M.provider_locks(odd)[1]), (text, M.provider_locks(odd)[1])
+        refused(words, odd)
+        result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(odd)], tmp, os.environ, check=False)
+        assert result.returncode == 1 and "PROVIDER" in result.stderr and result.stdout == ""
+        shutil.rmtree(odd)
+    check_provider_roots(tmp)
+    # The CLI: one line per provider served; a missing mirror fails naming the command.
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--check-providers", str(repo), str(tmp / "nowhere")], tmp,
+                 os.environ, check=False)
+    assert result.returncode == 1 and M.PROVIDERS_APPLY in result.stderr
+
+
+def check_provider_roots(tmp: Path):
+    """The role's list (review rounds 1 to 3): main is refs/heads/main of the first root, whatever is checked out;
+    candidates are read at HEAD and may add only versions of main's providers (or one --allow-provider names), at most
+    MAX_NEW_VERSIONS per provider over all of them; main's zh: alone decides for main's versions; git runs isolated;
+    any refusal fails before a download."""
+    env = toy_env(tmp)
+    zh, other_zh = ["1" * 64], ["2" * 64]
+    main, cand, cand2 = tmp / "roots-main", tmp / "roots-cand", tmp / "roots-cand2"
+    for repo in (main, cand, cand2):
+        repo.mkdir()
+        git(repo, env, "init", "-q")
+    write_files(main, {"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", zh),
+                       "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/null", "3.2.0", zh)})
+    main_commit = commit_all(main, env, "main")
+    expected = [("registry.opentofu.org", "bpg", "proxmox", "0.112.0"), ("registry.terraform.io", "hashicorp", "null", "3.2.0")]
+    # What is not committed on main changes nothing: an untracked lock file, a modified one; nor does the branch the
+    # checkout has out (a candidate's, with its own lock files): main is refs/heads/main.
+    write_files(main, {"s/c/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh),
+                       "s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.999.0", zh)})
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "-b", "candidate")
+    commit_all(main, env, "a candidate's lock files on the checked-out branch")
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, "HEAD is not main"
+    # An inherited GIT_DIR (or object directory, or configuration) does not point the parser's git elsewhere.
+    hostile = dict(os.environ, GIT_DIR=str(cand / ".git"), GIT_OBJECT_DIRECTORY=str(cand / ".git/objects"),
+                   GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(tmp / "hooks"))
+    write_files(cand, {"s/x/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/x", "1.0.0", zh)})
+    commit_all(cand, env, "elsewhere")
+    saved = dict(os.environ)
+    try:
+        os.environ.update(hostile)
+        found, problems, commit = M.provider_list(main)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "main")
+    assert not list((main / "s").rglob("c")) and sorted(M.provider_list(main)[0]) == expected
+
+    def candidate(files, repo=cand, roots=None, **options):
+        for old in repo.rglob(M._LOCK_NAME):
+            old.unlink()
+        write_files(repo, files)
+        commit_all(repo, env, "candidate")
+        return M.provider_list(main, roots or [repo], **options)[:2]
+
+    # A bump of a provider main names: allowed, up to two new versions per provider.
+    found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", zh),
+                                 "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.114.0", zh)})
+    assert problems == [] and ("registry.opentofu.org", "bpg", "proxmox", "0.113.0") in found and len(found) == 4, problems
+    assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["files"] == [f"{cand}/s/a/.terraform.lock.hcl"]
+    # For a version main names, main's zh: alone decides; a candidate's hashes count for the versions it adds.
+    found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", other_zh),
+                                 "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", other_zh)})
+    assert problems == [] and found[("registry.opentofu.org", "bpg", "proxmox", "0.112.0")]["zh"] == zh, found
+    assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["zh"] == other_zh
+    # A provider main does not name (the same type under another namespace, or on the other registry): refused.
+    for source in ("registry.terraform.io/attacker/proxmox", "registry.terraform.io/bpg/proxmox"):
+        problems = candidate({"s/a/.terraform.lock.hcl": lock_text(source, "0.112.0", zh)})[1]
+        assert any(f"{cand}/s/a/.terraform.lock.hcl" in p and "does not name" in p for p in problems), (source, problems)
+    # --allow-provider admits exactly the named provider, under the same cap; the rest of that tree stays bound by main.
+    new = ("registry.terraform.io", "hashicorp", "random")
+    files = {"s/a/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", "3.6.0", zh),
+             "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh)}
+    found, problems = candidate(files, allow=[new])
+    assert (*new, "3.6.0") in found and len(problems) == 1 and "attacker/proxmox" in problems[0], problems
+    found, problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", f"3.{n}.0", zh)
+                                 for n in range(3)}, allow=[new])
+    assert len(problems) == 1 and "more than 2 new versions of registry.terraform.io/hashicorp/random" in problems[0], problems
+    # Too many versions of one provider, in one root or over several: the cap counts per provider over all of them.
+    problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh)
+                          for n in range(5)})[1]
+    assert len(problems) == 3 and all("more than 2 new versions of registry.opentofu.org/bpg/proxmox" in p for p in problems), problems
+    candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.130.0", zh),
+               "s/b/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.131.0", zh)})
+    problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.132.0", zh)},
+                         repo=cand2, roots=[cand, cand2])[1]
+    assert len(problems) == 1 and "0.132.0" in problems[0] and "over every root other than main" in problems[0], problems
+    # The CLI fails before printing a list (the role downloads nothing), with the cap and the allowance set by the
+    # role's variables; it names main's commit.
+    candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh) for n in range(5)})
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand)], tmp, env, check=False)
+    assert result.returncode == 1 and result.stdout == "" and "more than 2 new versions" in result.stderr
+    assert f"main is {main_commit} (refs/heads/main of {main})" in result.stderr
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand), "--max-new-versions", "5"],
+                 tmp, env, check=False)
+    assert result.returncode == 0 and len(json.loads(result.stdout)) == 7, result.stderr
+    candidate(files)
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand),
+                  "--allow-provider=registry.terraform.io/hashicorp/random"], tmp, env, check=False)
+    assert result.returncode == 1 and "attacker/proxmox" in result.stderr and "random" not in result.stderr.split("allowed beyond it")[0]
+    for wrong in ("hashicorp/random", "evil.example/x/y", "registry.terraform.io/x/../y"):
+        result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), f"--allow-provider={wrong}"],
+                     tmp, env, check=False)
+        assert result.returncode == 2 and result.stdout == "", wrong
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(tmp / "not-a-repository")], tmp, env, check=False)
+    assert result.returncode == 1 and result.stdout == "" and "cannot be read" in result.stderr
 
 
 # ── 3. the gate on a toy repository ───────────────────────────────────────────────────────────────────────────
@@ -2223,8 +2546,11 @@ def check_integration_killed(tmp: Path):
             path.unlink(missing_ok=True)
         mode.write_text("hang")
         log = open(tmp / f"{branch.split('/')[1]}.out", "w")
-        proc = subprocess.Popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        # In a session of its own, adopted by the check's scope (TASK-122): the KILL below leaves its unit and output
+        # pipeline alive on purpose, for the next run to stop; if the check fails or stops before that run, the
+        # scope ends them (on 2026-12-07 such leftovers of failed runs still ran two hours later).
+        proc = reaper.popen(["bash", str(INTEGRATE), branch], cwd=lead, env=dict(env, **extra),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         deadline = time.time() + 120
         samplers = []
         while time.time() < deadline and not (started.exists() and samplers):
@@ -2263,6 +2589,13 @@ def check_integration_killed(tmp: Path):
     rc, out = integrate(lead, env, "task/after-kill")
     assert rc == 0 and "main fast-forwarded" in out, out
     assert f"lead-integrate: stopped the leftover unit {killed_unit}" in out and release.exists(), out
+    # ... and, at process level, nothing of the killed run is left (TASK-122 review, minor 9): its pipeline and the
+    # unit's processes were adopted with its group, and the scope would otherwise end them silently at the check's end.
+    adopted, deadline = reaper.current(), time.time() + 30
+    while reaper.alive(adopted) and time.time() < deadline:
+        time.sleep(0.2)
+    left = reaper.alive(adopted)
+    assert not left, f"the next integration left processes of the killed run: {left}"
     for path in left_copies + left_private:
         assert f"lead-integrate: removed the leftover {path}" in out and not path.exists(), out
 
@@ -4400,12 +4733,39 @@ def check_tool_verification(tmp: Path):
     # main's parser with this tool table and owner (the real one requires root-owned files of the CI pins).
     parser = STEPS.read_text().replace('\nif __name__ == "__main__":',
                                        f"\nTOOLS = {table!r}\nTOOL_OWNER_UID = {os.getuid()}\n\nif __name__ == \"__main__\":")
-    env, origin, lead = setup_integration(tmp, toy_gate_files(marks) | {"scripts/merge-gate-steps.py": parser})
-    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools))
+    body = 'echo "third cli=${TF_CLI_CONFIG_FILE:-unset}" >> "$MARKS/order"'
+    env, origin, lead = setup_integration(tmp, toy_gate_files(marks, body=body) | {"scripts/merge-gate-steps.py": parser})
+    # The lead's own CLI configuration never reaches the steps: the gate sets the mirror's (TASK-119).
+    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools), TF_CLI_CONFIG_FILE=str(tmp / "lead.tfrc"))
     worker_branch(lead, env, "task/tools", {"feature-1.txt": "one\n", "docs/knowledge-map.md": "feature-0.txt\nfeature-1.txt\n"})
     rc, out = integrate(lead, env, "task/tools")
     assert rc == 0 and " tools=verified " in out, out
+    assert f"merge-gate: providers: the mirror in {tools}/providers only" in out, out
+    assert f"third cli={tools}/{M.PROVIDERS_CONFIG}" in (marks / "order").read_text().splitlines(), (marks / "order").read_text()
     sha = git(lead, env, "rev-parse", "main")
+    # A lock file naming a provider version the mirror lacks (a Renovate bump before the role is applied): refused
+    # before any step, naming the role's command; served from the mirror, it passes.
+    archive_bytes = b"PK-the-registry-zip"
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    lock = {"stacks/x/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", [digest])}
+    (marks / "order").write_text("")
+    worker_branch(lead, env, "task/tools-bump", lock | {"feature-bump.txt": "x\n"})
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc != 0 and "registry.opentofu.org/bpg/proxmox 0.113.0 (stacks/x/.terraform.lock.hcl) is not in the gate's provider mirror" in out, out
+    assert "make agent-worker-configure" in out and "mirror does not serve; nothing was run" in out, out
+    assert (marks / "order").read_text() == "" and git(lead, env, "rev-parse", "main") == sha
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
+    where = tools / M.PROVIDERS_DIR / "registry.opentofu.org/bpg/proxmox"
+    where.mkdir(parents=True)
+    (where / M.provider_zip("proxmox", "0.113.0")).write_bytes(archive_bytes)
+    for path in [tools / M.PROVIDERS_DIR, *(tools / M.PROVIDERS_DIR).rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc == 0 and f"provider from the mirror: registry.opentofu.org/bpg/proxmox 0.113.0 sha256:{digest}" in out, out
+    sha = git(lead, env, "rev-parse", "main")
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
     assert "tools=unverified" not in (lead / f".local/merge-gate/{sha}.ok").read_text()
     for label, spoil, restore in (
             ("tampered", lambda: (tools / "bin/zipped").write_bytes(b"tampered"),
@@ -4570,11 +4930,13 @@ def drop_root():
 
 
 def run_isolated(check) -> tuple[str, float, str]:
-    """One check in its own temporary directory: (name, seconds, traceback or "")."""
+    """One check in its own temporary directory: (name, seconds, traceback or ""). Every process it started ends with
+    it, passed or failed (tests/fixtures/reaper.py: by the mark in its environment or by its working directory or an
+    open file below the check's directory, which is what finds a stub unit's processes with their fixed environment)."""
     import traceback
     start = time.monotonic()
     try:
-        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp:
+        with tempfile.TemporaryDirectory(prefix="merge-gate-test.") as tmp, reaper.scope(tmp):
             check(Path(tmp))
         return check.__name__, time.monotonic() - start, ""
     except BaseException:  # noqa: BLE001 (reported by name in the parent, which fails)
@@ -4590,7 +4952,7 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_integration_tripwires_diff_config", "check_integration_public_ipv4_errors", "check_integration_git_env",
           "check_integration_binary_tripwires", "check_weakened_gate", "check_integration_unicode_fingerprint",
           "check_integration_bootstrap", "check_integration_worktree_config", "check_integration_self_rewrite",
-          "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools",
+          "check_integration_env_overrides", "check_parser", "check_gate_attribute_reads", "check_hook", "check_tools", "check_providers",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
           "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
           "check_integration_candidate_skip", "check_integration_scans")
@@ -4598,6 +4960,7 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
 
 def main():
     drop_root()
+    reaper.install()  # after drop_root: it ends processes of the account the checks run as
     check_real_workflows()
     check_role()
     checks = [globals()[name] for name in CHECKS]

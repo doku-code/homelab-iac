@@ -36,6 +36,16 @@ agent_review_root: /srv/agent-review
 # every archive and installed file against the same sha256 before a gate runs. Keep the three in step
 # (tests/merge-gate.py compares them).
 agent_gate_tools_dir: /opt/merge-gate-tools
+# The gate's provider mirror (TASK-119, tasks/merge_gate_providers.yml) holds exactly the provider versions main's lock
+# files name (refs/heads/main of the checkout the role runs from; not a variable), derived when the role is applied (no
+# list to keep in step). For a provider bump (a Renovate lock file change) the lead passes the candidate's checkout in
+# agent_gate_provider_candidate_roots for the integration (its HEAD is read), then applies again without it
+# (docs/guides/engineering-orchestration.md). The candidates may only add versions of main's providers, at most
+# agent_gate_provider_max_new_versions per provider over all of them; a provider main does not name only when
+# agent_gate_provider_allow names it (host/namespace/type), after the lead read its lock file (review of TASK-119).
+agent_gate_provider_candidate_roots: []
+agent_gate_provider_max_new_versions: 2
+agent_gate_provider_allow: []
 agent_gate_tools:
   gitleaks:
     version: "8.30.1"

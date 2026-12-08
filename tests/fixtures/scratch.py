@@ -50,16 +50,21 @@ def install(name: str = "") -> str:
         else:
             shutil.rmtree(root, ignore_errors=True)
 
-    def stopped(number, frame):
+    def stopped(number, frame, chained=None):
         if os.getpid() == owner:
             finish()
+        if callable(chained):  # a handler set before this one (tests/fixtures/reaper.py's): its work, then it dies
+            chained(number, frame)
         signal.signal(number, signal.SIG_DFL)
         os.kill(os.getpid(), number)
 
     atexit.register(finish)
+    # Installed over the default or over another Python handler (reaper.install() before this: the order of the two
+    # does not matter, TASK-122); never over an ignored signal.
     for number in (signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(number) == signal.SIG_DFL:
-            signal.signal(number, stopped)
+        before = signal.getsignal(number)
+        if before == signal.SIG_DFL or callable(before):
+            signal.signal(number, lambda n, f, chained=before: stopped(n, f, chained))
     previous = sys.excepthook
 
     def failed(kind, value, traceback):

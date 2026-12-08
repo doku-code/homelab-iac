@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "local>doku-platform/renovate-config#v1.1.0"
+    "local>doku-platform/renovate-config#v1.2.0"
   ],
   "argocd": {
     "managerFilePatterns": [
@@ -16,13 +16,16 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pins in Ansible defaults and vars annotated with '# renovate: datasource=... depName=...' on the line above",
+      "description": "Pins annotated with '# renovate: datasource=... depName=... [registryUrl=...] [versioning=...] [extractVersion=...]' on the line above: a YAML key in Ansible defaults and vars, a 'NAME := value' variable in the Makefile (the chart pins the offline tests and the install targets read, moved in the same branch as the Argo CD application of the same chart); and, annotated '# renovate: datasource=docker' alone, a YAML value that is a whole image reference (registry/name:tag), whose name is the depName",
       "managerFilePatterns": [
         "/^ansible/roles/[^/]+/defaults/main\\.ya?ml$/",
-        "/^ansible/vars/[^/]+\\.ya?ml$/"
+        "/^ansible/vars/[^/]+\\.ya?ml$/",
+        "/^Makefile$/"
       ],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?"
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*[a-z0-9_]+: \"?(?<currentValue>[^\"\\s]+)\"?",
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)(?: registryUrl=(?<registryUrl>\\S+))?(?: versioning=(?<versioning>\\S+))?(?: extractVersion=(?<extractVersion>\\S+))?\\s*\\n[A-Z0-9_]+ := (?<currentValue>\\S+)",
+        "# renovate: datasource=(?<datasource>docker)[ \\t]*\\n[ \\t]*[a-z0-9_-]+: \"?(?<depName>[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?::[0-9]+)?(?:/[a-z0-9._-]+)+):(?<currentValue>[A-Za-z0-9_][A-Za-z0-9._+-]*)\"?[ \\t]*(?:\\n|$)"
       ]
     },
     {
@@ -157,6 +160,14 @@
       "enabled": false
     },
     {
+      "description": "Compose files of deleted guests (services/monitoring: VM 208; services/windmill: CT210, deleted 2026-11-21, Windmill runs in k3s): nothing runs them, so no update is proposed (docs/architecture/data-services.md); compose-config still validates them until they are retired",
+      "matchFileNames": [
+        "services/monitoring/compose.yml",
+        "services/windmill/compose.yml"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Infisical is being replaced by Phase (ADR-004): no updates for its SDK and collection",
       "matchPackageNames": [
         "/^infisical/"
@@ -172,7 +183,7 @@
         "ansible/**"
       ],
       "prBodyNotes": [
-        "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): add the publisher's checksum to this pull request, then run the role's offline check (`make <role>-check` or the matching `tests/<role>.py`) on the branch before merging."
+        "This pull request runs no CI before merge. Most Ansible pins have a `*_sha256` beside them (k3s, OpenTofu, Traefik, cloudflared): nobody commits to this branch; the lead makes the same change on a branch of its own with the publisher's checksum, runs the role's offline check (`make <role>-check` or the matching `tests/<role>.py`), integrates it, and this pull request closes at Renovate's next run."
       ],
       "pinDigests": false
     },
@@ -221,6 +232,52 @@
       "prBodyNotes": [
         "The chart and the image move together: `services/argocd/apps/wiki.yaml` targetRevision and `services/wiki/values.yaml` image tag are the same version, the digest is the tag's (tests/renovate.py, tests/wiki.py). Before merging: the upgrade section of docs/guides/wiki.md (database backup first; checks after Argo CD has reconciled)."
       ]
+    },
+    {
+      "description": "The OpenProject seeder's PostgreSQL image is a client (pg_isready) of the shared cluster: its major is the cluster's (ansible/roles/patroni_postgresql, patroni_postgresql_version), which moves by the major upgrade procedure, never by this pull request",
+      "matchFileNames": [
+        "services/openproject/values.yaml"
+      ],
+      "matchPackageNames": [
+        "docker.io/postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Operator approval (a checkbox on the Dependency Dashboard) before any major update: a major is a migration, not maintenance",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Operator approval before ANY update (major, minor, patch, digest) of what moves the platform's base: on merge (Argo CD syncs cert-manager, the CSI driver, the PostgreSQL client) or at the next run of a Make target, which then upgrades whatever the pin says (docs/guides/engineering-orchestration.md, Renovate pull requests, lists the target of each)",
+      "matchPackageNames": [
+        "argo-cd",
+        "k3s-io/k3s",
+        "cilium",
+        "ghcr.io/kube-vip/kube-vip",
+        "cert-manager",
+        "csi-driver-nfs",
+        "traefik/traefik",
+        "ghcr.io/goauthentik/server",
+        "docker.io/postgres",
+        "natrontech/pbs-exporter"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "With preset v1.2.0: the gated packages that no high-risk class of the preset takes (cert-manager, the CSI driver, Traefik) stay out of its patch group: each update its own pull request, behind its approval, both halves of a chart pair on one branch (same depName, same version)",
+      "matchPackageNames": [
+        "cert-manager",
+        "csi-driver-nfs",
+        "traefik/traefik"
+      ],
+      "groupName": null,
+      "groupSlug": null
     }
   ]
 }

@@ -6,10 +6,10 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
-topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate]
+topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
 source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/plane-board.py, scripts/plane-task.py, scripts/plane_broker.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
@@ -1021,6 +1021,63 @@ inside one: "dubious ownership"; the exact path on the command line allows both,
 result moves from `/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers
 read it, only the lead writes it.
 
+**The gate's provider mirror** (TASK-119, `tasks/merge_gate_providers.yml`). The steps' `tofu` and `terraform`
+inits install providers only from `/opt/merge-gate-tools/providers` (root-owned, 0755/0644; the registry's own zips
+in the packed layout `<host>/<namespace>/<type>/terraform-provider-<type>_<version>_linux_amd64.zip`), never from a
+registry. What sets it: `scripts/merge-gate.sh` (main's copy, in the lead-owned read-only code directory) exports
+`TF_CLI_CONFIG_FILE=/opt/merge-gate-tools/providers.tfrc` when `MERGE_GATE_TOOLS` is set, after
+`merge-gate-steps.py --check-providers` has found every provider version the candidate's lock files name in the
+mirror with one of that lock file's `zh:` hashes (otherwise the gate stops before any step, naming
+`make agent-worker-configure`). That file has a `filesystem_mirror` and no `direct` block, and an explicit
+`provider_installation` turns off the implied in-tree `terraform.d/plugins` directories; the variable takes
+precedence over a `~/.terraformrc` in the run's home and over whatever the lead's environment holds (the units get a
+fixed environment anyway). A candidate cannot change what the mirror serves (root-owned, and read-only in the unit
+under `ProtectSystem=strict`) or what another run reads. It can, in its own steps, set another `TF_CLI_CONFIG_FILE`
+in a Make recipe or pass `-plugin-dir`: that affects only its own run, the diff shows it, and every init stays
+`-lockfile=readonly`, so what it installs must still match its own lock file, as before. The lock files need no
+change: both kinds already hold the linux_amd64 zip's `zh:` (its SHA-256, which a packed mirror is checked against)
+and its `h1:` (one match suffices); a tampered zip fails the init ("doesn't match any of the checksums previously
+recorded in the dependency lock file"). The versions are not listed anywhere: the role derives them when applied
+(`merge-gate-steps.py --provider-locks`; only `registry.opentofu.org` and `registry.terraform.io`) from main: the
+tree of `refs/heads/main` in the checkout the role runs from, whatever branch that checkout has out, and never a
+variable; the commit is printed. No working tree is read, so an untracked or modified lock file changes nothing; a
+lock file that is a symlink, larger than 1 MB, under a dot directory or not read exactly fails the apply, as it fails
+the gate. The parser's git runs isolated as the gate's (no system or global configuration, no hooks or fsmonitor, no
+lazy fetch, no inherited `GIT_*`). The role then asks the registry's download API for each zip, requires its published
+SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no signature, as for the
+tools), removes every zip no lock file names and writes `providers.tfrc`.
+
+A provider bump (Renovate changes lock files): the gate refuses the candidate until the mirror has the new version.
+Check out the candidate's branch in a worktree of the lead's checkout, apply the role with that worktree as a candidate
+root (its `HEAD` is read), integrate, then apply again without it (which removes the old version):
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"]}'"
+```
+
+From the candidate roots the parser accepts only versions of providers (`host/namespace/type`) main's lock files
+already name, at most `agent_gate_provider_max_new_versions` (2) new versions per provider over all candidate roots
+together, and refuses anything else before any download, naming the lock file. For a version main names, main's
+`zh:` hashes alone decide; a candidate's count only for the versions it adds. A candidate that adds a provider main
+does not name: after reading its lock file (source, version, `zh:` hashes against the registry's), the lead names
+exactly that provider, which is admitted under the same cap while the rest of that tree stays bound by main:
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"], \"agent_gate_provider_allow\": [\"registry.terraform.io/<namespace>/<type>\"]}'"
+```
+
+After the merge the provider is main's and needs no allowance. The former `agent_gate_provider_lock_roots` is
+refused. Do not apply the role while a gate runs: the prune can remove a zip between the gate's check and a step's
+init (the step fails, closed).
+
+What the steps still download at run time, and why: pip from PyPI in `make setup-controller` (the controller
+requirements are not hash-pinned, so a local wheelhouse would first need hashes); the third-party Ansible collections
+from galaxy.ansible.com (`collections/requirements.yml`; retried up to three times by `make third-party-collections`
+since a reset connection failed a gate on 2026-12-08; serving them from the tools directory is the proposal in
+TASK-119); `doku.infra` and the `doku-tofu-modules` tag from `git.doku-lab.net` (on site, checksum- and tag-pinned).
+
 Apply the role on the workstation, check mode first, then for real, then probe:
 
 ```bash
@@ -1080,6 +1137,82 @@ bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle 
 `core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
 `includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
 that is a file or a link.
+
+## Renovate pull requests
+
+Renovate (`services/renovate/README.md`) opens pull requests and never merges them; its branches get no CI on the
+`homelab-iac` runner (no `pull_request` triggers). The loop takes them like a worker's branch, one at a time
+(TASK-130). What each component's update needs is in the guide's coverage inventory (the Reason column). This section
+describes what this repository's `renovate.json` does with the shared preset `#v1.2.0` it extends (adopted
+2026-12-08): the patches and digests of what Argo CD deploys on merge arrive as one pull request ("patch updates");
+the high-risk classes (control plane, Cilium, PostgreSQL, Authentik, backup tooling) each keep a branch of their own,
+minor and patch apart; everything else is one pull request per dependency and update. The gated packages no class
+takes (cert-manager, the CSI driver, Traefik) are kept out of the patch group by a rule of `renovate.json`.
+
+Renovate gives a vulnerability signal for PyPI pins only (OSV; preset v1.2.0 lists it on the Dependency Dashboard and
+opens no separate vulnerability pull requests); images and charts have none. Renovate is not vulnerability management: a pull request without `[SECURITY]` says nothing about
+whether the running version is vulnerable.
+
+1. **Class**, from `renovate.json` and the inventory row:
+   - *ordinary*: a minor, patch, digest or pin of a dependency that is neither a major nor in the table below. It is
+     opened in the Monday window when it is a minor and in any night's window when it is a patch, a digest or a pin;
+     a minor or patch after three days of release age, a digest or pin at once (the preset gives them no release
+     age: they carry no release of their own).
+   - *approval-gated*: every major, and every update (major, minor, patch, digest) of a dependency in the table below.
+     The pull request exists only because the operator ticked it on the Dependency Dashboard (`renovate.json`,
+     `dependencyDashboardApproval`; `tests/renovate.py` checks each name). These pins move the platform's base, on
+     merge or at the next run of their target, which then upgrades whatever the pin says, even when it runs for an
+     unrelated change. Such a pull request is merged only together with its approved live step, or held open until
+     then; the operator's tick approves opening it, not the live step that AGENTS.md reserves.
+
+   | Dependency (Renovate's name) | Pin | What moves it |
+   |---|---|---|
+   | `argo-cd` | Makefile `ARGOCD_CHART_VERSION` | `make argocd-deploy` |
+   | `k3s-io/k3s` | `ansible/roles/k3s/defaults/main.yml`, `ansible/vars/k3s-stage-a.yml` | `make k3s-cluster-configure`, `make stage-a-configure` |
+   | `cilium` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `ghcr.io/kube-vip/kube-vip` | `ansible/roles/k3s/defaults/main.yml` | `make k3s-cluster-configure` |
+   | `cert-manager` | `services/argocd/apps/ingress.yaml` (and the Makefile pin tests read) | Argo CD (ingress) on merge |
+   | `csi-driver-nfs` | `services/argocd/apps/storage.yaml` (and the Makefile pin tests read) | Argo CD (storage) on merge |
+   | `traefik/traefik` | `ansible/roles/edge_proxy/defaults/main.yml` | `make edge-configure` |
+   | `ghcr.io/goauthentik/server` | `ansible/roles/authentik/defaults/main.yml` | `make authentik-deploy` |
+   | `docker.io/postgres` | `services/openproject/values.yaml` (the seeder's client; majors off) | Argo CD (openproject) on merge |
+   | `natrontech/pbs-exporter` | `ansible/roles/pbs/defaults/main.yml` | `make pbs-configure` |
+
+   PostgreSQL itself (Patroni) and pgBackRest are apt pins no manager reads: they move by their own procedures.
+2. **Checks before the merge.** Read the diff: only the pins the title names change, and the pins are tag plus
+   digest where the file has one. Read the release notes between the two versions for a migration, a removed
+   setting or a new required value. If a pin has a `*_sha256` beside it, Renovate's branch cannot pass: the lead
+   makes the same change on a branch of its own (the pin, the publisher's checksum, the role's offline check),
+   integrates that one, and Renovate closes its pull request at its next run. If the status `renovate/stability-days` is pending, Renovate may have found no
+   release date (ghcr.io without a github.com token; the coverage inventory lists the gap): the lead reads the
+   release date on the upstream release list and merges only after three days. Then
+   `scripts/lead-integrate.sh origin/<renovate branch>`: the merge gate runs every CI step on the merge result. A
+   Renovate pull request needs no refresh of the coverage inventory (no check depends on its snapshots' age: the
+   moved pin's row only shows "snapshot older than pin" until the weekly refresh), and nobody commits to Renovate's
+   branch. A conflict or a red gate is not fixed there: the lead rebases it from the Dependency Dashboard checkbox,
+   or makes the change on a branch of its own.
+3. **Who merges.** The lead only, with `lead-integrate.sh`. Never automerge, never a worker. Renovate closes or
+   updates its own pull request on its next run.
+4. **After the merge.**
+   - *Argo CD owns the object*: the application is `Synced` and `Healthy` at the merge commit, and the running
+     containers' images carry the new tag (`kubectl get pods -o jsonpath` on `.spec.containers[*].image`); where the
+     pin has a digest, `.status.containerStatuses[*].imageID` ends in it. The service's own health indicator (its
+     Homepage card, its alert rules) is green.
+   - *Merging moves nothing* (the targets in the table, the other Ansible roles, TrueNAS apps): the lead runs the
+     target, with the approval it needs, and checks the same way.
+   - A failure is rolled back by a revert integrated the same way. An update that migrated data follows its
+     service's guide (for example, Wiki.js restores its dump), not the revert alone.
+5. **OpenProject.** No work package for a pull request that merges and verifies; the merge commit is the record.
+   The lead opens one only when an update is **blocked** (it needs a change beyond the pins, a migration plan, or an
+   operator decision that is not a dashboard tick) or **failed** (rolled back, or the service unhealthy after the
+   merge). It is linked to the pull request, and the pull request is closed with that link.
+6. **Every pass of the loop.** The lead reads the Dependency Dashboard's "Pending Approval" section and lists its
+   entries (dependency, update, what moves it) in each checkpoint to the operator: a gated update exists only once
+   the operator ticks it, so an unlisted one waits unseen.
+7. **Weekly, and after each new service.** The lead refreshes the coverage inventory on a branch of its own
+   (`make renovate-coverage-refresh`, `services/renovate/README.md`, "Coverage inventory"): the CronJob's image runs
+   lookup-only on a copy of the tracked files, without a credential; a gap it lists (an extracted dependency or a
+   running image without an entry) gets its entry in the same change.
 
 ## Session recovery
 

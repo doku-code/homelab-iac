@@ -2,6 +2,7 @@
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -486,7 +487,7 @@ def check_role_check_mode():
               "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced",
               "Start a probe unit named like a gate unit", "Start a scope in the workers' slice"}
     seen = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
             module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
@@ -537,7 +538,7 @@ def check_budget():
                 if module.startswith("ansible.builtin.") and isinstance(args, dict):
                     yield from (args[k] for k in ("path", "dest") if isinstance(args.get(k), str))
     paths = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         paths |= {t for t in targets(yaml.safe_load((ROLE / "tasks" / name).read_text())) if "/etc/systemd" in t}
     assert paths == {"/etc/systemd/system/merge-gate-.service.d", "/etc/systemd/system/merge-gate-.service.d/10-budget.conf",
                      "/etc/systemd/system/{{ agent_worker_slice }}"}, paths
@@ -638,6 +639,25 @@ def main():
     # Helper: acts as the worker only through sudo -u, removes the clone's origin, probes the credential paths.
     helper = (ROOT / "scripts/agent-worker.sh").read_text()
     subprocess.run(["bash", "-n", str(ROOT / "scripts/agent-worker.sh")], check=True)
+    # The workspace trust is recorded before every start and every send (a send to a clone was refused as "Workspace
+    # not trusted" on 2026-12-08: another clone's session had written the account's file back without the entry). The
+    # snippet keeps the other projects and the file's other keys, and leaves the file 0600.
+    for name, following in (("start", "send"), ("send", "list")):
+        branch = helper[helper.index(f"\n  {name})"):helper.index(f"\n  {following})")]
+        assert "record_trust " in branch and branch.index("record_trust ") < branch.index("claude --bg"), name
+    function = helper[helper.index("record_trust() {"):]
+    snippet = function[function.index("<<'PY'\n") + 6:function.index("\nPY\"")]
+    with tempfile.TemporaryDirectory() as home:
+        account = Path(home) / ".claude.json"
+        account.write_text(json.dumps({"kept": 1, "projects": {"/srv/other": {"hasTrustDialogAccepted": True, "x": 2},
+                                                               "/srv/clone": {"hasTrustDialogAccepted": False, "y": 3}}}))
+        for clone in ("/srv/clone", "/srv/new"):
+            subprocess.run([sys.executable, "-I", "-", clone], input=snippet, text=True, check=True, env={"HOME": home})
+        after = json.loads(account.read_text())
+        assert after == {"kept": 1, "projects": {"/srv/other": {"hasTrustDialogAccepted": True, "x": 2},
+                                                 "/srv/clone": {"hasTrustDialogAccepted": True, "y": 3},
+                                                 "/srv/new": {"hasTrustDialogAccepted": True}}}, after
+        assert account.stat().st_mode & 0o777 == 0o600 and not list(Path(home).glob("*.tmp"))
     assert 'sudo -n -u "$WORKER" -H bash -lc' in helper
     assert "remote remove origin" in helper and "--no-hardlinks" in helper
     for path in (".ssh/id_ed25519", ".git-credentials", ".kube/config", ".phase", ".infisical",

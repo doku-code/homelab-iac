@@ -5266,7 +5266,8 @@
         "intake",
         "worker-broker",
         "messages",
-        "merge-gate"
+        "merge-gate",
+        "renovate"
       ],
       "applies_to": [],
       "source_paths": [
@@ -5315,6 +5316,7 @@
         "Assigning work",
         "Message loop",
         "Integrating a change",
+        "Renovate pull requests",
         "Session recovery",
         "Security boundaries",
         "The lead's Auto Mode configuration",
@@ -7465,11 +7467,15 @@
         "the disk (\"…; nothing formatted\") stops here.",
         "prints: the same actions done, then \"new token secrets stored under /pbs\". Run it again: \"Show what changed\" is [].",
         "prints: \"<sha256>  .local/pbs/config-<date>.tar.gz\"",
-        "The exporter's real metric names against tests/pbs.py EXPORTER_METRICS (PBSJobFailed's removal; record the line):",
+        "The exporter's real metric names against tests/pbs.py EXPORTER_METRICS (PBSJobFailed's removal; record the line).",
+        "Over IPv6 loopback: the firewall drops 10019 from every IPv4 source but 192.168.0.55, 127.0.0.1 included (the",
+        "exporter listens on :10019, both families). Repeated at step 15, once the nightly jobs ran.",
         "prints: \"pbs-exporter 0.11.0: N metric names; listed but not seen: […]; seen but not listed: none\" (exit 0). Names",
         "\"listed but not seen\" may need data (a backup, a subscription). A name \"seen but not listed\" (exit 1), above all a",
         "pbs_job_*, means the source reading was wrong: record it in TASK-127, add it to EXPORTER_METRICS and give the job",
-        "alert back.",
+        "alert back. No prune, verify or GC job has run yet here, so \"none\" at this step does not settle it: step 15 does.",
+        "A timeout means the exporter does not answer on ::1: run the same read from the observability VM (192.168.0.55)",
+        "against http://192.168.0.15:10019/metrics.",
         "8. Encryption keys (the operator types the master passphrase twice), the paper copy, the bundle and its companion.",
         "prints: \"PBS_DOKU_LAB_ENCRYPTION_KEY: encryption key <fingerprint> created\", \"PBS_MASTER_PUBKEY: master key pair",
         "created; private half and paper copy in .local/pbs/keys/ …\", then \"new keys stored under /pbs\"",
@@ -7544,9 +7550,10 @@
         "is stored under /homepage\" and \"next: make homepage-deploy …\"; again: \"HOMEPAGE_PBS_TOKEN is in the store: the",
         "token is not rotated; …\", no action, \"token kept; user and rights as described\"",
         "prints one \"<HTTP status> <path>\" per line: 200 for status/datastore-usage, nodes/localhost/status,",
-        "nodes/localhost/tasks and nodes/localhost/rrd, and the status of nodes/localhost/report (200 expected from the",
-        "source: the system report, *What these rights also open*). Record the lines in TASK-127; the operator decides",
-        "whether a 200 on the report is acceptable (if not: no widget, remove it and the token).",
+        "nodes/localhost/tasks and nodes/localhost/rrd, and for nodes/localhost/report (200 expected from the source: the",
+        "system report, *What these rights also open*) '(body not shown): \"client-key\" named N times; the realm's client",
+        "key: PRESENT|absent'. Record the lines in TASK-127; the operator decides whether a 200 on the report is acceptable",
+        "(if not: no widget, remove it and the token); PRESENT means the token reads the sign-in realm's client key.",
         "homepage@pbs and homepage@pbs!dashboard: DatastoreAudit on /datastore/main, Audit on /system/status and",
         "/system/tasks, propagate 0, nothing else",
         "the card: datastore use, failed tasks (24 h), CPU, memory; an API error instead means the token or a right is",
@@ -7566,7 +7573,9 @@
         "rule PBSBackupMissing takes them (it fires 36 h after each Sunday) and PBSWeeklyBackupSeriesMissing fires after",
         "8 days: correct services/observability/alerts.yml and tests/pbs.py to the label seen, and record it in TASK-066.",
         "PBSWeeklyBackupSeriesMissing firing while these three series exist with namespace=\"doku-lab/k3s\" is not a label",
-        "problem: more than 8 days passed between step 9 and the first Sunday backup (step 11), and it clears by itself."
+        "problem: more than 8 days passed between step 9 and the first Sunday backup (step 11), and it clears by itself.",
+        "The exporter's metric names again, now that the nightly prune, verify and GC jobs ran (step 7's command and",
+        "reading); record this line beside step 7's in TASK-127: only this one confirms PBSJobFailed's removal."
       ],
       "relations": {
         "related": [
@@ -11195,6 +11204,10 @@
         {
           "from": "TASK-124",
           "field": "milestone"
+        },
+        {
+          "from": "TASK-134",
+          "field": "milestone"
         }
       ]
     },
@@ -11380,6 +11393,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_milestones"
+        },
         {
           "from": "TASK-099",
           "field": "milestone"
@@ -12015,6 +12032,58 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "title": "Homepage v2.8.0 service widgets: credentials each needs",
+      "summary": "Which native Homepage widgets exist for the dashboard's services and what credential each needs; why none was added in TASK-133",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/homepage-v2-8-0-service-widgets-credentials-each-needs.md",
+      "tags": [
+        "reference",
+        "external",
+        "homepage"
+      ],
+      "component": null,
+      "technology": "Homepage (gethomepage), service widgets",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/gethomepage/homepage/tree/v2.8.0/docs/widgets/services",
+      "version": "v2.8.0 (the image pinned in services/homepage/deployment.yaml)",
+      "headings": [
+        "Homepage v2.8.0 service widgets: credentials each needs",
+        "Purpose",
+        "Widgets of the dashboard's services",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-133",
+          "TASK-127"
+        ],
+        "related_milestones": [
+          "M026"
+        ],
+        "related_implementations": [
+          "services/homepage/config/services.yaml",
+          "services/homepage/metrics/server.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-133",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -18596,6 +18665,10 @@
         {
           "from": "TASK-090",
           "field": "related"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
         }
       ]
     },
@@ -20047,6 +20120,10 @@
         {
           "from": "M026",
           "field": "related_tasks"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
         }
       ]
     },
@@ -21222,7 +21299,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md",
       "tags": [
         "ci",
@@ -21240,6 +21317,7 @@
         "Merge gate without public registries at run time: provider and module mirror on the workstation",
         "Goal",
         "Context",
+        "Findings and design (2026-12-08, worker)",
         "Acceptance criteria",
         "Verification",
         "Tests",
@@ -21251,6 +21329,19 @@
           "TASK-079",
           "TASK-118",
           "TASK-112"
+        ],
+        "related_implementations": [
+          "scripts/merge-gate-steps.py",
+          "scripts/merge-gate.sh",
+          "ansible/roles/agent_worker/tasks/merge_gate_providers.yml",
+          "ansible/roles/agent_worker/tasks/merge_gate.yml",
+          "ansible/roles/agent_worker/defaults/main.yml",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/merge-gate.py",
+          "tests/agent-worker.py",
+          "tests/collection-adoption.py"
         ],
         "milestone": [
           "M024"
@@ -21674,7 +21765,16 @@
           "M023"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-133",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-128",
@@ -21915,7 +22015,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md",
       "tags": [],
       "component": null,
@@ -21929,6 +22029,7 @@
         "Goal",
         "Context",
         "Acceptance criteria",
+        "Audit table (2026-12-08)",
         "Verification",
         "Tests",
         "Evidence",
@@ -21936,10 +22037,68 @@
       ],
       "relations": {
         "related": [
-          "TASK-101"
+          "TASK-101",
+          "TASK-100",
+          "TASK-078",
+          "TASK-127",
+          "REF-homepage-v2-8-0-service-widgets-credentials-each-needs"
+        ],
+        "related_implementations": [
+          "services/homepage/config/services.yaml",
+          "services/homepage/config/custom.js",
+          "services/homepage/metrics/server.py",
+          "services/homepage/metrics/sources.json"
+        ],
+        "related_tests": [
+          "tests/service-integration.py",
+          "tests/homepage-k3s.py",
+          "tests/homepage.py"
         ],
         "milestone": [
           "M026"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+          "field": "related_tasks"
+        }
+      ]
+    },
+    {
+      "id": "TASK-134",
+      "title": "Validation coverage guard: every test file is run by the validation or listed as an exception",
+      "summary": "Twelve test files ran in no workflow; a guard test fails when a test file is neither run by validate.yml nor excused with a reason. Review round 1 refused the first branch; a fix round is assigned.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "task",
+      "status": "in-progress",
+      "path": "tasks/TASK-134-validation-coverage-guard-every-test-file-is-run-by-the-vali.md",
+      "tags": [],
+      "component": null,
+      "technology": null,
+      "priority": "medium",
+      "milestone": "M024",
+      "source": null,
+      "version": null,
+      "headings": [
+        "Validation coverage guard: every test file is run by the validation or listed as an exception",
+        "Goal",
+        "Context",
+        "Acceptance criteria",
+        "Verification",
+        "Tests",
+        "Evidence",
+        "Completion summary"
+      ],
+      "relations": {
+        "milestone": [
+          "M024"
         ]
       },
       "backrefs": []
@@ -21953,6 +22112,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-garage-v2-admin-api",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
@@ -22237,7 +22397,8 @@
       "TASK-130",
       "TASK-131",
       "TASK-132",
-      "TASK-133"
+      "TASK-133",
+      "TASK-134"
     ]
   },
   "by_tag": {
@@ -22576,6 +22737,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
@@ -22704,6 +22866,7 @@
     "homepage": [
       "GUIDE-adding-a-service",
       "M026",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "TASK-027",
       "TASK-039",
       "TASK-062",
@@ -23223,6 +23386,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
+      "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
