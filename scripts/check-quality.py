@@ -81,8 +81,9 @@ def temporary_files(relative: str, text: str) -> None:
 # What the rule does not see (it reads one file's syntax, it runs nothing): an argv built in another module, returned by
 # a function or assembled at run time beyond the literals and the names assigned in the same file; a tool reached
 # through a script or a wrapper whose name is not one of these (a recipe, ./scripts/x.sh, python -m); a subprocess
-# function passed around as a value (getattr, functools.partial); asyncio's and pexpect's process functions; a tool
-# named only inside a file the command reads. Those stay the reviewer's.
+# function passed around as a value (getattr, functools.partial); os.spawn*, os.exec*, os.posix_spawn*, pty.spawn,
+# asyncio's and pexpect's process functions; a tool named only inside a file the command reads. Those stay the
+# reviewer's.
 BOUNDED_TOOLS = {"make", "tofu", "terraform"}
 # (file, function) -> the reason that call cannot leave a process behind. Empty: the one entry,
 # tests/garage-backend.py's tf(), went with that test (a live evaluation of a guest that no longer exists).
