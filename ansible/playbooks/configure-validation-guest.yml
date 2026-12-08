@@ -1,0 +1,10 @@
+---
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md): run only through
+# `make validation-guest-configure` (inventory from terraform/stacks/validation-guest, host key pinned, the driving
+# account's public key file passed). No secret: the guest gets no credential of any kind.
+- name: Configure the validation guest
+  hosts: validation_guest
+  become: true
+  gather_facts: true
+  roles:
+    - validation_guest

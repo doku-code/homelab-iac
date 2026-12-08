@@ -1,0 +1,266 @@
+---
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md). Order matters: the driving account
+# and its sudo rule exist before the agent_worker role's merge_gate tasks run their proof as that account; the packet
+# filter is written after the proof, from the network the proof derived with main's parser.
+#
+# Check mode runs through on a guest that has none of it yet (the merge_gate tasks report what they would install);
+# the packet filter is then rendered from the fallback list and not loaded.
+
+- name: Refuse a host that is not the validation guest
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'validation-01'
+      - ansible_facts['distribution'] == 'Debian'
+      - ansible_facts['distribution_major_version'] == '13'
+    fail_msg: This role configures validation-01 (Debian 13, terraform/stacks/validation-guest) only.
+    quiet: true
+
+- name: Read the driving account's public key on the controller
+  ansible.builtin.set_fact:
+    validation_guest_driver_key: "{{ lookup('ansible.builtin.file', validation_guest_driver_key_file) | trim }}"
+  when: validation_guest_driver_key_file | length > 0
+
+# A public key, never a private one, and nothing a line of authorized_keys could carry besides it.
+- name: Require the driving account's Ed25519 public key
+  ansible.builtin.assert:
+    that:
+      - validation_guest_driver_key is defined
+      - validation_guest_driver_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9@._-]+)?$')
+    fail_msg: >-
+      Pass the driving account's public key file: make validation-guest-configure VALIDATION_GUEST_DRIVER_KEY=<file.pub>
+      (one ssh-ed25519 line; the lead keeps the private half).
+    quiet: true
+
+- name: Install what the guest and the steps need
+  ansible.builtin.apt:
+    name: "{{ validation_guest_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# PrivatePIDs= (the gate's unit property) needs systemd 257 or later; Debian 13 has 257.
+- name: Read the systemd version
+  ansible.builtin.command:
+    argv: [systemctl, --version]
+  register: validation_guest_systemd
+  changed_when: false
+  check_mode: false
+
+- name: Require systemd 257 or later (PrivatePIDs=)
+  ansible.builtin.assert:
+    that:
+      - (validation_guest_systemd.stdout_lines | first | regex_search('^systemd ([0-9]+)', '\\1') | first | int) >= 257
+    fail_msg: "The gate's units need PrivatePIDs= (systemd 257 or later): {{ validation_guest_systemd.stdout_lines | first }}"
+    quiet: true
+
+# ── The driving account ──────────────────────────────────────────────────────────────────────────────────────────
+# groups/append false: membership is its own group (merge_gate.yml adds the gate's group); never sudo, adm or docker.
+- name: Create the driving account (password locked, no privileged group)
+  ansible.builtin.user:
+    name: "{{ validation_guest_driver }}"
+    comment: The lead's account on the validation guest (TASK-118)
+    shell: /bin/bash
+    create_home: true
+    groups: []
+    append: false
+    password: "!"
+    password_lock: true
+
+- name: Look up the driving account (check mode creates none)
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ validation_guest_driver }}"
+    fail_key: false
+  check_mode: false
+  changed_when: false
+
+- name: Keep the driving account's home private
+  ansible.builtin.file:
+    path: "/home/{{ validation_guest_driver }}"
+    state: directory
+    owner: "{{ validation_guest_driver }}"
+    group: "{{ validation_guest_driver }}"
+    mode: "0700"
+  when: not ansible_check_mode or ansible_facts.getent_passwd[validation_guest_driver] is not none
+
+# Root-owned, outside the account's home: the account itself cannot add a key. restrict: no forwarding of ports, agents,
+# X11 or a tunnel, no pty; from=: the workstation only (the packet filter says the same).
+- name: Create the root-owned authorized keys directory
+  ansible.builtin.file:
+    path: /etc/ssh/authorized_keys
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Authorize the lead's key for the driving account
+  ansible.builtin.copy:
+    dest: "/etc/ssh/authorized_keys/{{ validation_guest_driver }}"
+    content: |
+      # Managed by Ansible (roles/validation_guest). The lead holds the private half; nothing else may log in as {{ validation_guest_driver }}.
+      restrict,from="{{ validation_guest_lead_address }}" {{ validation_guest_driver_key }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Harden SSH (keys only, no forwarding, two accounts, from the workstation only)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-validation-guest.conf
+    content: |
+      # Managed by Ansible (roles/validation_guest). The first value of a keyword wins: this file is read before
+      # sshd_config's own settings.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      PermitUserEnvironment no
+      AllowAgentForwarding no
+      AllowTcpForwarding no
+      AllowStreamLocalForwarding no
+      X11Forwarding no
+      PermitTunnel no
+      AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys
+      AllowUsers debian@{{ validation_guest_lead_address }} {{ validation_guest_driver }}@{{ validation_guest_lead_address }}
+    owner: root
+    group: root
+    mode: "0644"
+  register: validation_guest_sshd
+
+- name: Check the SSH server's configuration
+  ansible.builtin.command:
+    argv: [/usr/sbin/sshd, -t]
+  changed_when: false
+  when: validation_guest_sshd.changed and not ansible_check_mode
+  notify: Reload SSH
+
+- name: Allow the driving account the gate's root commands, without a password
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/validation-guest
+    content: |
+      # Managed by Ansible (roles/validation_guest, TASK-118). The commands scripts/lead-integrate.sh runs with
+      # `sudo -n`. systemd-run with properties of the caller's choice is root: this rule is as strong as the lead's
+      # own sudo on the workstation, and the key, the source address and a guest without credentials bound it.
+      Defaults:{{ validation_guest_driver }} !requiretty
+      {{ validation_guest_driver }} ALL=(root) NOPASSWD: {{ validation_guest_sudo_commands | join(', ') }}
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+# ── The gate: account claude-gate, /srv/merge-gate, root-owned tools, provider mirror, the proof ────────────────────
+# The agent_worker role's own tasks, not a copy: the driving account takes the lead's part. The provider mirror holds
+# the versions main's lock files name (refs/heads/main of the controller's checkout) and is root-owned, so nothing a
+# candidate does survives into a later run. No execution budget (budget.yml): nothing else runs on this guest.
+- name: Set up the merge gate (agent_worker merge_gate tasks)
+  ansible.builtin.include_role:
+    name: agent_worker
+    tasks_from: merge_gate.yml
+  vars:
+    agent_worker_lead: "{{ validation_guest_driver }}"
+    agent_gate_review_tree: false
+
+- name: Read the driving account's sudo rights
+  ansible.builtin.command:
+    argv: [sudo, -n, -l, -U, "{{ validation_guest_driver }}"]
+  register: validation_guest_driver_sudo
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Read the driving account's groups
+  ansible.builtin.command:
+    argv: [id, -nG, "{{ validation_guest_driver }}"]
+  register: validation_guest_driver_groups
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+# Checked once the account exists (not in check mode on a first apply, where nothing was created).
+- name: Require the driving account in its own group and the gate's only, with the gate's commands only
+  ansible.builtin.assert:
+    that:
+      - "validation_guest_driver_groups.stdout.split() | sort == [validation_guest_driver, agent_gate_user | default('claude-gate')] | sort"
+      - "validation_guest_driver_sudo.stdout is search('NOPASSWD: ' ~ (validation_guest_sudo_commands | join(', ')))"
+      - "validation_guest_driver_sudo.stdout is not search('[(]ALL[)]|[(]ALL : ALL[)]|NOPASSWD: ALL')"
+    fail_msg: "{{ validation_guest_driver }} must be in its own group and {{ agent_gate_user | default('claude-gate') }} only, with exactly the gate's sudo commands."
+  when: validation_guest_driver_groups.rc == 0
+
+# ── Packet filter ────────────────────────────────────────────────────────────────────────────────────────────────
+# The deny list comes from the proof's --unit-network (main's GATE_NETWORK plus this host's global IPv6 addresses and
+# the site's public IPv4) when it ran; otherwise (check mode) from the fallback.
+- name: Take the denied destinations from the gate's own network definition
+  ansible.builtin.set_fact:
+    validation_guest_denied: >-
+      {{ (agent_gate_unit_net.stdout_lines | select('match', '^IPAddressDeny=') | first | regex_replace('^IPAddressDeny=', '')).split()
+         if (agent_gate_unit_net.stdout_lines | default([]) | select('match', '^IPAddressDeny=') | list | length) > 0
+         else validation_guest_denied_fallback }}
+    validation_guest_edge_resolved: >-
+      {{ (agent_gate_unit_net.stdout_lines | select('match', '^IPAddressAllow=') | first | regex_replace('^IPAddressAllow=', '')).split()
+         if (agent_gate_unit_net.stdout_lines | default([]) | select('match', '^IPAddressAllow=') | list | length) > 0
+         else [validation_guest_edge_address ~ '/32'] }}
+
+# git.doku-lab.net is the edge pair's shared address: if the name ever resolves elsewhere, the rules below would block
+# the steps' installs, so stop here and say why.
+- name: Require git.doku-lab.net to resolve to the edge address the filter admits
+  ansible.builtin.assert:
+    that:
+      - validation_guest_edge_resolved == [validation_guest_edge_address ~ '/32']
+    fail_msg: "git.doku-lab.net resolves to {{ validation_guest_edge_resolved }}, not {{ validation_guest_edge_address }}: change validation_guest_edge_address with the edge, then apply again."
+    quiet: true
+
+- name: Write the packet filter
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Load the packet filter
+
+- name: Load the packet filter at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+
+# ── Patching and monitoring ──────────────────────────────────────────────────────────────────────────────────────
+# Debian's security origins (50unattended-upgrades as packaged); never an automatic reboot, which would kill a running
+# gate: reboots are the operator's (services/os-patching/inventory.yaml). The OS patch report reads the result.
+- name: Enable unattended upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      // Managed by Ansible (roles/validation_guest).
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Never reboot automatically
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/52validation-guest-no-reboot
+    content: |
+      // Managed by Ansible (roles/validation_guest): a reboot would kill a running gate; reboots are the operator's.
+      Unattended-Upgrade::Automatic-Reboot "false";
+    owner: root
+    group: root
+    mode: "0644"
+
+# Pushes nothing: the observability VM scrapes it, as it scrapes the CI runners (services/observability/infrastructure.alloy).
+- name: Listen on the LAN address only
+  ansible.builtin.copy:
+    dest: /etc/default/prometheus-node-exporter
+    content: |
+      # Managed by Ansible (roles/validation_guest). Read by {{ validation_guest_metrics_reader }} only (/etc/nftables.conf).
+      ARGS="--web.listen-address={{ ansible_facts['default_ipv4']['address'] }}:9100"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the node exporter
+
+- name: Start the node exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
+    enabled: true
+    state: started
+  when: not ansible_check_mode
