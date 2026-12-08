@@ -1,0 +1,276 @@
+"""Every process a test starts ends with the test (TASK-122), as tests/fixtures/scratch.py does for its files.
+
+On 2026-12-07, 25 processes of interrupted tests/merge-gate.py runs were still alive two hours later: the integration
+killed on purpose (check_integration_killed) leaves a stub unit and its output pipeline, which only the next
+integration ends; when a run failed or stopped in between, nothing did, outside a systemd unit. A signal or a timeout
+reaches the direct child only (`subprocess.run(timeout=)`, `timeout(1)`), and a child that starts its own session
+leaves every process group the test knows.
+
+`reaper.install()` at the top of a test marks the run: the variable TEST_PROCESS_MARK (inherited by every child that
+gets the test's environment) and, per `scope()`, the scope's directories. When a scope ends (success, a failed
+assertion, a timeout) and when the process that installed it exits or is stopped by SIGTERM or SIGHUP, every process
+of the same account that carries the mark, or whose working directory or one of whose open files lies below a
+directory of the scope, or that is in a process group the scope adopted, gets TERM, then KILL after `GRACE` seconds,
+and is waited for. The directory is what finds a child that a test started with an environment of its own (a stub
+systemd unit's fixed environment, a grandchild in a new session); the mark finds one that left the directory.
+
+- `run(argv, timeout=..., **kw)`: subprocess.run in a session of its own; on timeout the whole run (its group and
+  whatever carries its own mark) is ended before TimeoutExpired is raised, which is what `timeout=` alone never does.
+- `popen(argv, **kw)`: subprocess.Popen in a session of its own, its group adopted by the current scope.
+- `scope(*directories)`: a context manager; a case that leaves a process alive on purpose (an integration killed
+  without its cleanup) adopts it (`adopt(pid)`: its process group, or the pid alone) and the scope takes it at the end.
+- SIGKILL of the test itself leaves its processes: nothing runs then. The mark (and the run's directory, if it still
+  exists) still identifies them for a person or scripts/lead-cleanup.sh.
+"""
+from __future__ import annotations
+
+import atexit
+import contextlib
+import itertools
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+MARK = "TEST_PROCESS_MARK"
+GRACE = 2.0
+_run: str | None = None
+_owner: int | None = None
+_counter = itertools.count(1)
+_scopes: list["Scope"] = []
+
+
+def _mine(pid: int) -> bool:
+    try:
+        return os.stat(f"/proc/{pid}").st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def _environ_mark(pid: int) -> str | None:
+    try:
+        data = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return None
+    for entry in data.split(b"\0"):
+        if entry.startswith(MARK.encode() + b"="):
+            return entry[len(MARK) + 1:].decode(errors="replace")
+    return None
+
+
+def _paths(pid: int):
+    """The working directory and the open files of a process (a removed one keeps its path, with " (deleted)")."""
+    with contextlib.suppress(OSError):
+        yield os.readlink(f"/proc/{pid}/cwd")
+    with contextlib.suppress(OSError):
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            with contextlib.suppress(OSError):
+                yield os.readlink(f"/proc/{pid}/fd/{fd}")
+
+
+def _below(path: str, roots: list[str]) -> bool:
+    return any(path == root or path.startswith(root + "/") or path == root + " (deleted)" for root in roots)
+
+
+def find(mark: str | None = None, roots=(), groups=(), pids=()) -> list[int]:
+    """The processes of this account, this one and its ancestors aside, that carry MARK in the environment they were
+    started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` or `pids`, or that have their
+    working directory or an open file below `roots`. A process forked without exec (a pool worker) shows the
+    environment of the program it forked from: it is found by its pid or group, not by the mark."""
+    roots = [os.path.realpath(r) for r in roots]
+    groups, pids = set(groups), set(pids)
+    skip, pid = set(), os.getpid()
+    while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
+        skip.add(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) in skip or not _mine(int(name)):
+            continue
+        pid = int(name)
+        if pid in pids and not _zombie(pid):
+            found.append(pid)
+            continue
+        value = _environ_mark(pid) if mark else None
+        if mark and value is not None and (value == mark or value.startswith(mark + ".")):
+            found.append(pid)
+            continue
+        with contextlib.suppress(OSError):
+            if groups and os.getpgid(pid) in groups:
+                found.append(pid)
+                continue
+        if roots and any(_below(p, roots) for p in _paths(pid)):
+            found.append(pid)
+    return found
+
+
+def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE) -> list[int]:
+    """TERM to every process find() names, KILL after `grace` seconds to those still there, repeated until none is
+    found (a process may start another while it is being stopped). Returns the pids signalled."""
+    signalled: list[int] = []
+    deadline = time.monotonic() + grace
+    for _ in range(50):
+        found = [pid for pid in find(mark, roots, groups, pids) if not _zombie(pid)]
+        if not found:
+            break
+        late = time.monotonic() >= deadline
+        for pid in found:
+            # TERM once (a second TERM would restart a stopping test's own handler), KILL after the grace period.
+            if late or pid not in signalled:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL if late else signal.SIGTERM)
+            if pid not in signalled:
+                signalled.append(pid)
+        _settle(found, 1.0 if late else 0.2)
+    return signalled
+
+
+def _settle(pids, seconds):
+    """Waits up to `seconds` for them to end. A zombie counts as ended: its parent collects it (for a child of this
+    process, the Popen that started it: collecting it here would take its exit status away)."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if all(_zombie(pid) for pid in pids):
+            return
+        time.sleep(0.05)
+
+
+def _zombie(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return True
+
+
+class Scope:
+    def __init__(self, mark: str, roots):
+        self.mark, self.roots, self.groups, self.pids = mark, [str(r) for r in roots], set(), set()
+
+    def adopt(self, pid: int) -> None:
+        """A process left alive on purpose: its process group when that is not this process's own, and the pid,
+        found again (with the mark and the directories) when the scope ends."""
+        self.pids.add(pid)
+        with contextlib.suppress(OSError):
+            if os.getpgid(pid) != os.getpgid(0):
+                self.groups.add(os.getpgid(pid))
+
+    def reap(self) -> list[int]:
+        return reap(self.mark, self.roots, self.groups, self.pids)
+
+
+def _children() -> set[int]:
+    me, found = os.getpid(), set()
+    for name in os.listdir("/proc"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            if name.isdigit() and int(Path(f"/proc/{name}/stat").read_text().rsplit(")", 1)[1].split()[1]) == me:
+                found.add(int(name))
+    return found
+
+
+def install() -> str:
+    """The run's mark (made on the first call). The process that calls it ends every marked process when it exits
+    or is stopped by SIGTERM or SIGHUP, then dies of that signal (a handler set before, as scratch.install()'s, runs
+    after this one)."""
+    global _run, _owner
+    if _run is not None:
+        return _run
+    # os.urandom, not secrets: tests/secrets.py shadows the standard module in every test that runs from tests/.
+    _run, _owner = f"{os.getpid()}-{os.urandom(4).hex()}", os.getpid()
+    os.environ[MARK] = _run
+
+    def finish(children=False):
+        if os.getpid() != _owner:
+            return
+        for open_scope in reversed(_scopes):
+            open_scope.reap()
+        # Stopped by a signal: also the forked workers (a process pool), which carry no mark of their own; each ends
+        # its own open scopes in this handler, which it inherited, and dies; KILL after GRACE if one does not.
+        reap(_run, pids=_children() if children else (), grace=2 * GRACE if children else GRACE)
+
+    atexit.register(finish)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        previous = signal.getsignal(number)
+
+        def stopped(signum, frame, previous=previous):
+            signal.signal(signum, signal.SIG_IGN)  # once: a repeated signal does not restart the cleanup
+            if os.getpid() == _owner:
+                finish(children=True)
+            else:  # a forked worker: its own open scopes, then as the owner would have
+                for open_scope in reversed(_scopes):
+                    open_scope.reap()
+            if callable(previous):
+                previous(signum, frame)
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+        signal.signal(number, stopped)
+    return _run
+
+
+@contextlib.contextmanager
+def scope(*directories):
+    """A mark of its own below the run's ("<run>.<n>", set in os.environ for its duration, so every child started
+    inside inherits it) and the directories given: everything found by either, or adopted, is ended when it closes."""
+    base = install()
+    previous = os.environ.get(MARK)
+    current = Scope(f"{base}.{os.getpid()}-{next(_counter)}", directories)
+    os.environ[MARK] = current.mark
+    _scopes.append(current)
+    try:
+        yield current
+    finally:
+        try:
+            current.reap()
+        finally:
+            _scopes.remove(current)
+            if previous is None:
+                os.environ.pop(MARK, None)
+            else:
+                os.environ[MARK] = previous
+
+
+def _child_env(kwargs) -> tuple[dict, str]:
+    base = os.environ.get(MARK) or install()
+    mark = f"{base}.c{os.getpid()}-{next(_counter)}"
+    env = dict(kwargs.pop("env", None) or os.environ)
+    env[MARK] = mark
+    return env, mark
+
+
+def popen(argv, **kwargs) -> subprocess.Popen:
+    """subprocess.Popen in a session of its own, adopted by the innermost open scope."""
+    env, _ = _child_env(kwargs)
+    proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
+    if _scopes:
+        _scopes[-1].adopt(proc.pid)
+    return proc
+
+
+def run(argv, *, timeout: float | None = None, check: bool = False, input=None, capture_output: bool = False,
+        **kwargs) -> subprocess.CompletedProcess:
+    """subprocess.run in a session of its own. On a timeout, an exception or a signal while it waits, the child's whole
+    group and everything that carries its mark are ended (TERM, then KILL) before the error propagates."""
+    env, mark = _child_env(kwargs)
+    if capture_output:
+        kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
+    if input is not None:
+        kwargs["stdin"] = subprocess.PIPE
+    proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
+    try:
+        stdout, stderr = proc.communicate(input, timeout=timeout)
+    except BaseException:
+        reap(mark, groups={proc.pid})
+        with contextlib.suppress(Exception):
+            proc.communicate(timeout=GRACE)
+        raise
+    finally:
+        if proc.poll() is not None:
+            reap(mark, groups={proc.pid}, grace=0.5)  # what the child left in its group or session on success too
+    result = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result

@@ -16,7 +16,15 @@ workers' sessions, the merge gate's callers) create and remove entries there at 
 after would fail without cause. A child that a test starts with an environment of its own gets TMPDIR passed on.
 scripts/check-quality.py checks statically that every top-level test creating temporary files without a context
 manager uses scratch.install() or removes them itself.
+
+The processes a test starts end with it too (TASK-122): tests/fixtures/reaper.py, run below in a child that starts,
+inside a scope of the run's directory, a shell whose grandchildren leave its session (setsid) and ignore TERM: one
+with the test's environment, one with an empty environment (as a stub systemd unit's) whose working directory is the
+run's. After the child's exit, on each path (it succeeds; it fails an assertion; reaper.run() times out; SIGTERM to
+the child alone; SIGTERM to a process pool's parent while a forked worker holds a scope), no process of that run is
+left: found by a variable of the case's own in the environment or by the working directory, never by name.
 """
+import contextlib
 import os
 import select
 import shutil
@@ -66,6 +74,95 @@ if mode == "fork":
     os.waitpid(child, 0)
     print("still there" if os.path.isdir(root) else "removed under the parent", flush=True)
 """
+
+
+REAPER_CHILD = r"""import concurrent.futures, multiprocessing, os, subprocess, sys, time
+sys.path.append({fixtures!r})
+import reaper
+reaper.install()
+mode, run_dir = sys.argv[1], sys.argv[2]
+# Two grandchildren in sessions of their own that ignore TERM (their sleeps do not): one keeps the environment (and the
+# mark), one has none and lives in the run's directory, as a stub unit's process does.
+SPAWN = ("setsid sh -c 'trap \"\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 & "
+         "cd \"$1\" && setsid env -i /bin/sh -c 'trap \"\" TERM; while :; do sleep 1; done' >/dev/null 2>&1 & "
+         "echo started; wait")
+
+
+def start():
+    proc = subprocess.Popen(["sh", "-c", SPAWN, "spawn", run_dir], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout.readline().strip() == "started"
+    time.sleep(0.3)  # both grandchildren running
+    return proc
+
+
+def worker(_):
+    with reaper.scope(run_dir):
+        start()
+        print("ready", flush=True)
+        time.sleep(60)
+
+
+if mode == "timeout":  # run() ends what carries its mark at once; the scope the one without an environment
+    with reaper.scope(run_dir):
+        try:
+            reaper.run(["sh", "-c", SPAWN, "spawn", run_dir], timeout=1, stdout=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            print("timed out", len(reaper.find(os.environ[reaper.MARK])), flush=True)
+    sys.exit(0)
+if mode == "pool":
+    with concurrent.futures.ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("fork")) as pool:
+        pool.submit(worker, 0).result()
+with reaper.scope(run_dir):
+    start()
+    if mode == "fail":
+        assert False, "a failed check"
+    if mode == "term":
+        print("ready", flush=True)
+        time.sleep(60)
+"""
+
+
+def left_behind(case: str, run_dir: Path) -> list[str]:
+    """This account's processes with REAPER_CASE=<case> in their environment or their working directory in run_dir."""
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            environ = Path(f"/proc/{name}/environ").read_bytes().split(b"\0")
+            cwd = os.readlink(f"/proc/{name}/cwd")
+            args = Path(f"/proc/{name}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if f"REAPER_CASE={case}".encode() in environ or cwd == str(run_dir) or cwd.startswith(f"{run_dir}/"):
+            found.append(f"{name} {args}")
+    return found
+
+
+def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str]]:
+    """(exit status, stdout, stderr, processes left 1 s after the child's exit) of one run of REAPER_CHILD."""
+    run_dir = base / f"reaper-{mode}"
+    run_dir.mkdir()
+    case = f"{os.getpid()}-{mode}"
+    env = {**os.environ, "REAPER_CASE": case}
+    env.pop("TEST_PROCESS_MARK", None)
+    child = subprocess.Popen([sys.executable, str(base / "reaper_child.py"), mode, str(run_dir)], env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    output = errors = ""
+    try:
+        if mode in ("term", "pool"):
+            ready(child)
+            child.send_signal(signal.SIGTERM)  # the child alone, as a parent or a session stopping a test
+        output, errors = child.communicate(timeout=60)
+    finally:
+        if child.poll() is None:
+            child.kill()
+        time.sleep(1)
+        left = left_behind(case, run_dir)
+        for line in left:  # never leave them for the next run, whatever this one asserts
+            with contextlib.suppress(OSError):
+                os.kill(int(line.split()[0]), signal.SIGKILL)
+    return child.returncode, output, errors, left
 
 
 def ready(child: subprocess.Popen) -> None:
@@ -130,6 +227,14 @@ def main():
         assert len(list(kept.iterdir())) == 3, list(kept.iterdir())  # the directory, the file, the child's directory
         shutil.rmtree(kept)
 
+        (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
+        for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
+                               ("pool", -signal.SIGTERM)):
+            code, output, errors, left = reaper_case(base, mode)
+            assert code == expected and left == [], (mode, code, left, output, errors[-2000:])
+            assert mode != "timeout" or output.strip() == "timed out 0", output
+            assert mode != "fail" or "a failed check" in errors, errors[-2000:]
+
         real = base / "plane-objects"
         real.mkdir()
         started = time.monotonic()
@@ -142,7 +247,9 @@ def main():
     print("PASS: tests leave nothing in TMPDIR: scratch.install() removes the run's files after success, a failed "
           "assertion and SIGTERM; a forked pool stopped by TERM to its group exits at once "
           f"({pool_seconds:.1f} s) and leaves nothing; a bare fork's child never removes them; TEST_KEEP_TMP=1 keeps "
-          f"them and says where; tests/plane-objects.py leaves nothing ({seconds:.1f} s)")
+          f"them and says where; tests/plane-objects.py leaves nothing ({seconds:.1f} s); reaper.py leaves no "
+          "process of a run (a grandchild in a new session that ignores TERM, with and without the test's "
+          "environment) after success, a failed assertion, a timeout, SIGTERM and SIGTERM to a pool's parent")
 
 
 if __name__ == "__main__":
