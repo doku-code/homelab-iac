@@ -25,7 +25,9 @@ adguard_service_address: 192.168.0.20
 #             retired          still routed, not probed, not presented (removing it is deleting its line)
 #             not-operational  routed but not in service yet or not running: not probed, not presented as operational
 #   path      what is opened (default /); scheme: http where the name has no TLS (default https)
-#   machine   paths machines use: they answer 2xx, 401 or 403 themselves and never redirect (not to a sign-in either)
+#   machine   paths machines use: they answer 2xx, 401 or 403 themselves and never redirect (not to a sign-in either);
+#             only a path the service answers an anonymous client WITHOUT recording a failed sign-in (Home Assistant
+#             counts an anonymous /api/ as one: tests/access.py keeps a list of such paths)
 #   reason    why a retired or not-operational name is not probed
 adguard_rewrites:
   - {domain: plex.doku-lab.net, answer: 192.168.0.21, access: page, path: /web/index.html, machine: [/identity]}
@@ -66,5 +68,5 @@ adguard_rewrites:
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   # Home Assistant (TASK-040): the usual name through the edge pair, and a second name straight to the VM
   # (port 80; 8123 redirects there) that needs no proxy at all.
-  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/]}
+  - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/manifest.json]}
   - {domain: homeassistant.home.arpa, answer: 192.168.0.91, access: page, scheme: http}

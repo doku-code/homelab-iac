@@ -34,6 +34,11 @@ the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](../../ansible/vars/d
 | `retired` | still routed until its removal (Plane): not probed, not presented | none |
 | `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
 
+A machine path (and any probed path) must be one the service answers an anonymous client **without recording a
+failed sign-in**: Home Assistant, for one, counts every anonymous request under `/api/` as a failed login (a warning,
+a notification, and with a threshold a ban of the observability VM's address), so its probe asks `/manifest.json`.
+`tests/access.py` keeps the list of such paths (`FAILED_SIGN_IN`) and fails a declaration that asks for one.
+
 A probe follows at most ten redirects, so a loop fails; the certificate is verified (no `insecure_skip_verify`);
 no probe sends a credential, a cookie or a form, so none signs in or produces a failed sign-in. Each probed name also
 has a DNS probe that asks 192.168.0.20 for it and wants exactly the declared answer. All run every minute from

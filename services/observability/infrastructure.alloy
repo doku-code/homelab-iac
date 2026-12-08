@@ -769,10 +769,10 @@ prometheus.exporter.blackbox "access" {
 	}
 
 	target {
-		name    = "access-homeassistant-api"
-		address = "https://homeassistant.doku-lab.net/api/"
+		name    = "access-homeassistant-manifest-json"
+		address = "https://homeassistant.doku-lab.net/manifest.json"
 		module  = "machine"
-		labels  = {host = "homeassistant.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/"}
+		labels  = {host = "homeassistant.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/manifest.json"}
 	}
 
 	target {

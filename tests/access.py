@@ -50,6 +50,21 @@ obs = load("observability_checks", ROOT / "tests/observability.py")
 
 # ── The declaration ────────────────────────────────────────────────────────────────────────────────────────
 
+# Paths a service records as a failed sign-in when an anonymous client asks for them (a warning, a notification, a ban
+# of the prober: through the edge, the observability VM's address). No probe may ask for one, once a minute or ever.
+# Name (without the domain) -> paths; a path ending in / also covers what is below it.
+FAILED_SIGN_IN = {
+    # Home Assistant's http component counts every unauthenticated /api/ request as a failed login attempt
+    # (log warning, persistent notification, an IP ban with login_attempts_threshold).
+    "homeassistant": ["/api/"],
+}
+
+
+def counts_as_failed_sign_in(host, path):
+    name = host.removesuffix(DOMAIN).split(".")[0]
+    return any(path == denied or (denied.endswith("/") and path.startswith(denied)) for denied in FAILED_SIGN_IN.get(name, []))
+
+
 def declaration(names):
     rewrites = yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]
     assert [n["host"] for n in names] == [r["domain"] for r in rewrites], "one declaration per DNS answer, in its order"
@@ -62,6 +77,7 @@ def declaration(names):
             assert not n["reason"], f"{host}: a reason only for a name that is not probed"
         for path in [n["path"], *n["machine"]]:
             assert path.startswith("/") and not re.search(r"[?#\s]", path), f"{host}: {path!r} (a path, no query: no label from a query)"
+            assert not counts_as_failed_sign_in(host, path), f"{host}{path}: the service records an anonymous request there as a failed sign-in"
         assert len(set(n["machine"])) == len(n["machine"]) and n["path"] not in n["machine"], host
         # Plain HTTP only where the name is not behind a front door (AdGuard's own address, Home Assistant's direct name).
         assert n["scheme"] == "https" or (n["scheme"] == "http" and n["door"] == "direct"), f"{host}: plain HTTP behind a front door"
@@ -74,6 +90,9 @@ def declaration(names):
     for name in ("metrics", "logs", "s3"):
         assert by_host[name + DOMAIN]["access"] == "refusal", name
     assert "/v2/" in by_host["git" + DOMAIN]["machine"] and "/api/v1/version" in by_host["git" + DOMAIN]["machine"], "Git API and registry"
+    # The deny-list works on the declaration it was written for, and on what is below a denied prefix.
+    assert counts_as_failed_sign_in("homeassistant" + DOMAIN, "/api/") and counts_as_failed_sign_in("homeassistant.home.arpa", "/api/states")
+    assert not counts_as_failed_sign_in("homeassistant" + DOMAIN, "/manifest.json") and not counts_as_failed_sign_in("git" + DOMAIN, "/api/")
     return by_host
 
 
