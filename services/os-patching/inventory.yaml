@@ -338,7 +338,7 @@ stale:
   - {host: pve-lab, reason: "homelab.yml listed the old host at 192.168.0.14, now pve-compute, until TASK-132 emptied its proxmox group; the name pve-lab names 192.168.0.16 in proxmox-hosts.yml"}
   - {file: ansible/inventories/homelab.yml, group: monitoring, reason: "legacy group of deb13-monitoring"}
   - {file: ansible/inventories/homelab.yml, group: proxmox, reason: "legacy group of the old host (audit-linux.yml, deploy-node-exporter.yml), no host since TASK-132"}
-  - {file: ansible/inventories/garage.yml, host: garage, reason: "Garage CT209 at 192.168.0.29, removed before 2026-11-24; Garage runs on TrueNAS"}
+  - {host: garage, reason: "Garage CT209 at 192.168.0.29, removed before 2026-11-24; Garage runs on TrueNAS; garage.yml lists no host since TASK-132"}
   - {file: ansible/inventories/tfstate.yml, host: tfstate, reason: "tfstate CT300 at 192.168.0.30, removed before 2026-11-24"}
   - {host: forgejo-runner-bootstrap, reason: "CT300 through pve-infra, retired; runner-bootstrap.yml lists no host since TASK-132"}
   - {host: forgejo-runner-migration, reason: "CT301 on the old host, emptied on 2026-11-24; 192.168.0.31 is mgmt-vault-01 (CT309) since, so runner-migration.yml holds no host (TASK-132)"}
