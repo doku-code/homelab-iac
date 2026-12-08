@@ -10,7 +10,7 @@ observability_images:
   # renovate: datasource=docker
   vmalert: docker.io/victoriametrics/vmalert:v1.157.0
   # renovate: datasource=docker
-  alertmanager: docker.io/prom/alertmanager:v0.35.0
+  alertmanager: docker.io/prom/alertmanager:v0.35.1
   # renovate: datasource=docker
   loki: docker.io/grafana/loki:3.6.11
   # renovate: datasource=docker
