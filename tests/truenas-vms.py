@@ -188,8 +188,8 @@ def committed():
     assert [path.stem for path in files] == ["pbs"], files
     documents = vms.load([])
     pbs = documents["pbs"]
-    assert (pbs["vcpus"] * pbs.get("cores", 1), pbs["memory"], pbs["bootloader"], pbs["autostart"]) == (2, 4096, "UEFI", False), \
-        "no unattended start at the NAS's boot before PBS is installed (it sat in the installer on 2026-12-06)"
+    assert (pbs["vcpus"] * pbs.get("cores", 1), pbs["memory"], pbs["bootloader"], pbs["autostart"]) == (2, 4096, "UEFI", True), \
+        "installed on 2026-12-08: the VM comes back with the NAS (before, an unattended start sat in the installer)"
     disks = [d for d in pbs["devices"] if d["dtype"] == "DISK"]
     assert [(d["path"], d["type"], d.get("attach", "always")) for d in disks] == [
         ("/dev/zvol/fast-pool/vms/pbs-os", "VIRTIO", "always"),
@@ -280,12 +280,12 @@ def lifecycle(documents):
     created["memory"] = 2048
     code, _ = quiet(vms.apply, fake, documents, True)
     assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"memory": 4096})]
-    # The live VM as of 2026-12-06 (autostart true, it sat in the installer after the NAS's boot): the file turns
-    # autostart off with one vm.update of that key alone; no device is touched.
+    # The live VM until 2026-12-08 (autostart false while nothing was installed): the file turns autostart on with
+    # one vm.update of that key alone; no device is touched.
     fake.calls.clear()
-    created["autostart"] = True
+    created["autostart"] = False
     code, text = quiet(vms.apply, fake, documents, True)
-    assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"autostart": False})], text
+    assert code == 0 and [p for m, p in fake.calls if m == "vm.update"] == [(created["id"], {"autostart": True})], text
     assert not fake.methods() & {"vm.device.create", "vm.device.update", "vm.create", "vm.start"}
 
     # A device that differs cannot be changed by this API: reported as manual, never removed or recreated.

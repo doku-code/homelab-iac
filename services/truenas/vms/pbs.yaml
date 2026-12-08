@@ -11,11 +11,11 @@ threads: 1
 cpu_mode: HOST-PASSTHROUGH
 memory: 4096           # MiB: PBS asks 4 GiB for itself plus about 1 GiB per TiB of datastore (0.5 TiB here)
 bootloader: UEFI
-# false until PBS is installed and checked (the guide's checklist turns it to true, then make truenas-vms-apply):
-# with true, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. Before the installation every
-# start boots the installer ISO, so a NAS reboot must not start it unattended. The tool changes it with vm.update on
-# the existing VM, nothing else (a running VM keeps running; the setting counts at the NAS's next boot).
-autostart: false
+# true since the installation of 2026-12-08 (checklist step 5): the VM comes back with the NAS. It was false before:
+# with true and no system on the disk, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. The
+# tool changes it with vm.update on the existing VM, nothing else (a running VM keeps running; the setting counts
+# at the NAS's next boot). The CD-ROM stays attached with the official ISO; the disk boots first.
+autostart: true
 time: UTC
 shutdown_timeout: 120
 # A console in the TrueNAS interface: the installer's progress, and the SSH host key the first boot prints.
