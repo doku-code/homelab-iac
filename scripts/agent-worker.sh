@@ -145,6 +145,18 @@ check_configs() {  # prints one FAIL line per offending clone config; returns th
   done
   return "$found"
 }
+# The lead prepared the clone from a program repository: record the workspace trust Claude Code asks for. Before every
+# start and every send: a session of another clone that ends can write the account's file back without it (seen on
+# 2026-12-08: a send to a clone started twenty minutes earlier was refused as "Workspace not trusted").
+record_trust() {
+  as_worker "python3 - '$1' <<'PY'
+import json, os, sys
+p = os.path.expanduser('~/.claude.json')
+d = json.load(open(p)) if os.path.exists(p) else {}
+d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted'] = True
+tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
+PY"
+}
 session_status() {
   as_worker "claude agents --json --all" | python3 -c '
 import json, sys
@@ -245,14 +257,7 @@ case "$cmd" in
     slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
     dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
     [[ -f $brief && -r $brief ]] || die "$brief is not a readable file"
-    # The lead prepared this clone from a program repository: record the workspace trust Claude Code asks for.
-    as_worker "python3 - '$dir' <<'PY'
-import json, os, sys
-p = os.path.expanduser('~/.claude.json')
-d = json.load(open(p)) if os.path.exists(p) else {}
-d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted'] = True
-tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
-PY"
+    record_trust "$dir"
     # The brief reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the work area, which
     # the worker can write (a name there could be a link the worker planted).
     # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
@@ -274,6 +279,8 @@ PY"
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
     # On stdin, like the brief: nothing written into the work area.
     (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
+    [[ -d $ROOT/$slug/.git ]] || die "no clone $ROOT/$slug"
+    record_trust "$ROOT/$slug"
     printf '%s\n' "$msg" | as_worker "cd '$ROOT/$slug' && msg=\$(cat) && exec claude --bg --name '$slug' --resume '$id' \"\$msg\" </dev/null"
     ;;
   list) as_worker "claude agents --json --all" ;;
