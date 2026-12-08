@@ -22,6 +22,7 @@ only what differs.
 """
 import html
 import html.parser
+import importlib.util
 import http.cookiejar
 import json
 import os
@@ -307,6 +308,11 @@ KINDS = {
     "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
+    "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
+                 "take `{...}`; the export refuses them in this repository's pages, so this is an SDK page, a page that slipped "
+                 "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
+                 "copy of it elsewhere hides a loss, and Markdown inside the braces is not compared (reported though shown); "
+                 "the line is the export file's",
 }
 
 
@@ -552,6 +558,42 @@ def defects(path, render, pages):
     return found
 
 
+def exporter():
+    """scripts/wiki-export.py beside this file, loaded once: verify reads braces with the export's own rules."""
+    global _EXPORTER
+    if _EXPORTER is None:
+        spec = importlib.util.spec_from_file_location("wiki_export", Path(__file__).with_name("wiki-export.py"))
+        _EXPORTER = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_EXPORTER)
+    return _EXPORTER
+
+
+_EXPORTER = None
+
+
+def lost_braces(source, render, offset=0):
+    """The texts in braces outside code of the stored source that the render's text does not show, each with its line in
+    the export's file (offset: the lines before the stored source, front matter and leading heading). Bounded, and
+    approximate: each braced text is searched literally (whitespace collapsed, entities and backslash escapes read as
+    the render shows them) in the render's text outside code, as many times as the source holds it; so a page without
+    braces outside code is never reported, another copy of the same text elsewhere in the render hides a loss, and
+    Markdown inside the braces (emphasis, a link) or a typographer's quotes are reported as lost though shown."""
+    shown = " ".join(html.unescape(render.text()).split())
+    lost, wanted_so_far = [], {}
+    for number, snippet in exporter().brace_forms(source):
+        wanted = " ".join(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(snippet)).split())
+        wanted_so_far[wanted] = wanted_so_far.get(wanted, 0) + 1
+        if shown.count(wanted) < wanted_so_far[wanted]:
+            lost.append({"line": number + offset, "text": snippet})
+    return lost
+
+
+def source_offset(raw, source):
+    """The number of lines of an export file before the source the wiki stores (front matter and leading heading)."""
+    at = raw.find(source)
+    return raw[:at].count("\n") if source and at != -1 else 0
+
+
 def first_difference(export, wiki, key):
     """Where two lists part: their lengths and the first pair that differs (the whole lists would bury it)."""
     at = next((i for i, (a, b) in enumerate(zip(export, wiki)) if key(a) != key(b)), min(len(export), len(wiki)))
@@ -579,6 +621,9 @@ def compare(path, raw, page, pages):
         differing["links"] = {"not in the render": sorted(wanted["links"] - render.items["links"])}
     if differing:
         out.append(("render", differing))
+    lost = lost_braces(source, render, source_offset(raw, source))
+    if lost:
+        out.append(("text-lost", lost))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out
