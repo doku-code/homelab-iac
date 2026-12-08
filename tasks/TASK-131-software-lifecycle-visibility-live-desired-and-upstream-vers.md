@@ -11,6 +11,7 @@ updated: 2026-12-08
 tags: []
 depends_on: []
 related:
+- REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it
 - TASK-130
 - TASK-054
 - TASK-020
@@ -45,6 +46,7 @@ verification_commands:
 - .venv/bin/python scripts/docs-maps.py --check
 evidence:
 - '2026-12-08 offline, worker clone: tests/versions.py, tests/renovate.py, tests/renovate-coverage.py, tests/observability.py (charts rendered), tests/homepage-k3s.py, tests/homepage.py, tests/service-integration.py PASS; docs-maps --check and grafana-dashboards.py --check clean. Not deployed, nothing read live.'
+- '2026-12-08 round 2 (review of 67f786f4), offline: versions exits 0 on malformed reports, a refused, cut or garbled push (tests/versions.py failures()); the bump and risk-change cases fail against round 1''s queries and pass now; tests/merge-gate.py PASS with components.json in docs-maps PAGES. Converter memory measured offline: 20 MiB (6.5 kB report), 41 MiB (5 MB report). Not deployed.'
 program:
   repo: homelab-iac
   stage: planned
@@ -155,8 +157,20 @@ Open items:
   collected: `garage_build_info`, `cilium_version`; a per-component mapping is not written.
 - Security: Renovate's flag covers PyPI (OSV) only; images and charts have none.
 - Age: from the release date; Renovate's report has no date for a pull request or an approval request.
-- The info series carries the risk class: a component whose risk changes has two series for up to 12 h, and the
-  `group_left(risk)` of VersionApprovalPending and the risk panel would fail to match for that time.
+- Renovate's own running version: it runs as an init container, and `kube_pod_init_container_info` is not collected;
+  "not reported" (README). Images of CronJobs and of Helm values files are not compared either (components.json's
+  image kind).
+- Drift compares tags: a new digest under the same tag is not seen.
+- What still fails the Job after Renovate succeeded (outside versions' script): the Python image never pulled, an OOM
+  kill of versions, the node lost; shown as RenovateRunStale, not VersionMetricsStale (cronjob.yaml, README).
+- First run: read `kubectl -n renovate logs job/<name> -c versions` (report_bytes, peak_mib against the 128Mi limit).
+
+Review round 2 (2026-12-08): the catch-all in versions.main() and its failure tests; only the newest image series and
+info series of a component count (push time as value), so a bump shows no lingering drift and a risk change keeps one
+risk per component; the report in its own emptyDir, the only volume versions shares; image kinds; RenovateUnobserved
+held by KubernetesMetricsSourceMissing; label values escaped; components.json in docs-maps' PAGES so the gate's
+generated-docs patch repairs it; the report format in
+[REF-renovate-45-14-1](../docs/reference/external/renovate-45-14-1-the-run-report-reporttype-file-and-what-it.md).
 
 ## Completion summary
 
