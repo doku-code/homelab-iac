@@ -55,20 +55,13 @@
         icon: argo-cd.png
         href: https://argocd.doku-lab.net
         description: GitOps · keeps every k3s service in sync with Git
-    # Plane's status line asks its API (/api/instances/, plane-api and its database) through Traefik: Plane's
-    # network policy admits only Traefik.
-    - Plane:
-        id: plane-service
-        icon: plane.png
-        href: https://plane.doku-lab.net
-        description: Legacy · being replaced by OpenProject
-    # OpenProject (TASK-092), Plane's successor: its status line asks the health check (/health_checks/default:
+    # OpenProject (TASK-092), the engineering management platform: its status line asks the health check (/health_checks/default:
     # the application and its database) through Traefik, as a browser on the LAN would.
     - OpenProject:
         id: openproject-service
         icon: openproject.png
         href: https://openproject.doku-lab.net
-        description: Projects and work packages · being deployed
+        description: Engineering management · projects and work packages
     # Renovate has no interface of its own: the card opens the bot's Forgejo page (its pull requests and
     # activity); its status line is the last run of the CronJob (metrics/sources.json, kind "cronjob").
     - Renovate:

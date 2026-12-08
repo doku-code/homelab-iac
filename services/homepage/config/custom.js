@@ -32,7 +32,6 @@
     "phase-service": "phase",
     "headlamp-service": "headlamp",
     "hubble-service": "hubble",
-    "plane-service": "plane",
     "openproject-service": "openproject",
     "renovate-service": "renovate",
     "ci-runners-service": "runners",
