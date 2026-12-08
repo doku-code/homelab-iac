@@ -992,6 +992,9 @@ def make_tool_tree(tools: Path):
     }
     for name in ("raw", "zipped", "tarred"):
         (tools / "bin" / name).write_bytes(payload[name])
+    # The provider mirror as the role leaves it, holding no provider yet (TASK-119).
+    (tools / M.PROVIDERS_DIR).mkdir()
+    (tools / M.PROVIDERS_CONFIG).write_text(M.providers_config(tools / M.PROVIDERS_DIR))
     (tools / "py/bin").mkdir(parents=True)
     (tools / "py/lib").mkdir()
     (tools / "py/bin/python").write_bytes(b"interp")
@@ -4535,12 +4538,39 @@ def check_tool_verification(tmp: Path):
     # main's parser with this tool table and owner (the real one requires root-owned files of the CI pins).
     parser = STEPS.read_text().replace('\nif __name__ == "__main__":',
                                        f"\nTOOLS = {table!r}\nTOOL_OWNER_UID = {os.getuid()}\n\nif __name__ == \"__main__\":")
-    env, origin, lead = setup_integration(tmp, toy_gate_files(marks) | {"scripts/merge-gate-steps.py": parser})
-    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools))
+    body = 'echo "third cli=${TF_CLI_CONFIG_FILE:-unset}" >> "$MARKS/order"'
+    env, origin, lead = setup_integration(tmp, toy_gate_files(marks, body=body) | {"scripts/merge-gate-steps.py": parser})
+    # The lead's own CLI configuration never reaches the steps: the gate sets the mirror's (TASK-119).
+    env.update(MERGE_GATE_PYTHON=sys.executable, MERGE_GATE_TOOLS=str(tools), TF_CLI_CONFIG_FILE=str(tmp / "lead.tfrc"))
     worker_branch(lead, env, "task/tools", {"feature-1.txt": "one\n", "docs/knowledge-map.md": "feature-0.txt\nfeature-1.txt\n"})
     rc, out = integrate(lead, env, "task/tools")
     assert rc == 0 and " tools=verified " in out, out
+    assert f"merge-gate: providers: the mirror in {tools}/providers only" in out, out
+    assert f"third cli={tools}/{M.PROVIDERS_CONFIG}" in (marks / "order").read_text().splitlines(), (marks / "order").read_text()
     sha = git(lead, env, "rev-parse", "main")
+    # A lock file naming a provider version the mirror lacks (a Renovate bump before the role is applied): refused
+    # before any step, naming the role's command; served from the mirror, it passes.
+    archive_bytes = b"PK-the-registry-zip"
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+    lock = {"stacks/x/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", [digest])}
+    (marks / "order").write_text("")
+    worker_branch(lead, env, "task/tools-bump", lock | {"feature-bump.txt": "x\n"})
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc != 0 and "registry.opentofu.org/bpg/proxmox 0.113.0 (stacks/x/.terraform.lock.hcl) is not in the gate's provider mirror" in out, out
+    assert "make agent-worker-configure" in out and "mirror does not serve; nothing was run" in out, out
+    assert (marks / "order").read_text() == "" and git(lead, env, "rev-parse", "main") == sha
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
+    where = tools / M.PROVIDERS_DIR / "registry.opentofu.org/bpg/proxmox"
+    where.mkdir(parents=True)
+    (where / M.provider_zip("proxmox", "0.113.0")).write_bytes(archive_bytes)
+    for path in [tools / M.PROVIDERS_DIR, *(tools / M.PROVIDERS_DIR).rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    rc, out = integrate(lead, env, "task/tools-bump")
+    assert rc == 0 and f"provider from the mirror: registry.opentofu.org/bpg/proxmox 0.113.0 sha256:{digest}" in out, out
+    sha = git(lead, env, "rev-parse", "main")
+    drop_worktrees(lead, env)
+    drop_runs(tmp)
     assert "tools=unverified" not in (lead / f".local/merge-gate/{sha}.ok").read_text()
     for label, spoil, restore in (
             ("tampered", lambda: (tools / "bin/zipped").write_bytes(b"tampered"),
