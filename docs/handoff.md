@@ -8,14 +8,21 @@ importance: 5
 created: 2026-11-14
 updated: 2026-12-07
 tags: [guide, handoff, workstation, pve-management]
-related: [DOC-project-overview, ARCH-platform, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
+related: [DOC-project-overview, ARCH-platform, ADR-030, GUIDE-openproject-cutover-runbook, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
 topics: [handoff, current-work, workstation, state, next-task]
 ---
 
 # Current handoff and next steps
 
 Short, current state for a new session. Vision and decisions: [project overview](project-overview.md).
-Update this page when the current task changes; Git keeps the history.
+Update this page when the current work changes; Git keeps the history.
+
+**The backlog is OpenProject** since the cutover
+([ADR-030](decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md),
+[runbook](guides/openproject-cutover-runbook.md)): the lead starts from `make openproject-cycle`
+([orchestration guide](guides/engineering-orchestration.md#the-cycle-on-openproject)). The records in `tasks/` and
+`milestones/` are history: `harness status`, injected at session start, shows them as they stood at the cutover.
+Plane is kept but takes no writes.
 
 ## How we work (operator preference)
 
@@ -100,6 +107,11 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
    pushes and Forgejo API calls (runner registration, dispatches).
 
 ## Current and next work
+
+- **M025, the cutover to OpenProject** ([TASK-097](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)):
+  the work packages, their state and the next work are in OpenProject. Still to do there: the demonstration with two
+  workers ([checklist](guides/openproject-cutover-runbook.md#the-demonstration-checklist-acceptance-criterion-3)) and
+  Plane's retirement (TASK-098). Rollback: [runbook](guides/openproject-cutover-runbook.md#rollback).
 
 - **M001 completed** 2026-11-17: Thincast two-stage login confirmed by the operator (TASK-009).
 - **M002 completed**: cluster formed by the operator, audited read-only.
@@ -291,7 +303,9 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 
 | Purpose | Command |
 |---------|---------|
-| Project state | `.venv/bin/harness status` |
+| The backlog: ready work, assignments, unread notifications | `make openproject-cycle` |
+| A readable copy of the backlog (`.local/openproject-export/`) | `make openproject-export` |
+| Task records as they stood at the cutover (history) | `.venv/bin/harness status` |
 | Offline checks | `make mgmt-check` (all checks: `harness.yaml` verification commands) |
 | Re-apply workstation config (idempotent, runs from the workstation itself) | `make mgmt-configure MGMT_CONFIGURE_APPROVED=yes MGMT_SOURCE_COMMIT=<full sha on the GitHub mirror>` |
 | Add a workstation tool | one line in `ansible/roles/admin_workstation/defaults/main.yml`, then re-apply |

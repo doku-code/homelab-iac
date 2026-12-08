@@ -13,7 +13,7 @@ program:
     intro: How the DokuLab engineering program works, who decides what, and where Plane fits.
     sections:
       - {doc: docs/architecture/dokulab-program.md, heading: Operating model}
-      - {doc: docs/architecture/dokulab-program.md, heading: Projects and collaboration in Plane}
+      - {doc: docs/architecture/dokulab-program.md, heading: Projects and collaboration in OpenProject}
     links:
       - docs/guides/engineering-orchestration.md
       - docs/guides/plane.md

@@ -411,7 +411,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 ### Guide
 
 - **GUIDE-adding-a-service** [Adding a service](guides/adding-a-service.md) (current) `guide, service, homepage` — Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
-- **GUIDE-agent-worker-rules** [Worker rules: how a delegated worker discovers work, reports and acknowledges](guides/agent-worker-rules.md) (current) `guide, agents, orchestration, plane` — The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.
+- **GUIDE-agent-worker-rules** [Worker rules: how a delegated worker learns its assignment, reports and records discoveries](guides/agent-worker-rules.md) (current) `guide, agents, orchestration, openproject` — Worker rules after the cutover: no credentials, the assignment is the lead's brief, reports go to the lead in the session, discoveries are lines the lead decides on.
 - **GUIDE-alerts** [Alerts: what fires, what to read first](guides/alerts.md) (current) `guide, observability, alerting, kubernetes, etcd` — What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test.
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
 - **GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa** [CI runners: the pool, the publication process, rebuild and capacity expansion](guides/ci-runners.md) (current) `guide, ci, runner, forgejo` — Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.
@@ -573,7 +573,7 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
-- **openproject**: ADR-027, ADR-030, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
+- **openproject**: ADR-027, ADR-030, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
 - **orchestration**: ADR-021, ADR-027, ADR-030, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
@@ -588,7 +588,7 @@ _No commit records. Generate with `harness history sync`._
 - **pgbackrest**: ARCH-backup-and-recovery, GUIDE-postgresql-backups, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ADR-022, ADR-027, ADR-030, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, GUIDE-plane, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098, TASK-100
+- **plane**: ADR-022, ADR-027, ADR-030, ARCH-dokulab-program, GUIDE-openproject-cutover-runbook, GUIDE-plane, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098, TASK-100
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044

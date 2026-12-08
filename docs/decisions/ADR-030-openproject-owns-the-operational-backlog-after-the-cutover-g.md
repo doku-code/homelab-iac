@@ -103,8 +103,8 @@ From the cutover (TASK-097, the step "switch the orchestration provider") the ow
 - ADR-022 is superseded by this record; its fallback (`PLANE_OWNERSHIP=git`) no longer applies after the cutover.
 - **Backups.** From the cutover the only authority for new work is OpenProject's database, which is not yet backed up
   as an OpenProject concern: it lives on the shared PostgreSQL cluster, whose pgBackRest backups run daily into Garage
-  since 2026-12-07 with a restore drill passed, while TASK-070 is still open (point-in-time restore, the key recovery
-  from the recovery bundle, the bundle's copy outside the homelab; Garage itself is one copy on one disk). The
+  since 2026-12-07 (the handoff: the first full backup and a restore drill on a fresh disposable VM passed), while
+  TASK-070 is still open (a restore to a chosen point in time, the key recovery from the recovery bundle, the bundle's copy outside the homelab; Garage itself is one copy on one disk). The
   attachments are in the Garage bucket `openproject-attachments`, which nothing backs up yet; nothing
   OpenProject-specific is scheduled ([OpenProject guide](../guides/openproject.md#backup)). Until TASK-070 closes,
   `make openproject-export` is part of the lead's loop: `make openproject-cycle` prints a `warning:` line when the

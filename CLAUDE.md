@@ -33,8 +33,10 @@ You are the primary agent: you read the documentation path, pick the task, imple
   (subagents plus busy worker sessions, read-only reviews included), depth one. Implementation workers run as
   the unprivileged `claude-worker` account, one clone each (`scripts/agent-worker.sh prepare|start|send|logs|fetch`),
   never in the main checkout; in-process subagents (lead's permissions) get read-only work only. Only the lead
-  writes the main checkout, pushes, and runs credentialed or live operations. Backlog: `tasks/`
-  with an optional `program` block (`make program-board`). A new request is an additional workstream unless the
+  writes the main checkout, pushes, and runs credentialed or live operations. Backlog: OpenProject (ADR-030): each
+  loop iteration starts with `make openproject-cycle`; assign with `make openproject-assign`; `tasks/` and
+  `milestones/` are history since the cutover (never edited or created by hand), `harness status` shows them as they
+  stood then. A new request is an additional workstream unless the
   operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
 - Models and effort (operator, 2026-12-04; Claude Code 2.1.335, all verified to answer under both accounts):
   lead `claude-fable-5-2` at medium (the operator switches the lead with `/model` and `/effort`); worker sessions
@@ -48,10 +50,11 @@ You are the primary agent: you read the documentation path, pick the task, imple
   and the same reviewer for the next round of the same change; spawn new only for independent work. When a reviewer's
   findings are in a brief or task evidence (copy briefs to `.local/reviews/`), retire it with `TaskStop`; stop a
   superseded worker session with `claude stop <id>` as claude-worker after each `send`. Never stop a session with
-  uncommitted work or unresolved findings. Record the session model/effort in the task's `program.agent`.
+  uncommitted work or unresolved findings. Record the session model/effort in the work package's assignment comment.
 - Standing authorization and the operator's decision list: ADR-021. Program roadmap, milestones, repository and
   package registry: `docs/architecture/dokulab-program.md`. Workers run as `claude-worker` in clones under
-  `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential.
+  `/srv/agent-work` via `scripts/agent-worker.sh` (TASK-048); never give a worker a credential (the OpenProject worker account's token only after the permission boundary is
+  verified, docs/guides/openproject-structure.md step 7, and then by the lead's TASK-096 decision).
 - Continuous loop: when an agent finishes, verify its report and diff, review, reconcile CI, merge, publish,
   integrate, record evidence, assign the next ready task; checkpoints to the operator are not stopping points.
 - No review or report ceremony that does not change a decision; never create work only to fill agent slots.
