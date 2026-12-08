@@ -8,8 +8,7 @@ importance: 3
 technology: Wiki.js front-end Markdown renderer (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-attrs 5.0.1)
 version: "Wiki.js 3.8.1 (frontend/package.json pins the three packages above)"
 source: "https://github.com/requarks/wiki/blob/3.8.1/frontend/src/renderers/markdown.js; npm markdown-it-mdc 0.2.12 (dist/index.mjs); npm markdown-it-attrs 5.0.1 (index.js, utils.js, patterns.js)"
-source_authority: official
-verified: 2026-12-08
+source_authority: "official source code, read (not run); one live observation by the lead; escapes unverified live"
 created: 2026-12-08
 updated: 2026-12-08
 tags: [reference, external, wiki, wikijs, markdown]
@@ -67,11 +66,14 @@ records which braces are taken and why the export refuses every `{` outside code
 
 | Where | What |
 |---|---|
-| `scripts/wiki-export.py` `brace_forms`, `check_braces` | Every `{` in the inline text of an exported page (after the wiki forms are applied) stops the export, naming `source:line` and the fix: write it as code. Certain rather than clever: it refuses more than the plugins take (a mid-sentence `{b}` would survive) because which positions survive depends on two plugins and Wiki.js's wrapper. Not checked: front matter, fenced code, code spans (also over several lines of one paragraph), HTML comments, tags, link destinations. |
-| `scripts/wiki-admin.py verify`, kind `text-lost` | For each `{…}` the scanner finds in a page's stored source, its text must appear in the stored render's text outside code; bounded to those texts, so a page without braces outside code is never reported. It reports a page exported before the check, and tells whether an escape survives when a page is published with one. |
+| `scripts/wiki-export.py` `brace_forms`, `check_braces` | Every `{` in the inline text of an exported page (after the wiki forms are applied) is refused, naming `source:line` (the occurrence's own line) and the fix: write it as code. Certain rather than clever: it refuses more than the plugins take (a mid-sentence `{b}` would survive) because which positions survive depends on two plugins and Wiki.js's wrapper. Not checked: front matter, fenced code (also in a blockquote), code spans (also over several lines of one paragraph or blockquote), HTML comments, tags, link destinations. Indented code blocks are not recognised (refused: write code fenced). |
+| `scripts/wiki-admin.py verify`, kind `text-lost` | For each `{…}` the scanner finds in a page's stored source, its literal text must appear in the stored render's text outside code, as many times as the source holds it; the line is the export file's. Bounded to those texts, so a page without braces outside code is never reported. Approximate: another copy of the text elsewhere in the render hides a loss, and Markdown inside the braces is reported as lost though shown. It reports an SDK page or a page exported before the check, and tells whether an escape survives when a page is published with one. |
 
-The SDK repositories' pages go through the same check during `make wiki-export` and the publication; the offline test
-(`--no-repositories`) covers this repository's documents only.
+This repository's pages stop the export. An SDK repository's pages are advisory (the lead's decision, 2026-12-08: another
+repository's release never blocks this one's documentation): one warning per occurrence on stderr with repository, file
+and line, the page published unchanged, the count on the summary line, exit code 0; a generated page (portal, index,
+domain) that only repeats an SDK page's text counts as that SDK page's. Validation exports without the SDK repositories
+(`--no-repositories`), so an SDK brace shows only at `make wiki-export`, the publication and `make wiki-verify`.
 
 ## Verification
 
