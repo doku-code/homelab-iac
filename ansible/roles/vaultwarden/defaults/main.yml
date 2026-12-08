@@ -1,6 +1,7 @@
 ---
 # Vaultwarden in its own container outside k3s (ADR-020): the publisher's image, pinned, run by Podman as a
 # systemd service (quadlet). Same release and database as the deployment in k3s it replaced.
+# renovate: datasource=docker
 vaultwarden_image: docker.io/vaultwarden/server:1.37.2
 vaultwarden_domain: https://vault.doku-lab.net
 vaultwarden_port: 8080

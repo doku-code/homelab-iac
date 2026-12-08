@@ -219,8 +219,9 @@ def repository_config():
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
     (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]
     files = re.compile("|".join(p.strip("/") for p in manager["managerFilePatterns"]))
-    match, make_form = manager["matchStrings"]
+    match, make_form, image_form = manager["matchStrings"]
     match = re.compile(js_to_python_regex(match))
+    image_form = re.compile(js_to_python_regex(image_form))
     assert not match.search((ROOT / "Makefile").read_text()) and not re.search(js_to_python_regex(make_form), (ROOT / "ansible/roles/k3s/defaults/main.yml").read_text()), \
         "each form reads its own kind of file only"
     found = {}
@@ -232,11 +233,31 @@ def repository_config():
             continue
         assert files.search(relative), f"{relative}: annotated but not read by the manager"
         deps = [m.groupdict() for m in match.finditer(text)]
+        # A whole image reference (TASK-130): the depName and tag Renovate reads are exactly the value Ansible uses.
+        images = list(image_form.finditer(text))
+        values = {}
+
+        def collect(node):
+            if isinstance(node, dict):
+                for item in node.values():
+                    collect(item)
+            elif isinstance(node, str):
+                values[node] = True
+
+        collect(yaml.safe_load(text))
+        for image in images:
+            assert f"{image['depName']}:{image['currentValue']}" in values, f"{relative}: {image.group(0)!r} is not a whole value"
+        deps += [m.groupdict() for m in images]
         assert len(deps) == annotations, f"{relative}: every annotation sits right above its variable"
         for dep in deps:
-            assert dep["datasource"] in ("github-releases", "docker", "forgejo-releases"), dep
+            assert dep["datasource"] in ("github-releases", "docker", "forgejo-releases", "helm", "node-version"), dep
             found.setdefault(dep["depName"], set()).add(dep["currentValue"])
-    for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server", "forgejo/runner"):
+    for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server", "forgejo/runner",
+                 # TASK-130: pins no manager read before
+                 "cilium", "ghcr.io/kube-vip/kube-vip", "docker.io/vaultwarden/server", "docker.io/phasehq/backend",
+                 "docker.io/victoriametrics/victoria-metrics", "docker.io/victoriametrics/vmalert", "docker.io/prom/alertmanager",
+                 "docker.io/grafana/loki", "docker.io/grafana/grafana", "AdguardTeam/AdGuardHome", "seerr-team/seerr",
+                 "Radarr/Radarr", "Sonarr/Sonarr", "Prowlarr/Prowlarr", "node"):
         assert name in found, f"{name}: pin not annotated"
     assert len(found["k3s-io/k3s"]) == 1, "both k3s pins move together (tests/k3s-cluster.py)"
     assert len(found["forgejo/runner"]) == 1, "the CI and deployment runners move together (tests/deploy-runner.py)"

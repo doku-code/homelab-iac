@@ -5,10 +5,15 @@
 observability_directory: /opt/observability
 observability_data: /var/lib/observability
 observability_images:
+  # renovate: datasource=docker
   victoria-metrics: docker.io/victoriametrics/victoria-metrics:v1.157.0
+  # renovate: datasource=docker
   vmalert: docker.io/victoriametrics/vmalert:v1.157.0
+  # renovate: datasource=docker
   alertmanager: docker.io/prom/alertmanager:v0.35.0
+  # renovate: datasource=docker
   loki: docker.io/grafana/loki:3.6.11
+  # renovate: datasource=docker
   grafana: docker.io/grafana/grafana:13.3.1
 observability_metrics_retention: 90d
 observability_logs_retention: 168h
