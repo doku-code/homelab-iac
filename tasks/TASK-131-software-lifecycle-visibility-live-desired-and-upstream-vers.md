@@ -46,7 +46,8 @@ verification_commands:
 - .venv/bin/python scripts/docs-maps.py --check
 evidence:
 - '2026-12-08 offline, worker clone: tests/versions.py, tests/renovate.py, tests/renovate-coverage.py, tests/observability.py (charts rendered), tests/homepage-k3s.py, tests/homepage.py, tests/service-integration.py PASS; docs-maps --check and grafana-dashboards.py --check clean. Not deployed, nothing read live.'
-- '2026-12-08 round 2 (review of 67f786f4), offline: versions exits 0 on malformed reports, a refused, cut or garbled push (tests/versions.py failures()); the bump and risk-change cases fail against round 1''s queries and pass now; tests/merge-gate.py PASS with components.json in docs-maps PAGES. Converter memory measured offline: 20 MiB (6.5 kB report), 41 MiB (5 MB report). Not deployed.'
+- '2026-12-08 round 2 (review of 67f786f4), offline: versions exits 0 on malformed reports, a refused, cut or garbled push (tests/versions.py failures()); the bump and risk-change cases fail against round 1''s queries and pass now; tests/merge-gate.py reported PASS with components.json in docs-maps PAGES, but from a run that ended before the loopback cases were committed (corrected in round 3). Converter memory measured offline: 20 MiB (6.5 kB report), 41 MiB (5 MB report). Not deployed.'
+- '2026-12-08 round 3 (lead pre-gate run of cand/op14: check_real_workflows refused tests/versions.py, which listens on loopback): the malformed-report and whole-push cases record versions.push and run in the gate; the import-API and closed-port cases print SKIPPED under MERGE_GATE_NO_LOOPBACK=1 (CI runs them); tests/versions.py allowed to name the variable. Offline on cand/op12 + this branch: tests/versions.py PASS plainly and with the variable (2 SKIPPED lines, also with loopback bind and connect denied), tests/merge-gate.py whole PASS (6 min), tests/renovate.py, tests/tempdirs.py, check-quality, harness check PASS.'
 program:
   repo: homelab-iac
   stage: planned
@@ -171,6 +172,9 @@ risk per component; the report in its own emptyDir, the only volume versions sha
 held by KubernetesMetricsSourceMissing; label values escaped; components.json in docs-maps' PAGES so the gate's
 generated-docs patch repairs it; the report format in
 [REF-renovate-45-14-1](../docs/reference/external/renovate-45-14-1-the-run-report-reporttype-file-and-what-it.md).
+
+Review round 3 (2026-12-08): the merge gate's steps unit has no loopback; tests/versions.py skips its two socket
+cases there and says so, as tests/homepage-k3s.py does.
 
 ## Completion summary
 
