@@ -192,6 +192,8 @@ minutes.
    configured size unless named in `CI_RUNNER_POOL_EXCLUDE_STOPPED` (each printed `excluded (stopped, onboot=0, not
    under HA, --exclude-stopped)`). Refused: a running guest, a guest with `onboot=1` or under HA (either can start
    later and overcommit the node: clear it first or count it), and a VMID found on none of the nodes checked.
+   The HA state comes from each excluded guest's own status (`ha.managed`, which the automation token may read); a
+   status without that field refuses.
    **The operator chooses the node** from these outputs; write it into the private tfvars (the example's placeholder
    node fails validation) and give the plan the same `CI_RUNNER_POOL_EXCLUDE_STOPPED`. Nothing binds the exclusions
    to the plan: record the list, with the reason each guest stays stopped, in TASK-078 next to the plan summary, and
