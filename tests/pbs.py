@@ -144,6 +144,9 @@ def identities_for(defaults, environment, **overrides):
     env.filters["combine"] = lambda a, b: {**a, **b}
     env.filters["to_json"] = json.dumps
     values = {**defaults, "pbs_datastore": "main", "pbs_exporter_token_lost": False, "pbs_clients": SETTINGS["clients"], **overrides}
+    # Ansible renders the defaults' own templates lazily: the dashboard's rights name the datastore.
+    values["pbs_dashboard_rights"] = [{k: env.from_string(v).render(**values) if isinstance(v, str) else v for k, v in right.items()}
+                                      for right in values["pbs_dashboard_rights"]]
     return yaml.safe_load(env.from_string((ROLE / "templates/identities.yml.j2").read_text()).render(**values))
 
 
@@ -449,10 +452,12 @@ def role():
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
     values = dict(defaults, pbs_datastore="main", pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
     identities = identities_for(defaults, {}, pbs_exporter_token_lost=False, pbs_admins=["someone@authentik"])
-    assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs"]
+    assert [u["userid"] for u in identities["users"]] == ["doku-lab@pbs", "metrics@pbs", "homepage@pbs"]
     assert {(a["path"], a["role"], a["auth_id"]) for a in identities["acls"]} == {
         ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs"), ("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve"),
-        ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik")}
+        ("/", "Audit", "metrics@pbs"), ("/", "Audit", "metrics@pbs!exporter"), ("/", "Admin", "someone@authentik"),
+        ("/datastore/main", "DatastoreAudit", "homepage@pbs"), ("/system/status", "Audit", "homepage@pbs"),
+        ("/system/tasks", "Audit", "homepage@pbs")}
     assert identities["tokens"][0] == {"userid": "doku-lab@pbs", "name": "pve", "comment": "Proxmox VE cluster doku-lab (storage pbs)",
                                        "store_as": "PBS_DOKU_LAB_TOKEN_SECRET", "stored": False}
     assert identities["tokens"][1]["stored"] is True, "the exporter's environment file exists"
@@ -544,7 +549,13 @@ class FakePBS:
             self.state["acl"] = [a for a in self.state["acl"] if a["ugid"] != tokenid]
             return ""
         if kind == "acl":
-            self.state["acl"].append({"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"]})
+            # acl update sets an existing entry's propagate flag; a new entry propagates unless told otherwise.
+            entry = next((a for a in self.state["acl"] if (a["path"], a["roleid"], a["ugid"]) == (rest[0], rest[1], single["auth-id"])), None)
+            if entry is None:
+                entry = {"path": rest[0], "roleid": rest[1], "ugid": single["auth-id"], "propagate": True}
+                self.state["acl"].append(entry)
+            if "propagate" in single:
+                entry["propagate"] = {"true": True, "false": False}[single["propagate"]]
             return ""
         key = {"datastore": "name", "user": "userid", "openid": "realm", "webhook": "name", "matcher": "name"}.get(kind, "id")
         if verb == "create":
@@ -563,6 +574,7 @@ def helper():
     apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     identities = identities_for(defaults, {})  # a fresh server: the store holds no client secret yet
+    identities.pop("dashboard")  # the role's run leaves it out (tasks/main.yml): make homepage-pbs-token's part
     description = {
         "datastores": [{"name": "main", "path": "/mnt/datastore/main", "gc-schedule": "sun 05:30",
                         "notification-mode": "notification-system", "comment": "c", "namespaces": ["doku-lab/restore-test", "doku-lab"]}],
@@ -598,7 +610,8 @@ def helper():
     (retention,) = [j for j in fake.state["prune-job"] if j["id"] == "main-doku-lab"]
     assert (retention["keep-last"], retention["keep-daily"], retention["keep-weekly"], retention["keep-monthly"], retention["max-depth"]) == ("3", "7", "3", "1", "0")
     assert {(a["path"], a["roleid"], a["ugid"]) for a in fake.state["acl"]} >= {("/datastore/main/doku-lab", "DatastoreBackup", "doku-lab@pbs!pve")}
-    assert not [a for a in fake.state["acl"] if a["path"] == "/datastore/main"], "no client holds rights on the whole datastore"
+    on_store = {(a["roleid"], a["ugid"]) for a in fake.state["acl"] if a["path"] == "/datastore/main"}
+    assert on_store == {("DatastoreAudit", "homepage@pbs")}, f"no client holds rights on the whole datastore; the dashboard audits it: {on_store}"
     (realm,) = fake.state["openid"]
     assert realm["client-key"] == "synthetic-oidc" and realm["issuer-url"] == "https://auth.doku-lab.net/application/o/pbs/"
     assert not [c for c in fake.calls if any(w in c for w in ("remove", "delete"))], "nothing removed"
@@ -606,6 +619,7 @@ def helper():
     assert len(secret_calls) == 1 and "create" in secret_calls[0]
     # A second run, its secrets now in the store, changes nothing and creates no token (secrets cannot be read back).
     description = dict(description, **identities_for(defaults, {"PBS_DOKU_LAB_TOKEN_SECRET": "stored"}))
+    description.pop("dashboard")
     fake.calls.clear()
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(description)
     assert again == {"changed": False, "actions": [], "secrets": {}}, again
@@ -617,6 +631,7 @@ def helper():
     # A token whose secret the store lacks (said explicitly: stored false) is replaced, and its rights granted again
     # (PBS drops a deleted token's ACL entries); the only deletion there is.
     lost = dict(description, **identities_for(defaults, {}, pbs_exporter_token_lost=True))
+    lost.pop("dashboard")
     again = apply.Server(runner=fake, ismount=lambda p: p in mounted, environ={}, isdir=lambda p: p in made, mkdir=lambda store, ns: made.append(apply.namespace_path(store, ns))).apply(lost)
     assert [a for a in again["actions"] if "token" in a or "!" in a] == [
         "delete token doku-lab@pbs!pve (the secret store holds no secret for it; replaced)", "generate token doku-lab@pbs!pve",
@@ -661,6 +676,258 @@ def helper():
     apply.Server(runner=reused, ismount=lambda p: True, environ={"PBS_OIDC_CLIENT_KEY": "k"},
                  isdir=lambda p: p.endswith("/.chunks"), mkdir=lambda store, ns: None).apply(description)
     assert reused.state["datastore"][0]["reuse-datastore"] == "true"
+
+
+# What each role grants (pbs-api-types acl.rs, PBS 4.x): only the roles this file may meet. A role not listed here fails.
+ROLE_PRIVILEGES = {
+    "DatastoreAudit": {"Datastore.Audit"},
+    "Audit": {"Sys.Audit", "Datastore.Audit"},
+}
+# The paths the widget calls (Homepage v2.8.0 src/widgets/proxmoxbackupserver/widget.js) and the right PBS checks for
+# each (proxmox-backup src/api2/status/mod.rs, node/status.rs, node/tasks.rs): the minimum, and enough.
+WIDGET_PATHS = {
+    "status/datastore-usage": ("/datastore/main", "Datastore.Audit"),
+    "nodes/localhost/status": ("/system/status", "Sys.Audit"),
+    "nodes/localhost/tasks": ("/system/tasks", "Sys.Audit"),
+}
+
+
+def dashboard_identity():
+    """The dashboard's identity (TASK-127): audit rights only, on exactly the paths the widget needs, not propagated, the
+    same for the user and its token; the token is generated only by make homepage-pbs-token, its secret for /homepage."""
+    apply = load("pbs_apply", "ansible/roles/pbs/files/pbs-apply.py")
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    identities = identities_for(defaults, {})
+    user, tokenid = "homepage@pbs", "homepage@pbs!dashboard"
+    dashboard = identities["dashboard"]
+    granted = {}
+    for acl in identities["acls"] + dashboard["acls"]:
+        if acl["auth_id"] in (user, tokenid):
+            assert acl["role"] in ROLE_PRIVILEGES, f"{acl['role']}: not an audit role"
+            assert acl.get("propagate") is False, acl
+            granted.setdefault(acl["auth_id"], {}).setdefault(acl["path"], set()).update(ROLE_PRIVILEGES[acl["role"]])
+    # Nothing but Sys.Audit and Datastore.Audit, anywhere; the token exactly as its user (the intersection is all of it).
+    assert set(granted) == {user, tokenid} and granted[user] == granted[tokenid], granted
+    privileges = {p for paths in granted.values() for privs in paths.values() for p in privs}
+    assert privileges == {"Sys.Audit", "Datastore.Audit"}, privileges
+    assert set(granted[user]) == {path for path, _ in WIDGET_PATHS.values()}, granted[user]
+    for endpoint, (path, privilege) in WIDGET_PATHS.items():
+        assert privilege in granted[user][path], endpoint
+    assert "/" not in granted[user] and "/datastore/main/doku-lab" not in granted[user], "nothing broader, nothing on backups"
+    # The role's own run never generates it (its secret is not for /pbs): only the description for the target has it.
+    assert tokenid not in {f"{t['userid']}!{t['name']}" for t in identities["tokens"]}
+    assert dashboard["tokens"] == [{"userid": user, "name": "dashboard", "comment": "Homepage widget, read-only",
+                                    "store_as": "HOMEPAGE_PBS_TOKEN", "stored": False}]
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    assert "rejectattr('key', 'equalto', 'dashboard')" in by_name["Make the configuration match"]["args"]["stdin"]
+    described = by_name["Describe the dashboard's token for make homepage-pbs-token (user, token, audit rights; no secret)"]["ansible.builtin.copy"]
+    assert described["dest"] == "{{ pbs_dashboard_description }}" and described["mode"] == "0600" and "pbs_identities.dashboard" in described["content"]
+    # The helper on that description: the token generated, its secret returned under HOMEPAGE_PBS_TOKEN only, its rights
+    # after it, none propagated; run again with the secret stored: nothing; a differing propagate flag is corrected.
+    fake = FakePBS()
+    answer = apply.Server(runner=fake, environ={}).apply(dashboard)
+    assert set(answer["secrets"]) == {"HOMEPAGE_PBS_TOKEN"} and not answer.get("failed"), answer
+    verbs = [" ".join(c[1:4]) for c in fake.calls]
+    generated = verbs.index("user generate-token homepage@pbs")
+    grants = [c for c in fake.calls if c[1:3] == ["acl", "update"]]
+    assert len(grants) == 6 and all(c[-2:] == ["--propagate", "false"] for c in grants), grants
+    assert all(fake.calls.index(c) > generated for c in grants if "!" in c[c.index("--auth-id") + 1])
+    assert {(a["path"], a["roleid"], a["ugid"], a["propagate"]) for a in fake.state["acl"]} == {
+        (right["path"], right["role"], who, False) for right in dashboard["acls"] for who in (right["auth_id"],)}
+    again = apply.Server(runner=fake, environ={}).apply(dict(dashboard, tokens=[dict(dashboard["tokens"][0], stored=True)]))
+    assert again == {"changed": False, "actions": [], "secrets": {}}, again
+    fake.state["acl"][0]["propagate"] = True
+    again = apply.Server(runner=fake, environ={}).apply(dict(dashboard, tokens=[dict(dashboard["tokens"][0], stored=True)]))
+    assert again["actions"] == [f"grant DatastoreAudit on /datastore/main to {user} (propagate false)"], again
+    try:
+        apply.Server(runner=FakePBS(), environ={}).apply({"acls": [dict(dashboard["acls"][0], propagate="no")]})
+        raise AssertionError("propagate must be a boolean")
+    except apply.Failure as error:
+        assert "propagate is true or false" in str(error)
+    # The target: approved, refuses an unreadable /homepage, stores only in /homepage, never prints the secret, and
+    # hands the server the description the role wrote.
+    token = recipe("homepage-pbs-token")
+    assert 'test "$(HOMEPAGE_PBS_TOKEN_APPROVED)" = yes' in token and "scripts/secrets.py set /homepage" in token
+    assert "secrets.py set /pbs" not in token and "echo $$lines" not in token and "echo \"$$lines" not in token
+    assert "could not be read (exit $$rc): nothing done" in token and "exit 10" in token
+    makefile = (ROOT / "Makefile").read_text()
+    assert f"PBS_DASHBOARD_DESCRIPTION := {defaults['pbs_dashboard_description']}" in makefile
+    dry = subprocess.run(["make", "-n", "homepage-pbs-token", "HOMEPAGE_PBS_TOKEN_APPROVED=yes"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    program = next(p for p in re.findall(r"\.venv/bin/python -c '([^']+)'", dry) if "answer" in p)
+    for answer, out, code in (
+            ({"changed": True, "actions": ["generate token x"], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 0),
+            ({"failed": True, "msg": "boom", "actions": [], "secrets": {"HOMEPAGE_PBS_TOKEN": "synthetic"}}, "HOMEPAGE_PBS_TOKEN=synthetic\n", 1),
+            ({"changed": False, "actions": [], "secrets": {}}, "", 0)):
+        ran = subprocess.run([sys.executable, "-c", program], input=json.dumps(answer), capture_output=True, text=True)
+        assert (ran.stdout, ran.returncode) == (out, code) and "synthetic" not in ran.stderr, (answer, ran)
+    ran = subprocess.run([sys.executable, "-c", program], input="ssh: connect refused", capture_output=True, text=True)
+    assert ran.returncode == 1 and ran.stdout == "" and "no answer" in ran.stderr
+
+# make homepage-pbs-token in a sandbox (TASK-127 review): `ssh` runs the real pbs-apply.py on a FakePBS kept in a file,
+# scripts/secrets.py is a store in a file. Nothing leaves the temporary directory.
+FAKE_SSH = """#!/usr/bin/env python3
+import importlib.util, json, os, sys
+state_dir = os.environ["FAKE_PBS_DIR"]
+command = sys.argv[-1]
+os.makedirs(state_dir, exist_ok=True)
+with open(os.path.join(state_dir, "calls"), "a") as log:
+    log.write(command + "\\n")
+if command.startswith("cat "):
+    sys.stdout.write(open(os.path.join(state_dir, "description.json")).read())
+    sys.exit(0)
+assert command == "/usr/local/sbin/pbs-apply", command
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+root = os.environ["FAKE_ROOT"]
+tests = load("pbs_tests", os.path.join(root, "tests/pbs.py"))
+apply = load("pbs_apply", os.path.join(root, "ansible/roles/pbs/files/pbs-apply.py"))
+fake = tests.FakePBS()
+saved = os.path.join(state_dir, "server.json")
+if os.path.exists(saved):
+    data = json.load(open(saved))
+    fake.state, fake.tokens = data["state"], data["tokens"]
+fail = os.path.join(state_dir, "fail-token-acl")
+def runner(argv):
+    if argv[1:3] == ["acl", "update"] and "!" in argv[argv.index("--auth-id") + 1] and os.path.exists(fail):
+        os.remove(fail)
+        raise apply.Failure("acl update: unable to acquire lock (synthetic)")
+    return fake(argv)
+server = apply.Server(runner=runner, environ={})
+try:
+    answer = server.apply(json.load(sys.stdin))
+except apply.Failure as error:
+    answer = server.answer(str(error))
+json.dump({"state": fake.state, "tokens": fake.tokens}, open(saved, "w"))
+print(json.dumps(answer))
+sys.exit(1 if answer.get("failed") else 0)
+"""
+FAKE_SECRETS = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+store = os.environ["FAKE_STORE"]
+values = json.load(open(store)) if os.path.exists(store) else {}
+if os.environ.get("FAKE_STORE_UNREADABLE") == "1":
+    sys.exit(3)
+if sys.argv[1] == "run":
+    assert sys.argv[2:4] == ["/homepage", "--"], sys.argv
+    sys.exit(subprocess.run(sys.argv[4:], env=dict(os.environ, **values)).returncode)
+assert sys.argv[1:3] == ["set", "/homepage"], sys.argv
+for line in sys.stdin.read().splitlines():
+    name, _, value = line.partition("=")
+    values[name] = value
+json.dump(values, open(store, "w"))
+print("stored: " + ", ".join(sorted(values)))
+"""
+
+
+def token_target(tmp):
+    """make homepage-pbs-token: kept when stored (rights repaired, no rotation), generated when the store has none or the
+    server lost it, replaced only with HOMEPAGE_PBS_TOKEN_ROTATE=yes; a failed run says so, exits 1 and the next repairs."""
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    work, server_dir, store = tmp / "work", tmp / "pbs", tmp / "store.json"
+    (work / "scripts").mkdir(parents=True)
+    (work / "bin").mkdir()
+    for name, text in (("bin/ssh", FAKE_SSH), ("scripts/secrets.py", FAKE_SECRETS)):
+        (work / name).write_text(text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1))
+        (work / name).chmod(0o755)
+    (work / ".venv").symlink_to(ROOT / ".venv")
+    (work / "services").symlink_to(ROOT / "services")
+    (work / ".infisical.json").write_text('{"workspaceId": "none"}')
+    description = identities_for(defaults, {})["dashboard"]
+
+    def server(fresh=False):
+        if fresh and server_dir.exists():
+            for f in server_dir.iterdir():
+                f.unlink()
+        server_dir.mkdir(exist_ok=True)
+        (server_dir / "description.json").write_text(json.dumps(description))
+        return server_dir
+
+    def run(*extra, unreadable=False):
+        if (server_dir / "calls").exists():
+            (server_dir / "calls").unlink()
+        env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_PBS_DIR=str(server_dir), FAKE_ROOT=str(ROOT),
+                   FAKE_STORE=str(store), PBS_ROOT_SSH_PRIVATE_KEY=base64.b64encode(b"synthetic key").decode(),
+                   FAKE_STORE_UNREADABLE="1" if unreadable else "0")
+        ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token",
+                              "HOMEPAGE_PBS_TOKEN_APPROVED=yes", *extra], capture_output=True, text=True, env=env)
+        calls = (server_dir / "calls").read_text().splitlines() if (server_dir / "calls").exists() else []
+        secret = json.loads(store.read_text()).get("HOMEPAGE_PBS_TOKEN") if store.exists() else None
+        assert not secret or (secret not in ran.stdout and secret not in ran.stderr), "the secret is never printed"
+        return ran, calls, secret
+
+    def fake_state():
+        return json.loads((server_dir / "server.json").read_text())
+
+    token_rights = {(a["path"], a["role"], a["auth_id"]) for a in description["acls"] if "!" in a["auth_id"]}
+
+    def rights():
+        return {(a["path"], a["roleid"], a["ugid"]) for a in fake_state()["state"]["acl"] if a["ugid"] == "homepage@pbs!dashboard" and a["propagate"] is False}
+
+    # Unreadable store: nothing asked of the server.
+    server(fresh=True)
+    ran, calls, _ = run(unreadable=True)
+    assert ran.returncode != 0 and calls == [] and "could not be read" in ran.stderr, ran
+    # Fresh: generated, stored, deploy next.
+    ran, calls, first = run()
+    assert ran.returncode == 0 and first and "next: make homepage-deploy" in ran.stdout, (ran.stdout, ran.stderr)
+    assert calls == ["cat /etc/pbs-apply/dashboard-token.json", "/usr/local/sbin/pbs-apply"] and rights() == token_rights
+    # Again: kept, nothing generated, the propagate flag corrected when someone changed it.
+    state = fake_state()
+    for acl in state["state"]["acl"]:
+        acl["propagate"] = True
+    (server_dir / "server.json").write_text(json.dumps(state))
+    ran, _, again = run()
+    assert ran.returncode == 0 and again == first and "token kept" in ran.stdout and "generate token" not in ran.stderr, (ran.stdout, ran.stderr)
+    assert rights() == token_rights and "(propagate false)" in ran.stderr
+    # The token's rights fail after it was generated: its secret is stored, the run fails without "deploy"; the next run
+    # (secret in the store) grants the rights without generating another token.
+    server(fresh=True)
+    store.unlink()
+    (server_dir / "fail-token-acl").write_text("")
+    ran, _, kept = run()
+    assert ran.returncode != 0 and kept and "run this target again" in ran.stderr and "homepage-deploy" not in ran.stdout, (ran.stdout, ran.stderr)
+    assert rights() != token_rights
+    ran, _, repaired = run()
+    assert ran.returncode == 0 and repaired == kept and "generate token" not in ran.stderr and rights() == token_rights, (ran.stdout, ran.stderr)
+    # A rebuilt server, the old secret still in the store: the missing token is generated and its secret replaces it.
+    server(fresh=True)
+    ran, _, rebuilt = run()
+    assert ran.returncode == 0 and rebuilt == fake_state()["tokens"]["homepage@pbs!dashboard"] and "generate token homepage@pbs!dashboard" in ran.stderr, (ran.stdout, ran.stderr)
+    assert "delete token" not in ran.stderr and rights() == token_rights
+    # Rotation only when asked.
+    ran, _, rotated = run("HOMEPAGE_PBS_TOKEN_ROTATE=yes")
+    assert ran.returncode == 0 and rotated == fake_state()["tokens"]["homepage@pbs!dashboard"] and rights() == token_rights, (ran.stdout, ran.stderr)
+    assert "delete token homepage@pbs!dashboard" in ran.stderr and "generate token homepage@pbs!dashboard" in ran.stderr
+    # The check of what the token reads: the secret only on curl's standard input, never in its arguments or the output;
+    # one status per path, the system report among them; refused without the secret in the environment.
+    curl = work / "bin/curl"
+    curl.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+with open(os.environ["FAKE_CURL_LOG"], "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
+sys.stdout.write("403" if sys.argv[-1].endswith("/report") else "200")
+""")
+    curl.chmod(0o755)
+    log = tmp / "curl.log"
+    env = dict(os.environ, PATH=f"{work / 'bin'}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), HOMEPAGE_PBS_TOKEN="synthetic-token-value")
+    ran = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True, env=env)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert ran.returncode == 0 and "synthetic-token-value" not in ran.stdout + ran.stderr, ran
+    assert ran.stdout.splitlines()[-1] == "403 nodes/localhost/report" and len(ran.stdout.splitlines()) == len(calls) == 5, ran.stdout
+    for call in calls:
+        assert not any("synthetic-token-value" in a for a in call["argv"]) and "-H" in call["argv"] and "@-" in call["argv"], call
+        assert call["stdin"] == "Authorization: PBSAPIToken=homepage@pbs!dashboard:synthetic-token-value\n", call
+        assert call["argv"][-1].startswith("https://192.168.0.15:8007/api2/json/"), call
+    without = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True,
+                             env={k: v for k, v in env.items() if k != "HOMEPAGE_PBS_TOKEN"})
+    assert without.returncode != 0 and "scripts/secrets.py run /homepage" in without.stderr, without
+    # A server without the role's description: nothing done.
+    (server_dir / "description.json").write_text(json.dumps(dict(description, tokens=[])))
+    ran, calls, _ = run()
+    assert ran.returncode != 0 and calls == ["cat /etc/pbs-apply/dashboard-token.json"] and "nothing done" in ran.stderr, ran
 
 
 def failures_keep_secrets(apply, description):
@@ -2111,6 +2378,69 @@ def alert_check():
             signals.signal(number, handler)
 
 
+# Every metric pbs-exporter 0.11.0 exposes (main.go, every prometheus.NewDesc, read 2026-12-08). No job result among
+# them: a rule on pbs_job_* would never fire (PBSJobFailed did, until TASK-127). A new version: read its main.go again.
+EXPORTER_VERSION = "0.11.0"
+EXPORTER_METRICS = {
+    "pbs_up", "pbs_version", "pbs_available", "pbs_size", "pbs_used", "pbs_snapshot_count", "pbs_snapshot_vm_count",
+    "pbs_snapshot_vm_incomplete_count", "pbs_snapshot_vm_last_timestamp", "pbs_snapshot_vm_last_verify",
+    "pbs_host_subscription_due_timestamp_seconds", "pbs_host_subscription_info", "pbs_host_subscription_status",
+    "pbs_host_cpu_usage", "pbs_host_memory_free", "pbs_host_memory_total", "pbs_host_memory_used", "pbs_host_swap_free",
+    "pbs_host_swap_total", "pbs_host_swap_used", "pbs_host_disk_available", "pbs_host_disk_total", "pbs_host_disk_used",
+    "pbs_host_uptime", "pbs_host_io_wait", "pbs_host_load1", "pbs_host_load5", "pbs_host_load15",
+}
+
+
+def alert_replays(rules):
+    """The rules of TASK-127 on replayed series, with the PromQL evaluator of tests/observability.py."""
+    obs = load("observability_rules", "tests/observability.py")
+    day, start = 86400, 20 * 86400  # a day boundary: start is 00:00 UTC
+    guest = {"job": "pbs", "instance": "pbs", "datastore": "main", "namespace": "doku-lab", "backup_type": "vm", "vm_id": "309", "vm_name": "guest"}
+
+    def verify(state):
+        return [obs.series_of(start, start + 8 * day, {"__name__": "pbs_snapshot_vm_last_verify", **guest}, state, step=240)]
+
+    def daily(failing_from=None, extra=()):
+        """Backups at 01:30 (and at the `extra` times), the verify job at 06:00; from `failing_from` on it fails."""
+        def state(t):
+            backups = [b for d in range(-1, 9) for b in (start + d * day + 5400,)] + list(extra)
+            newest = max(b for b in backups if b <= t)
+            verified = [v for d in range(-1, 9) for v in (start + d * day + 21600,) if newest <= v <= t]
+            if not verified:
+                return 0.0
+            return 0.0 if failing_from is not None and verified[0] >= failing_from else 1.0
+        return state
+
+    rule = rules["PBSBackupNotVerified"]
+    every = lambda series, since, until: next((at for at in range(since, until, 1800) if obs.firing(rule, series, at)), None)  # noqa: E731
+    # A week of good days; then one with a backup by hand at 14:00, unverified until 06:00 the next day: silent.
+    assert every(verify(daily()), start + day, start + 8 * day) is None
+    assert every(verify(daily(extra=[start + 3 * day + 50400])), start + day, start + 8 * day) is None
+    # One failed verification (day 3, 06:00), the next day's backup verified ok: fires at 03:30 on day 4, before that
+    # verification, and is no longer active once it is ok.
+    once = daily(failing_from=start + 3 * day + 21600)
+    one_bad = lambda t: 1.0 if t >= start + 4 * day + 21600 else once(t)  # noqa: E731
+    at = every(verify(one_bad), start + day, start + 8 * day)
+    assert at is not None and start + 4 * day + 3 * 3600 <= at <= start + 4 * day + 4 * 3600, ("first firing, hours", at and (at - start) / 3600)
+    assert not obs.firing(rule, verify(one_bad), start + 4 * day + 7 * 3600)
+    # Verification failing from day 3 on, or the verify job stopped: fires about a day after the 01:30 backup.
+    at = every(verify(daily(failing_from=start + 3 * day + 21600)), start + day, start + 8 * day)
+    assert at is not None and start + 4 * day + 3 * 3600 <= at <= start + 4 * day + 4 * 3600, ("first firing, hours", at and (at - start) / 3600)
+    stopped = every(verify(lambda t: daily()(t) if t < start + 3 * day else (1.0 if t < start + 3 * day + 5400 else 0.0)), start + day, start + 8 * day)
+    assert stopped is not None and stopped <= start + 4 * day + 4 * 3600, stopped
+    # The server's system disk and memory: a level held for 30 minutes fires, a 10-minute spike does not.
+    noon = start + day // 2
+    for name, used, total in (("PBSSystemDiskAbove85", "pbs_host_disk_used", "pbs_host_disk_total"),
+                              ("PBSMemoryHigh", "pbs_host_memory_used", "pbs_host_memory_total")):
+        limit = 0.85 if "Disk" in name else 0.9
+        for over, fires in ((2400, True), (600, False)):
+            series = [obs.series_of(start, start + day, {"__name__": total, "job": "pbs", "instance": "pbs"}, 4e9, step=60),
+                      obs.series_of(start, start + day, {"__name__": used, "job": "pbs", "instance": "pbs"},
+                                    lambda t, over=over: 4e9 * ((limit + 0.02) if noon <= t < noon + over else (limit - 0.1)), step=60)]
+            assert bool(obs.firing(rules[name], series, noon + over - 60)) == fires, (name, over)
+            assert not obs.firing(rules[name], series, noon - 60), name
+
+
 def alerts():
     """The exporter scraped from the observability VM, and every backup alert asks only for what is kept and selects the
     declared namespaces. Moved from tests/observability.py, which needs helm: this part needs nothing but the files, so
@@ -2121,11 +2451,38 @@ def alerts():
     keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
     backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
     assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSJobFailed"}, sorted(backup_rules)
+                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSBackupNotVerified",
+                                 "PBSSystemDiskAbove85", "PBSMemoryHigh"}, sorted(backup_rules)
+    # Only what the pinned exporter has: a rule on a metric it never exposes is silent forever, a cosmetic green.
+    assert str(yaml.safe_load((ROLE / "defaults/main.yml").read_text())["pbs_exporter_version"]) == EXPORTER_VERSION, \
+        "another pbs-exporter: read its main.go and update EXPORTER_METRICS"
+    kept = {"pbs_" + name for name in re.fullmatch(r"up\|pbs_\((.+)\)", keep).group(1).split("|")}
+    assert kept <= EXPORTER_METRICS, f"allow-listed but never exposed by pbs-exporter {EXPORTER_VERSION}: {sorted(kept - EXPORTER_METRICS)}"
     for rule in backup_rules.values():
         for metric in re.findall(r"\bpbs_[a-z_]+", rule["expr"]):
+            assert metric in EXPORTER_METRICS, f"{rule['alert']}: {metric} is not a metric of pbs-exporter {EXPORTER_VERSION}"
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
         assert 'job="pbs"' in rule["expr"], rule["alert"]
+    alert_replays(backup_rules)
+    # The live comparison (checklist step 7) on a sample: unlisted names fail, absent data-dependent ones do not.
+    sample = "# HELP pbs_up x\npbs_up 1\npbs_used{datastore=\"main\"} 5\n"
+    for text, code in ((sample, 0), (sample + "pbs_job_last_run_success{id=\"x\"} 1\n", 1), ("", 1)):
+        ran = subprocess.run([sys.executable, str(ROOT / "tests/pbs.py"), "--exporter-metrics"], input=text, capture_output=True, text=True)
+        assert ran.returncode == code, (text, ran)
+    # The backups dashboard (TASK-127) asks only for what the exporter has and the allow-list keeps, and for the
+    # pgBackRest series the PostgreSQL backup rules already use (tests/postgresql-backup.py covers those).
+    board = json.loads((ROOT / "services/observability/dashboards/backups.json").read_text())
+    queries = [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]
+    asked = {m for q in queries for m in re.findall(r"\bpbs_[a-z_]+", q)}
+    assert asked and asked <= EXPORTER_METRICS and all(re.fullmatch(keep, m) for m in asked), sorted(asked)
+    rules_text = (ROOT / "services/observability/alerts.yml").read_text()
+    assert all(m in rules_text for q in queries for m in re.findall(r"\bpgbackrest_[a-z_]+", q))
+    assert not any("job_last_run" in q for q in queries), "no panel for what no metric records"
+    # A stat that is green at 0 shows "No data" for a missing series, never a green 0 made up by vector(0).
+    for panel in board["panels"]:
+        steps = panel.get("fieldConfig", {}).get("defaults", {}).get("thresholds", {}).get("steps", [])
+        if panel["type"] == "stat" and steps and steps[0]["color"] == "green" and any(s["color"] == "red" for s in steps):
+            assert "vector(0)" not in panel["targets"][0]["expr"], panel["title"]
     assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
     assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
     # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The
@@ -2169,12 +2526,29 @@ def alerts():
         assert not re.search(pattern, line), line
 
 
+def exporter_metrics(text):
+    """Checklist step 7: the exporter's own /metrics (standard input) against EXPORTER_METRICS; exit 1 on a difference."""
+    seen = set(re.findall(r"^(pbs_[a-z0-9_]+)", text, re.M))
+    if not seen:
+        sys.exit("no pbs_ metric on standard input: is the exporter running?")
+    missing, extra = sorted(EXPORTER_METRICS - seen), sorted(seen - EXPORTER_METRICS)
+    print(f"pbs-exporter {EXPORTER_VERSION}: {len(seen)} metric names; listed but not seen: {missing or 'none'}; "
+          f"seen but not listed: {extra or 'none'}")
+    # Series that need data (a backup, a subscription) may be absent at first: only an unlisted name is a failure.
+    sys.exit(1 if extra else 0)
+
+
 def main():
+    if "--exporter-metrics" in sys.argv:
+        exporter_metrics(sys.stdin.read())
     settings()
     answer_file()
     datastore_disk()
     role()
     helper()
+    dashboard_identity()
+    with tempfile.TemporaryDirectory() as tmp:
+        token_target(Path(tmp))
     coverage()
     with tempfile.TemporaryDirectory() as tmp:
         proxmox(Path(tmp))

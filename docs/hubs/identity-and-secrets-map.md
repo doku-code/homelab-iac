@@ -65,14 +65,14 @@ The table lists paths, never values.
 | `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make plane-objects-cors`, `make plane-objects-cors-plan`, `make truenas-apply`, `make truenas-plan` |
 | `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
-| `/homepage` | `make homepage-deploy`, `make media-connect` |
+| `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make windmill-bootstrap` |
 | `/openproject` | `make openproject-deploy`, `make openproject-secrets` |
-| `/pbs` | `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
+| `/pbs` | `make homepage-pbs-token`, `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
 | `/phase` | `make phase-configure` |
 | `/plane` | `make plane-deploy`, `make plane-objects-copy`, `make plane-objects-plan`, `make plane-objects-verify`, `make plane-secrets`, `make windmill-bootstrap` |
 | `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make phase-configure`, `make plane-deploy`, `make plane-secrets`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |

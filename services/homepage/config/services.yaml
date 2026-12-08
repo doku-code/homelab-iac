@@ -195,7 +195,21 @@
         id: pbs-service
         icon: proxmox.png
         href: https://pbs.doku-lab.net
+        # "being installed" stays until NetBox's record of the VM pbs (services/netbox/inventory.yaml) is active, which
+        # the lead sets at the checklist's NetBox step, after the restore drill and the alert check (tests/homepage-k3s.py).
         description: Guest backups · VM on TrueNAS · being installed
+        # Homepage's own widget (TASK-127), drawn by Homepage's server: the browser asks /api/services/proxy for one of
+        # the three mapped paths and never sees the URL, the user or the token, but gets PBS's answers (up to 100 failed
+        # tasks of 24 h with their users, the node's status). Audit-only identity of the role pbs (make
+        # homepage-pbs-token); the password is the environment variable Homepage substitutes on its server, from the
+        # Secret homepage-widgets. Address and datastore are those of services/pbs/pbs.yaml. Homepage checks no certificate.
+        widget:
+          type: proxmoxbackupserver
+          url: https://192.168.0.15:8007
+          username: homepage@pbs!dashboard
+          password: "{{HOMEPAGE_VAR_PBS_TOKEN}}"
+          datastore: main
+          fields: [datastore_usage, failed_tasks_24h, cpu_usage, memory_usage]
 
 - Remote desktop:
     - Remote Desktop:

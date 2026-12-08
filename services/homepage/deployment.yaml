@@ -1,6 +1,7 @@
 # The dashboard (TASK-027): Homepage and, beside it, the widget data API that custom.js reads. One replica.
-# Nothing here is a secret; credentials come from the Secret homepage-metrics and personal additions from the
-# Secret homepage-personal, both written by make homepage-deploy and both optional.
+# Nothing here is a secret; credentials come from the Secret homepage-metrics (the widget API's) and homepage-widgets
+# (Homepage's own widgets, one key each, TASK-127), personal additions from the Secret homepage-personal, all written by
+# make homepage-deploy and all optional.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,7 +23,7 @@ spec:
       annotations:
         # Digest of config/ and metrics/: a new value restarts the pod with the new files. tests/homepage-k3s.py
         # fails with the value to put here when the files changed.
-        homelab.doku-lab.net/config-digest: "440de74561228a7f"
+        homelab.doku-lab.net/config-digest: "8e0c236b1b9a4a06"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -60,6 +61,11 @@ spec:
           image: ghcr.io/gethomepage/homepage:v2.8.0@sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18
           env:
             - {name: HOMEPAGE_ALLOWED_HOSTS, value: home.doku-lab.net}
+            # The PBS card's read-only token, substituted into services.yaml on Homepage's server only (never sent to
+            # the browser). Absent, the widget shows Homepage's API error, not figures.
+            - name: HOMEPAGE_VAR_PBS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: homepage-widgets, key: PBS_TOKEN, optional: true}
           ports:
             - {name: http, containerPort: 3000}
           readinessProbe:

@@ -11,7 +11,7 @@ source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_I
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [reference, external, cli, pbs, backup]
 related_tasks: [TASK-066]
 related_milestones: [M023]
@@ -149,8 +149,10 @@ v0.11.0 (2026-12-01), asset `pbs-exporter_v0.11.0_linux_amd64.tar.gz` (binary `p
 `be554cd6ea2fa46946cfbe5e9dab174b3af4ae8916634eb82885cc6fdbd60b55` (computed on download and equal to its
 `checksums.txt`). Environment: `PBS_ENDPOINT`, `PBS_USERNAME`, `PBS_API_TOKEN_NAME`, `PBS_API_TOKEN`,
 `PBS_INSECURE`, `PBS_LISTEN_ADDRESS` (default `:10019`). Metrics used: `pbs_up`, `pbs_size`, `pbs_used`,
-`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, `pbs_job_last_run_success`, … A token
-with `Audit` on `/` sees every job. Its README says it was tested with PBS 3.x. [verified: release, README]
+`pbs_available`, `pbs_snapshot_vm_last_timestamp`, `pbs_snapshot_vm_last_verify`, the `pbs_host_*` CPU, memory and
+disk figures. It has **no job metric** (no `pbs_job_*` in v0.11.0's `main.go` nor in any release's notes, read
+2026-12-08; the full list is `tests/pbs.py` `EXPORTER_METRICS`). Its README says it was tested with PBS 3.x.
+[verified: release, README, main.go]
 
 ## Proxmox VE side
 

@@ -76,6 +76,15 @@ def manifests():
     homepage = containers["homepage"]
     assert {"name": "HOMEPAGE_ALLOWED_HOSTS", "value": HOST} in homepage["env"]
     assert containers["metrics"]["envFrom"] == [{"secretRef": {"name": "homepage-metrics", "optional": True}}], "the page starts without any credential"
+    # Homepage itself holds one credential, by its key from its own Secret (not the widget API's), optional (TASK-127).
+    assert "envFrom" not in homepage and [e for e in homepage["env"] if "valueFrom" in e] == [
+        {"name": "HOMEPAGE_VAR_PBS_TOKEN", "valueFrom": {"secretKeyRef": {"name": "homepage-widgets", "key": "PBS_TOKEN", "optional": True}}}]
+    # ...and nothing else does: no other container (env, envFrom, any field) and no volume names that Secret.
+    for name, container in containers.items():
+        if name != "homepage":
+            assert "homepage-widgets" not in json.dumps(container), f"{name}: the PBS token's Secret is Homepage's alone"
+    assert "homepage-widgets" not in json.dumps(pod["volumes"]), "the PBS token's Secret is never mounted"
+    assert json.dumps(homepage).count("homepage-widgets") == 1
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert volumes["personal"]["secret"] == {"secretName": "homepage-personal", "optional": True}
     expected = config_digest()
@@ -154,6 +163,58 @@ def cards_and_widgets():
     for name in ("bookmarks.yaml", "docker.yaml", "kubernetes.yaml", "proxmox.yaml", "widgets.yaml"):
         yaml.safe_load((DIR / "config" / name).read_text())
     assert yaml.safe_load((DIR / "config/kubernetes.yaml").read_text()) == {"mode": "disabled"}
+
+
+# Homepage's proxmoxbackupserver widget at the pinned version (src/widgets/proxmoxbackupserver, read at v2.8.0): its
+# fields, and the paths its proxy maps. A new image means reading the widget again (TASK-127).
+PBS_WIDGET_VERSION = "v2.8.0"
+PBS_WIDGET_FIELDS = {"datastore_usage", "failed_tasks_24h", "cpu_usage", "memory_usage"}
+
+
+def pbs_widget(objects):
+    """The PBS card's widget: Homepage's own, server-side, with the role pbs's audit-only identity, the address and the
+    datastore of services/pbs/pbs.yaml; its text says "being installed" until NetBox records the VM as active."""
+    (deployment,) = [o for o in objects if o["kind"] == "Deployment"]
+    (homepage,) = [c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "homepage"]
+    assert homepage["image"].split("@")[0].rsplit(":", 1)[-1] == PBS_WIDGET_VERSION, "a new Homepage: read its proxmoxbackupserver widget again"
+    services = yaml.safe_load((DIR / "config/services.yaml").read_text())
+    cards = {card[name]["id"]: card[name] for group in services for cards in group.values() for card in cards for name in card}
+    card = cards["pbs-service"]
+    pbs = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())
+    role = yaml.safe_load((ROOT / "ansible/roles/pbs/defaults/main.yml").read_text())
+    widget = card["widget"]
+    assert widget == {"type": "proxmoxbackupserver", "url": f"https://{pbs['address']}:8007",
+                      "username": f"{role['pbs_dashboard_user']}!{role['pbs_dashboard_token']}",
+                      "password": "{{HOMEPAGE_VAR_PBS_TOKEN}}", "datastore": pbs["datastore"],
+                      "fields": sorted(PBS_WIDGET_FIELDS, key=["datastore_usage", "failed_tasks_24h", "cpu_usage", "memory_usage"].index)}, widget
+    # Homepage substitutes {{HOMEPAGE_VAR_…}} and {{HOMEPAGE_FILE_…}} anywhere in its configuration files, so such a
+    # name in a field it sends to the browser (href, description, widgets.yaml, …) would hand it the secret: they appear
+    # only as a widget's password, key or token, and nowhere else under config/, comments included.
+    placed = [str((spec.get("widget") or {}).get(key)) for spec in cards.values() for key in ("password", "key", "token")
+              if (spec.get("widget") or {}).get(key) is not None]
+    mentions = [m for path in sorted((DIR / "config").iterdir()) for m in re.findall(r"HOMEPAGE_(?:VAR|FILE)_[A-Z0-9_]*", path.read_text())]
+    assert sorted(mentions) == sorted(m for value in placed for m in re.findall(r"HOMEPAGE_(?:VAR|FILE)_[A-Z0-9_]*", value)), mentions
+    # Every credential of a native widget is a variable Homepage substitutes on its server, and the container has it.
+    names = {e["name"] for e in homepage["env"]}
+    for card_id, spec in cards.items():
+        for key in ("password", "key", "token"):
+            value = (spec.get("widget") or {}).get(key)
+            if value is not None:
+                variable = re.fullmatch(r"\{\{(HOMEPAGE_VAR_[A-Z0-9_]+)\}\}", str(value))
+                assert variable and variable.group(1) in names, f"{card_id}: {key} must come from the environment"
+    # The status line stays: the card's own check of the interface (custom.js HEALTH_CARDS, sources.json).
+    script = (DIR / "config/custom.js").read_text()
+    assert '"pbs-service": "pbs"' in script
+    sources = json.loads((DIR / "metrics/sources.json").read_text())
+    assert sources["services"]["pbs"]["url"] == f"https://{pbs['address']}:8007/"
+    # "being installed" until the NetBox record of the VM is active (set after the restore drill and the alert check).
+    inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+    (vm,) = [v for v in inventory["virtual_machines"] if v["name"] == "pbs"]
+    installing = "being installed" in card["description"]
+    assert installing == (vm["status"] != "active"), (
+        f"NetBox records the VM pbs as {vm['status']}: the card's description must "
+        + ("say" if vm["status"] != "active" else "no longer say") + " \"being installed\"")
+    assert "operational" not in card["description"].lower()
 
 
 def widget_api():
@@ -264,6 +325,8 @@ def make_targets():
     deploy = recipe("homepage-deploy")
     assert 'test "$(HOMEPAGE_DEPLOY_APPROVED)" = yes' in deploy and "--from-env-file=<(" in deploy and "helm " not in deploy
     assert "homepage-metrics" in deploy and "homepage-personal" in deploy and "services/argocd/apps/homepage.yaml" in deploy
+    assert "homepage-widgets" in deploy and "PBS_TOKEN=%s" in deploy and '"$${HOMEPAGE_PBS_TOKEN:-}"' in deploy
+    assert "get secret homepage-metrics homepage-widgets homepage-personal" in deploy, "a changed token restarts the pod"
     token = recipe("homepage-pve-token")
     assert 'test "$(HOMEPAGE_PVE_TOKEN_APPROVED)" = yes' in token and "--roles PVEAuditor" in token, "read-only, and only when approved"
     assert "scripts/secrets.py set /homepage" in token and "echo $$" not in token
@@ -275,10 +338,12 @@ def main():
     objects = manifests()
     route(objects)
     cards_and_widgets()
+    pbs_widget(objects)
     widget_api()
     make_targets()
     print("PASS: dashboard with one replica, no Kubernetes credentials, pinned images and optional secrets; LAN-only route with "
-          "Authentik on every path; cards, widgets and data sources agree; nothing personal in Git; widget API read-only and "
+          "Authentik on every path; cards, widgets and data sources agree; the PBS card's own widget server-side with the "
+          "audit-only identity, its text following NetBox; nothing personal in Git; widget API read-only and "
           "correct on canned data")
 
 
