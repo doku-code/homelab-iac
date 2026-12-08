@@ -79,18 +79,22 @@ prometheus.exporter.blackbox "access" {
 
 `alloy fmt` checks syntax and formatting only: it "fails if the file being formatted has syntactically incorrect
 Alloy configuration" and does not validate whether components are configured properly
-(https://grafana.com/docs/alloy/latest/reference/cli/fmt/) [verified: documentation]. An unknown argument in a
-`target` block (a misspelt `labels`) passes `alloy fmt` and fails only when Alloy loads the configuration
-[inferred from the documentation]. `tests/access.py` therefore checks the generated block's attributes itself
-(`name`, `address`, `module`, `labels`, nothing else).
+(https://grafana.com/docs/alloy/latest/reference/cli/fmt/) [verified: documentation]. Observed with
+`alloy, version v1.22.0 (revision 3e1d273)` on a worker, offline, on the generated access block (plus the `web`
+exporter and a `prometheus.relabel "probes"` stub): `alloy fmt` exit 0 and `alloy validate` exit 0; the same block
+with `labels` misspelt `lables`: `alloy fmt` exit 0, `alloy validate` exit 1 "unrecognized attribute name
+\"lables\"" [observed: project]. `alloy validate` (parses and type-checks, starts nothing) is the check that catches
+it; the role does not run it. `tests/access.py` therefore checks the generated block's attributes itself (`name`,
+`address`, `module`, `labels`, nothing else).
 
 ## Known limitations
 
-- Not verified against a running Alloy 1.22 in this project: the first deployment shows the labels on
+- `alloy validate` accepted the configuration; not yet seen running: the first deployment shows the labels on
   `probe_success{instance="prometheus.exporter.blackbox.access"}`.
 
 ## Verification
 
 | Date | Method | Result |
 |------|--------|--------|
-| 2026-12-08 | read the v1.0.0 and v1.22.0 sources, the CHANGELOG and the `alloy fmt` documentation | `labels` supported; `fmt` does not catch unknown arguments; not yet seen live |
+| 2026-12-08 | read the v1.0.0 and v1.22.0 sources, the CHANGELOG and the `alloy fmt` documentation | `labels` supported; `fmt` does not catch unknown arguments |
+| 2026-12-08 | `alloy fmt` and `alloy validate` (v1.22.0, offline) on the generated block and on a misspelt copy | generated: both exit 0; misspelt: `fmt` 0, `validate` 1; not yet seen live |
