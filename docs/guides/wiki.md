@@ -247,21 +247,34 @@ Authentik control (it must reach `AUTHENTIK_URL`'s host, `auth.doku-lab.net`; no
 the local administrator from the page, the one call that is not a `GET` (`PUT /_api/sites/{site}/auth/login`, as
 `wiki-admin.py` does; `WIKI_ADMIN_PASSWORD` from the environment, never an argument, never printed or written). It
 then reads the default pages (the portal, `docs/home`, `docs/hubs/architecture-map`, `docs/guides/wiki`: a diagram,
-tables, code and prose links between them) and those named, then every address of the side menu. Firefox runs with
-a fresh profile in a directory of its own (`geckodriver --profile-root`, under `~/snap/firefox/common`, never the
-operator's profile), removed with the session cookie on every exit, an interruption included. Geckodriver listens on
-`127.0.0.1:4477`; when that port is taken the check stops (exit 2) and says so. Facts and full-page screenshots go to
-`.local/wiki-browser/` (`facts.json`, one PNG per page); `wiki-browser-check.py --facts .local/wiki-browser/facts.json`
-evaluates a recorded run again without a browser.
+tables, code and prose links between them) and those named, then every address of the side menu.
+
+- **Its own browser.** Firefox runs with a fresh profile in a directory of its own (`geckodriver --profile-root`, a
+  `wiki-browser-check-*` directory under `~/snap/firefox/common`, never the operator's profile). Geckodriver and
+  Firefox get only what they need of the environment (`PATH`, `HOME`, the locale, `XDG_*`, the display): none of the
+  values `secrets.py run` exports; the password reaches the page only as the sign-in script's argument.
+- **Its own driver.** Geckodriver listens on `127.0.0.1:4477`; when that port is taken the check stops (exit 2) and
+  says so. Before anything else is sent, the new session's `moz:profile` must lie under this run's profile directory:
+  otherwise another account's or run's geckodriver answered, and the check stops (exit 2) without sending the
+  password or ending that session.
+- **Cleaned up.** The browser is closed and the profile, with the session cookie, removed before the facts are
+  written, on a normal end, a failure, Ctrl-C, SIGTERM or SIGHUP. SIGKILL runs nothing: it leaves the profile
+  directory and a running geckodriver, which keeps the port, so the next run stops on "port 4477 is taken"; end it
+  with `pkill -u "$USER" -f 'geckodriver --port 4477'`. The next run that finds the port free removes the
+  `wiki-browser-check-*` directories older than ten minutes (no live run can exist then); to do it at once:
+  `rm -rf ~/snap/firefox/common/wiki-browser-check-*`.
+- **Its output.** Facts and full-page screenshots go to `.local/wiki-browser/` (`facts.json`, one PNG per page);
+  `wiki-browser-check.py --facts .local/wiki-browser/facts.json` evaluates a recorded run again without a browser,
+  and first prints that run's start time and address.
 
 One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the last line:
 
 | Kind | Fails when |
 |------|------------|
 | `unsettled` | the page's text kept changing or a spinner showed for 30 s (20 s for a menu address) |
-| `not-found` | a page or a menu address answers "This page does not exist" |
-| `diagram` | a `block-diagram` with no drawing in its shadow root (its error text in the detail), or a Mermaid fence shown as code |
-| `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one |
+| `not-found` | a page or a menu address answers "This page does not exist": the sentence outside the page's content (`.page-contents`), where the wiki puts its own notice. A page that quotes the sentence, as this guide does, is not reported |
+| `diagram` | a `block-diagram` with no drawing in its shadow root (its error text in the detail), a Mermaid fence shown as code, or no diagram block at all on a page whose source in this repository has a Mermaid fence |
+| `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one (a list item's own code, nested lists and paragraphs are not its line) |
 | `empty-code` | a code block without text |
 | `backslash` | a visible backslash before a bracket, outside code |
 | `soft-break` | a `<br>` inside a paragraph or list item (tables and code apart): the site's `lineBreaks` on, or a render made while it was. It cannot tell a break the source asks for (two trailing spaces, a backslash, a `<br>` tag) from a soft one: the exported pages ask for none (see "Markdown options"); an SDK page that does fails here, and `wiki-verify` says whether it was asked for |

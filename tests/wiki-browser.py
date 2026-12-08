@@ -23,7 +23,7 @@ loader.loader.exec_module(check)
 PALETTE = {"text": "#EDECE9", "link": "#8FA8BF", "code": "#1B1B19", "table-head": "#30302E"}
 SECRET = "s3cret-Pass\\word"
 
-PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "notFound": False, "diagrams": 1, "drawn": 1, "diagramErrors": [],
+PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "hasContent": True, "notFoundOutside": False, "diagrams": 1, "drawn": 1, "diagramErrors": [],
         "mermaidAsCode": 0, "pipeRows": 0, "tables": 3, "code": 4, "emptyCode": 0, "backslashBrackets": 0,
         "paragraphBreaks": 0, "settled_s": 2.5,
         "colours": {"text": "rgb(237, 236, 233)", "link": "rgb(143, 168, 191)", "code": "rgb(27, 27, 25)",
@@ -31,7 +31,7 @@ PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "notFound": False, "diagra
 GOOD = {"anonymous": {"path": "/login", "signInShown": True}, "sso": {"control": "Authentik", "host": "auth.doku-lab.net"},
         "pages": {"docs/guides/wiki": PAGE, "": {**PAGE, "path": "/", "colours": {"text": "rgb(237, 236, 233)", "link": None,
                                                                                   "code": None, "table-head": None}}},
-        "menu": {"/docs": {"path": "/docs", "title": "Docs", "notFound": False, "settled_s": 1.0}}}
+        "menu": {"/docs": {"path": "/docs", "title": "Docs", "hasContent": True, "notFoundOutside": False, "settled_s": 1.0}}}
 
 
 def page(**change):
@@ -43,7 +43,7 @@ def page(**change):
 # One fixture per failure the brief names, each with the one kind it must report.
 FAILURES = {
     "unsettled": page(settled_s=None),
-    "not-found": page(notFound=True),
+    "not-found": page(hasContent=False, notFoundOutside=True),
     "diagram": page(drawn=0, diagramErrors=["Parse error on line 3"]),
     "pipe-table": page(pipeRows=4),
     "empty-code": page(emptyCode=1),
@@ -53,7 +53,7 @@ FAILURES = {
 }
 mermaid_as_code = page(mermaidAsCode=1)
 menu_not_found = copy.deepcopy(GOOD)
-menu_not_found["menu"]["/tasks"] = {"path": "/tasks", "title": "Tasks", "notFound": True, "settled_s": 1.0}
+menu_not_found["menu"]["/tasks"] = {"path": "/tasks", "title": "Tasks", "hasContent": False, "notFoundOutside": True, "settled_s": 1.0}
 anonymous = copy.deepcopy(GOOD)
 anonymous["anonymous"] = {"path": "/", "signInShown": False}
 elsewhere = copy.deepcopy(GOOD)
@@ -80,6 +80,25 @@ def evaluation():
     assert kinds(transparent_head) == ["colour"], "a transparent head (th, not thead) is not the palette's"
     assert check.evaluate(unseen, PALETTE) == [("(pages)", "colour", "no page showed a code to read its colour: add a page that has one")]
     assert kinds({**GOOD, "menu": {}}) == ["menu"]
+    # A page whose content quotes "This page does not exist" (this guide does) is not a missing page: the page script
+    # searches the text outside .page-contents only, and the evaluation reads that alone.
+    assert check.evaluate(page(hasContent=True, notFoundOutside=False), PALETTE) == []
+    assert ".closest('.page-contents, script, style')" in check.FACTS and "notFoundOutside: /this page does not exist/i.test(outside" in check.FACTS
+    assert "document.body.innerText)" not in check.FACTS.split("notFoundOutside", 1)[1].split("\n", 1)[0]
+    # A page whose source has a Mermaid fence shows a diagram, or fails, however the fence was rendered.
+    no_diagram = page(diagrams=0, drawn=0, mermaidAsCode=0)
+    assert kinds(no_diagram) == [] and check.evaluate(no_diagram, PALETTE, diagram_pages={"docs/guides/wiki"}) == [
+        ("/docs/guides/wiki", "diagram", "its source has a Mermaid fence, the page shows no diagram block")]
+    assert check.evaluate(GOOD, PALETTE, diagram_pages={"docs/guides/wiki"}) == []
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        (root / "docs/hubs").mkdir(parents=True)
+        (root / "docs/hubs/map.md").write_text("# Map\n\n```mermaid\nflowchart TB\n```\n")
+        (root / "docs/plain.md").write_text("# Plain\n\n```text\nmermaid\n```\n")
+        assert check.mermaid_pages(["", "docs/hubs/map", "docs/plain", "docs/absent"], root) == {"docs/hubs/map"}
+    assert "docs/hubs/architecture-map" in check.mermaid_pages(check.PAGES), "the default pages include one with a diagram"
+    # A list item's code, nested lists and paragraphs are not read as its own pipe rows (a code block of pipes is fine).
+    assert "e.matches('li') ? 'pre, code, table, ul, ol, p, block-diagram' : 'code'" in check.FACTS
     assert check.hex_colour("rgb(48, 48, 46)") == "#30302E" and check.hex_colour("rgba(0, 0, 0, 0)") is None
     assert check.hex_colour("rgba(48, 48, 46, 1)") == "#30302E" and check.hex_colour("transparent") is None
     # The page script counts a <br> in a list item as in a paragraph (this repository wraps list items everywhere).
@@ -105,6 +124,12 @@ def recorded_facts():
             with contextlib.redirect_stdout(out), mock.patch.object(check, "Browser", side_effect=AssertionError("no browser")):
                 assert check.main(["--facts", str(path)]) == code
             assert out.getvalue().splitlines()[-1].startswith("wiki-browser-check: " + ("PASS" if code == 0 else "FAIL, 1"))
+            assert out.getvalue().splitlines()[0] == "facts of the run started (no start time recorded) against (no address recorded)"
+        path.write_text(json.dumps({**GOOD, "started": "2026-12-08T10:00:00Z", "base": "https://wiki.doku-lab.net"}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert check.main(["--facts", str(path)]) == 0
+        assert out.getvalue().splitlines()[0] == "facts of the run started 2026-12-08T10:00:00Z against https://wiki.doku-lab.net"
     err = io.StringIO()
     with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": ""}), \
             mock.patch.object(check, "Browser", side_effect=AssertionError("no browser")):
@@ -117,7 +142,7 @@ class FakeDriver:
     started = []
 
     def __init__(self, argv, **kwargs):
-        self.argv, self.returncode = argv, None
+        self.argv, self.returncode, self.env = argv, None, kwargs.get("env")
         FakeDriver.started.append(self)
 
     def poll(self):
@@ -133,7 +158,7 @@ class FakeDriver:
         self.returncode = -9
 
 
-def fake_webdriver(fail_at=None, signed=True):
+def fake_webdriver(fail_at=None, signed=True, profile=None):
     """A WebDriver answering for a wiki whose pages are good; `fail_at` makes that script or command raise."""
     calls = []
     hosts = iter(["wiki.doku-lab.net", "auth.doku-lab.net", "auth.doku-lab.net"])
@@ -146,7 +171,8 @@ def fake_webdriver(fail_at=None, signed=True):
         if fail_at and (fail_at == path.rsplit("/", 1)[-1] or fail_at == script):
             raise check.Stop(f"webdriver {method}: failed")
         if path == "/session":
-            return {"sessionId": "s-1"}
+            named = profile if profile is not None else str(self.profiles / "rust_mozprofileXYZ")
+            return {"sessionId": "s-1", "capabilities": {"browserName": "firefox", "moz:profile": named}}
         if path.endswith("/execute/async"):
             assert script == check.SIGN_IN
             return {"authenticated": signed}
@@ -179,7 +205,10 @@ def driven():
                    mock.patch.object(check.subprocess, "Popen", FakeDriver), mock.patch.object(check.time, "sleep", lambda s: None),
                    mock.patch.object(check.shutil, "which", lambda name: sys.executable),
                    mock.patch.object(check.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(b"{}")),
-                   mock.patch.object(check, "free", lambda port: True))
+                   mock.patch.object(check, "free", lambda port: True),
+                   # What a `secrets.py run /wiki` exports: none of it reaches geckodriver or Firefox.
+                   mock.patch.dict(os.environ, {"WIKI_ADMIN_PASSWORD": SECRET, "PG_APP_WIKI_PASSWORD": "pg-" + SECRET,
+                                                "SSO_WIKI_CLIENT_SECRET": "sso-" + SECRET}))
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
@@ -222,6 +251,44 @@ def driven():
                 assert list(parent.iterdir()) == [], f"the profile root is removed after {name}"
                 assert FakeDriver.started[-1].returncode is not None, f"geckodriver is ended after {name}"
                 assert (out / "facts.json").exists() and SECRET not in (out / "facts.json").read_text()
+            # geckodriver and Firefox get no secret of the run: only what they need of the environment.
+            driver = FakeDriver.started[-1]
+            assert driver.env and "PATH" in driver.env and "HOME" in driver.env, driver.env
+            assert not {k for k in driver.env if k.startswith(("WIKI_", "SSO_", "PG_"))} and SECRET not in json.dumps(driver.env)
+            assert check.clean_environment({"PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "XDG_RUNTIME_DIR": "/run/u", "DISPLAY": ":0",
+                                            "WIKI_ADMIN_PASSWORD": "x", "PG_APP_WIKI_PASSWORD": "y", "PHASE_TOKEN": "z",
+                                            "AWS_SECRET_ACCESS_KEY": "w"}) == {
+                "PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "XDG_RUNTIME_DIR": "/run/u", "DISPLAY": ":0"}
+            # A WebDriver that runs a profile outside this run's root is not ours: stop, send nothing more.
+            for foreign in ("/home/other/snap/firefox/common/x/rust_mozprofile1", ""):
+                wd, calls = fake_webdriver(profile=foreign)
+                with mock.patch.object(check.Browser, "wd", wd):
+                    try:
+                        check.drive("https://wiki.doku-lab.net", ["docs/guides/wiki"], SECRET, admin)
+                        raise AssertionError("a foreign WebDriver must stop the run")
+                    except check.Stop as stop:
+                        assert "outside this run's" in str(stop) and "nothing was sent" in str(stop), stop
+                assert [path for _, path, _ in calls] == ["/session"], calls
+                assert list(parent.iterdir()) == [] and FakeDriver.started[-1].returncode is not None
+            # The facts cannot be written: the browser is closed first all the same.
+            (out / "facts.json").unlink()
+            (out / "facts.json").mkdir()
+            wd, calls = fake_webdriver()
+            with mock.patch.object(check.Browser, "wd", wd):
+                try:
+                    check.drive("https://wiki.doku-lab.net", ["docs/guides/wiki"], SECRET, admin)
+                    raise AssertionError("an unwritable facts file must fail")
+                except IsADirectoryError:
+                    pass
+            assert calls[-1] == ("DELETE", "/session/s-1", None) and list(parent.iterdir()) == [], "closed before the write"
+            (out / "facts.json").rmdir()
+            # Profiles a killed run left: removed when old (the port is free, so no run is live), a fresh one kept.
+            old, fresh = parent / "wiki-browser-check-old", parent / "wiki-browser-check-new"
+            old.mkdir()
+            fresh.mkdir()
+            os.utime(old, (0, 0))
+            assert check.left_behind(parent) == ["wiki-browser-check-old"] and sorted(p.name for p in parent.iterdir()) == [fresh.name]
+            fresh.rmdir()
             # A WebDriver error message that quotes the script's arguments does not carry the password out.
             browser = check.Browser.__new__(check.Browser)
             browser.secret = SECRET
@@ -233,21 +300,31 @@ def driven():
                     raise AssertionError("an HTTP error must stop")
                 except check.Stop as stop:
                     assert SECRET not in str(stop) and "***" in str(stop)
-    # A taken port: refused before anything starts, with a message that says so.
+            # Nor when the password straddles the cut at 200 characters, nor in its JSON-escaped form.
+            escaped = json.dumps(SECRET)[1:-1]
+            assert escaped != SECRET
+            for message in ("x" * 195 + SECRET, f"args: [\"{escaped}\"]", "x" * 196 + escaped):
+                error = check.urllib.error.HTTPError("http://127.0.0.1", 500, "x", {}, io.BytesIO(json.dumps(
+                    {"value": {"error": "javascript error", "message": message}}).encode()))
+                with mock.patch.object(check.urllib.request, "urlopen", side_effect=error):
+                    try:
+                        browser.wd("POST", "/session/s-1/execute/async", {})
+                    except check.Stop as stop:
+                        assert SECRET[:4] not in str(stop) and escaped[:4] not in str(stop), str(stop)[-40:]
+    # A taken port: refused before anything starts, with a message that says so. free() is checked on a port of the
+    # test's own; Browser with free() answering "taken", so the test never reaches a real driver.
     with socket.socket() as holder:
-        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+        holder.bind(("127.0.0.1", 0))
+        holder.listen()
+        assert check.free(holder.getsockname()[1]) is False
+    started = len(FakeDriver.started)
+    with mock.patch.object(check.subprocess, "Popen", FakeDriver), mock.patch.object(check, "free", lambda port: False), \
+            mock.patch.object(check, "left_behind", side_effect=AssertionError("nothing is touched")):
         try:
-            holder.bind(("127.0.0.1", check.PORT))
-            holder.listen()
-        except OSError:
-            pass  # taken by something else already: the check must refuse it all the same
-        started = len(FakeDriver.started)
-        with mock.patch.object(check.subprocess, "Popen", FakeDriver):
-            try:
-                check.Browser(SECRET)
-                raise AssertionError("a taken port must stop the check")
-            except check.Stop as stop:
-                assert str(stop).startswith(f"port {check.PORT} is taken") and len(FakeDriver.started) == started
+            check.Browser(SECRET)
+            raise AssertionError("a taken port must stop the check")
+        except check.Stop as stop:
+            assert str(stop).startswith(f"port {check.PORT} is taken") and len(FakeDriver.started) == started
 
 
 def wiring():
