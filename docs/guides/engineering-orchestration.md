@@ -893,23 +893,38 @@ everything here exactly as before. The trusted checks unit always runs here and 
 leaves the workstation. Falling back to local is the lead's choice, the flag; no failure falls back by itself.
 
 - **Configuration**: `.local/merge-gate/gate-hosts.conf`, the lead's own file (a regular file nobody else can write;
-  refused otherwise), never the candidate's and never the environment. `default <name>` and one line per guest:
-  `host <name> ssh=<account>@<address> identity=<key> known_hosts=<pin> [port= root= user= group= tools= python= path=
-  roots= unit_timeout= session_timeout=]` (defaults: 22, `/srv/merge-gate`, `claude-gate`, `claude-gate`,
-  `/opt/merge-gate-tools`, `/usr/bin/python3`, `/usr/bin:/bin`, `/:/tmp:/var/tmp:/dev/shm:/run`, 7500 s, 900 s). The
-  key is the lead's 0600 or 0400 file; the pin file holds the guest's host key under `<name>`.
+  refused otherwise), never the candidate's and never the environment; read only when the host is not `local` by the
+  flag (`--gate-host local` never depends on it). `default <name>` and one line per guest:
+  `host <name> ssh=<account>@<address> identity=<key> known_hosts=<pin> memory_max=<n>K|M|G memory_high=<n>K|M|G
+  [port= root= user= group= tools= python= path= session_path= roots= unit_timeout= session_timeout=]` (defaults: 22,
+  `/srv/merge-gate`, `claude-gate`, `claude-gate`, `/opt/merge-gate-tools`, `/usr/bin/python3`, `/usr/bin:/bin`,
+  `/usr/bin:/bin`, `/:/tmp:/var/tmp:/dev/shm:/run`, 7500 s, 900 s). `memory_max` and `memory_high` are the steps
+  unit's `MemoryMax=` and `MemoryHigh=` on that host and have no default: a guest without them is refused, never sent
+  the workstation's 5G/4G (set them to what the guest has, e.g. `memory_max=3G memory_high=2560M` for 3.5 GiB without
+  swap). The key is the lead's 0600 or 0400 file; the pin file holds the guest's host key under `<name>`; each run
+  copies it into its private directory (0700), and ssh reads and the stamp hashes only that copy.
+- **One lead per guest.** The guest's gate-root lock is held for each helper session, not across the unit, and each
+  prepare stops whatever unit the guest's record names: two leads (or two clones) on one guest would reap each other's
+  units. That can fail a run, never pass one.
 - **SSH**: `ssh -F /dev/null` (no configuration file, so no `SendEnv`, proxy or `Match`), `BatchMode`, the identity
   only (`IdentitiesOnly`, `IdentityAgent=none`), `StrictHostKeyChecking=yes` against the pin file only
   (`HostKeyAlias=<name>`, no global file, no DNS, no update), no agent, X11, port or local-command forwarding, no
   connection sharing, keepalives. Every helper session's command is main's `scripts/merge-gate-remote.sh` text itself
-  (`bash -c <text>`), read from the same commit as the parser: no file on the guest decides what the lead's account
-  runs there, and a candidate's copy never runs (changing it is a gate change).
+  (`exec /usr/bin/env -i PATH=<session_path> LC_ALL=C bash --noprofile --norc -c <text>`), read from the same commit
+  as the parser, and the unit's session is `exec /usr/bin/env -i PATH=<session_path> LC_ALL=C sudo -n systemd-run …`:
+  no environment of the login session (`BASH_ENV` included) reaches either, and a candidate's helper never runs
+  (changing it is a gate change). What the account's login runs before the command is the guest's configuration,
+  not the lead's: the role gives the account `/bin/sh` as its shell, no `~/.ssh/rc`, no `ForceCommand` and no
+  `PermitUserEnvironment`; nothing of a candidate can write there, because nothing of a candidate runs as that
+  account (below).
 - **Per unit**: (1) *prepare*: the code copy (plan.tsv's run rows pointing into the guest's copy at the same name) with
   its manifest and a bundle of the commit's whole history go as one tar stream; under the guest's gate-root lock the
   helper stops a unit an interrupted run recorded and removes what it left, then checks the manifest's sha256 against
   the lead's, every file against the manifest and nothing else in the copy, and the bundle's `gate/<sha>` against the
-  sha and the tree (exit 98 on any difference), moves the copy into place read-only (2550/0440), runs main's
-  `--check-tools` on the guest's tools, requires the gate account idle (no process, no file outside the runs: the full
+  sha and the tree (exit 98 on any difference), moves the copy into place read-only (2550/0440), runs
+  `--check-tools` on the guest's tools with main's parser only (sent beside the copy as `checker.py`, checked against
+  the sha256 the lead computed, run from the session's own directory; never the copy's `merge-gate-steps.py`, which
+  for the candidate's unit is the candidate's and runs only inside that unit), requires the gate account idle (no process, no file outside the runs: the full
   search), `/dev/shm` nosuid and the gate group's members, creates the 0700 run directory and records the unit;
   (2) *the unit*: the same `sudo -n systemd-run …` command line as a local unit (`gate_argv`, the guest's paths,
   accounts and home; `PrivatePIDs=` by the guest's manager version), single-quoted per word, in an SSH session of the
@@ -917,10 +932,11 @@ leaves the workstation. Falling back to local is the lead's choice, the flag; no
   parsed as a local unit's (never evidence beyond the result lines' checks); (3) *finish*: run directory, copy and
   candidates repository removed, the full search again. On any failure the trap's *abort* session stops the unit and
   removes the same; when the guest cannot be reached, the next prepare does (and `RuntimeMaxSec=2h` bounds the unit).
-- **Failures**, each with its own message, main unchanged: guest unreachable or session lost (ssh 255), host key not
-  the pinned one (nothing sent), transfer mismatch (98: nothing ran), guest not fit (90: not idle, a file of the gate
-  account, tools, set-id conditions), a timeout of a session or of the unit, a unit killed (the manager's `Finished with
-  result:` other than `exit-code`), a failing gate, and `MAPS-STALE`: a remote unit's patch is output of candidate code
+- **Failures**, each with its own message, main unchanged: guest unreachable or session lost (ssh 255 without a
+  `Finished with result:` line), host key not the pinned one (nothing sent), transfer mismatch (98: nothing ran), guest
+  not fit (90: not idle, a file of the gate account, tools, set-id conditions), a timeout of a session or of the
+  unit, a unit killed (the manager's `Finished with result:` other than `exit-code`, whatever the session's status,
+  255 included), a failing gate, and `MAPS-STALE`: a remote unit's patch is output of candidate code
   and never applied; the lead regenerates locally (`--gate-host local`, whose local unit's patch is checked and
   applied as above).
 - **What the stamp binds** (besides sha, tree, base and the summaries): `host=` where the steps units ran (`local` or
@@ -930,22 +946,44 @@ leaves the workstation. Falling back to local is the lead's choice, the flag; no
   manifest (`<sha256>  <path>` of every file, sorted bytewise): main's or the candidate's `merge-gate.sh` and parser,
   main's harness, the ignore list, the network files and the plan, as the unit read them (on a guest the copy that the
   guest verified); `plan_sha256` the same over the `plan/` lines (plan.tsv names the copy's absolute paths, so it binds
-  that run's copy, not a location-independent plan); `tools_check` the guest helper's result of main's `--check-tools`
-  (`verified:<first 16 hex of the sha256 of its listing>` or `unverified(none)`), beside the unit's own `tools=` in its
-  PASS line. Local runs record `host=local` and `gate_code` too.
+  that run's copy, not a location-independent plan); `tools_check` the result of main's parser's `--check-tools` on
+  the guest (`checker.py`, for the candidate's unit too: `verified:<first 16 hex of the sha256 of its listing>` or
+  `unverified(none)`), beside the unit's own `tools=` in its PASS line (which, for the candidate's unit, is the
+  candidate's parser's word inside the unit). Local runs record `host=local` and `gate_code` too.
 - **Report**: per unit `host`, `transfer_seconds` (prepare: packing, transfer and the guest's checks), the two sha256s
   and the tools check; the run's `host`, `queue_seconds` (until both integration locks were held; they are taken
   without waiting, so a second run stops instead of queueing) and transfer total; the guest's searches as scans. The
   comparison with the previous passing run and the medians use only reports of the same host, so a guest's history
   never mixes with the workstation's. The guest's cgroup is not sampled: CPU time and memory peak come from the
   guest's `systemd-run` summary, throttling and process peak are not recorded for a remote unit.
-- **The guest's side** (the role, another worker's): one unprivileged account reached with the lead's key only, a
-  POSIX login shell and bash, member of the gate group, owning `<root>` (2750, group the gate's); a sudo rule for
-  exactly `systemd-run` (the unit's command line), `systemctl stop merge-gate-*`, `install -d` and `rm -rf` below
-  `<root>/runs`, `stat` there, and `find` for the search; `/opt/merge-gate-tools` and the provider mirror at the
-  workstation's paths; no credential, no checkout, nothing a unit can write and a later run reads.
-- Tests: `tests/merge-gate.py` `check_integration_remote` and `check_integration_remote_failures` (a stub `ssh` that
-  runs each session in a scratch guest root, with its own host key, reachability and transfer faults).
+- **The guest's side** (the role, another worker's): one unprivileged account reached with the lead's key only,
+  `/bin/sh` as its login shell and bash installed, member of the gate group, owning `<root>` (2750, group the gate's);
+  `/opt/merge-gate-tools` and the provider mirror at the workstation's paths; no credential, no checkout, nothing a
+  unit can write and a later run reads. Its sudo rules cover exactly the command lines below and nothing else. The
+  `systemd-run` rule cannot be narrowed (its later `-p User=` arguments are free), so that account is root on the
+  guest whatever the other rules say; this is acceptable only because nothing runs as it but main's helper and the
+  lead's own command lines (the tools check included). The other rules are written in sudo's regular-expression form
+  (sudo 1.9.10 or later, the whole argument string anchored, `:` escaped), each regenerated when `root=`, `user=`,
+  `group=` or `roots=` change; `find` is one literal line without a wildcard (a wildcard would allow `-exec`).
+- **The guest's `sudo -n` command lines**: every call the helper and the lead send, exactly (`<root>`, `<user>`,
+  `<group>`: the host's settings; `<roots>`: its `roots=`, space-separated; `<run>`:
+  `<root>/runs/run.<12 hex>.<2 letters>.<6 digits>.<digits>`; `<unit>`:
+  `merge-gate-<12 hex>-(main|candidate)-steps-<digits>-<digits>`). `check_integration_remote` compares every call the
+  fake guest's sudo received with this list:
+
+  ```text
+  sudo -n systemctl stop -- <unit>.service
+  sudo -n rm -rf --one-file-system -- <run>
+  sudo -n install -d -o <user> -g <group> -m 0700 -- <run> <run>/home
+  sudo -n stat -c %U:%G:%a:%F -- <run>
+  sudo -n stat -c %U:%G:%a:%F -- <run>/home
+  sudo -n find <roots> -mindepth 1 -xdev -path <root>/runs -prune -o -user <user> -print
+  sudo -n systemd-run <the unit's arguments>
+  ```
+- Tests: `tests/merge-gate.py` `check_integration_remote`, `check_integration_remote_failures` and
+  `check_integration_remote_tools` (a stub `ssh` that runs each session in a scratch guest root with an empty
+  environment, with its own host key, reachability and transfer faults; a real tools directory verified there, and a
+  candidate parser that would leave a marker if it ran outside its unit).
 
 **When this takes effect** (established in the review of TASK-112). The integration of the change that brings
 concurrent steps and the report runs nothing concurrently and writes no report: the gate in its units is main's copy,
