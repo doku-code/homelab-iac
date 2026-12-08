@@ -416,8 +416,9 @@ def check_deployments(check, base):
 
 def probes_state(check, passed):
     """kind "probes" (TASK-104): the access probes of the observability VM, each name and machine path as a person or
-    a machine meets it (declared in ansible/vars/dns.yml). passed: probe -> whether it passed its declared module.
-    Same shape as hosts_state ("52 of 54 as declared · git, git-v2 not as declared")."""
+    a machine meets it (declared in ansible/vars/dns.yml), HTTP and DNS together. passed: probe -> whether it passed
+    its declared module (HTTP probes by name and path, "git-v2"; DNS probes "dns-git"). Same shape as hosts_state
+    ("86 of 88 as declared · dns-git, git-v2 not as declared")."""
     names = sorted(passed)
     failing = [name for name in names if not passed[name]]
     return {"label": check["label"], "kind": "hosts", "verb": "as declared", "online": not failing and len(names) > 0,
@@ -426,8 +427,8 @@ def probes_state(check, passed):
 
 def check_probes(check, base):
     try:
-        passed = {r["metric"]["job"].removeprefix("integrations/blackbox/access-"): float(r["value"][1]) == 1
-                  for r in prom(base, 'last_over_time(probe_success{check="http"}[5m])') if "job" in r["metric"]}
+        passed = {r["metric"]["job"].removeprefix("integrations/blackbox/").removeprefix("access-"): float(r["value"][1]) == 1
+                  for r in prom(base, 'last_over_time(probe_success{check=~"http|dns"}[5m])') if "job" in r["metric"]}
     except Exception as error:  # noqa: BLE001
         return {"label": check["label"], "kind": "hosts", "online": False, "error": f"Prometheus: {error_name(error)}"}
     return probes_state(check, passed)

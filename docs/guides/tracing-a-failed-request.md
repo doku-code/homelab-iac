@@ -57,7 +57,8 @@ label from a response or a redirect's query.
   `tests/service-integration.py`), rerun the two scripts.
 - **Reading it**: the dashboard *Accessibility* (`https://grafana.doku-lab.net/d/accessibility`, the Accessibility
   card on Homepage) has one row per name and machine path: as declared now, the last status, redirects, answer time,
-  days to the certificate's end, the DNS answer and seven days of it. The alerts are in the
+  days to the certificate's end, the DNS answer and seven days of it. The card and the board's first stat count HTTP and
+  DNS probes together ("86 of 88 as declared"; the stat is green only at all of them, red at 0 of 0). The alerts are in the
   [alert guide](alerts.md#accessibility-task-104): a front door, the LAN's DNS or Authentik's sign-in down is one
   alert, not one per name.
 - **What it does not show**: a signed-in session (that is [`scripts/sso-check.py`](../../scripts/sso-check.py), on

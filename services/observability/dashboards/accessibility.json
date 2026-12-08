@@ -67,7 +67,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Probes as declared",
+      "title": "As declared (HTTP and DNS)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -78,11 +78,11 @@
         "x": 0,
         "y": 6
       },
-      "description": "",
+      "description": "Probes as declared out of all probes, HTTP and DNS. Green only when every probe is as declared.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(probe_success{check=\"http\"})",
+          "expr": "(sum(probe_success{check=~\"http|dns\"}) / count(probe_success{check=~\"http|dns\"})) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -93,7 +93,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "percentunit",
           "color": {
             "mode": "thresholds"
           },
@@ -101,8 +101,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           }

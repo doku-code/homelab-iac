@@ -586,7 +586,11 @@ def accessibility():
            "endpoint that refuses an anonymous request, never a redirect; **machine**: a path machines use answers itself (2xx, 401, "
            "403), never a redirect. A healthy pod is not this evidence. Not probed and not presented as in service: " + skipped + ".", h=5)
     b.row("Now")
-    b.stat("Probes as declared", f"sum(probe_success{{{http}}})", steps=[("green", None)])
+    # As declared over both kinds: the share of HTTP and DNS probes as declared, red below all of them, and red at
+    # 0 of 0 (no series is not a healthy platform: the share is then 0, never empty).
+    both = 'check=~"http|dns"'
+    b.stat("As declared (HTTP and DNS)", f"(sum(probe_success{{{both}}}) / count(probe_success{{{both}}})) or vector(0)", "percentunit",
+           GOOD_BAD, description="Probes as declared out of all probes, HTTP and DNS. Green only when every probe is as declared.")
     b.stat("Not as declared", f"count(probe_success{{{http}}} == 0) or vector(0)", steps=BAD_GOOD, description="AccessNotAsDeclared after 5 minutes.")
     b.stat("DNS answers not as declared", f"count(probe_success{{{dns}}} == 0) or vector(0)", steps=BAD_GOOD,
            description="The LAN's shared DNS address asked for each name; AccessDnsAnswerChanged after 10 minutes.")

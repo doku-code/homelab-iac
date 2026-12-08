@@ -372,7 +372,7 @@
     if (!check) return "No data";
     if (check.error) return check.error;
     var text = check.reporting + " of " + check.total + " " + (check.verb || "reporting");
-    if (check.missing && check.missing.length) return text + " · " + check.missing.join(", ") + (check.verb === "ready" ? " not ready" : " silent");
+    if (check.missing && check.missing.length) return text + " · " + check.missing.join(", ") + (check.verb === "ready" ? " not ready" : check.verb === "as declared" ? " not as declared" : " silent");
     return check.load !== undefined ? text + " · load " + check.load : text;
   }
 

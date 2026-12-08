@@ -550,6 +550,18 @@ def board_and_card(by_host):
             for metric in re.findall(r"\bprobe_[a-z_]+", target["expr"]):
                 assert metric in ("probe_success", "probe_http_status_code", "probe_http_redirects", "probe_duration_seconds",
                                   "probe_ssl_earliest_cert_expiry"), metric
+    # "As declared" over both kinds: green only at all of them, red below, red at 0 of 0 (no series).
+    stat = next(p for p in board["panels"] if p["title"] == "As declared (HTTP and DNS)")
+    steps = stat["fieldConfig"]["defaults"]["thresholds"]["steps"]
+
+    def colour(value):
+        return [step["color"] for step in steps if step["value"] is None or value >= step["value"]][-1]
+    share = obs.PromQL(stat["targets"][0]["expr"])
+    for passing, total, expected in ((3, 3, "green"), (2, 3, "red"), (0, 0, "red"), (0, 2, "red")):
+        series = [({"__name__": "probe_success", "check": "http" if i % 2 else "dns", "job": f"j{i}"}, [(END, 1.0 if i < passing else 0.0)])
+                  for i in range(total)]
+        values = [v for _, v in share.evaluate(series, END)]
+        assert len(values) == 1 and colour(values[0]) == expected, (passing, total, values)
     # Linked from Homepage: the Accessibility card opens the board; its status line counts the probes as declared.
     cards = integration.cards()
     card = cards["accessibility-service"]
@@ -562,8 +574,16 @@ def board_and_card(by_host):
     assert state == {"label": "Accessibility", "kind": "hosts", "verb": "as declared", "online": False, "reporting": 2, "total": 3,
                      "missing": ["git-v2"]}
     assert server.probes_state(sources["access"], {})["online"] is False, "no series is not a healthy platform"
-    server.prom = lambda base, query: [{"metric": {"job": "integrations/blackbox/access-home"}, "value": [0, "1"]}] if 'check="http"' in query else []
+    # Both kinds count: "N of M as declared" over the HTTP and the DNS probes; a DNS probe failing shows by its name.
+    answers = [{"metric": {"job": "integrations/blackbox/access-home"}, "value": [0, "1"]},
+               {"metric": {"job": "integrations/blackbox/dns-home"}, "value": [0, "0"]}]
+    server.prom = lambda base, query: answers if 'check=~"http|dns"' in query else []
+    state = server.check_probes(sources["access"], "http://synthetic")
+    assert (state["reporting"], state["total"], state["missing"], state["online"]) == (1, 2, ["dns-home"], False), state
+    answers[1]["value"] = [0, "1"]
     assert server.check_probes(sources["access"], "http://synthetic")["online"] is True
+    script = (HOMEPAGE / "config/custom.js").read_text()
+    assert '" of " + check.total + " " + (check.verb' in script and 'check.verb === "as declared" ? " not as declared"' in script
     assert "probes" in (HOMEPAGE / "metrics/server.py").read_text().split("def collect_services")[1]
 
 
