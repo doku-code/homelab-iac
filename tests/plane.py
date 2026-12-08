@@ -19,6 +19,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.append(str(Path(__file__).resolve().parent / "fixtures"))  # last: nothing there shadows another module
+import make_refusal  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/plane"
 HOST = "plane.doku-lab.net"
@@ -445,16 +448,10 @@ else:
 
 
 def refused(target, guard):
-    """`make <target>` is refused by its approval check, whatever approves it around this test: the guard is set
-    empty on the make command line, which beats both the environment and a parent make's MAKEFLAGS (TASK-134 review,
-    B5). Run in a clean environment and in one that approves it both ways; the override is asserted before each run,
-    so the approving run never happens without it."""
-    argv = ["make", "-C", str(ROOT), target, f"{guard}="]
-    clean = {k: v for k, v in os.environ.items() if k not in (guard, "MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
-    for env in (clean, {**clean, guard: "yes", "MAKEFLAGS": f"{guard}=yes"}):
-        assert argv[-1] == f"{guard}=", argv
-        result = subprocess.run(argv, capture_output=True, text=True, env=env)
-        assert result.returncode != 0 and "Approve" in result.stderr + result.stdout, (target, env.get(guard))
+    """`make <target>` is refused by its approval check and runs nothing, whatever approves it around this test
+    (tests/fixtures/make_refusal.py: the guard empty on the command line, an environment built from scratch, stubs
+    that leave a marker; TASK-134 review, B5)."""
+    make_refusal.refused(ROOT, target, guard)
 
 
 def make_targets():
