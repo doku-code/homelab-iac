@@ -27,7 +27,10 @@ LAN_DNS = "192.168.0.20:53"
 DOORS = {"192.168.0.21": "edge", "192.168.0.45": "cluster"}  # the edge pair's shared address, k3s ingress (kube-vip)
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
-FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason"}
+FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status"}
+# What a refusal may be: the protocol's own refusal of an anonymous GET. Never 404: the edge answers it for a route it
+# does not have, so a lost route would pass.
+REFUSALS = (400, 401, 403, 405)
 # What tells Authentik's sign-in page from any other page: its flow interface (the element every flow page renders).
 SIGN_IN_MARK = "ak-flow-executor"
 MODULES = {
@@ -37,9 +40,6 @@ MODULES = {
     # Someone not signed in: the redirects end on Authentik's sign-in page (a loop or another page fails).
     "sign_in": {"prober": "http", "timeout": "15s", "http": {
         "preferred_ip_protocol": "ip4", "follow_redirects": True, "fail_if_body_not_matches_regexp": [SIGN_IN_MARK]}},
-    # A machine endpoint asked without credentials: refused by its protocol, never redirected.
-    "refusal": {"prober": "http", "timeout": "10s", "http": {
-        "preferred_ip_protocol": "ip4", "follow_redirects": False, "valid_status_codes": [400, 401, 403, 404, 405]}},
     # A path machines use: the application answers itself, never a redirect (to a sign-in or anywhere).
     "machine": {"prober": "http", "timeout": "10s", "http": {
         "preferred_ip_protocol": "ip4", "follow_redirects": False,
@@ -55,10 +55,27 @@ def declarations():
         access = entry.get("access")
         assert access in PROBED + NOT_PROBED, f"{entry['domain']}: access is {access!r}, one of {PROBED + NOT_PROBED}"
         scheme, path = entry.get("scheme", "https"), entry.get("path", "/")
+        status = entry.get("status")
+        assert (status is not None) == (access == "refusal"), f"{entry['domain']}: a refusal declares its status, nothing else does"
+        assert status is None or status in REFUSALS, f"{entry['domain']}: status {status} is not a refusal ({REFUSALS})"
         found.append({"host": entry["domain"], "answer": entry["answer"], "access": access,
                       "door": DOORS.get(entry["answer"], "direct"), "scheme": scheme, "path": path,
                       "url": f"{scheme}://{entry['domain']}{path}", "machine": list(entry.get("machine", [])),
-                      "reason": entry.get("reason", "")})
+                      "reason": entry.get("reason", ""), "status": status})
+    return found
+
+
+def module_of(name):
+    """The probe module of a name's own path: page, sign_in, or refusal_<its status>."""
+    return f"refusal_{name['status']}" if name["access"] == "refusal" else name["access"].replace("-", "_")
+
+
+def modules(names):
+    """MODULES and one refusal module per declared status: that status only, no redirect followed. A GET, no body."""
+    found = dict(MODULES)
+    for status in sorted({n["status"] for n in names if n["access"] == "refusal"}):
+        found[f"refusal_{status}"] = {"prober": "http", "timeout": "10s", "http": {
+            "preferred_ip_protocol": "ip4", "method": "GET", "follow_redirects": False, "valid_status_codes": [status]}}
     return found
 
 
@@ -103,7 +120,7 @@ def http_targets(names):
         if n["access"] not in PROBED:
             continue
         base = {"host": n["host"], "door": n["door"], "check": "http"}
-        found.append((f"access-{slug(n['host'])}", n["url"], n["access"].replace("-", "_"), {**base, "access": n["access"], "path": n["path"]}))
+        found.append((f"access-{slug(n['host'])}", n["url"], module_of(n), {**base, "access": n["access"], "path": n["path"]}))
         for path in n["machine"]:
             found.append((f"access-{slug(n['host'], path)}", f"{n['scheme']}://{n['host']}{path}", "machine",
                           {**base, "access": "machine", "path": path}))
@@ -121,10 +138,10 @@ def block(names):
     out = [BEGIN.rstrip("\n"),
            "// Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's",
            "// front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),",
-           "// sign_in (ends on Authentik's sign-in page), refusal (4xx, no redirect), machine (the application answers, no",
+           "// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), machine (the application answers, no",
            "// redirect). The DNS probes ask the LAN's shared address for each name and want exactly the declared answer.",
            'prometheus.exporter.blackbox "access" {',
-           f'\tconfig = "{flow({"modules": MODULES})}"', ""]
+           f'\tconfig = "{flow({"modules": modules(names)})}"', ""]
     out += [target(*t) + "\n" for t in http]
     out[-1] = out[-1].rstrip("\n")
     out += ["}", "", 'prometheus.exporter.blackbox "access_dns" {',

@@ -29,7 +29,7 @@ the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](../../ansible/vars/d
 |---|---|---|
 | `page` | a page, after any redirect of the application itself (`/` to its own login page is fine) | `page`: redirects followed, a 2xx at the end, and not Authentik's sign-in page |
 | `sign-in` | someone not signed in ends on Authentik's sign-in page (forward authentication; `auth` itself) | `sign_in`: redirects followed, a 2xx at the end that is Authentik's flow page (`ak-flow-executor`) |
-| `refusal` | a machine endpoint that refuses an anonymous request (the write paths, S3) | `refusal`: no redirect followed, 400-405 |
+| `refusal` | a machine endpoint that refuses an anonymous GET of its routed path with its declared `status`: metrics `/api/v1/write` 400, logs `/loki/api/v1/push` 405 (both expected, to be seen live), S3 `/` 403 | `refusal_<status>`: a GET, no body, no redirect followed, exactly that status. Never 404: the edge answers 404 for a route it lacks, so a lost route would pass |
 | `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
 | `retired` | still routed until its removal (Plane): not probed, not presented | none |
 | `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |

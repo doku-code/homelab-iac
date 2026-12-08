@@ -233,18 +233,28 @@ def probe_config(names, by_host):
     assert text.count(probes.BEGIN) == text.count(probes.END) == 1
     modules, http = alloy_block(text, "access")
     dns_modules, dns = alloy_block(text, "access_dns")
-    assert set(modules) == {"page", "sign_in", "refusal", "machine"} and modules == json.loads(json.dumps(probes.MODULES))
-    # No credential, no header, no password in any module: no probe signs in or produces a failed sign-in.
+    refusals = {f"refusal_{n['status']}" for n in names if n["access"] == "refusal"}
+    assert set(modules) == {"page", "sign_in", "machine"} | refusals and modules == json.loads(json.dumps(probes.modules(names)))
+    # No credential, no header, no password in any module: no probe signs in or produces a failed sign-in. GET only:
+    # a refusal says so explicitly, every other module takes the exporter's default (GET); never a body.
     config = json.dumps([modules, dns_modules]).lower()
-    for word in ("password", "basic_auth", "bearer", "authorization", "headers", "cookie", "insecure_skip_verify", "body:", "method"):
+    for word in ("password", "basic_auth", "bearer", "authorization", "headers", "cookie", "insecure_skip_verify", "\"body\""):
         assert word not in config, word
+    assert all(m.get("http", {}).get("method", "GET") == "GET" for m in modules.values()), "a GET only, never a POST"
     assert modules["page"]["http"]["fail_if_body_matches_regexp"] == [probes.SIGN_IN_MARK]
     assert modules["sign_in"]["http"]["fail_if_body_not_matches_regexp"] == [probes.SIGN_IN_MARK]
-    for name in ("refusal", "machine"):
+    for name in ["machine", *refusals]:
         codes = modules[name]["http"]["valid_status_codes"]
         assert modules[name]["http"]["follow_redirects"] is False and not [c for c in codes if 300 <= c < 400], name
+    for name in refusals:
+        codes = modules[name]["http"]["valid_status_codes"]
+        assert len(codes) == 1 and codes[0] in probes.REFUSALS and 404 not in codes, f"{name}: the edge's 404 for a lost route must fail"
+    # The write paths are probed where they are routed (the edge serves only that path; anything else is its own 404).
+    sites = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
+    for name in ("metrics", "logs"):
+        assert by_host[name + DOMAIN]["path"] == sites[name]["path"], f"{name}: probe the routed write path itself"
     # One target per probed name, one per machine path, one DNS probe per probed name; nothing for the others.
-    expected_http = {(f"https://{n['host']}{n['path']}" if n["scheme"] == "https" else n["url"], n["access"].replace("-", "_")) for n in names
+    expected_http = {(f"https://{n['host']}{n['path']}" if n["scheme"] == "https" else n["url"], probes.module_of(n)) for n in names
                      if n["access"] in probes.PROBED}
     expected_http |= {(f"{n['scheme']}://{n['host']}{p}", "machine") for n in names if n["access"] in probes.PROBED for p in n["machine"]}
     assert {(t["address"], t["module"]) for t in http} == expected_http
@@ -340,9 +350,15 @@ def module_behaviour(modules, dns_modules, dns, by_host):
     assert not blackbox_http(modules["machine"], {api: (302, f"https://git{DOMAIN}/outpost.goauthentik.io/start", "")}, api)
     # Refusal: the write path's 404 or S3's 403 passes; a 200, or a redirect to a sign-in, fails.
     s3 = f"https://s3{DOMAIN}/"
-    assert blackbox_http(modules["refusal"], {s3: (403, None, "<Error><Code>AccessDenied</Code></Error>")}, s3)
-    assert not blackbox_http(modules["refusal"], {s3: (200, None, "")}, s3)
-    assert not blackbox_http(modules["refusal"], {s3: (302, "https://auth.doku-lab.net/", "")}, s3)
+    refusal = modules[probes.module_of(by_host["s3" + DOMAIN])]
+    assert blackbox_http(refusal, {s3: (403, None, "<Error><Code>AccessDenied</Code></Error>")}, s3)
+    assert not blackbox_http(refusal, {s3: (200, None, "")}, s3)
+    assert not blackbox_http(refusal, {s3: (302, "https://auth.doku-lab.net/", "")}, s3)
+    assert not blackbox_http(refusal, {s3: (404, None, "404 page not found")}, s3), "the edge's 404: the route is lost"
+    write = f"https://metrics{DOMAIN}/api/v1/write"
+    metrics = modules[probes.module_of(by_host["metrics" + DOMAIN])]
+    assert not blackbox_http(metrics, {write: (404, None, "404 page not found")}, write), "the edge without the write route"
+    assert not blackbox_http(metrics, {write: (502, None, "Bad Gateway")}, write), "the edge with VictoriaMetrics down"
     # DNS: exactly the declared answer.
     target = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
     module = dns_modules[target["module"]]
