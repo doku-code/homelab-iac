@@ -231,6 +231,40 @@ def services():
     return b
 
 
+def backups():
+    """Backups (TASK-127): Proxmox Backup Server as its exporter reports it (job pbs) and PostgreSQL's pgBackRest. What
+    no metric holds is said where it would be: job results (the exporter has none) and the restore drill (recorded
+    only in the workstation's .local/pbs/key-copies-verified.json)."""
+    b = Board("backups", "Backups", ["backups", "pbs", "pgbackrest"])
+    pbs = 'job="pbs"'
+    b.row("Proxmox Backup Server")
+    b.stat("Answering its exporter", f"max(pbs_up{{{pbs}}}) or vector(0)", steps=GOOD_BAD,
+           description="0: the server, its API or the exporter does not answer (PBSDown after 10 minutes).")
+    b.stat("Datastore in use", f"100 * pbs_used{{{pbs}}} / pbs_size{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)], legend="{{datastore}}")
+    b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or vector(0)", steps=BAD_GOOD,
+           description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h.")
+    b.stat("Oldest newest backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).")
+    b.stat("CPU", f"100 * pbs_host_cpu_usage{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 95)])
+    b.stat("Memory", f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)],
+           description="Used is total minus available, as PBS reads it.")
+    b.table("Each guest: last backup (age) and verification (1 ok, 0 not ok or not yet)",
+            f"time() - pbs_snapshot_vm_last_timestamp{{{pbs}}}", "s", h=10, w=16, descending=True,
+            steps=[("green", None), ("yellow", 93600), ("red", 129600)])
+    b.table("Newest backup verified ok (1) or not (0)", f"pbs_snapshot_vm_last_verify{{{pbs}}}", h=10, w=8, steps=[("red", None), ("green", 1)])
+    b.graph("Datastore", [(f"pbs_used{{{pbs}}}", "used {{datastore}}"), (f"pbs_size{{{pbs}}}", "size {{datastore}}")], "bytes", w=12,
+            description="Garbage collection (Sundays 05:30) is the drop; prune alone frees nothing.")
+    b.graph("Server", [(f"100 * pbs_host_cpu_usage{{{pbs}}}", "CPU"), (f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "memory"),
+                       (f"100 * pbs_host_disk_used{{{pbs}}} / pbs_host_disk_total{{{pbs}}}", "system disk")], "percent", w=12, maximum=100)
+    b.row("PostgreSQL (pgBackRest)")
+    b.stat("Last full or incremental backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], w=6)
+    b.stat("Repository readable", "max(pgbackrest_info_success) or vector(0)", steps=GOOD_BAD, w=6)
+    b.stat("Checksum errors in the last backup", "max(pgbackrest_backup_error_count) or vector(0)", steps=BAD_GOOD, w=6)
+    b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments) or vector(0)", steps=BAD_GOOD, w=6)
+    return b
+
+
 def ci():
     """CI (TASK-112): what scripts/ci-collector.py pushes (one sample per finished run or job, at its end, so the
     *_over_time functions give exact percentiles and counts per window) and the merge gate's own push."""
@@ -333,7 +367,8 @@ def ci():
     return b
 
 
-BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci}
+BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
+          "backups.json": backups}
 
 
 def main():

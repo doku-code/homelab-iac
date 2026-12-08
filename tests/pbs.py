@@ -2299,6 +2299,15 @@ def alerts():
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
         assert 'job="pbs"' in rule["expr"], rule["alert"]
     alert_replays(backup_rules)
+    # The backups dashboard (TASK-127) asks only for what the exporter has and the allow-list keeps, and for the
+    # pgBackRest series the PostgreSQL backup rules already use (tests/postgresql-backup.py covers those).
+    board = json.loads((ROOT / "services/observability/dashboards/backups.json").read_text())
+    queries = [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]
+    asked = {m for q in queries for m in re.findall(r"\bpbs_[a-z_]+", q)}
+    assert asked and asked <= EXPORTER_METRICS and all(re.fullmatch(keep, m) for m in asked), sorted(asked)
+    rules_text = (ROOT / "services/observability/alerts.yml").read_text()
+    assert all(m in rules_text for q in queries for m in re.findall(r"\bpgbackrest_[a-z_]+", q))
+    assert not any("job_last_run" in q for q in queries), "no panel for what no metric records"
     assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
     assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
     # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The
