@@ -3,7 +3,7 @@ id: TASK-126
 title: "Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover"
 summary: "The operator retires Plane (2026-12-08): Homepage card removed at once; after TASK-097 an inventory of what Plane alone owns, a verified encrypted recovery archive, removal through IaC and GitOps, and doku-plane-sdk archived"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-08
@@ -24,7 +24,7 @@ evidence:
 - '2026-12-08 02:23Z (lead), LIVE: Argo CD synced the Homepage at 196e734a but the pod kept the old cards: the card commit had not moved config-digest in services/homepage/deployment.yaml, and tests/homepage-k3s.py, which asserts it, is not run by validate.yml (nor are argocd, headlamp, ingress, media-audit, mgmt-control, phase-vm, program-board, recovery-kit, tailscale-auth, workstation-headless; garage-backend is a live evaluation against a guest that no longer exists). kubectl rollout restart deploy/homepage at 02:23:44Z: the running services.yaml has no Plane card and holds the OpenProject card; the page answers. Digest corrected in 104a9c22.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

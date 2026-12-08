@@ -3,11 +3,11 @@ id: TASK-114
 title: "Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies"
 summary: "The program registry states what exists, superseded and Plane-only records are marked, completed records match their evidence, and checks keep it so, before the real migration plan"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - records
 - openproject
@@ -23,7 +23,7 @@ verification_commands: []
 evidence: []
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

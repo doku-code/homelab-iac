@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - toolkit
 - conventions
@@ -38,7 +38,8 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator: the write:package token in Phase /forgejo-packages'
   authorization: "granted 2026-12-07: the operator's directive 'Post-Migration Engineering Assurance, Shared Engineering Standards and Performance Optimization' and ADR-021 (routine engineering; read-only audit first; no destructive cleanup, no change to the operator's own agent harness upstream, approval boundaries unchanged)"
   workstream: Engineering Platform
 ---

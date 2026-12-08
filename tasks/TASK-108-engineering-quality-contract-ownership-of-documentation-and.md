@@ -3,11 +3,11 @@ id: TASK-108
 title: "Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance"
 summary: "One ADR and the project instructions state who owns what (Git, Wiki.js, OpenProject), the six maturity stages of a package, the release, README and PR standards, and the review cadence"
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - conventions
 - adr
@@ -24,7 +24,7 @@ evidence:
 - '2026-12-07 first part: the registry of the program document carries a maturity table (implemented, reviewed, merged, published, adopted, operationally verified, duplicates retired) per capability, reconciled against Forgejo''s API, the pins and imports of this repository and that day''s runs; the facts as read are kept by the lead. Open: the decision record, the standards with their checks, the recurring assurance'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

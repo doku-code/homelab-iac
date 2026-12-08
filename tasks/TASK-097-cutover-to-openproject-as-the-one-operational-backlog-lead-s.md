@@ -3,7 +3,7 @@ id: TASK-097
 title: Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario
 summary: Ownership contracts updated, freeze and final reconciliation, the orchestration provider switched, Plane writes disabled, and the fifteen-step collaborative scenario demonstrated live
 type: task
-status: planned
+status: in-progress
 priority: high
 milestone: M025
 created: 2026-12-05
@@ -52,9 +52,10 @@ verification_commands: []
 evidence:
 - '2026-12-07 22:40Z-22:44Z, live after main 87503b05 (lead; logs .local/reviews/openproject-live/*-op3-*), the amended live order of the second security review: step 0 structure plan without the address: no ''differs'', no ''does not show admin'', only the expected blocking ''role DokuLab Operator: missing''; step 2 admin apply: role DokuLab Operator created with 24 permissions (read back), its 132 transitions in each of the three workflows (read back); structure apply: project doku-engineering, its four service-account memberships and its query created; admin apply: its eight types and its board; then both plans: nothing to do (the operator: not planned). NOT done: the operator''s account (steps 1 and 3 to 6). The address was to be copied store to store, but the source key holds two addresses (counted without reading them); choosing one is identity establishment, so it is the operator''s step: store OPENPROJECT_OPERATOR_EMAIL at /openproject-operator.'
 - '2026-12-08 05:22Z: make openproject-admin-plan from main b7767686 (read-only, live): 84 lines, ''plan: nothing to do'' (the paging fix reads every collection whole); wiki-verify after the publication of b7767686: 156 pages, no difference'
+- '2026-12-08 13:49Z (lead, live, runbook Before the freeze): make openproject-admin-scratch-archive-plan listed 9 scratch projects to archive (scratch-doku-engineering absent), 0 waiting, 0 problems; apply made 9 changes, each read back; the plan then says nothing to do; make openproject-export OPENPROJECT_PREFIX=scratch- as the lead is refused with not visible to dokulab-lead for the nine projects, the expected proof that they left the lead queries. Nothing deleted. make openproject-notifications-plan: nothing to do. Record pass from an audit of the 77 open records applied in this change (24 records, front matter only).'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: review
   agent: none
   workspace: ''
   branch: ''

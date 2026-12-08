@@ -3,11 +3,11 @@ id: TASK-098
 title: 'Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal'
 summary: Plane stopped but recoverable for the rollback period, its Plane-only tasks superseded with explicit relations, and the resources eligible for removal proposed to the operator
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
 tags:
 - plane
 - retirement
@@ -27,7 +27,7 @@ evidence:
 - '2026-12-05: M026: until cutover the Plane card is marked legacy (TASK-100); at cutover its primary Homepage card and any Authentik entry are removed here; its data stays recoverable and nothing is deleted without the operator'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

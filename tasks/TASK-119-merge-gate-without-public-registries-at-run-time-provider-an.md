@@ -38,9 +38,10 @@ verification_commands:
 evidence:
 - '2026-12-08 05:18Z: role applied from the reviewed candidate tree on mgmt-control-01 (check mode first: only the mirror''s directories and its configuration; then rc=0, ok=79 changed=3): /opt/merge-gate-tools/providers holds two root-owned zips (bpg/proxmox 0.112.0 for each registry host), each checked against the registry''s published SHA-256 and the lock files'' zh; providers.tfrc is a filesystem mirror without direct; merge-gate-steps.py --check-providers on the candidate names both providers from the mirror (20 and 11 lock files). Review round 3: mergeable. Not yet observed: a gate run that installs providers from the mirror only (this candidate''s own gate is the first)'
 - '2026-12-08 lead: the first Forgejo Validate run with the provider check (main 29defb3b) FAILED although the gate passed: tests/merge-gate.py check_providers read this checkout through the parser''s isolated git (no global configuration, so no safe.directory) and the CI checkout belongs to another uid (rev-parse exit 128). Reproduced locally as another uid on a read-only bind; fixed by reading a copy of the tracked lock files (0321f141); Validate succeeded on main 0a67f135. The first gate on the mirror: ''providers: the mirror in /opt/merge-gate-tools/providers only'', pass in 2085 s.'
+- '2026-12-08 13:44Z: a gate run failed at the step Test Tailscale router profiles: its terraform init asked registry.terraform.io (4 attempts, deadline exceeded) because the test runs terraform with a cleaned environment that dropped TF_CLI_CONFIG_FILE, so the mirror was not used. Fixed in tests/tailscale-routers.py (the variable is passed through when set: 4 s with the mirror and no registry request, 13 s without). OPEN: other tests that run terraform init with a cleaned environment were not checked one by one; the gate still depends on the registry wherever one of them drops the variable.'
 program:
   repo: homelab-iac
-  stage: review
+  stage: operational-verification
   agent: worker session claude-opus-5-5 medium
   workspace: /srv/agent-work/task-113-publish-trust/.claude/worktrees/t119
   branch: task/task-119-provider-mirror
