@@ -309,6 +309,9 @@ def check_fetch():
         script = tmp / "scripts/agent-worker.sh"
         script.parent.mkdir()
         original = (ROOT / "scripts/agent-worker.sh").read_text()
+        # The copy reads the cutover switch beside itself (TASK-097): the committed file, as in the repository.
+        (tmp / "services/plane").mkdir(parents=True)
+        shutil.copy(ROOT / "services/plane/projects.yaml", tmp / "services/plane/projects.yaml")
         fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
         assert fixed in original
         script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
