@@ -50,6 +50,7 @@ HEADLESS = {
 WIDGET_CARDS = {"k3s-service", "postgres-service", "remote-desktop-service"}
 
 HOST = re.compile(r"Host\(`([^`]+)`\)")
+SUBSTITUTED = re.compile(r"\{\{HOMEPAGE_(VAR|FILE)_[A-Z0-9_]+\}\}")
 
 
 def dig(data, path):
@@ -134,6 +135,14 @@ def check(hosts, entries, health, nodes, sources, dns, dirs):
                 failures.append(f"{card_id}: no {field}")
         if card_id not in health and card_id not in nodes and card_id not in WIDGET_CARDS and card["group"] != "Remote desktop":
             failures.append(f"{card_id}: no status line (HEALTH_CARDS in custom.js) and no widget of its own")
+        # Homepage's own widget (TASK-127) shows figures when its API answers: it never replaces the status line, and its
+        # credential is a variable Homepage substitutes on its server, never a value in Git.
+        widget = card.get("widget") or {}
+        if widget and card_id not in health and card_id not in nodes:
+            failures.append(f"{card_id}: Homepage's {widget.get('type')} widget but no status line; its figures are not the service's health")
+        for key in ("password", "key", "token"):
+            if key in widget and not SUBSTITUTED.fullmatch(str(widget[key])):
+                failures.append(f"{card_id}: the widget's {key} is not a {{{{HOMEPAGE_VAR_…}}}} or {{{{HOMEPAGE_FILE_…}}}} variable")
     for card_id, key in sorted(health.items()):
         if key not in sources["services"]:
             failures.append(f"{card_id}: status key {key} has no check in metrics/sources.json")
@@ -160,6 +169,11 @@ def self_test():
     assert check(hosts, entries, health, nodes, sources, {}, {**dirs, "job": (True, True)}) == [], "a routed service with a CronJob has its card by name"
     nameless = {**entries, "<no id: X>": {"name": "X", "group": "Services", "href": "https://a.doku-lab.net"}}
     assert any("card without id" in f for f in check(hosts, nameless, health, nodes, sources, {}, dirs))
+    native = dict(entries["a-service"], widget={"type": "proxmoxbackupserver", "password": "{{HOMEPAGE_VAR_X}}"})
+    assert check(hosts, {**entries, "a-service": native}, health, nodes, sources, {}, dirs) == []
+    assert any("not the service's health" in f for f in check(hosts, {**entries, "a-service": native}, {"renovate-service": "renovate"}, nodes, sources, {}, dirs))
+    clear = dict(native, widget={"type": "proxmoxbackupserver", "password": "synthetic"})
+    assert any("password is not" in f for f in check(hosts, {**entries, "a-service": clear}, health, nodes, sources, {}, dirs))
     assert any("remove its exemption" in f for f in check(hosts, {**entries, "h": dict(entries["a-service"], id="h", href="https://home.doku-lab.net")},
                                                           {**health, "h": "a"}, nodes, sources, {}, dirs))
 

@@ -3607,10 +3607,11 @@ homepage-jellyfin-key:
 	if scripts/secrets.py run /homepage -- bash -c 'test -n "$${HOMEPAGE_JELLYFIN_API_KEY:-}"' 2>/dev/null; then echo "HOMEPAGE_JELLYFIN_API_KEY is already in the store: nothing created"; exit 0; fi; \
 	MEDIA_ADMIN_USER=admin $(VENV)/bin/python scripts/homepage-jellyfin-key.py | scripts/secrets.py set /homepage
 
-# Writes the two Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
+# Writes the three Secrets of the dashboard from the environment (never printed), hands it to Argo CD and
 # restarts it when a Secret changed. Every value is optional; a widget without its credential says so on the
 # page. Read from the environment:
 #   HOMEPAGE_PVE_TOKEN (make homepage-pve-token); PVE_EXPORTER_USER, _TOKEN_NAME, _TOKEN_VALUE (old host, path /);
+#   HOMEPAGE_PBS_TOKEN (make homepage-pbs-token): Secret homepage-widgets, read by Homepage itself, not the widget API;
 #   HOMEPAGE_PLEX_TOKEN, HOMEPAGE_QBIT_USERNAME, HOMEPAGE_QBIT_PASSWORD, HOMEPAGE_JELLYFIN_API_KEY (make homepage-jellyfin-key);
 #   HOMEPAGE_PERSONAL_SERVICES_B64, HOMEPAGE_PERSONAL_WIDGETS_B64: base64 of the YAML added to services.yaml
 #   and widgets.yaml (links and location that do not belong in a public repository).
@@ -3619,13 +3620,16 @@ homepage-deploy:
 	@test "$(HOMEPAGE_DEPLOY_APPROVED)" = yes || (echo "Approve the dashboard deployment with HOMEPAGE_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@kubectl --context doku-lab create namespace homepage --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n homepage"; \
-	version() { $$k get secret homepage-metrics homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
+	version() { $$k get secret homepage-metrics homepage-widgets homepage-personal -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true; }; \
 	before="$$(version)"; legacy=""; \
 	if [ -n "$${PVE_EXPORTER_TOKEN_VALUE:-}" ]; then legacy="$${PVE_EXPORTER_USER}!$${PVE_EXPORTER_TOKEN_NAME}=$${PVE_EXPORTER_TOKEN_VALUE}"; fi; \
 	$$k create secret generic homepage-metrics --dry-run=client -o yaml \
 	  --from-env-file=<(printf 'PVE_TOKEN=%s\nPVE_LEGACY_TOKEN=%s\nPLEX_TOKEN=%s\nQBIT_USERNAME=%s\nQBIT_PASSWORD=%s\nJELLYFIN_API_KEY=%s\n' \
 	    "$${HOMEPAGE_PVE_TOKEN:-}" "$$legacy" "$${HOMEPAGE_PLEX_TOKEN:-}" "$${HOMEPAGE_QBIT_USERNAME:-}" "$${HOMEPAGE_QBIT_PASSWORD:-}" "$${HOMEPAGE_JELLYFIN_API_KEY:-}") \
 	  | $$k apply -f - >/dev/null; echo "secret/homepage-metrics applied"; \
+	$$k create secret generic homepage-widgets --dry-run=client -o yaml \
+	  --from-env-file=<(printf 'PBS_TOKEN=%s\n' "$${HOMEPAGE_PBS_TOKEN:-}") \
+	  | $$k apply -f - >/dev/null; echo "secret/homepage-widgets applied"; \
 	$$k create secret generic homepage-personal --dry-run=client -o yaml \
 	  --from-file=services.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_SERVICES_B64:-}" | base64 -d) \
 	  --from-file=widgets.yaml=<(printf '%s' "$${HOMEPAGE_PERSONAL_WIDGETS_B64:-}" | base64 -d) \
