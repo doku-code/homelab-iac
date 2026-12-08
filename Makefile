@@ -2737,6 +2737,7 @@ wiki-deploy:
 # Offline: renders services/renovate and checks the CronJob, the global configuration and renovate.json.
 renovate-check:
 	$(VENV)/bin/python tests/renovate.py
+	$(VENV)/bin/python tests/renovate-coverage.py
 
 # Writes the Secret renovate-token from the store (store path /renovate: RENOVATE_TOKEN, the token of the bot
 # doku-renovate; GITHUB_COM_TOKEN optional, read-only). Nothing is printed but the object's name.

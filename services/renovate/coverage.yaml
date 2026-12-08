@@ -1,0 +1,674 @@
+# The dependency coverage inventory (TASK-130): one entry per deployed component. scripts/renovate-coverage.py turns
+# it into the table of services/renovate/README.md (`make docs-maps`); tests/renovate-coverage.py checks that every
+# Argo CD application, every image running in k3s, every pin of the Ansible defaults and vars, every TrueNAS app and
+# VM, every requirements file and everything Renovate extracts has an entry here.
+#
+#   component, runs   what it is and where it runs
+#   file, pin         the file that owns the version, and a pattern whose group `version` finds it there (once, or
+#                     several times with one value)
+#   dep               the depName Renovate extracts from that file (a list where one entry holds several);
+#                     covers: more files (glob) whose extraction this entry answers for
+#   live              the image repositories that run it in k3s (the live snapshot of coverage-facts.json);
+#                     namespace: only those of that namespace, where another component runs the same image
+#   app               the Argo CD application that deploys it
+#   constraint        tracked, under a condition: the reason
+#   class, reason     only where Renovate's extraction does not decide: intentionally pinned, not supported by
+#                     Renovate, missing coverage (and why it is not closed), unknown
+components:
+# --- k3s: the control plane, installed from the workstation ------------------------------------------------------
+- component: Argo CD (chart argo-cd; server, repo server, controller, Redis)
+  runs: k3s (argocd)
+  file: Makefile
+  pin: '^ARGOCD_CHART_VERSION := (?P<version>\S+)$'
+  dep: argo-cd
+  live: [quay.io/argoproj/argocd, ecr-public.aws.com/docker/library/redis]
+  constraint: >-
+    installed by `make argocd-deploy`, not by itself: merging moves nothing; the lead runs the target after the merge
+    (operator approval: the control plane)
+- component: k3s (binary; with it CoreDNS, Traefik, metrics-server, local-path, ServiceLB)
+  runs: k3s servers
+  file: ansible/roles/k3s/defaults/main.yml
+  pin: '^k3s_version: (?P<version>\S+)$'
+  dep: k3s-io/k3s
+  covers: [ansible/vars/k3s-stage-a.yml]
+  live: [docker.io/rancher/klipper-lb, docker.io/rancher/local-path-provisioner, docker.io/rancher/mirrored-coredns-coredns,
+         docker.io/rancher/mirrored-library-traefik, docker.io/rancher/mirrored-metrics-server]
+  reason: the bundled components move with the binary; `k3s_sha256` beside it
+- component: Cilium (pod network, Hubble)
+  runs: k3s (kube-system)
+  file: ansible/roles/k3s/defaults/main.yml
+  pin: '^k3s_cilium_version: (?P<version>\S+)$'
+  dep: cilium
+  live: [quay.io/cilium/cilium, quay.io/cilium/operator-generic, quay.io/cilium/cilium-envoy, quay.io/cilium/hubble-relay,
+         quay.io/cilium/hubble-ui, quay.io/cilium/hubble-ui-backend]
+  constraint: >-
+    handed to k3s's Helm controller by the role (`make k3s-cluster-configure`), not by Argo CD: merging moves nothing,
+    the lead runs the role (operator approval: the pod network)
+- component: kube-vip (the cluster's shared address)
+  runs: k3s (kube-system)
+  file: ansible/roles/k3s/defaults/main.yml
+  pin: '^k3s_vip_image: ghcr\.io/kube-vip/kube-vip:(?P<version>\S+)$'
+  dep: ghcr.io/kube-vip/kube-vip
+  live: [ghcr.io/kube-vip/kube-vip]
+  constraint: a static pod written by the role; merging moves nothing, the lead runs the role
+# --- k3s: applications of Argo CD ----------------------------------------------------------------------------------
+- component: cert-manager
+  runs: k3s (cert-manager)
+  file: services/argocd/apps/ingress.yaml
+  pin: 'chart: cert-manager\n\s+targetRevision: (?P<version>\S+)'
+  dep: cert-manager
+  covers: [Makefile]
+  app: ingress
+  live: [quay.io/jetstack/cert-manager-controller, quay.io/jetstack/cert-manager-cainjector, quay.io/jetstack/cert-manager-webhook]
+  reason: images from the chart; the Makefile pin moves in the same branch
+- component: csi-driver-nfs (NFS volumes, snapshots)
+  runs: k3s (kube-system)
+  file: services/argocd/apps/storage.yaml
+  pin: 'chart: csi-driver-nfs\n\s+targetRevision: (?P<version>\S+)'
+  dep: csi-driver-nfs
+  covers: [Makefile]
+  app: storage
+  live: [registry.k8s.io/sig-storage/nfsplugin, registry.k8s.io/sig-storage/csi-provisioner, registry.k8s.io/sig-storage/csi-resizer,
+         registry.k8s.io/sig-storage/csi-snapshotter, registry.k8s.io/sig-storage/snapshot-controller,
+         registry.k8s.io/sig-storage/csi-node-driver-registrar, registry.k8s.io/sig-storage/livenessprobe]
+  reason: images from the chart; the Makefile pin moves in the same branch
+- component: Headlamp
+  runs: k3s (headlamp)
+  file: services/argocd/apps/headlamp.yaml
+  pin: 'chart: headlamp\n\s+targetRevision: (?P<version>\S+)'
+  dep: headlamp
+  covers: [Makefile]
+  app: headlamp
+  live: [ghcr.io/headlamp-k8s/headlamp]
+  reason: image from the chart; the Makefile pin moves in the same branch
+- component: kube-state-metrics
+  runs: k3s (monitoring)
+  file: services/argocd/apps/monitoring.yaml
+  pin: 'chart: kube-state-metrics\n\s+targetRevision: (?P<version>\S+)'
+  dep: kube-state-metrics
+  covers: [Makefile]
+  app: monitoring
+  live: [registry.k8s.io/kube-state-metrics/kube-state-metrics]
+  reason: image from the chart; the Makefile pin moves in the same branch
+- component: Alloy (cluster collector)
+  runs: k3s (monitoring)
+  file: services/argocd/apps/monitoring.yaml
+  pin: 'chart: alloy\n\s+targetRevision: (?P<version>\S+)'
+  dep: alloy
+  covers: [Makefile]
+  app: monitoring
+  live: [docker.io/grafana/alloy, quay.io/prometheus-operator/prometheus-config-reloader]
+  reason: images from the chart; the Makefile pin moves in the same branch
+- component: TrueNAS exporter (graphite-exporter)
+  runs: k3s (monitoring)
+  file: services/observability/truenas.yaml
+  pin: 'image: quay\.io/prometheus/graphite-exporter:(?P<version>\S+)'
+  dep: quay.io/prometheus/graphite-exporter
+  app: monitoring
+  live: [quay.io/prometheus/graphite-exporter]
+  reason: no digest yet (pull request 4 pins it)
+- component: TrueNAS exporter (Python mapping script)
+  runs: k3s (monitoring)
+  file: services/observability/truenas.yaml
+  pin: 'image: docker\.io/library/python:(?P<version>\S+)'
+  dep: docker.io/library/python
+  app: monitoring
+  namespace: monitoring
+  live: [docker.io/library/python]
+- component: Homepage
+  runs: k3s (homepage)
+  file: services/homepage/deployment.yaml
+  pin: 'image: ghcr\.io/gethomepage/homepage:(?P<version>\S+)'
+  dep: ghcr.io/gethomepage/homepage
+  app: homepage
+  live: [ghcr.io/gethomepage/homepage]
+- component: Homepage (Python sidecars)
+  runs: k3s (homepage)
+  file: services/homepage/deployment.yaml
+  pin: 'image: docker\.io/library/python:(?P<version>\S+)'
+  dep: docker.io/library/python
+  app: homepage
+- component: NetBox (chart)
+  runs: k3s (netbox)
+  file: services/argocd/apps/netbox.yaml
+  pin: 'chart: netbox\n\s+targetRevision: (?P<version>\S+)'
+  dep: ghcr.io/netbox-community/netbox-chart/netbox
+  app: netbox
+- component: NetBox (image)
+  runs: k3s (netbox)
+  file: services/netbox/values.yaml
+  pin: '(?:tag|image: ghcr\.io/netbox-community/netbox):? (?P<version>v\d\S*)'
+  dep: ghcr.io/netbox-community/netbox
+  app: netbox
+  live: [ghcr.io/netbox-community/netbox]
+- component: NetBox cache (Valkey)
+  runs: k3s (netbox)
+  file: services/netbox/access.yaml
+  pin: 'image: docker\.io/valkey/valkey:(?P<version>\S+)'
+  dep: docker.io/valkey/valkey
+  app: netbox
+  namespace: netbox
+  live: [docker.io/valkey/valkey]
+- component: OpenProject (chart)
+  runs: k3s (openproject)
+  file: services/argocd/apps/openproject.yaml
+  pin: 'chart: openproject\n\s+targetRevision: (?P<version>\S+)'
+  dep: openproject
+  covers: [Makefile]
+  app: openproject
+  reason: the Makefile pin moves in the same branch
+- component: OpenProject (image)
+  runs: k3s (openproject)
+  file: services/openproject/values.yaml
+  pin: 'repository: openproject/openproject\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/openproject/openproject
+  app: openproject
+  live: [docker.io/openproject/openproject]
+- component: OpenProject seeder (PostgreSQL client, pg_isready)
+  runs: k3s (openproject)
+  file: services/openproject/values.yaml
+  pin: 'repository: postgres\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/postgres
+  app: openproject
+- component: OpenProject cache (memcached)
+  runs: k3s (openproject)
+  file: services/openproject/values.yaml
+  pin: 'repository: memcached\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/memcached
+  app: openproject
+  live: [docker.io/library/memcached]
+- component: Plane (chart plane-ce)
+  runs: k3s (plane)
+  file: services/plane/kustomization.yaml
+  pin: 'name: plane-ce\n\s+repo: \S+\n\s+version: (?P<version>\S+)'
+  dep: plane-ce
+  covers: [Makefile]
+  app: plane
+  namespace: plane
+  live: [docker.io/library/rabbitmq, docker.io/valkey/valkey, docker.io/pgsty/silo]
+  reason: the data services' images are the chart's; the Makefile pin moves in the same branch
+- component: Plane (application images, planeVersion)
+  runs: k3s (plane)
+  file: services/plane/values.yaml
+  pin: '^planeVersion: (?P<version>\S+)$'
+  live: [artifacts.plane.so/makeplane/plane-admin, artifacts.plane.so/makeplane/plane-backend, artifacts.plane.so/makeplane/plane-frontend,
+         artifacts.plane.so/makeplane/plane-live, artifacts.plane.so/makeplane/plane-space]
+  class: missing coverage
+  reason: >-
+    `planeVersion` is a key of the chart, not an image block: no manager reads it. Not closed: Plane is retired at the
+    cutover to OpenProject (ADR-027); an annotation would need the values files in the annotated manager
+- component: Plane bucket job (busybox)
+  runs: k3s (plane)
+  file: services/plane/values.yaml
+  pin: 'init_image: docker\.io/library/busybox:(?P<version>\S+)'
+  dep: docker.io/library/busybox
+  app: plane
+- component: Plane attachment mirror (Python, suspended)
+  runs: k3s (plane)
+  file: services/plane/mirror/cronjob.yaml
+  pin: 'image: python:(?P<version>[^@\s]+)'
+  dep: python
+  covers: [services/plane/mirror/verify.yaml]
+  app: plane
+- component: Wiki.js (chart)
+  runs: k3s (wiki)
+  file: services/argocd/apps/wiki.yaml
+  pin: 'chart: wiki\n\s+targetRevision: (?P<version>\S+)'
+  dep: ghcr.io/requarks/charts/wiki
+  app: wiki
+  constraint: one pull request with its image (group "Wiki.js chart and image"); database dump first (docs/guides/wiki.md)
+- component: Wiki.js (image)
+  runs: k3s (wiki)
+  file: services/wiki/values.yaml
+  pin: 'repository: ghcr\.io/requarks/wiki\n\s+tag: "(?P<version>[^"]+)"'
+  dep: ghcr.io/requarks/wiki
+  app: wiki
+  live: [ghcr.io/requarks/wiki]
+  constraint: tag and digest by the regex manager, one pull request with the chart
+- component: Windmill
+  runs: k3s (windmill)
+  file: services/argocd/apps/windmill.yaml
+  pin: 'chart: windmill\n\s+targetRevision: (?P<version>\S+)'
+  dep: windmill
+  covers: [Makefile]
+  app: windmill
+  live: [ghcr.io/windmill-labs/windmill]
+  reason: image from the chart; the Makefile pin moves in the same branch
+- component: Renovate
+  runs: k3s (renovate)
+  file: services/renovate/cronjob.yaml
+  pin: 'image: ghcr\.io/renovatebot/renovate:(?P<version>[^@\s]+)'
+  dep: ghcr.io/renovatebot/renovate
+  app: renovate
+  live: [ghcr.io/renovatebot/renovate]
+# --- guests outside k3s (Ansible) ----------------------------------------------------------------------------------
+- component: Authentik
+  runs: VM identity (Compose)
+  file: ansible/roles/authentik/defaults/main.yml
+  pin: '^authentik_version: (?P<version>\S+)$'
+  dep: ghcr.io/goauthentik/server
+  constraint: 'applied by `make authentik-configure` (operator approval: authentication); merging moves nothing'
+- component: Phase Console (backend, frontend)
+  runs: VM phase (Compose)
+  file: ansible/roles/phase_console/defaults/main.yml
+  pin: '^phase_version: (?P<version>\S+)$'
+  dep: docker.io/phasehq/backend
+  constraint: >-
+    both images share the tag; review the password-policy rewrite in compose.yml.j2 with every version (the role's
+    comment); applied by `make phase-configure`
+- component: Phase Console (Redis)
+  runs: VM phase (Compose)
+  file: ansible/roles/phase_console/defaults/main.yml
+  pin: '^phase_redis_image: docker\.io/library/redis:(?P<version>\S+)$'
+  class: missing coverage
+  reason: >-
+    a floating tag (`alpine3.19`: whatever Redis release is newest on that Alpine): no version to propose. Not closed:
+    pinning it needs the release that runs on the VM, which no facts file gives
+- component: Vaultwarden
+  runs: VM vaultwarden (Podman)
+  file: ansible/roles/vaultwarden/defaults/main.yml
+  pin: '^vaultwarden_image: docker\.io/vaultwarden/server:(?P<version>\S+)$'
+  dep: docker.io/vaultwarden/server
+  constraint: applied by `make vaultwarden-configure`; merging moves nothing
+- component: Observability VM (VictoriaMetrics)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'victoria-metrics: docker\.io/victoriametrics/victoria-metrics:(?P<version>\S+)'
+  dep: docker.io/victoriametrics/victoria-metrics
+  constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (vmalert)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'vmalert: docker\.io/victoriametrics/vmalert:(?P<version>\S+)'
+  dep: docker.io/victoriametrics/vmalert
+  constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (Alertmanager)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'alertmanager: docker\.io/prom/alertmanager:(?P<version>\S+)'
+  dep: docker.io/prom/alertmanager
+  constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (Loki)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'loki: docker\.io/grafana/loki:(?P<version>\S+)'
+  dep: docker.io/grafana/loki
+  constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (Grafana)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'grafana: docker\.io/grafana/grafana:(?P<version>\S+)'
+  dep: docker.io/grafana/grafana
+  constraint: applied by `make observability-configure`; merging moves nothing
+- component: Alloy agent (every guest)
+  runs: VMs and LXCs (apt)
+  file: ansible/roles/alloy_agent/defaults/main.yml
+  pin: '^alloy_agent_version: "(?P<version>[^"]+)"$'
+  class: intentionally pinned
+  reason: a Debian package from Grafana's apt repository; apt pins move with OS patching (TASK-132), not Renovate
+- component: PostgreSQL (Patroni cluster doku-pg), major version
+  runs: VMs postgresql (apt)
+  file: ansible/roles/patroni_postgresql/defaults/main.yml
+  pin: '^patroni_postgresql_version: (?P<version>\S+)$'
+  class: intentionally pinned
+  reason: >-
+    a major version: the cluster moves by the major upgrade procedure (docs/guides/postgresql-major-version-upgrade-*),
+    never by a pull request; minor releases come with OS patching (TASK-132)
+- component: pgBackRest
+  runs: VMs postgresql (apt)
+  file: ansible/roles/pgbackrest/defaults/main.yml
+  pin: '^pgbackrest_version: "(?P<version>[^"]+)"$'
+  class: intentionally pinned
+  reason: a Debian package from PGDG; apt pins move with OS patching (TASK-132)
+- component: AdGuard Home
+  runs: VMs dns (binary)
+  file: ansible/roles/adguard_home/defaults/main.yml
+  pin: '^adguard_version: (?P<version>\S+)$'
+  dep: AdguardTeam/AdGuardHome
+  reason: '`adguard_sha256` and `adguard_schema_version` beside it'
+- component: Edge proxy (Traefik)
+  runs: LXCs edge (binary)
+  file: ansible/roles/edge_proxy/defaults/main.yml
+  pin: '^edge_traefik_version: (?P<version>\S+)$'
+  dep: traefik/traefik
+- component: Edge proxy (cloudflared)
+  runs: LXCs edge (binary)
+  file: ansible/roles/edge_proxy/defaults/main.yml
+  pin: '^edge_cloudflared_version: (?P<version>\S+)$'
+  dep: cloudflare/cloudflared
+- component: Forgejo runner (CI runner)
+  runs: VM ci-runner
+  file: ansible/roles/forgejo_runner/defaults/main.yml
+  pin: '^forgejo_runner_version: "(?P<version>[^"]+)"$'
+  dep: forgejo/runner
+  constraint: the CI and deployment runners move together (tests/deploy-runner.py)
+- component: Forgejo runner (deployment runner)
+  runs: VM deploy-runner
+  file: ansible/roles/deploy_runner/defaults/main.yml
+  pin: '^deploy_runner_version: "(?P<version>[^"]+)"$'
+  dep: forgejo/runner
+  constraint: the CI and deployment runners move together (tests/deploy-runner.py)
+- component: OpenTofu (deployment runner)
+  runs: VM deploy-runner
+  file: ansible/roles/deploy_runner/defaults/main.yml
+  pin: '^opentofu_version: "(?P<version>[^"]+)"$'
+  dep: opentofu/opentofu
+- component: OpenTofu and SOPS (operator workstation)
+  runs: mgmt-control-01
+  file: ansible/playbooks/configure-mgmt-control.yml
+  pin: 'opentofu_version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    playbook vars (also `sops_version`), outside the annotated files. Not closed: the annotated manager reads roles'
+    defaults and vars; moving these two into a vars file is a change to the workstation's playbook, left to its owner
+- component: CI runner images (labels homelab-iac, forgejo-theme)
+  runs: VM ci-runner
+  file: ansible/roles/forgejo_runner/defaults/main.yml
+  pin: 'homelab-iac:docker://git\.doku-lab\.net/doku-code/ci-base:(?P<version>\S+)'
+  class: missing coverage
+  reason: >-
+    our image (publish-ci-base.yml) in a runner label, `name:docker://image:tag`, a form no manager reads. Not closed:
+    a fourth form of the annotated manager, with the Forgejo registry's token (config.js host rules)
+- component: CI runner image (label cem)
+  runs: VM ci-runner
+  file: ansible/roles/forgejo_runner/defaults/main.yml
+  pin: 'cem:docker://git\.doku-lab\.net/cem/cem-ci:(?P<version>\S+)'
+  class: missing coverage
+  reason: the image of another repository in a runner label, as the row above
+- component: Proxmox Backup Server, major version
+  runs: VM pbs (TrueNAS)
+  file: ansible/roles/pbs/defaults/main.yml
+  pin: '^pbs_major_version: "(?P<version>[^"]+)"$'
+  class: intentionally pinned
+  reason: the release series of the apt repository; package updates are OS patching (TASK-132)
+- component: PBS exporter
+  runs: VM pbs (TrueNAS)
+  file: ansible/roles/pbs/defaults/main.yml
+  pin: '^pbs_exporter_version: (?P<version>\S+)$'
+  dep: natrontech/pbs-exporter
+- component: Tailscale subnet routers
+  runs: LXCs ts-router-01/02 (apt)
+  file: ansible/roles/tailscale_subnet_router/defaults/main.yml
+  pin: '^tailscale_version: "(?P<version>[^"]+)"$'
+  class: intentionally pinned
+  reason: a Debian package of Tailscale's apt repository; OS patching (TASK-132)
+- component: Garage (role for VM guests)
+  runs: no host
+  file: ansible/roles/garage/defaults/main.yml
+  pin: '^garage_version: "(?P<version>[^"]+)"$'
+  class: intentionally pinned
+  reason: no host in the inventory runs the role; Garage runs as the TrueNAS app (below)
+- component: Jellyfin
+  runs: LXC media (apt)
+  file: ansible/vars/media.yml
+  pin: 'jellyfin: "(?P<version>[^"]+)"'
+  class: intentionally pinned
+  reason: a Debian package of Jellyfin's apt repository; OS patching (TASK-132)
+- component: Seerr
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'seerr: (?P<version>v\S+)'
+  dep: seerr-team/seerr
+  reason: '`media_checksums` beside it'
+- component: Node.js (for Seerr)
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'node: "(?P<version>[^"]+)"'
+  dep: node
+  constraint: the runtime Seerr supports; a major only with Seerr's release notes
+- component: Radarr
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'radarr: "(?P<version>[^"]+)"'
+  dep: Radarr/Radarr
+- component: Sonarr
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'sonarr: "(?P<version>[^"]+)"'
+  dep: Sonarr/Sonarr
+- component: Prowlarr
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'prowlarr: "(?P<version>[^"]+)"'
+  dep: Prowlarr/Prowlarr
+# --- CI and merge-gate tools (workflow, gate, worker role) -----------------------------------------------------
+- component: gitleaks
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  gitleaks:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+- component: docker-compose
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  docker-compose:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+- component: Terraform (legacy roots' validation)
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  terraform:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+- component: OpenTofu (CI)
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  tofu:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+- component: kubectl (CI, kustomize)
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  kubectl:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+- component: Python of the controller (CI)
+  runs: CI, merge gate
+  file: ansible/roles/agent_worker/defaults/main.yml
+  pin: '  python:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    a CI tool pinned three times, with its download URL and sha256: the `env` of .forgejo/workflows/validate.yml, TOOLS
+    of scripts/merge-gate-steps.py and this role (tests/merge-gate.py compares them). Not closed: an update moves the
+    version, the URL and the checksum in three files at once, more than a value Renovate replaces; one source for the
+    three (a pins file the others read) would make it one annotated pin
+# --- guests' operating systems (OpenTofu) ------------------------------------------------------------------------
+- component: Guest images (Debian cloud image, Debian LXC template) of the OpenTofu roots
+  runs: every VM and LXC
+  file: terraform/stacks/k3s/tests/k3s.tftest.hcl
+  pin: 'debian-13-genericcloud-amd64-(?P<version>[0-9-]+)\.qcow2"'
+  class: not supported by Renovate
+  reason: >-
+    the image a root uses is in its private tfvars (only `.example` in Git), and a running guest keeps the image it
+    was created from: the OS moves by OS patching (TASK-132), a new image only for new guests
+- component: Home Assistant OS
+  runs: VM home-assistant
+  file: Makefile
+  pin: '^HAOS_VERSION := (?P<version>\S+)$'
+  class: missing coverage
+  reason: >-
+    the version that runs is in the root's private tfvars, this pin only downloads the image. Not closed: HAOS
+    updates itself from its own interface; the pin is the installation media's
+- component: bpg/proxmox provider (16 OpenTofu roots)
+  runs: workstation (OpenTofu)
+  file: terraform/stacks/k3s/versions.tf
+  pin: 'source  = "bpg/proxmox"\n\s+version = "(?P<version>[^"]+)"'
+  dep: proxmox
+  covers: [terraform/stacks/authentik/versions.tf, terraform/stacks/ci-disposable/versions.tf, terraform/stacks/ci-runner/versions.tf, terraform/stacks/dns/versions.tf, terraform/stacks/edge/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/k3s/versions.tf, terraform/stacks/media/versions.tf, terraform/stacks/observability/versions.tf, terraform/stacks/phase/versions.tf, terraform/stacks/postgresql/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf, terraform/stacks/storage/versions.tf, terraform/stacks/vaultwarden/versions.tf]
+  constraint: >-
+    one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
+    approval for a replace)
+- component: doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm) and its provider
+  runs: workstation (OpenTofu)
+  file: terraform/stacks/deploy-runner/main.tf
+  pin: 'doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]+" # (?P<version>v\S+)'
+  dep: [git.doku-lab.net/doku-automation/doku-tofu-modules, proxmox]
+  covers: [terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/deploy-runner/versions.tf]
+  class: missing coverage
+  reason: >-
+    the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses
+    (invalid-value); the provider moves with the module, so neither is proposed. ci-runner-pool is at v1.1.0, the
+    others at v1.2.0. Not closed: a commit pin with its tag is a form for a regex manager (currentDigest and
+    currentValue), not the annotated one
+- component: Legacy Terraform roots (10) and the local modules
+  runs: guests that are gone
+  file: terraform/stacks/pve-core-garage/versions.tf
+  pin: 'source\s+= "bpg/proxmox"\n\s+version\s+= "(?P<version>[^"]+)"'
+  dep: proxmox
+  covers: [terraform/stacks/deb13-monitoring/versions.tf, terraform/stacks/pve-compute-forgejo-runner/versions.tf, terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf, terraform/stacks/pve-core-garage/versions.tf, terraform/stacks/pve-core-tfstate/versions.tf, terraform/stacks/pve-lab-controller/versions.tf, terraform/stacks/pve-lab-k3s/versions.tf, terraform/stacks/pve-lab-workstations/versions.tf, terraform/stacks/pve-tailscale-routers/versions.tf, terraform/stacks/pve-core-windmill/main.tf, terraform/modules/headless-vm/main.tf, terraform/modules/media-datastore/main.tf]
+  class: intentionally pinned
+  reason: >-
+    the guests are gone: never init or apply them (AGENTS.md). The local modules take the provider of the root that
+    uses them; headless-vm moves to doku-tofu-modules (TASK-057)
+# --- TrueNAS: applications and VMs -------------------------------------------------------------------------------
+- component: Garage (S3)
+  runs: TrueNAS app (catalog)
+  file: services/truenas/apps/garage.yaml
+  pin: '^version: (?P<version>\S+)$'
+  class: not supported by Renovate
+  reason: >-
+    a TrueNAS catalog app version: no Renovate datasource reads the catalog; scripts/truenas-apps.py plans the
+    upgrade against the schema copy in services/truenas/schemas
+- component: Plex
+  runs: TrueNAS app (catalog)
+  file: services/truenas/apps/plex.yaml
+  pin: '^version: (?P<version>\S+)$'
+  class: not supported by Renovate
+  reason: a TrueNAS catalog app version, as Garage
+- component: qBittorrent behind Gluetun
+  runs: TrueNAS app (custom)
+  file: services/truenas/apps/qbit-vpn.yaml
+  pin: 'image: qmcgaw/gluetun@(?P<version>sha256:[0-9a-f]{12})'
+  class: missing coverage
+  reason: >-
+    both images are pinned by digest alone, without a tag: Renovate cannot tell which release to follow. Not closed:
+    adding the tag the digest belongs to is a deployment change on the NAS (scripts/truenas-apps.py), outside this task
+- component: Proxmox Backup Server VM
+  runs: TrueNAS VM
+  file: services/truenas/vms/pbs.yaml
+  pin: '^name: (?P<version>pbs)$'
+  class: not supported by Renovate
+  reason: a VM definition with no version; PBS itself is the apt row above
+- component: Forgejo, and the theme checked against its variables
+  runs: TrueNAS app (operator)
+  file: services/forgejo/README.md
+  pin: 'forgejo-(?P<version>[0-9.]+)-dark-variables\.txt'
+  class: unknown
+  reason: >-
+    Forgejo is installed and updated in TrueNAS by the operator; its version is not in Git, so nothing says when the
+    theme's 17.0.1 variables (`make theme-check`) go stale
+# --- the workstation and CI --------------------------------------------------------------------------------------
+- component: Ansible (controller)
+  runs: workstation, CI
+  file: requirements-controller.txt
+  pin: '^ansible==(?P<version>\S+)'
+  dep: ansible
+  constraint: a major with the collections' support matrix; `make setup-controller` after the merge
+- component: Python packages of the controller (paramiko, pytz)
+  runs: workstation, CI
+  file: requirements-controller.txt
+  pin: '^paramiko==(?P<version>\S+)'
+  dep: [paramiko, pytz]
+- component: Infisical SDK and collection
+  runs: workstation (until Phase replaces it)
+  file: requirements-controller.txt
+  pin: '^infisicalsdk==(?P<version>\S+)'
+  dep: [infisicalsdk, infisical.vault]
+  covers: [collections/requirements.yml]
+  class: intentionally pinned
+  reason: being replaced by Phase (ADR-004)
+- component: Ansible collections (third party)
+  runs: workstation, CI
+  file: collections/requirements.yml
+  pin: 'name: community\.docker\n\s+version: "(?P<version>[^"]+)"'
+  dep: [ansible.posix, community.docker, community.proxmox, containers.podman, ansible.windows, netbox.netbox]
+- component: doku-infra collection (ours)
+  runs: workstation, CI
+  file: ansible/requirements.yml
+  pin: '^\s+version: (?P<version>\S+)$'
+  dep: https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz
+  class: intentionally pinned
+  reason: a release asset by URL with `sha256` and `files_sha256` (make collections); bumped with the release (README.md)
+- component: DokuLab SDKs (doku-secrets, doku-netbox, doku-plane)
+  runs: workstation, Windmill
+  file: requirements-doku.txt
+  pin: '^doku-secrets==(?P<version>\S+)'
+  dep: [doku-secrets, doku-netbox, doku-plane]
+  class: intentionally pinned
+  reason: bumped by hand with both hashes from the Forgejo registry (TASK-051, tests/doku-packages.py)
+- component: twine (SDK release upload)
+  runs: workstation
+  file: requirements-sdk-upload.txt
+  pin: '^twine==(?P<version>\S+)'
+  class: missing coverage
+  reason: >-
+    a hash-locked file whose name the pip_requirements manager does not match (`requirements-sdk-upload.txt`). Not
+    closed: the hashes are regenerated with uv for the workstation's Python (docs/guides/ci-runners.md), which a
+    Renovate update could not do
+- component: Agent harness (vendored)
+  runs: workstation, CI
+  file: tools/agent-harness/pyproject.toml
+  pin: '"PyYAML(?P<version>>=[^"]+)"'
+  dep: [PyYAML, pytest]
+  covers: [requirements-agents.txt]
+  class: intentionally pinned
+  reason: vendored from its upstream repository; its dependencies change there (tools/agent-harness/README.md)
+- component: CI base image (node, publish-ci-base.yml)
+  runs: CI
+  file: services/ci-images/base/Dockerfile
+  pin: 'FROM docker\.io/library/node:(?P<version>[^@\s]+)'
+  dep: docker.io/library/node
+  covers: [.forgejo/workflows/publish-ci-base.yml]
+  constraint: tag and digest; a major (Node 26) changes every CI job's runtime
+- component: CI base image (Debian packages)
+  runs: CI
+  file: services/ci-images/base/Dockerfile
+  pin: 'FROM docker\.io/library/node:\S+-(?P<version>bookworm)'
+  class: intentionally pinned
+  reason: unversioned apt packages of the base image's Debian release; they move with the base image's digest
+- component: actions/checkout
+  runs: CI
+  file: .forgejo/workflows/validate.yml
+  pin: 'actions/checkout@[0-9a-f]+ # (?P<version>v\S+)'
+  dep: https://code.forgejo.org/actions/checkout
+  covers: [.forgejo/workflows/*.yml]
+- component: Flux (Stage A demonstration)
+  runs: pve-lab Stage A (legacy)
+  file: gitops/stage-a/bootstrap/gotk-components.yaml
+  pin: 'Flux Version: (?P<version>\S+)'
+  dep: fluxcd/flux2
+# --- deleted guests ----------------------------------------------------------------------------------------------
+- component: Legacy Compose files (monitoring VM 208, Windmill CT210)
+  runs: guests that are gone
+  file: services/monitoring/compose.yml
+  pin: 'image: prom/prometheus:(?P<version>[^@\s]+)'
+  dep: [prom/prometheus, grafana/grafana, quay.io/prometheus/node-exporter, prompve/prometheus-pve-exporter, prom/alertmanager,
+        prom/graphite-exporter, postgres, ghcr.io/windmill-labs/windmill]
+  covers: [services/windmill/compose.yml]
+  class: intentionally pinned
+  reason: nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired
+
+# Argo CD applications that deploy no version of their own: their manifests route to or configure something above.
+applications_without_versions:
+  authentik: routes and endpoints to the Authentik VM
+  scheduling: priority classes
