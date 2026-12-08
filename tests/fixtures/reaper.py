@@ -105,7 +105,10 @@ def _below(path: str, roots: list[str]) -> bool:
 
 def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | None = None) -> list[int]:
     """The processes of this account, this one and its ancestors aside, that carry MARK in the environment they were
-    started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups`, that are one of `pids`
+    started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` ({pgid: the leader's start
+    time when the group was adopted}: a group whose number now belongs to a leader with another start time is a new
+    group, never the adopted one; with the leader gone, the number cannot have been reused while a member is left),
+    that are one of `pids`
     ((pid, start time) pairs: a number reused by a later process is not the same process), or that have their
     working directory or an open file below `roots`. A process forked without exec (a pool worker) shows the
     environment of the program it forked from: it is found by its pid or group, not by the mark.
@@ -116,7 +119,8 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     # `roots` are compared as given, never resolved again here: a Scope's are the real paths checked_root() returned,
     # and a symlink put in their place later must not steer the selector elsewhere (TASK-122 review round 2, minor 2).
     roots = [str(r) for r in roots]
-    groups, pids = set(groups), dict(pids)
+    groups, pids = dict(groups), dict(pids)
+    groups = {pgid: start for pgid, start in groups.items() if _starttime(pgid) in (None, start)}
     skip, pid = {1}, os.getpid()  # pid 1: in a PID namespace (PrivatePIDs=) the unit's own first process, same uid
     while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
         skip.add(pid)
@@ -226,7 +230,7 @@ def checked_root(root) -> str:
 
 class Scope:
     def __init__(self, mark: str, roots):
-        self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], set(), set()
+        self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], {}, set()
         self.since = now()  # what was there before the scope opened is never its
         # Only the process that opened it ends it (TASK-122 review, minor 4): a process forked inside the scope inherits
         # it, and its exit or its signal handler must not end the parent's processes.
@@ -239,8 +243,9 @@ class Scope:
         if start is not None:
             self.pids.add((pid, start))
         with contextlib.suppress(OSError):
-            if os.getpgid(pid) != os.getpgid(0):
-                self.groups.add(os.getpgid(pid))
+            pgid = os.getpgid(pid)
+            if pgid != os.getpgid(0):
+                self.groups[pgid] = _starttime(pgid)  # None: its leader already gone (matched only while it stays so)
 
     def reap(self, strict: bool = False) -> list[int]:
         if os.getpid() != self.owner:
@@ -384,16 +389,17 @@ def run(argv, *, timeout: float | None = None, check: bool = False, input=None, 
         kwargs["stdin"] = subprocess.PIPE
     since = now()
     proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
+    group = {proc.pid: _starttime(proc.pid)}  # its own session: the child leads the group
     try:
         stdout, stderr = proc.communicate(input, timeout=timeout)
     except BaseException:
-        reap(mark, groups={proc.pid}, since=since)
+        reap(mark, groups=group, since=since)
         with contextlib.suppress(Exception):
             proc.communicate(timeout=GRACE)
         raise
     finally:
         if proc.poll() is not None:
-            reap(mark, groups={proc.pid}, grace=0.5, since=since)  # what the child left in its group or session on success too
+            reap(mark, groups=group, grace=0.5, since=since)  # what the child left in its group or session on success too
     result = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     if check:
         result.check_returncode()

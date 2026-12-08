@@ -210,6 +210,25 @@ def check_pid_identity(base: Path) -> None:
         sleeper.wait()
 
 
+def check_group_identity(base: Path) -> None:
+    """An adopted process group is its number AND its leader's start time (TASK-122 review round 2, minor 3): once the
+    group has emptied, a new leader that receives the number (a terminal the operator opens) is another group."""
+    import reaper
+    leader = subprocess.Popen(["sleep", "120"], cwd=base, start_new_session=True)
+    try:
+        start = reaper._starttime(leader.pid)
+        assert reaper.find(groups={leader.pid: start}) == [leader.pid], "the adopted group itself is found"
+        assert reaper.find(groups={leader.pid: start - 1}) == [], "a new group with the number is not"
+        directory = base / "group-identity"
+        directory.mkdir()
+        adopted = reaper.Scope("group-identity-test", [directory])
+        adopted.adopt(leader.pid)
+        assert adopted.groups == {leader.pid: start}, adopted.groups
+    finally:
+        leader.kill()
+        leader.wait()
+
+
 def check_empty_environment() -> None:
     """reaper.run(env={}) gives the child an empty environment (its mark aside), never the test's whole one: a test
     that proves a target fails without credentials passes exactly that (TASK-122 review, minor 7)."""
@@ -433,6 +452,7 @@ def main():
 
         refusals = check_scope_refusals(base)
         check_pid_identity(base)
+        check_group_identity(base)
         check_empty_environment()
         check_bounded_reap()
         check_install_order(base)
