@@ -1,0 +1,17 @@
+# The operating-system patch report once a day (TASK-132, docs/guides/operating-system-patching.md): read-only on
+# every host it reaches, metrics pushed to VictoriaMetrics. Installed for the operator's user on the workstation by
+# `make os-patching-report-install`, which writes the repository's path and that user's PATH here (the secret
+# store's client lives in a directory a service does not search by itself). The read-only NetBox token is read from
+# the secret store when the unit runs; no credential is in this file.
+[Unit]
+Description=Read the operating-system patch state of the hosts and push it to VictoriaMetrics
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@
+Environment=PATH=@PATH@
+# A partial report (a host failed or did not answer) is a success: OS_PATCHING_PARTIAL_OK=yes. The unit fails when no
+# report was written, when the push failed, or on any other ansible-playbook exit code (Makefile, os-patching-report).
+ExecStart=/bin/bash -c 'scripts/secrets.py run /netbox -- make --no-print-directory os-patching-report OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes'
+TimeoutStartSec=20min

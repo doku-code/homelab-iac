@@ -10,7 +10,8 @@
 # Left out by the pattern, each the `collected: false` of its class in services/os-patching/inventory.yaml: hosts
 # without apt (Home Assistant OS, the Windows guests), the disposable VMs, the Linux desktop guests, and the LXC
 # containers, which their roots reach as root while netbox.yml gives every VM and container the image's user (no new
-# access path is added here). Every host of the inventory that gave no result is listed under `not_collected`.
+# access path is added here). Every host of the inventory that gave no result is listed under `not_collected`, with its
+# groups (its class says whether a result was expected); `limit` is the run's --limit (metrics then push no absence).
 - name: Read the patch state of the apt-based hosts
   hosts: "all:!home_assistant:!windows:!linux:!disposable:!recovery_controller:!edge:!vaultwarden:!media:!tailscale_routers"
   gather_facts: false
@@ -67,8 +68,16 @@
         mode: "0600"
         content: >-
           {{ {'collected_at': now().timestamp() | int,
+              'limit': ansible_limit | default(''),
               'hosts': os_patching_hosts | default({}),
-              'not_collected': groups['all'] | difference(['localhost'])
-                               | difference((os_patching_hosts | default({})).keys() | list) | sort}
+              'not_collected': os_patching_missing,
+              'not_collected_groups': dict(os_patching_missing
+                                           | zip(os_patching_missing | map('extract', hostvars, 'group_names')
+                                                 | map('sort') | list))}
              | to_nice_json }}
+      vars:
+        # The hosts of the inventory that gave no result, with their groups: their class says whether one was expected.
+        os_patching_missing: >-
+          {{ groups['all'] | difference(['localhost'])
+             | difference((os_patching_hosts | default({})).keys() | list) | sort }}
       check_mode: false

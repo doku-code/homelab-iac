@@ -1,0 +1,11 @@
+[Unit]
+Description=Once a day: the operating-system patch state of the hosts
+
+[Timer]
+# After the hosts' own apt-daily-upgrade (06:00 plus up to an hour), so the report shows what is left after it.
+OnCalendar=*-*-* 09:00:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

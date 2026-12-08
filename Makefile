@@ -3476,19 +3476,44 @@ netbox-inventory:
 # os-patching-check: offline, the inventory's classes, the guide's table and the playbook's syntax.
 OS_PATCHING_INVENTORY ?= -i ansible/inventories/netbox.yml -i ansible/inventories/proxmox-hosts.yml -i ansible/inventories/pbs.yml
 OS_PATCHING_DIR ?= $(CURDIR)/.local/os-patching
-.PHONY: os-patching-report os-patching-check
+.PHONY: os-patching-report os-patching-report-install os-patching-check
 os-patching-report:
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@set -euo pipefail; umask 077; \
 	if [ -n "$${NETBOX_READ_TOKEN:-}" ]; then export NETBOX_TOKEN="$$NETBOX_READ_TOKEN"; \
 	else case "$(OS_PATCHING_INVENTORY)" in *netbox.yml*) echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1;; esac; fi; \
-	rm -f "$(OS_PATCHING_DIR)/report.json" "$(OS_PATCHING_DIR)/metrics.prom"; rc=0; \
+	rm -f "$(OS_PATCHING_DIR)/report.json" "$(OS_PATCHING_DIR)/metrics.prom"; rc=0; mrc=0; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml \
 	  -e os_patching_report_dir="$(OS_PATCHING_DIR)" $(OS_PATCHING_ARGS) || rc=$$?; \
 	if [ -f "$(OS_PATCHING_DIR)/report.json" ]; then \
-	  $(VENV)/bin/python scripts/os-patching.py metrics "$(OS_PATCHING_DIR)/report.json" --out "$(OS_PATCHING_DIR)/metrics.prom" $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,) || { test "$$rc" -ne 0 || rc=1; }; \
-	else echo "No report written: no metrics" >&2; test "$$rc" -ne 0 || rc=1; fi; \
-	exit $$rc
+	  $(VENV)/bin/python scripts/os-patching.py metrics "$(OS_PATCHING_DIR)/report.json" --out "$(OS_PATCHING_DIR)/metrics.prom" $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,) || mrc=$$?; \
+	else echo "No report written: no metrics" >&2; mrc=1; fi; \
+	if [ "$(OS_PATCHING_PARTIAL_OK)" = yes ]; then \
+	  if [ "$$mrc" -ne 0 ]; then exit "$$mrc"; fi; \
+	  case "$$rc" in 0) ;; 2|4) echo "Partial report: ansible-playbook exited $$rc (a host failed or did not answer; see not_collected)" >&2;; *) exit "$$rc";; esac; \
+	  exit 0; \
+	fi; \
+	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; exit "$$mrc"
+
+# The report once a day, unattended (TASK-132, open item 2 of the guide): a user timer on the workstation, on the
+# pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
+# (scripts/secrets.py run /netbox); no credential is in a unit file or in Git. It pushes the metrics
+# (OS_PATCHING_PUSH=yes) and runs with OS_PATCHING_PARTIAL_OK=yes: a host that failed or did not answer
+# (ansible-playbook exit 2 or 4) is a partial report, not a failed unit. The unit fails when no report was written,
+# when the push failed, or on any other ansible-playbook exit code. Its freshness is its own push
+# (homelab_os_patch_report_timestamp_seconds; alert OsPatchReportStale), not job-success-metric.py, whose
+# AutomationJobStale wants a success every 30 minutes.
+# `systemctl --user list-timers os-patching-report.timer`; log: `journalctl --user -u os-patching-report`.
+#   make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes
+os-patching-report-install:
+	@test "$(OS_PATCHING_TIMER_APPROVED)" = yes || (echo "Approve the daily report timer on this workstation with OS_PATCHING_TIMER_APPROVED=yes" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@command -v phase >/dev/null || (echo "phase must be on PATH when installing" >&2; exit 1)
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):/usr/local/bin:/usr/bin:/bin#" services/os-patching/os-patching-report.service > "$(HOME)/.config/systemd/user/os-patching-report.service"
+	@install -m 0644 services/os-patching/os-patching-report.timer "$(HOME)/.config/systemd/user/os-patching-report.timer"
+	@sudo loginctl enable-linger "$(USER)"
+	@systemctl --user daemon-reload && systemctl --user enable --now os-patching-report.timer
+	@systemctl --user list-timers os-patching-report.timer --no-pager | sed -n 1,2p
 
 os-patching-check:
 	$(ANSIBLE) ansible/playbooks/report-os-patching.yml --syntax-check -i ansible/inventories/homelab.yml

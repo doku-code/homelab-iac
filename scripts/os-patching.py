@@ -5,9 +5,15 @@ report of ansible/playbooks/report-os-patching.yml as bounded metrics.
   os-patching.py table [--check]          write (or check) the generated table of docs/guides/operating-system-patching.md
   os-patching.py metrics REPORT [--out FILE] [--push]
                                           Prometheus text from .local/os-patching/report.json: one series per host and
-                                          measure, labels job, instance and class only (no package name, no version);
+                                          measure, labels job, instance and class only (no package name); two info
+                                          series per host carry its OS and its running and newest kernel as labels;
+                                          `host_collected` is 1 for a host that answered and 0 for one whose class
+                                          expects a result and that gave none (nothing for a host left out by design);
+                                          and the run's own series: its time and its count of hosts per state (a run
+                                          with --limit gives neither those nor the 0s).
                                           --push sends it to VictoriaMetrics' import API (scripts/job_metrics.py;
-                                          OS_PATCHING_METRICS_URL overrides the address, `off` disables the push)
+                                          OS_PATCHING_METRICS_URL overrides the address, `off` disables the push);
+                                          a failed push exits 1 with the reason
 
 Offline except --push. The class of a host is the inventory class one of whose groups the host is in (the report
 carries each host's groups), else the class that names the host; "unclassified" otherwise, which the guide's open list
@@ -109,7 +115,40 @@ def metrics(report: dict, inventory: dict) -> str:
                 continue
             lines.append(f"{PREFIX}{measure}{{{labels}}} {int(bool(value)) if kind == 'bool' else int(value)}")
         lines.append(f"{PREFIX}collected_timestamp_seconds{{{labels}}} {int(report['collected_at'])}")
-    return "\n".join(lines) + ("\n" if lines else "")
+        lines.append(f"{PREFIX}host_collected{{{labels}}} 1")
+        if entry.get("os", "").strip():
+            lines.append(f'{PREFIX}os_info{{{labels},os="{_quote(entry["os"].strip())}"}} 1')
+        kernel = probe.get("kernel") or {}
+        if kernel.get("running"):
+            newest = kernel.get("newest_installed") or "unknown"
+            lines.append(f'{PREFIX}kernel_info{{{labels},running="{_quote(kernel["running"])}",newest="{_quote(newest)}"}} 1')
+    if report.get("limit"):
+        # A run with --limit reached only part of the inventory on purpose: its hosts' series, no absence, no freshness.
+        return "\n".join(lines) + ("\n" if lines else "")
+    states = {"collected": len(report.get("hosts", {})), "not_collected_expected": 0, "not_collected_by_design": 0}
+    groups = report.get("not_collected_groups", {})
+    for host in sorted(report.get("not_collected", [])):
+        name, wanted = expected(host, groups.get(host, []), inventory)
+        if wanted:
+            states["not_collected_expected"] += 1
+            lines.append(f'{PREFIX}host_collected{{job="{JOB}",instance="{host}",class="{name}"}} 0')
+        else:
+            states["not_collected_by_design"] += 1
+    lines.append(f'{PREFIX}report_timestamp_seconds{{job="{JOB}"}} {int(report["collected_at"])}')
+    for state, count in states.items():
+        lines.append(f'{PREFIX}report_hosts{{job="{JOB}",state="{state}"}} {count}')
+    return "\n".join(lines) + "\n"
+
+
+def _quote(value) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def expected(host: str, groups: list[str], inventory: dict) -> tuple[str, bool]:
+    """The host's class, and whether that class expects a result from the report (`collected: true`, or unclassified)."""
+    name = class_of(host, groups, inventory)
+    item = next((c for c in inventory["classes"] if c["id"] == name), None)
+    return name, item is None or bool(item["collected"])
 
 
 def _job_metrics():
@@ -156,7 +195,11 @@ def main(argv: list[str] | None = None) -> int:
         job_metrics = _job_metrics()
         url = job_metrics.url_from("OS_PATCHING_METRICS_URL")
         if url:
-            job_metrics.push(text, url)
+            try:
+                job_metrics.push(text, url)
+            except (OSError, ValueError) as error:
+                print(f"push to {url} failed: {error}", file=sys.stderr)
+                return 1
     return 0
 
 
