@@ -3,11 +3,11 @@ id: TASK-090
 title: helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere
 summary: The chart-render checks of the Plane, Wiki.js and observability tests print SKIPPED or fail outside the workstation because neither the CI base image nor the gate's verified tools carry helm; add it pinned by version and checksum and make those cases required.
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M024
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
 tags:
 - ci
 - merge-gate
@@ -26,7 +26,7 @@ evidence:
 - '2026-12-05 scope widened by the operator: equivalent pinned validation toolchains for the merge gate and Forgejo''s Validate wherever practical (first divergence seen: uutils versus GNU coreutils, TASK-064), and an evaluation of running the gate''s resource-heavy steps on dedicated isolated capacity (the workstation has 9.4 GiB and a gate run with four workers leaves about 1.3 GiB, delaying live operations), keeping the trusted gate, the reviews and credential isolation.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

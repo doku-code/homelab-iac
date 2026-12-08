@@ -7,7 +7,7 @@ status: blocked
 priority: high
 milestone: M024
 created: 2026-12-04
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - program
 depends_on:
@@ -29,7 +29,7 @@ evidence:
 - '2026-12-07: records pass (TASK-114): status blocked: the implementation is merged to main (2026-12-05 line; d4081584 on main) and nothing live may start before the operator''s decisions in program.blockers; worker fields cleared (stopped, merged)'
 program:
   repo: homelab-iac
-  stage: operational-verification
+  stage: planned
   agent: none
   workspace: ''
   branch: ''

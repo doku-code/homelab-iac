@@ -36,7 +36,7 @@ evidence:
 - '2026-12-08 lead, after main d337627b was published (CI and Wiki publication green 12:37Z): the bracket escaping is verified in the stored render. Same three pages read before and after (.local/reviews/wiki-bracket-live-before-op17.out and -after-op17.out): the performance audit page shows its marks [M], [I], [D] in emphasis and in two headings whose anchors are unchanged (discovered-infrastructure-m, compatibility-md); the systemd-resolved reference shows [verified] in a table cell; the Renovate report reference shows [verified: source] in a paragraph and a table cell; no backslash is shown anywhere; every remaining attribute-less span is inside a code block (syntax highlighting: 51, 4 and 10, all inside pre). wiki-verify at 12:38Z: 161 pages, no difference (the table-as-text false positive is gone, no brackets-lost, no escape-not-shown). Earlier the same day after main 0969ec8a: the brace loss on the patching guide was gone. NOT verified: a browser view; a leading heading with brackets and link text with an escaped pair (no page has one).'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   workspace: ''
   branch: ''

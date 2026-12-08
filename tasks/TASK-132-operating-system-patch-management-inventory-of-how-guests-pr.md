@@ -28,7 +28,7 @@ evidence:
 - '2026-12-08 lead: the daily report timer is installed on the workstation (make os-patching-report-install at 11:37Z, next run 2026-12-09 09:14Z) and its first run was started by hand 11:37:48Z to 11:38:08Z: Result=success, ansible exit 4 counted as a partial report, no inventory parse failure, report.json and metrics.prom mode 0600, 16 hosts collected, 5 not collected and expected (the node that is down, its three guests and the backup server), 9 by design; 207 series in VictoriaMetrics. Rules, route and dashboard deployed with the restricted observability-configure at 11:40Z (check first): 126 rules, group os-patching 4 rules inactive, none unhealthy; the dashboard file is on the VM and its address answers the sign-in redirect. Found at install: the rendered unit was written 0664 (the callers umask): corrected by hand and fixed in the recipe (install -m 0644 from the pipe, test assertion). NOT verified: the board in a browser; the first scheduled run.'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''

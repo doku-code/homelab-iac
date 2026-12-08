@@ -51,7 +51,7 @@ evidence:
 - '2026-12-08 lead: round 1 reviewed (two majors: the versions container could fail the Job; false drift for 12 h after a bump), round 2 reviewed: mergeable yes, safe to sync yes (.local/reviews/131-version-visibility-review.md, -review-r2.md). The lead''s pre-gate run on the candidate found tests/versions.py listening on loopback without the gate''s skip convention (tests/merge-gate.py check_real_workflows failed); round 3 fixes it and the lead read the diff. Not deployed: a manual Renovate run on 2026-12-08 07:18Z (preset v1.2.0, before this change) exhausted k3s-server-03 (node-wide OOM, API away 07:19:27Z to 07:22:08Z); Renovate''s schedule is held by hand (Argo CD automated sync off, CronJob suspended, annotation homelab.doku-lab.net/hold) and the live verification of this task waits for memory headroom on the k3s servers. The CronJob now carries a required anti-affinity against OpenProject''s web pod and a 1536Mi request (tests/renovate.py).'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''

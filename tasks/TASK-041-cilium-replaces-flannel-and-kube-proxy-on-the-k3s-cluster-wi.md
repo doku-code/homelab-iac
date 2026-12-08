@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M004
 created: 2026-12-01
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [k3s, cilium, hubble, network]
 depends_on: []
 related: [INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12]
@@ -19,7 +19,7 @@ verification_commands: [make k3s-cluster-check, make authentik-check, make obser
 evidence: []
 program:
   repo: Homelab/homelab-iac
-  stage: planned
+  stage: implementation
   agent: none
   ci: none
   blockers: []

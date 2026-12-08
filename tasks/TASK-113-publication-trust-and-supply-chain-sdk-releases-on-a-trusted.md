@@ -7,7 +7,7 @@ status: in-progress
 priority: critical
 milestone: M027
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - security
 - ci
@@ -35,7 +35,8 @@ program:
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator: revocation of the token behind PACKAGE_PUBLISH_TOKEN and PACKAGE_PUBLISH_USER'
   authorization: "granted 2026-12-07: the operator's directive 'Post-Migration Engineering Assurance, Shared Engineering Standards and Performance Optimization' and ADR-021 (routine engineering; no destructive cleanup; approval boundaries unchanged)"
   workstream: Security and Recovery
 ---

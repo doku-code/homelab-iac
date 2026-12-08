@@ -38,7 +38,7 @@ evidence:
 - '2026-12-08 05:14Z: round 2 reviewed: mergeable (one nit: the node-card rule compares facts with digits only). Config digest recomputed on the merge with TASK-127''s card change (32d4b9517a6b8426, the test''s own algorithm)'
 program:
   repo: homelab-iac
-  stage: implementation
+  stage: operational-verification
   agent: 'claude-worker session, claude-opus-5-5 at medium, 2026-12-08'
   workspace: /srv/agent-work/task-133-homepage-audit
   branch: worktree-task-133-homepage-audit

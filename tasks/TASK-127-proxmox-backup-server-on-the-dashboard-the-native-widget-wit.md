@@ -3,7 +3,7 @@ id: TASK-127
 title: "Proxmox Backup Server on the dashboard: the native widget with a read-only identity, and backup monitoring with alerts"
 summary: "The PBS card still says 'being installed' and shows nothing: state of TASK-066 read live, Homepage's proxmoxbackupserver widget with an audit-only token from Phase, freshness and failure alerts from PBS's own API and exporters"
 type: task
-status: planned
+status: blocked
 priority: high
 milestone: M023
 created: 2026-12-08
@@ -22,14 +22,15 @@ evidence:
 - '2026-12-08 05:15Z: round 4 merged in the candidate (review: mergeable, one nit kept as an open item: no follow-up message when a good token came with an extra key). Observability VM configured from main b7767686 (restricted start, rc=0, changed=3): 116 rules loaded, the nine PBS rules among them; the backup dashboard copied. The card itself still waits for the server''s installation (step 6 is the operator''s) and its token (make homepage-pbs-token)'
 program:
   repo: homelab-iac
-  stage: planned
+  stage: operational-verification
   agent: none
   workspace: ''
   branch: ''
   pr: ''
   ci: none
   artifacts: []
-  blockers: []
+  blockers:
+  - 'operator: the PBS installation (TASK-066 step 6), then make homepage-pbs-token'
   authorization: 'granted 2026-12-08: the directive N of the operator (engineering integration, platform polish and software lifecycle), saved under .local/reviews/directives; approval boundaries unchanged except the decommissioning of Plane within its stated prerequisites'
   workstream: Security and Recovery
 ---

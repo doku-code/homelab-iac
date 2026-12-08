@@ -103,6 +103,7 @@ gantt
 | TASK-094 | high | M025 | [OpenProject engineering structure as code: project hierarchy, types, statuses, workflows, roles, custom fields, saved queries and boards](../tasks/TASK-094-openproject-engineering-structure-as-code-project-hierarchy.md) |
 | TASK-095 | high | M025 | [Migration tooling: task records, relations, comments and attachments into OpenProject with a durable identity mapping](../tasks/TASK-095-migration-tooling-task-records-relations-comments-and-attach.md) |
 | TASK-096 | high | M025 | [Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](../tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) |
+| TASK-097 | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) |
 | TASK-099 | high | M026 | [Platform service inventory and remediation matrix: every deployed service against Homepage, DNS, routes, Authentik, NetBox and monitoring](../tasks/TASK-099-platform-service-inventory-and-remediation-matrix-every-depl.md) |
 | TASK-100 | high | M026 | [Homepage audit and corrections: every card a usable destination (Hubble, Garage, Plane as legacy, OpenProject) and a test that keeps it so](../tasks/TASK-100-homepage-audit-and-corrections-every-card-a-usable-destinati.md) |
 | TASK-101 | high | M026 | [Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](../tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) |
@@ -110,20 +111,27 @@ gantt
 | TASK-103 | high | M026 | [Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](../tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) |
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
 | TASK-106 | high | M023 | [pve-core: unexplained freeze of 2026-12-06 and the corosync retransmissions since 2026-12-01](../tasks/TASK-106-pve-core-unexplained-freeze-of-2026-12-06-and-the-corosync-r.md) |
+| TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
 | TASK-109 | high | M027 | [SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](../tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md) |
 | TASK-110 | high | M027 | [Shared engineering toolkit: repository archetypes, document templates, release notes and pull request conventions, versioned and adopted](../tasks/TASK-110-shared-engineering-toolkit-repository-archetypes-document-te.md) |
 | TASK-111 | high | M027 | [Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](../tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) |
 | TASK-112 | high | M027 | [CI performance reporting, history in VictoriaMetrics and regression detection across the repositories](../tasks/TASK-112-ci-performance-reporting-history-in-victoriametrics-and-regr.md) |
+| TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
 | TASK-115 | high | M027 | [k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) |
 | TASK-116 | high | M027 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) |
 | TASK-117 | high | M027 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) |
 | TASK-118 | high | M024 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) |
 | TASK-119 | high | M024 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) |
+| TASK-123 | high | M027 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) |
+| TASK-126 | high | M025 | [Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](../tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) |
 | TASK-128 | high | M017 | [Wiki.js 3.5.0 to the current release through Renovate: the lifecycle's first end-to-end proof](../tasks/TASK-128-wiki-js-3-5-0-to-the-current-release-through-renovate-the-li.md) |
 | TASK-130 | high | M017 | [Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](../tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) |
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) |
 | TASK-083 | medium | M019 | [Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](../tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) |
 | TASK-088 | medium | M017 | [Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](../tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) |
+| TASK-090 | medium | M024 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](../tasks/TASK-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the.md) |
+| TASK-098 | medium | M025 | [Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal](../tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md) |
+| TASK-122 | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) |
 | TASK-129 | medium | M026 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](../tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) |
 | TASK-131 | medium | M017 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](../tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) |
 | TASK-132 | medium | M027 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](../tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) |
@@ -138,6 +146,7 @@ gantt
 | TASK-043 | high | M015 | [Phase on its own VM: mgmt-secrets-01 under Docker Compose behind the edge pair](../tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md) |
 | TASK-078 | high | M024 | [General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](../tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md) |
 | TASK-105 | high | M023 | [Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk](../tasks/TASK-105-hardware-maintenance-of-2026-12-06-proxmox-boot-disks-guest.md) |
+| TASK-127 | high | M023 | [Proxmox Backup Server on the dashboard: the native widget with a read-only identity, and backup monitoring with alerts](../tasks/TASK-127-proxmox-backup-server-on-the-dashboard-the-native-widget-wit.md) |
 | TASK-030 | medium | M013 | [NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](../tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) |
 | TASK-035 | medium | M010 | [Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](../tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) |
 | TASK-036 | medium | M010 | [Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) |
@@ -151,12 +160,6 @@ gantt
 |----|----------|-----------|-------|
 | TASK-003 | high | M010 | [Service dependency, network/DNS and data/backup map](../tasks/TASK-003-service-dependency-and-data-map.md) |
 | TASK-079 | high | M024 | [CI runtime images and caching: prebuilt, digest-pinned tools instead of per-run installation](../tasks/TASK-079-ci-runtime-images-and-caching-prebuilt-digest-pinned-tools-i.md) |
-| TASK-097 | high | M025 | [Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) |
-| TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
-| TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
-| TASK-123 | high | M027 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) |
-| TASK-126 | high | M025 | [Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](../tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) |
-| TASK-127 | high | M023 | [Proxmox Backup Server on the dashboard: the native widget with a read-only identity, and backup monitoring with alerts](../tasks/TASK-127-proxmox-backup-server-on-the-dashboard-the-native-widget-wit.md) |
 | TASK-004 | medium | M012 | [Representative PBS restore test](../tasks/TASK-004-pbs-representative-restore.md) |
 | TASK-011 | medium | M012 | [SOPS + age bootstrap secrets](../tasks/TASK-011-sops-age-bootstrap-secrets.md) |
 | TASK-012 | medium | M012 | [Independent bootstrap and recovery runbook](../tasks/TASK-012-bootstrap-and-recovery-runbook.md) |
@@ -167,9 +170,6 @@ gantt
 | TASK-081 | medium | M024 | [Runner observability: host metrics, Forgejo Actions queue and duration metrics, dashboard and alerts](../tasks/TASK-081-runner-observability-host-metrics-forgejo-actions-queue-and.md) |
 | TASK-082 | medium | M024 | [CI throughput verification: representative concurrent workloads against the baseline](../tasks/TASK-082-ci-throughput-verification-representative-concurrent-workloa.md) |
 | TASK-084 | medium | M019 | [Windmill form for the disposable VM workflow (same versioned entry point)](../tasks/TASK-084-windmill-form-for-the-disposable-vm-workflow-same-versioned.md) |
-| TASK-090 | medium | M024 | [helm in the CI base image and the merge gate's tools, so the chart-render checks run everywhere](../tasks/TASK-090-helm-in-the-ci-base-image-and-the-merge-gate-s-tools-so-the.md) |
-| TASK-098 | medium | M025 | [Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal](../tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md) |
-| TASK-122 | medium | M024 | [Orphan terraform-provider processes after interrupted validation and test runs](../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) |
 | TASK-072 | low | M023 | [Central Valkey for k3s applications: NetBox and Plane leave their own instances](../tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) |
 | TASK-075 | low | M023 | [Retire legacy definitions of deleted data servers: Windmill Compose, tfstate and Garage roles](../tasks/TASK-075-retire-legacy-definitions-of-deleted-data-servers-windmill-c.md) |
 | TASK-076 | low | M023 | [Per-application connection limits on the shared PostgreSQL](../tasks/TASK-076-per-application-connection-limits-on-the-shared-postgresql.md) |
@@ -258,3 +258,4 @@ gantt
 - TASK-044 — Vaultwarden in its own container: mgmt-vault-01 behind the edge pair
 - TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01
 - TASK-105 — Hardware maintenance of 2026-12-06: Proxmox boot disks, guest storage per node, TrueNAS fast-pool and boot disk
+- TASK-127 — Proxmox Backup Server on the dashboard: the native widget with a read-only identity, and backup monitoring with alerts
