@@ -219,8 +219,9 @@ PLAIN_HTTP = {"adguard.doku-lab.net": "AdGuard Home serves its own interface on 
 # Services retired from the dashboard: no card may name or open them.
 RETIRED = {"plane": "OpenProject replaced it (TASK-126)", "plex": "card removed by the operator (c72c8fb)"}
 
-# Machines a card may not name or watch until their task is completed: they are defined in Git, not deployed.
-PENDING = {"ci-runner-02": "TASK-078"}
+# Machines defined in Git but not deployed: no card may name or watch them. The change that deploys one removes its
+# entry here (static on purpose: the backlog's state is not read from tasks/, which becomes frozen history).
+PENDING = {"ci-runner-02": "TASK-078 deploys the pool runner"}
 
 # Cards whose text another task owns at the moment: exempt from the placeholder rule only, with the task.
 PLACEHOLDER_OWNED = {"pbs-service": "TASK-127 reworks the PBS card (native widget, state from NetBox)"}
@@ -231,20 +232,34 @@ RAW_ADDRESS = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 ICON = re.compile(r"[a-z0-9-]+\.png")  # the dashboard-icons family, PNG, as Homepage resolves "<name>.png"
 
 
-def task_status(task_id):
-    (path,) = (ROOT / "tasks").glob(f"{task_id}-*.md")
-    return re.search(r"^status: *(\S+)", path.read_text(), re.M).group(1)
-
-
 def wiki_pages():
-    """The wiki's page paths (scripts/wiki-export.py page_path: lowercased, underscores as hyphens, no extension) of
-    the documents under docs/ that are not marked private."""
+    """The page paths the wiki really publishes from this repository, by the exporter's own rules
+    (scripts/wiki-export.py: sources() with its exclusions and private pages, page_path(), and a page that looks like
+    it holds a credential stops the export, so it is never a page either)."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("wiki_export", ROOT / "scripts/wiki-export.py")
+    export = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(export)
     pages = set()
-    for path in (ROOT / "docs").rglob("*.md"):
-        if re.search(r"^visibility: *private", path.read_text(errors="replace"), re.M | re.I):
+    for source in export.sources(ROOT):
+        if source == "README.md":
+            continue  # the repository's home page, not a path under docs/
+        try:
+            export.check_sensitive(source, export.content(ROOT, source) or "")
+        except ValueError:
             continue
-        pages.add(str(path.relative_to(ROOT).with_suffix("")).lower().replace("_", "-"))
+        pages.add(export.page_path(source))
     return pages
+
+
+# A node card prints facts of NetBox's record: sizes with their unit and model names (letters and digits). The words
+# around them may differ, so a wording edit of inventory.yaml ("GiB" for "GB", another order) does not fail this test.
+FACT = re.compile(r"\b\d+(?:\.\d+)?\s*(?:gb|tb|threads|cores)\b|\b(?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9-]{3,}\b")
+
+
+def facts(text):
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s*(g|t)i?b\b", r"\1 \2b", text.lower())
+    return {re.sub(r"\s+", " ", fact) for fact in FACT.findall(text)}
 
 
 def node_hardware(sources, nodes):
@@ -254,7 +269,7 @@ def node_hardware(sources, nodes):
     return {card_id: devices.get(keys.get(key), "") for card_id, key in nodes.items()}
 
 
-def card_content(entries, dns, hardware, sources, pending_open, pages):
+def card_content(entries, dns, hardware, sources, pending, pages):
     """The text and link of every card; returns the failures."""
     failures = []
     watched = " ".join(json.dumps(check) for check in sources["services"].values())
@@ -288,12 +303,14 @@ def card_content(entries, dns, hardware, sources, pending_open, pages):
             if re.search(rf"\b{word}\b", text):
                 failures.append(f"{card_id}: names the retired {word} ({reason})")
         if card_id in hardware:
-            for part in description.split(" · "):
-                if part.lower() not in hardware[card_id].lower():
-                    failures.append(f"{card_id}: {part!r} is not in NetBox's record of the node (services/netbox/inventory.yaml)")
-    for machine, task in pending_open.items():
+            printed, recorded = facts(description), facts(hardware[card_id])
+            if not printed:
+                failures.append(f"{card_id}: a node card's description gives its hardware from NetBox's record; {description!r} gives none")
+            for fact in sorted(printed - recorded):
+                failures.append(f"{card_id}: {fact!r} is not in NetBox's record of the node (services/netbox/inventory.yaml)")
+    for machine, reason in pending.items():
         if machine in watched or any(machine in str(card.get("description", "")) for card in entries.values()):
-            failures.append(f"{machine}: on the dashboard but not deployed ({task} is not completed)")
+            failures.append(f"{machine}: on the dashboard but not deployed ({reason}; remove it from PENDING in that change)")
     return failures
 
 
@@ -317,8 +334,12 @@ def card_content_self_test():
     assert any("dated" in f for f in failures(description="joined on 2026-11-24"))
     assert any("names a machine" in f for f in failures(description="Pool ci-runner-02"))
     assert any("retired plane" in f for f in failures(name="Plane"))
-    assert any("NetBox" in f for f in card_content({"a-service": dict(good, description="Intel i7 · DNS")}, dns,
-                                                   {"a-service": "Intel i7, 32 GB RAM"}, sources, {}, pages))
+    node = {"a-service": "Intel Core i7-11700, 32 GB RAM, 1 TB NVMe for the guests"}
+    assert card_content({"a-service": dict(good, description="Core i7-11700 · 32 GiB RAM · 1 TB NVMe")}, dns, node, sources, {}, pages) == []
+    assert any("'64 gb' is not in NetBox" in f for f in card_content({"a-service": dict(good, description="i7-11700 · 64 GB RAM")},
+                                                                     dns, node, sources, {}, pages))
+    assert any("'k3s' is not in NetBox" in f for f in card_content({"a-service": dict(good, description="k3s · DNS")}, dns, node, sources, {}, pages))
+    assert any("gives none" in f for f in card_content({"a-service": dict(good, description="Storage · DNS")}, dns, node, sources, {}, pages))
     assert any("not deployed" in f for f in card_content({"a-service": good}, dns, {}, {"services": {"r": {"instances": ["ci-runner-02"]}}},
                                                          {"ci-runner-02": "TASK-078"}, pages))
 
@@ -332,6 +353,9 @@ def members_status():
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
     adguard, hubble = sources["adguard"], sources["hubble"]
     assert adguard["kind"] == "urls" and set(adguard["urls"]) == {"dns-01", "dns-02"}, "both resolvers, not the shared address only"
+    # The same pair the guests resolve with (ansible/roles/internal_resolvers): when the resolvers move, both move.
+    pair = yaml.safe_load((ROOT / "ansible/roles/internal_resolvers/defaults/main.yml").read_text())["internal_resolvers_servers"]
+    assert [urlsplit(adguard["urls"][name]).hostname for name in ("dns-01", "dns-02")] == [str(a) for a in pair], (adguard["urls"], pair)
     answering = {"http://192.168.0.70/login.html"}
     server.check_service = lambda check: {"online": check["url"] in answering}
     one = server.check_urls(adguard)
@@ -370,8 +394,7 @@ def main():
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())
     dns = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     failures = check(hosts, entries, health, nodes, sources, dns, service_dirs())
-    pending_open = {machine: task for machine, task in PENDING.items() if task_status(task) != "completed"}
-    failures += card_content(entries, dns, node_hardware(sources, nodes), sources, pending_open, wiki_pages())
+    failures += card_content(entries, dns, node_hardware(sources, nodes), sources, PENDING, wiki_pages())
     if failures:
         print("FAIL: service integration contract\n  " + "\n  ".join(failures))
         sys.exit(1)
