@@ -488,10 +488,11 @@ def rules_behaviour(http, dns, by_host):
         t["labels"]["host"] + t["labels"]["path"] for t in http if t["name"] in cluster_sign_in}
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"]
     # A door down never holds a changed DNS answer (the DNS probes go through no door).
-    changed = next(t for t in dns if t["labels"]["host"] == "wiki" + DOMAIN)
-    found = alerts(rules, probe_series(http, dns, failing=edge, dns_failing={changed["name"]}, status=0)
+    behind = {name: next(t for t in dns if t["labels"]["door"] == name) for name in ("edge", "cluster")}
+    every_http = {t["name"] for t in http}
+    found = alerts(rules, probe_series(http, dns, failing=every_http, dns_failing={t["name"] for t in behind.values()}, status=0)
                    + [door("edge", False), door("cluster", False), door("dns", True)])
-    assert "AccessDnsAnswerChanged" in [a["alertname"] for a in delivered(found, inhibit)]
+    assert sorted(a["door"] for a in delivered(found, inhibit) if a["alertname"] == "AccessDnsAnswerChanged") == ["cluster", "edge"]
     # The cluster's ingress down: ClusterIngressDown alone.
     cluster = {t["name"] for t in http if t["labels"]["door"] == "cluster"}
     found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True)])
