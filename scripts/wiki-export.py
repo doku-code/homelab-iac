@@ -1003,7 +1003,9 @@ def inline_texts(text):
         if code and (blank or indent >= floor + 4):
             continue
         code = False
-        if not blank and blank_before and indent >= floor + 4 and "\t" not in line[:indent + 1]:  # indented code
+        # indented code: four spaces past the container where no paragraph is open (after a blank line, or directly
+        # after a heading, a table, a fence, a definition or an HTML block, none of which a line can continue)
+        if not blank and (blank_before or not block) and indent >= floor + 4 and "\t" not in line[:indent + 1]:
             close()
             code = True
             continue

@@ -1338,6 +1338,12 @@ def bracket_rule():
         "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
         # A blockquote interrupts a paragraph: the definition it opens with counts, the links that use it stay links.
         "definition opening a blockquote after a paragraph": "para\n> [r]: /docs/a\n\nUse [r] and [t][r].",
+        # An indented line right after a block no line continues is indented code, blank line or not.
+        "indented code after a heading": "## H\n    [code]",
+        "indented code after a table": "| A |\n|---|\n| 1 |\n    [code]",
+        "indented code after a fence": "```\nx\n```\n    [code]",
+        "indented code after a definition": "[r]: /docs/a\n    [code]",
+        "indented code after an HTML block": "<?php x ?>\n    [code]",
     }
     for name, (text, written) in converted.items():
         assert form(text) == written, (name, form(text))
