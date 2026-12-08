@@ -995,6 +995,84 @@ ci-runner-pool-configure:
 	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
 
+# ─────────────────────────────────────────────
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md, OpenTofu on doku-tofu-modules v1.2.0):
+# validation-01, VM 305 at .35 on pve-compute, where the lead runs the gate's steps units over SSH. No credential on
+# it, no Forgejo runner. Order of a first deployment:
+#   make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes VALIDATION_GUEST_AVAILABLE_MIB=<fresh read> MGMT_INPUT_SOURCE=…
+#   make validation-guest-apply VALIDATION_GUEST_APPLY_APPROVED=yes VALIDATION_GUEST_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make validation-guest-hostkeys
+#   make validation-guest-configure VALIDATION_GUEST_CONFIGURE_APPROVED=yes VALIDATION_GUEST_DRIVER_KEY=<.pub> VALIDATION_GUEST_ANSIBLE_ARGS=--check
+#   make validation-guest-configure VALIDATION_GUEST_CONFIGURE_APPROVED=yes VALIDATION_GUEST_DRIVER_KEY=<.pub>
+# ─────────────────────────────────────────────
+VALIDATION_GUEST_DIR := terraform/stacks/validation-guest
+VALIDATION_GUEST_PLAN := validation-guest.tfplan
+# The memory preflight (scripts/ci-runner-pool-preflight.py on the saved plan: every guest's configured maximum on
+# pve-compute plus this one, against the node less 3 GiB). enforce: a refusal stops the plan. report: it is printed and
+# the plan kept; only with the operator's word that the configured maxima may exceed the node (the guide says when).
+VALIDATION_GUEST_PREFLIGHT ?= enforce
+
+.PHONY: validation-guest-check validation-guest-plan validation-guest-apply validation-guest-hostkeys validation-guest-configure
+
+validation-guest-check:
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,validation-guest); d="$(DEPLOY_RUNNER_CHECK_DATA)/validation-guest"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-validation-guest.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/validation-guest.py
+
+validation-guest-plan:
+	@test "$(VALIDATION_GUEST_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 305, 192.168.0.35, reserved in NetBox), then set VALIDATION_GUEST_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	@printf '%s' "$(VALIDATION_GUEST_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set VALIDATION_GUEST_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/validation-guest.md)" >&2; exit 1)
+	@case "$(VALIDATION_GUEST_PREFLIGHT)" in enforce|report) ;; *) echo "VALIDATION_GUEST_PREFLIGHT is enforce or report" >&2; exit 1;; esac
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfvars" || (echo "Create the private $(VALIDATION_GUEST_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfstate" || test "$(VALIDATION_GUEST_NEW_STATE)" = yes || (echo "No $(VALIDATION_GUEST_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (VALIDATION_GUEST_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" || mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.previous.tfplan"
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) plan -input=false -var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) -out=$(VALIDATION_GUEST_PLAN))
+	$(call NETBOX_ALLOCATION,validation-guest,$(VALIDATION_GUEST_PLAN))
+	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/validation-guest-plan.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) show -json $(VALIDATION_GUEST_PLAN) > "$$json"
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/validation-guest-plan.json) || \
+	  { rm -f "$(CURDIR)/.local/validation-guest-plan.json"; \
+	    if [ "$(VALIDATION_GUEST_PREFLIGHT)" = report ]; then echo "preflight refused; kept by VALIDATION_GUEST_PREFLIGHT=report (record the operator's word)" >&2; \
+	    else mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.refused.tfplan"; exit 1; fi; }
+	@rm -f "$(CURDIR)/.local/validation-guest-plan.json"
+	@shasum -a 256 "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)"
+
+# Mutates the doku-lab cluster (validation-01 on pve-compute): only with explicit approval of the exact saved plan.
+validation-guest-apply:
+	@test "$(VALIDATION_GUEST_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: VALIDATION_GUEST_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(VALIDATION_GUEST_PLAN_SHA256)" || (echo "Supply VALIDATION_GUEST_PLAN_SHA256 as printed by make validation-guest-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(VALIDATION_GUEST_PLAN_SHA256)' '$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) apply -input=false $(VALIDATION_GUEST_PLAN))
+	@mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.applied.tfplan"
+	@chmod 0600 "$(VALIDATION_GUEST_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(VALIDATION_GUEST_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+validation-guest-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory | \
+	jq -r '.all.children.validation_guest.hosts | to_entries[] | select(.value.proxmox_node == "pve-compute") | "192.168.0.14 \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# No secret: the driving account's public key file (the lead keeps the private half in .local/). VALIDATION_GUEST_ANSIBLE_ARGS
+# adds arguments to ansible-playbook, e.g. --check (a dry run). Do not run it while a gate runs on the guest (the provider
+# mirror's prune).
+validation-guest-configure:
+	@test "$(VALIDATION_GUEST_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the validation guest with VALIDATION_GUEST_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -f "$(VALIDATION_GUEST_DRIVER_KEY)" || (echo "Set VALIDATION_GUEST_DRIVER_KEY to the driving account's public key file (ssh-ed25519 .pub)" >&2; exit 1)
+	@case "$(VALIDATION_GUEST_DRIVER_KEY)" in *.pub) ;; *) echo "VALIDATION_GUEST_DRIVER_KEY must name the .pub file, never the private key" >&2; exit 1;; esac
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/validation-guest-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-validation-guest.yml --diff \
+	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
+
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
 # root-owned approval file the wrapper requires before `apply`.
