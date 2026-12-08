@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [10ff715aeb23](https://git.doku-lab.net/Homelab/homelab-iac/commit/10ff715aeb239e8e06c7cb5f160730d98c3eceec). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [0969ec8af804](https://git.doku-lab.net/Homelab/homelab-iac/commit/0969ec8af804ed078a7d8747143663a313915c53). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -19,7 +19,7 @@ What runs, where it answers and how to sign in.
 - [Service catalog](/docs/hubs/service-catalog): Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - [Network and names](/docs/hubs/network-map): Which name answers where: the LAN's DNS answers, the shared addresses and the route behind each name.
 - [Identity and secrets map](/docs/hubs/identity-and-secrets-map): Who signs in where and through what, and which secret-store path feeds which deployment.
-- By topic: [Platform services](/domains/services) (33)
+- By topic: [Platform services](/domains/services) (35)
 
 ## Operating the platform
 
@@ -40,11 +40,11 @@ The DokuLab repositories, their published releases and how the program builds th
 - [DokuLab engineering program](/docs/architecture/dokulab-program): Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the Dok…
 - [CI/CD map](/docs/hubs/ci-cd-map): The Forgejo workflows, what starts them, which runner executes them and the checks they run.
 - [Engineering orchestration](/docs/guides/engineering-orchestration): How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resum…
-- By topic: [Work tracking and orchestration](/domains/plane) (19) · [SDK catalog and interfaces](/domains/sdk) (36)
+- By topic: [Work tracking and orchestration](/domains/plane) (19) · [SDK catalog and interfaces](/domains/sdk) (38)
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [10ff715aeb23](https://git.doku-lab.net/Homelab/homelab-iac/commit/10ff715aeb239e8e06c7cb5f160730d98c3eceec) | live, public | 113 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [0969ec8af804](https://git.doku-lab.net/Homelab/homelab-iac/commit/0969ec8af804ed078a7d8747143663a313915c53) | live, public | 115 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | public | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
