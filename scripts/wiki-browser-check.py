@@ -15,8 +15,8 @@ scripts/wiki-admin.py signs in). Firefox runs with a fresh profile under a direc
 listens on a fixed loopback port (PORT): when that is taken the check stops and says so. Standard library only
 (WebDriver over HTTP to the installed geckodriver). Writes facts.json and screenshots to .local/wiki-browser/.
 
-FAILS (exit 1) on: a page that does not settle; "This page does not exist" outside the page's content, on a page or
-a menu address; a page whose source has a Mermaid fence showing no diagram; a Mermaid
+FAILS (exit 1) on: a page that does not settle; "This page does not exist" outside the page's content, or no content
+or an empty one, on a page or a menu address; a page whose source has a Mermaid fence showing no diagram; a Mermaid
 diagram without a drawing; a table whose rows show as pipe text; a code block without its text; a visible backslash
 before a bracket; a <br> in a paragraph or list item (a soft line break shown as a break); the theme's four colours (text, link,
 code block, table head) differing from the palette; an anonymous visitor not sent to the sign-in; the Authentik
@@ -79,6 +79,12 @@ def mermaid_pages(paths, root=ROOT):
             and re.search(r"^ {0,3}(`{3,}|~{3,})\s*mermaid\b", (root / f"{path}.md").read_text(), re.M)}
 
 
+def no_content(page):
+    """Whatever the wiki says about it: a page whose content container is missing or holds no text is not a page."""
+    return ("no page content (.page-contents absent): a missing page whose notice the check did not recognise"
+            if not page.get("hasContent") else "the page content (.page-contents) holds no text")
+
+
 def evaluate(facts, colours, authentik=AUTHENTIK, diagram_pages=()):
     """The failures the recorded facts show: [(where, kind, detail)], empty when the wiki reads as it should.
     diagram_pages: the pages whose source has a Mermaid fence, so that a diagram shown some other way does not pass."""
@@ -99,6 +105,8 @@ def evaluate(facts, colours, authentik=AUTHENTIK, diagram_pages=()):
             failures.append((where, "unsettled", "the page did not settle (its text kept changing or a spinner showed)"))
         if page.get("notFoundOutside"):
             failures.append((where, "not-found", "the wiki answers \"This page does not exist\""))
+        elif not page.get("hasContent") or not page.get("contentText"):
+            failures.append((where, "no-content", no_content(page)))
         if where[1:] in diagram_pages and not page.get("diagrams") and not page.get("mermaidAsCode"):
             failures.append((where, "diagram", "its source has a Mermaid fence, the page shows no diagram block"))
         if page.get("diagrams", 0) > page.get("drawn", 0) or page.get("mermaidAsCode", 0):
@@ -130,6 +138,8 @@ def evaluate(facts, colours, authentik=AUTHENTIK, diagram_pages=()):
             failures.append((f"menu {where}", "unsettled", "the menu address did not settle"))
         if page.get("notFoundOutside"):
             failures.append((f"menu {where}", "not-found", "the menu address answers \"This page does not exist\""))
+        elif not page.get("hasContent") or not page.get("contentText"):
+            failures.append((f"menu {where}", "no-content", no_content(page)))
     if not facts.get("menu"):
         failures.append(("(menu)", "menu", "the side menu held no address to check"))
     return failures
@@ -162,6 +172,7 @@ const lines = (e, drop) => { const c = e.cloneNode(true); c.querySelectorAll(dro
 return {
   path: location.pathname, title: document.title,
   hasContent: !!document.querySelector('.page-contents'),
+  contentText: (document.querySelector('.page-contents') || {innerText: ''}).innerText.trim().length,
   notFoundOutside: /this page does not exist/i.test(outside.join(' ').replace(/\s+/g, ' ')),
   diagrams: diagrams.length,
   drawn: diagrams.filter(d => (d.shadowRoot && d.shadowRoot.querySelector('svg')) || d.querySelector('svg')).length,
@@ -231,7 +242,10 @@ def left_behind(parent=None, age=600):
     parent = parent or profile_parent()
     gone = []
     for stale in parent.glob("wiki-browser-check-*"):
-        if stale.is_dir() and not stale.is_symlink() and stale.owner() == Path.home().owner() and time.time() - stale.stat().st_mtime > age:
+        if stale.is_symlink() or not stale.is_dir():
+            continue  # a link is not followed: what it points to is not this tool's
+        status = stale.lstat()
+        if status.st_uid == os.getuid() and time.time() - status.st_mtime > age:
             shutil.rmtree(stale, ignore_errors=True)
             gone.append(stale.name)
     return gone
@@ -265,6 +279,9 @@ class Browser:
             session = self.wd("POST", "/session", caps)
             self.sid = session["sessionId"]
             profile = str((session.get("capabilities") or {}).get("moz:profile") or "")
+            # A collision guard, not a defence against a hostile local process (which can name any profile): it stops
+            # a run that reached another run's or account's geckodriver. Compared by path components, so a sibling
+            # `<root>-x/...` is not under the root.
             if not profile or self.profiles.resolve() not in Path(profile).resolve().parents:
                 self.sid = None  # not ours: nothing more is sent to it, not even the end of its session
                 raise Stop(f"the WebDriver on port {PORT} runs a profile outside this run's ({profile or 'none named'}): "
@@ -380,7 +397,7 @@ def visit(browser, base, pages, secret, admin, facts):
     for href in browser.js(MENU):
         browser.go(base + href)
         found = browser.facts(20)
-        facts["menu"][href] = {k: found.get(k) for k in ("path", "title", "hasContent", "notFoundOutside", "settled_s")}
+        facts["menu"][href] = {k: found.get(k) for k in ("path", "title", "hasContent", "contentText", "notFoundOutside", "settled_s")}
 
 
 def drive(base, pages, secret, admin):

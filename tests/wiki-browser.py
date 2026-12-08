@@ -22,7 +22,7 @@ loader.loader.exec_module(check)
 PALETTE = {"text": "#EDECE9", "link": "#8FA8BF", "code": "#1B1B19", "table-head": "#30302E"}
 SECRET = "s3cret-Pass\\word"
 
-PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "hasContent": True, "notFoundOutside": False, "diagrams": 1, "drawn": 1, "diagramErrors": [],
+PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "hasContent": True, "contentText": 1200, "notFoundOutside": False, "diagrams": 1, "drawn": 1, "diagramErrors": [],
         "mermaidAsCode": 0, "pipeRows": 0, "tables": 3, "code": 4, "emptyCode": 0, "backslashBrackets": 0,
         "paragraphBreaks": 0, "settled_s": 2.5,
         "colours": {"text": "rgb(237, 236, 233)", "link": "rgb(143, 168, 191)", "code": "rgb(27, 27, 25)",
@@ -30,7 +30,8 @@ PAGE = {"path": "/docs/guides/wiki", "title": "Wiki", "hasContent": True, "notFo
 GOOD = {"anonymous": {"path": "/login", "signInShown": True}, "sso": {"control": "Authentik", "host": "auth.doku-lab.net"},
         "pages": {"docs/guides/wiki": PAGE, "": {**PAGE, "path": "/", "colours": {"text": "rgb(237, 236, 233)", "link": None,
                                                                                   "code": None, "table-head": None}}},
-        "menu": {"/docs": {"path": "/docs", "title": "Docs", "hasContent": True, "notFoundOutside": False, "settled_s": 1.0}}}
+        "menu": {"/docs": {"path": "/docs", "title": "Docs", "hasContent": True, "contentText": 300, "notFoundOutside": False,
+                           "settled_s": 1.0}}}
 
 
 def page(**change):
@@ -42,7 +43,9 @@ def page(**change):
 # One fixture per failure the brief names, each with the one kind it must report.
 FAILURES = {
     "unsettled": page(settled_s=None),
-    "not-found": page(hasContent=False, notFoundOutside=True),
+    "not-found": page(hasContent=False, contentText=0, notFoundOutside=True),
+    # The notice not recognised (another wording, or inside the content container): no content still fails.
+    "no-content": page(hasContent=False, contentText=0),
     "diagram": page(drawn=0, diagramErrors=["Parse error on line 3"]),
     "pipe-table": page(pipeRows=4),
     "empty-code": page(emptyCode=1),
@@ -52,7 +55,7 @@ FAILURES = {
 }
 mermaid_as_code = page(mermaidAsCode=1)
 menu_not_found = copy.deepcopy(GOOD)
-menu_not_found["menu"]["/tasks"] = {"path": "/tasks", "title": "Tasks", "hasContent": False, "notFoundOutside": True, "settled_s": 1.0}
+menu_not_found["menu"]["/tasks"] = {"path": "/tasks", "title": "Tasks", "hasContent": False, "contentText": 0, "notFoundOutside": True, "settled_s": 1.0}
 anonymous = copy.deepcopy(GOOD)
 anonymous["anonymous"] = {"path": "/", "signInShown": False}
 elsewhere = copy.deepcopy(GOOD)
@@ -79,6 +82,13 @@ def evaluation():
     assert kinds(transparent_head) == ["colour"], "a transparent head (th, not thead) is not the palette's"
     assert check.evaluate(unseen, PALETTE) == [("(pages)", "colour", "no page showed a code to read its colour: add a page that has one")]
     assert kinds({**GOOD, "menu": {}}) == ["menu"]
+    # An empty content container fails as well; so does a menu address without content.
+    assert check.evaluate(page(contentText=0), PALETTE) == [("/docs/guides/wiki", "no-content", "the page content (.page-contents) holds no text")]
+    empty_menu = copy.deepcopy(GOOD)
+    empty_menu["menu"]["/milestones"] = {"path": "/milestones", "title": "Milestones", "hasContent": False, "contentText": 0,
+                                         "notFoundOutside": False, "settled_s": 1.0}
+    assert [(w, k) for w, k, _ in check.evaluate(empty_menu, PALETTE)] == [("menu /milestones", "no-content")]
+    assert "contentText: (document.querySelector('.page-contents') || {innerText: ''}).innerText.trim().length" in check.FACTS
     # A page whose content quotes "This page does not exist" (this guide does) is not a missing page: the page script
     # searches the text outside .page-contents only, and the evaluation reads that alone.
     assert check.evaluate(page(hasContent=True, notFoundOutside=False), PALETTE) == []
@@ -170,7 +180,8 @@ def fake_webdriver(fail_at=None, signed=True, profile=None):
         if fail_at and (fail_at == path.rsplit("/", 1)[-1] or fail_at == script):
             raise check.Stop(f"webdriver {method}: failed")
         if path == "/session":
-            named = profile if profile is not None else str(self.profiles / "rust_mozprofileXYZ")
+            named = (str(self.profiles) + "-x/rust_mozprofile1" if profile == "SIBLING"
+                     else profile if profile is not None else str(self.profiles / "rust_mozprofileXYZ"))
             return {"sessionId": "s-1", "capabilities": {"browserName": "firefox", "moz:profile": named}}
         if path.endswith("/execute/async"):
             assert script == check.SIGN_IN
@@ -259,7 +270,8 @@ def driven():
                                             "AWS_SECRET_ACCESS_KEY": "w"}) == {
                 "PATH": "/bin", "HOME": "/h", "LC_ALL": "C", "XDG_RUNTIME_DIR": "/run/u", "DISPLAY": ":0"}
             # A WebDriver that runs a profile outside this run's root is not ours: stop, send nothing more.
-            for foreign in ("/home/other/snap/firefox/common/x/rust_mozprofile1", ""):
+            sibling = "SIBLING"  # the fake names <this run's root>-x/rust_mozprofile1
+            for foreign in ("/home/other/snap/firefox/common/x/rust_mozprofile1", "", sibling):
                 wd, calls = fake_webdriver(profile=foreign)
                 with mock.patch.object(check.Browser, "wd", wd):
                     try:
@@ -288,6 +300,25 @@ def driven():
             os.utime(old, (0, 0))
             assert check.left_behind(parent) == ["wiki-browser-check-old"] and sorted(p.name for p in parent.iterdir()) == [fresh.name]
             fresh.rmdir()
+            # A link named like a profile is not followed, however old: what it points to stays.
+            target = Path(work) / "someone-elses"
+            (target / "keep").mkdir(parents=True)
+            link = parent / "wiki-browser-check-link"
+            link.symlink_to(target)
+            os.utime(link, (0, 0), follow_symlinks=False)
+            os.utime(target, (0, 0))
+            assert check.left_behind(parent) == [] and link.is_symlink() and (target / "keep").is_dir()
+            link.unlink()
+            # A directory of another account (its uid, compared as a number: no name lookup that could raise) stays.
+            foreign = parent / "wiki-browser-check-foreign"
+            foreign.mkdir()
+            os.utime(foreign, (0, 0))
+            other_uid = os.getuid() + 4242
+            with mock.patch.object(check.os, "getuid", lambda: other_uid), \
+                    mock.patch.object(Path, "owner", side_effect=KeyError("getpwuid(): uid not found")):
+                assert check.left_behind(parent) == [] and foreign.is_dir()
+            with mock.patch.object(Path, "owner", side_effect=KeyError("getpwuid(): uid not found")):
+                assert check.left_behind(parent) == ["wiki-browser-check-foreign"], "an unknown owner name does not stop the sweep"
             # A WebDriver error message that quotes the script's arguments does not carry the password out.
             browser = check.Browser.__new__(check.Browser)
             browser.secret = SECRET

@@ -254,15 +254,29 @@ tables, code and prose links between them) and those named, then every address o
   Firefox get only what they need of the environment (`PATH`, `HOME`, the locale, `XDG_*`, the display): none of the
   values `secrets.py run` exports; the password reaches the page only as the sign-in script's argument.
 - **Its own driver.** Geckodriver listens on `127.0.0.1:4477`; when that port is taken the check stops (exit 2) and
-  says so. Before anything else is sent, the new session's `moz:profile` must lie under this run's profile directory:
-  otherwise another account's or run's geckodriver answered, and the check stops (exit 2) without sending the
-  password or ending that session.
+  says so. Before anything else is sent, the new session's `moz:profile` must lie under this run's profile directory
+  (compared by path components, so a sibling `<root>-x/…` is not under it): otherwise another account's or run's
+  geckodriver answered, and the check stops (exit 2) without sending the password or ending that session. This is a
+  collision guard, not proof against a hostile local process, which can answer with any profile path it likes.
 - **Cleaned up.** The browser is closed and the profile, with the session cookie, removed before the facts are
   written, on a normal end, a failure, Ctrl-C, SIGTERM or SIGHUP. SIGKILL runs nothing: it leaves the profile
-  directory and a running geckodriver, which keeps the port, so the next run stops on "port 4477 is taken"; end it
-  with `pkill -u "$USER" -f 'geckodriver --port 4477'`. The next run that finds the port free removes the
-  `wiki-browser-check-*` directories older than ten minutes (no live run can exist then); to do it at once:
-  `rm -rf ~/snap/firefox/common/wiki-browser-check-*`.
+  directory, a running geckodriver, which keeps the port (the next run stops on "port 4477 is taken"), and its
+  headless Firefox. End them as the account that ran the check, typed in its own shell (look first with `pgrep -a`
+  and the same arguments):
+
+  ```
+  pkill -u "$USER" -f '^[^ ]*geckodriver --port 4477 --profile-root [^ ]*/wiki-browser-check-[^ /]+$'
+  pkill -u "$USER" -f '^[^ ]*firefox[^ ]* .*-profile [^ ]*/wiki-browser-check-[^ /]+/'
+  ```
+
+  Both patterns are anchored at the start of the command line, so they cannot match a shell or `sudo` that runs
+  them (its command line starts with its own name), and the first names the port followed by `--profile-root`, so it
+  cannot match a geckodriver on 44770 or one started otherwise. Neither can match a person's own Firefox: that one is
+  not started with `-profile` under a `wiki-browser-check-*` directory (the snap's own profiles live in
+  `~/snap/firefox/common/.mozilla`), and `-u "$USER"` keeps to this account. Firefox's content processes carry no
+  profile path and end with their parent. The next run that finds the port free removes the
+  `wiki-browser-check-*` directories older than ten minutes, owned by this account and not links (no live run can
+  exist then); to do it at once: `rm -rf ~/snap/firefox/common/wiki-browser-check-*`.
 - **Its output.** Facts and full-page screenshots go to `.local/wiki-browser/` (`facts.json`, one PNG per page);
   `wiki-browser-check.py --facts .local/wiki-browser/facts.json` evaluates a recorded run again without a browser,
   and first prints that run's start time and address.
@@ -273,6 +287,7 @@ One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the
 |------|------------|
 | `unsettled` | the page's text kept changing or a spinner showed for 30 s (20 s for a menu address) |
 | `not-found` | a page or a menu address answers "This page does not exist": the sentence outside the page's content (`.page-contents`), where the wiki puts its own notice. A page that quotes the sentence, as this guide does, is not reported |
+| `no-content` | a page or a menu address whose content container (`.page-contents`) is absent or holds no text, whatever the wiki says: a missing page whose notice the check did not recognise (another wording, or a notice inside the container) still fails |
 | `diagram` | a `block-diagram` with no drawing in its shadow root (its error text in the detail), a Mermaid fence shown as code, or no diagram block at all on a page whose source in this repository has a Mermaid fence |
 | `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one (a list item's own code, nested lists and paragraphs are not its line) |
 | `empty-code` | a code block without text |
@@ -284,7 +299,12 @@ One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the
 | `menu` | the side menu held no address |
 
 When the wiki reads as it should, the last line is `wiki-browser-check: PASS: <n> page(s), <m> menu address(es)`
-(exit 0); otherwise `wiki-browser-check: FAIL, <k> problem(s): …` (exit 1). The evaluation is tested offline against
+(exit 0); otherwise `wiki-browser-check: FAIL, <k> problem(s): …` (exit 1).
+
+**Live, first the negative control:** `scripts/secrets.py run /wiki -- make wiki-browser-check
+WIKI_BROWSER_PAGES=zz-no-such-page` must list `FAIL /zz-no-such-page: not-found: …` (or, if the notice is worded or
+placed otherwise, `FAIL /zz-no-such-page: no-content: …`) and end `wiki-browser-check: FAIL, …` with exit 1. A run
+that passes that page proves the check blind: stop and correct it before trusting a PASS. The evaluation is tested offline against
 recorded facts (`tests/wiki-browser.py`); the browser run itself needs the live wiki and is the lead's.
 
 The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
@@ -679,6 +699,9 @@ scripts/secrets.py run /windmill -- make windmill-push
 # 4. the wiki holds what the export published, and its pages read as exported
 scripts/secrets.py run /wiki -- make wiki-status
 scripts/secrets.py run /wiki -- make wiki-verify
+# 4b. what a reader's browser shows: the negative control first (it must FAIL on not-found), then the pages
+scripts/secrets.py run /wiki -- make wiki-browser-check WIKI_BROWSER_PAGES=zz-no-such-page
+scripts/secrets.py run /wiki -- make wiki-browser-check
 ```
 
 5. Before the schedule is enabled, the manual run of `f/wiki/freshness` must print `"current": true` (after an
