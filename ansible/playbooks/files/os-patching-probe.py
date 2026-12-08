@@ -22,6 +22,15 @@ def mtime(path):
         return None
 
 
+def ctime(path):
+    """When the file was written on this host: dpkg sets a file's mtime to the package's build time, while the inode's
+    change time is the unpacking's."""
+    try:
+        return int(os.stat(path).st_ctime)
+    except OSError:
+        return None
+
+
 def run(argv):
     try:
         result = subprocess.run(argv, capture_output=True, text=True, env=APT_ENV, timeout=300, check=False)
@@ -33,8 +42,9 @@ def run(argv):
 def upgrades():
     """Pending upgrades and how many come from a security origin, from a simulated dist-upgrade (held packages, such as
     the pinned Alloy, are left out by apt itself). None when apt cannot simulate (broken lists, no apt)."""
+    # Empty Dir::Cache::pkgcache and srcpkgcache: apt builds its cache in memory and writes no file, even as root.
     code, out = run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "-o", "APT::Get::Show-User-Simulation-Note=false",
-                     "dist-upgrade"])
+                     "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=", "dist-upgrade"])
     if code != 0:
         return None, None
     pending = security = 0
@@ -93,7 +103,8 @@ def _listdir(path):
 
 
 def _version_key(release):
-    return [int(part) if part.isdigit() else part for part in re.split(r"[.+~-]", release)]
+    """Numbers before text at each position, compared as such: never compares an int with a str."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"[.+~-]", release)]
 
 
 def kernel(container):
@@ -105,7 +116,7 @@ def kernel(container):
         return {"running": running, "newest_installed": None, "running_is_newest": None, "newest_installed_since": None}
     newest = max(images, key=_version_key)
     return {"running": running, "newest_installed": newest, "running_is_newest": running == newest,
-            "newest_installed_since": mtime("/boot/vmlinuz-" + newest)}
+            "newest_installed_since": ctime("/boot/vmlinuz-" + newest)}
 
 
 def main():

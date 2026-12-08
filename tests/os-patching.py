@@ -9,9 +9,13 @@ and its metrics. Offline: no host, no network.
   exists;
 - the guide's table is the one scripts/os-patching.py renders;
 - the metrics: one series per host and measure, labels job, instance and class only, absent values left out;
-- the playbook and the probe are read-only (modules allowed per play, no apt action but a simulation); the probe runs
+- the playbook and the probe are read-only (modules allowed per play, no become, no apt action but a simulation that
+  writes no cache file); the play's pattern leaves out exactly the groups of the classes not collected; the probe runs
   here (it only reads) and prints the expected fields; the playbook runs here against this machine, unprivileged,
-  and writes the report into a temporary directory.
+  and writes the report into a temporary directory;
+- make os-patching-report with a stand-in ansible-playbook: a failing run still writes the metrics of the report it
+  wrote and fails with ansible's exit code; an old report never becomes metrics.
+Playbooks and inventories are read with a loader that accepts Ansible's tags (!unsafe, !vault).
 """
 import importlib.util
 import json
@@ -32,6 +36,25 @@ PROBE = ROOT / "ansible/playbooks/files/os-patching-probe.py"
 FIELDS = ("id", "title", "os", "members", "mechanism", "source", "verified", "owner", "restarts", "window",
           "pending_reboot", "last_patch", "collected", "not_managed")
 
+class AnsibleLoader(yaml.SafeLoader):
+    """Safe loading that reads Ansible's own tags (!unsafe, !vault, ...) as the plain value they wrap."""
+
+
+def _untagged(loader, suffix, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_scalar(node)
+
+
+AnsibleLoader.add_multi_constructor("!", _untagged)
+
+
+def load_ansible(path):
+    return yaml.load(path.read_text(), Loader=AnsibleLoader)  # noqa: S506 - SafeLoader plus plain tag values
+
+
 spec = importlib.util.spec_from_file_location("os_patching", ROOT / "scripts/os-patching.py")
 os_patching = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(os_patching)
@@ -43,7 +66,7 @@ def static_inventories():
     """file -> {host: set of its groups in that file}, and file -> set of groups, for the files without a plugin."""
     hosts, groups = {}, {}
     for path in sorted(INVENTORIES.glob("*.yml")):
-        data = yaml.safe_load(path.read_text()) or {}
+        data = load_ansible(path) or {}
         if "plugin" in data:
             continue
         rel = str(path.relative_to(ROOT))
@@ -67,7 +90,7 @@ def static_inventories():
 def play_groups():
     names = set()
     for path in sorted((ROOT / "ansible/playbooks").glob("*.yml")):
-        for play in yaml.safe_load(path.read_text()) or []:
+        for play in load_ansible(path) or []:
             pattern = play.get("hosts") if isinstance(play, dict) else None
             if not isinstance(pattern, str) or "{{" in pattern:
                 continue
@@ -93,6 +116,23 @@ def test_classes_complete():
         assert all(isinstance(n, str) for n in item["not_managed"]), f"{item['id']}: not_managed entries are text"
         for member in item["members"]:
             assert len(member) == 1 and next(iter(member)) in ("group", "host", "guests"), f"{item['id']}: {member}"
+        if item["collected"]:
+            assert "not_collected_because" not in item, item["id"]
+        else:
+            assert isinstance(item.get("not_collected_because"), str) and item["not_collected_because"], \
+                f"{item['id']}: collected false needs not_collected_because"
+
+
+def test_pattern_matches_collected():
+    """The play leaves out the groups of every class that is not collected, and none of a class that is."""
+    pattern = load_ansible(PLAYBOOK)[0]["hosts"]
+    excluded = {part[1:] for part in pattern.split(":") if part.startswith("!")}
+    for item in CLASSES:
+        groups = {m["group"] for m in item["members"] if "group" in m}
+        if item["collected"]:
+            assert not groups & excluded, f"{item['id']} is collected but the play leaves out {groups & excluded}"
+        else:
+            assert groups <= excluded, f"{item['id']} is not collected but the play reaches {groups - excluded}"
 
 
 def test_every_host_in_exactly_one_class():
@@ -216,17 +256,19 @@ def test_metrics_bounded():
 
 
 def test_playbook_read_only():
-    plays = yaml.safe_load(PLAYBOOK.read_text())
+    plays = load_ansible(PLAYBOOK)
     allowed_remote = {"ansible.builtin.setup", "ansible.builtin.command"}
     allowed_local = {"ansible.builtin.set_fact", "ansible.builtin.file", "ansible.builtin.copy"}
     for play in plays:
         local = play["hosts"] == "localhost"
+        assert "become" not in play, f"{play['name']}: no become (every read works as the login user)"
         for task in play["tasks"]:
+            assert "become" not in task, f"{task['name']}: no become"
             module = next(k for k in task if k.startswith("ansible."))
             assert module in (allowed_local if local else allowed_remote), f"{play['name']}: {module} not allowed"
             if module == "ansible.builtin.command":
                 assert task.get("changed_when") is False and task.get("check_mode") is False
-                assert task[module]["argv"][:3] == ["/usr/bin/python3", "-I", "-c"]
+                assert task[module]["argv"][1:3] == ["-I", "-c"] and "ansible_python_interpreter" in task[module]["argv"][0]
             if module in ("ansible.builtin.file", "ansible.builtin.copy"):
                 assert "os_patching_dir" in json.dumps(task[module]), "the controller play writes only its report"
     remote = plays[0]["hosts"]
@@ -237,6 +279,19 @@ def test_playbook_read_only():
                       r"systemctl", r"reboot\"", r"os\.(remove|unlink|rename|replace|makedirs|mkdir|chmod)", r"shutil"):
         assert not re.search(forbidden, source), f"probe: {forbidden}"
     assert '"apt-get", "-s"' in source
+    assert '"Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache="' in source, "apt writes no cache file, even as root"
+    assert 'ctime("/boot/vmlinuz-"' in source, "the kernel's install time is the inode's change time, not dpkg's mtime"
+
+
+def test_probe_version_key():
+    namespace = {}
+    head = PROBE.read_text().rsplit("\nmain()", 1)[0]
+    exec(compile(head, str(PROBE), "exec"), namespace)  # noqa: S102 - the repository's own probe, without main()
+    key = namespace["_version_key"]
+    names = ["6.8.12-4-pve", "6.8.12-rc1-pve", "6.14.8-2-bpo12-pve", "7.0.14-29-pve", "7.0.14-28-pve", "6.8.12"]
+    max(names + ["foo", "vmlinuz-old"], key=key)  # mixed parts never raise
+    assert max(names, key=key) == "7.0.14-29-pve"
+    assert sorted(["6.8.a", "6.8.12"], key=key) == ["6.8.12", "6.8.a"]
 
 
 def test_probe_runs_here():
@@ -257,9 +312,10 @@ def test_probe_runs_here():
 
 def test_playbook_runs_here():
     playbook = ROOT / ".venv/bin/ansible-playbook"
-    if not playbook.exists() or not shutil.which("python3"):
+    if not playbook.exists():
         print("SKIPPED playbook run: no .venv/bin/ansible-playbook")
         return
+    # The probe runs with the interpreter the inventory names, as on a real host: here this test's own.
     with tempfile.TemporaryDirectory() as directory:
         inventory = Path(directory) / "hosts.yml"
         inventory.write_text(yaml.safe_dump({"all": {"children": {"dns": {"hosts": {"probe-here": {
@@ -279,6 +335,48 @@ def test_playbook_runs_here():
             assert 'instance="probe-here",class="debian-service-vms"' in text
         else:
             assert report["not_collected"] == ["probe-here"], report  # not an apt host
+
+
+FAKE_ANSIBLE = """#!/bin/sh
+# Stand-in for ansible-playbook: writes a report into the directory passed with -e, then exits with $FAKE_RC.
+for arg in "$@"; do case "$arg" in os_patching_report_dir=*) dir="${arg#os_patching_report_dir=}";; esac; done
+if [ "$FAKE_WRITE" = yes ]; then mkdir -p "$dir"; printf '%s' "$FAKE_REPORT" > "$dir/report.json"; fi
+exit "$FAKE_RC"
+"""
+
+
+def test_make_target_keeps_metrics_and_exit_code():
+    python = ROOT / ".venv/bin/python"
+    if not shutil.which("make") or not python.exists():
+        print("SKIPPED make target: no make or no .venv/bin/python")
+        return
+    report = json.dumps({"collected_at": 1800000000, "hosts": {"k3s-server-01": {"groups": ["k3s_cluster"], "probe": {
+        "upgrades_pending": 3, "security_upgrades_pending": 1}}}, "not_collected": ["pbs"]})
+    with tempfile.TemporaryDirectory() as directory:
+        fake = Path(directory) / "ansible-playbook"
+        fake.write_text(FAKE_ANSIBLE)
+        fake.chmod(0o755)
+        out = Path(directory) / "out"
+
+        def run(rc, write):
+            env = {"PATH": os.environ["PATH"], "HOME": directory, "FAKE_RC": str(rc), "FAKE_WRITE": write,
+                   "FAKE_REPORT": report}
+            return subprocess.run(["make", "--no-print-directory", "os-patching-report", f"ANSIBLE={fake}",
+                                   "OS_PATCHING_INVENTORY=-i none.yml", f"OS_PATCHING_DIR={out}", "OS_PATCHING_PUSH="],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, check=False)
+
+        result = run(4, "yes")  # one host unreachable: ansible-playbook exits 4 after writing the report
+        assert result.returncode != 0 and "Error 4" in result.stderr, (result.returncode, result.stderr)
+        metrics = (out / "metrics.prom").read_text()
+        assert 'homelab_os_patch_upgrades_pending{job="os-patching",instance="k3s-server-01",class="k3s-servers"} 3' in metrics
+
+        result = run(2, "no")  # every host failed, no report: the old one is not turned into metrics
+        assert result.returncode != 0 and not (out / "report.json").exists() and not (out / "metrics.prom").exists()
+        assert "No report written" in result.stderr
+
+        result = run(0, "yes")
+        assert result.returncode == 0, result.stderr
+        assert (out / "metrics.prom").exists()
 
 
 if __name__ == "__main__":

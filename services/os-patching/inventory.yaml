@@ -15,7 +15,8 @@
 #   mechanism    unattended-upgrades | appliance-updater | windows-update | rebuild | "none, manual"
 #   source       what sets the mechanism: a role, an image's default, the appliance; "nothing" when nothing does.
 #   verified     true when the mechanism was read on a host (with the date in `evidence`), false when assumed.
-#   collected    true when report-os-patching.yml reads the class (apt-based, reachable over SSH).
+#   collected    true when report-os-patching.yml reads the class (apt-based, reachable over SSH with the user
+#                the inventory gives); false with `not_collected_because`, its groups left out of the play.
 #   window       the maintenance window; "none defined" is the truth today, `proposal` what the guide proposes.
 
 classes:
@@ -155,7 +156,12 @@ classes:
     proposal: weekly, one member of each pair a day
     pending_reboot: /run/reboot-required (set by some packages); the kernel check does not apply
     last_patch: dpkg.log
-    collected: true
+    collected: false
+    not_collected_because: >-
+      their roots reach them as root (the edge, media and vaultwarden roots' inventory outputs), while netbox.yml gives
+      every VM and container the image's user (debian), and no inventory of the report lists the Tailscale routers;
+      the report adds no access path of its own. Read by hand on the container, or once netbox.yml sets the containers'
+      user
     not_managed:
       - security updates, entirely, until a mechanism is chosen
       - the Tailscale routers are defined by no applied root (the legacy root describes where they used to be)
@@ -196,6 +202,7 @@ classes:
     pending_reboot: not applicable
     last_patch: the image date in the root's variables
     collected: false
+    not_collected_because: destroyed after their lease; their image date is their patch level
     not_managed:
       - a lease of up to 7 days runs with the image's packages plus whatever unattended-upgrades applies
 
@@ -214,6 +221,7 @@ classes:
     pending_reboot: the web interface (Settings, Updates); no SSH, not collected
     last_patch: the web interface's update history
     collected: false
+    not_collected_because: no SSH and no apt; the Supervisor's web interface
     not_managed:
       - nothing in the repository reads the version or pending updates (the API token is an operator step)
 
@@ -234,6 +242,7 @@ classes:
     pending_reboot: the web interface; the TrueNAS exporter reports truenas_info{version} only
     last_patch: the web interface's update history; truenas_info's version change in VictoriaMetrics
     collected: false
+    not_collected_because: an appliance outside the Ansible inventories; its web interface
     not_managed:
       - an available TrueNAS update is not exported (apps' upgrades are, as truenas_app_upgrade_available)
 
@@ -252,6 +261,7 @@ classes:
     pending_reboot: the web interface's dashboard
     last_patch: the web interface
     collected: false
+    not_collected_because: automation never signs in to pfSense
     not_managed:
       - nothing in the repository reads pfSense's version or pending updates
 
@@ -271,6 +281,7 @@ classes:
     pending_reboot: the device's web interface
     last_patch: the device's web interface
     collected: false
+    not_collected_because: no Ansible access; the devices' web interfaces
     not_managed:
       - firmware versions are not read by anything (the switch's SNMP view has no firmware field in snmp.yml)
 
@@ -291,6 +302,7 @@ classes:
     pending_reboot: Windows Update in the guest; not collected
     last_patch: Windows Update history in the guest
     collected: false
+    not_collected_because: no apt; Windows Update in the guest, and the VMs are kept off
     not_managed:
       - every update while the VMs are off
 
@@ -309,6 +321,7 @@ classes:
     pending_reboot: in the guest
     last_patch: in the guest
     collected: false
+    not_collected_because: kept off and only in the Proxmox tag inventory, which the report does not use
     not_managed:
       - which of these VMs still exist is not recorded since the move to doku-lab
 

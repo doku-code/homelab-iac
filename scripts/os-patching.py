@@ -76,7 +76,8 @@ def table(inventory: dict) -> str:
         window = item["window"] + (f"; proposed: {item['proposal']}" if item.get("proposal") else "")
         rows.append("| " + " | ".join(_cell(v) for v in (
             f"{item['title']} ({item['os']})", members, mechanism, item["owner"], item["restarts"], window,
-            item["pending_reboot"], item["last_patch"], "yes" if item["collected"] else "no")) + " |")
+            item["pending_reboot"], item["last_patch"],
+            "yes" if item["collected"] else f"no: {item['not_collected_because']}")) + " |")
     rows += ["", "Not managed, per class:", ""]
     for item in inventory["classes"]:
         rows.append(f"- **{item['title']}**: " + "; ".join(_cell(n) for n in item["not_managed"]) + ".")
