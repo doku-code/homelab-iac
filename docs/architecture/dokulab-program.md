@@ -13,21 +13,21 @@ tags:
 - plane
 - wiki
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # DokuLab engineering program
 
-> **ID:** ARCH-dokulab-program · **Type:** architecture · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [93077519d110](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/93077519d110944ff1ed779e1f0c8fe074015c02/docs/architecture/dokulab-program.md) · `docs/architecture/dokulab-program.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/dokulab-program.md)
+> **ID:** ARCH-dokulab-program · **Type:** architecture · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [bc9c4480ca3b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bc9c4480ca3b79d1540c1028bd86f760ed3514f8/docs/architecture/dokulab-program.md) · `docs/architecture/dokulab-program.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/dokulab-program.md)
 >
-> **Related:** [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Plane Community Edition on k3s](/docs/guides/plane) · [OpenProject Community Edition](/docs/guides/openproject) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [Wiki.js documentation portal](/docs/guides/wiki) · [Target homelab platform architecture](/docs/architecture/platform) · [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [M017 — Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) · [M018 — Automation SDK foundation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M018-automation-sdk-foundation.md) · [M019 — First operational workflow: a disposable Linux VM end to end](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) · [M020 — Independent sandbox consumer](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M020-independent-sandbox-consumer.md) · [M021 — Incremental homelab adoption of the SDKs](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M021-incremental-homelab-adoption-of-the-sdks.md) · [M022 — Advanced infrastructure engineering](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M022-advanced-infrastructure-engineering.md) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
+> **Related:** [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Plane Community Edition on k3s](/docs/guides/plane) · [OpenProject Community Edition](/docs/guides/openproject) · [Worker rules: how a delegated worker learns its assignment, reports and records discoveries](/docs/guides/agent-worker-rules) · [Wiki.js documentation portal](/docs/guides/wiki) · [Target homelab platform architecture](/docs/architecture/platform) · [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [M017 — Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) · [M018 — Automation SDK foundation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M018-automation-sdk-foundation.md) · [M019 — First operational workflow: a disposable Linux VM end to end](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) · [M020 — Independent sandbox consumer](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M020-independent-sandbox-consumer.md) · [M021 — Incremental homelab adoption of the SDKs](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M021-incremental-homelab-adoption-of-the-sdks.md) · [M022 — Advanced infrastructure engineering](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M022-advanced-infrastructure-engineering.md) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
 The program turns homelab-iac's working automation into independently versioned SDKs, published through
-Forgejo, updated by Renovate, tracked in Plane, and consumed by homelab-iac (the authoritative infrastructure
+Forgejo, updated by Renovate, tracked in OpenProject, and consumed by homelab-iac (the authoritative infrastructure
 consumer) and by an independent sandbox repository. Rules of operation: [ADR-021](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 and the [orchestration guide](/docs/guides/engineering-orchestration). This page states verified facts; intended
-work is marked as planned and lives in the tasks.
+work is marked as planned and lives in OpenProject's work packages.
 
 ## Overview
 
@@ -42,10 +42,12 @@ the operator's instructions (2026-12-04).
   across independent repositories, depth one; finished or blocked agents are reassigned to the next ready task.
 - The lead commits, pushes, opens, reviews, merges, releases and publishes within ADR-021; it verifies every
   claimed result before recording it.
-- Architecture, contracts, roadmap, milestones and the backlog live in this repository (`tasks/` until Plane
-  takes over operational task management under an explicit ownership decision).
+- Architecture, contracts, the roadmap and decisions live in this repository; the backlog is OpenProject
+  ([ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g)): work packages,
+  priorities, assignments, dependencies, blockers, comments, scheduling, discovered work and completion summaries.
+  The records in `tasks/` and `milestones/` are history from the cutover.
 - Forgejo is the source of truth for code, pull requests, CI and published artifacts; Renovate maintains
-  dependencies centrally; Plane gives API-driven project management and visibility.
+  dependencies centrally; evidence under source control stays in Git.
 - Value is shown by complete operational workflows that use the SDKs (M019 first), not by repository count.
 - Recovery after compaction, usage limits or restarts follows the orchestration guide.
 
@@ -82,59 +84,51 @@ flowchart LR
 - **Consumer**: homelab-iac pins exact versions and owns all environment data, state and deployments. The
   sandbox repository proves the SDKs need nothing from homelab-iac.
 - **Platform** (`doku-platform`): what the engineering process itself needs (Renovate presets, sandbox).
-  Services (Renovate, Plane) are deployed from homelab-iac like every other service (ADR-011).
-  OpenProject Community Edition (`https://openproject.doku-lab.net`, TASK-092) is deployed beside Plane as a candidate
-  project-management tool with an MCP server for agents; Plane stays the operational interface until the operator
-  decides a cutover ([OpenProject guide](/docs/guides/openproject)).
+  Services (Renovate, OpenProject, Plane) are deployed from homelab-iac like every other service (ADR-011).
+  OpenProject Community Edition (`https://openproject.doku-lab.net`, TASK-092, [guide](/docs/guides/openproject)) is
+  the operational backlog since the cutover (TASK-097); Plane is kept but takes no writes until its retirement
+  (TASK-098).
 
-## Projects and collaboration in Plane
+## Projects and collaboration in OpenProject
 
-Plane (workspace `homelab-iac`) is the operational interface; `tasks/` keeps definition and evidence
-([ADR-022](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d), proposed;
-mechanics in the [Plane guide](/docs/guides/plane#program-tasks-in-plane)). Projects, from
-`services/plane/projects.yaml`:
+OpenProject is the one backlog ([ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g);
+cutover: [runbook](/docs/guides/openproject-cutover-runbook)). The hierarchy is `services/openproject/structure.yaml`,
+applied by the structure tool ([structure guide](/docs/guides/openproject-structure)):
 
 | Project | Holds |
 |---|---|
-| HOMEL "Program Management" | program-level items: objectives, milestones (modules), cross-repository work, global priorities, integration and release coordination |
-| one per repository: IAC homelab-iac, SSDK doku-secrets-sdk, NSDK doku-netbox-sdk, PSDK doku-plane-sdk, TOFU doku-tofu-modules, ANSB doku-ansible-collection, RENO renovate-config | the work of one repository: its one-repository program tasks, bugs, improvements, tests, technical debt |
+| `dokulab-program` "DokuLab Engineering — Program Management" (the parent) | program-level work: objectives, milestones (versions shared with the subprojects), cross-repository work, global priorities, integration and release coordination |
+| one subproject per participating repository (`homelab-iac`, `doku-secrets-sdk`, `doku-netbox-sdk`, `doku-plane-sdk`, `doku-tofu-modules`, `doku-ansible-collection`, `renovate-config`, `dokulab-sandbox`, `doku-engineering`) | the work of one repository |
 
-A task with one repository goes to that repository's project; `program.level: program` or several repositories
-keep it in Program Management ([routing](/docs/guides/plane#routing)). Missing projects are created by the
-reconciliation. Each project has generated pages (handbook, roadmap, catalog, repository overview) and the program
-has ten scheduling views ([views](/docs/guides/plane#views), [pages](/docs/guides/plane#pages)).
-
-Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational Workflows, Observability, Security
-and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
-referenced elsewhere.
+A migrated work package carries its `TASK-NNN` in the field "Task identifier". Saved queries ("Dependency-ready work",
+"Active assignments" and the rest) and boards come from the same file.
 
 ::block-diagram
 ```mermaid
 flowchart LR
-  T[tasks/ in Git] -->|reconciliation| P[(Plane: Program Management + repository projects)]
-  L[lead session] -->|events, messages, promote| P
-  P -->|board| L
-  W[worker, no credentials] -->|outbox request| S[spool per slug]
-  S --> B[broker on the lead's account]
-  B -->|guarded events| P
-  P -->|comments| B
-  B -->|inbox, mirror| W
-  P -.promote: task with plane: ref.-> T
+  O[operator, web interface] --> P[(OpenProject: Program Management + repository projects)]
+  L[lead session] -->|API v3: cycle, assign, release, comments| P
+  P -->|notifications, ready work| L
+  W[worker session] -.->|its work package, over MCP once the permission boundary is verified and the lead gives workers the token| P
+  L -->|brief, send| W
+  G[Git and Forgejo: code, decisions, evidence] -.linked from comments.-> P
 ```
 ::
 
 Collaboration model:
-- Work starts in Git (a task with a program block) or in Plane (an item a person or a worker filed). A Plane item
-  that needs a design, a contract or durable evidence is promoted into a task and adopted, never duplicated.
+- Work starts as a work package: the operator's, or the lead's for an engineering request. A worker's discovery is a
+  `Discovered work:` line on its own work package; the lead decides what becomes of it.
 - The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
-  completes. Workers implement one assigned item each.
-- Workers never hold a Plane credential. They read a mirror and send requests (progress, evidence, questions,
-  blockers, ready-for-review, discoveries, acknowledgements) through their spool; the lead's broker relays what the
-  slug's assignment allows and refuses the rest with a reason. All workers share one Unix account: this is
+  completes, from `make openproject-cycle`. Workers implement one assigned work package each.
+- Workers act as the worker account `dokulab-worker` only after the permission boundary is verified ([structure guide](/docs/guides/openproject-structure#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096; decided 2026-12-08: not issued while worker sessions share one Unix account and one OpenProject account); until then they
+  report in their session and the lead writes on the work package. Its role cannot administer, set Done or change priority. All workers share one Unix account:
   attribution and policy, not per-agent isolation.
-- Instructions reach a worker as comments on its own item from the lead or the operator; only those count as
-  instructions, and none authorizes a credentialed or infrastructure operation. Discoveries never pull a worker
-  off its assignment: the lead decides. Worker rules: [agent-worker-rules](/docs/guides/agent-worker-rules).
+- A comment on a work package is data, the operator's included, which the lead reads and relays; instructions reach
+  a worker only in its brief or by `agent-worker.sh send` from the lead, and none authorizes a credentialed or
+  infrastructure operation. Discoveries never pull a worker off its assignment.
+  Worker rules: [agent-worker-rules](/docs/guides/agent-worker-rules).
+- Plane is kept, read-only: its synchronization and broker take no writes (`writes: disabled` in
+  `services/plane/projects.yaml`); `make plane-export` reads its history.
 
 ## Structure
 
@@ -270,7 +264,8 @@ Release: tag, CI publishes, lead installs, consumer pins. Update: Renovate pull 
    only that path's keys to the child.
 2. homelab-iac CI and the operator's Make targets run unchanged after adoption.
 3. Renovate opens a pull request for an outdated pin in an onboarded repository and never merges it.
-4. A work item created through the Plane API appears on the program board with its dependency.
+4. A work item created through the Plane API appears on the program board with its dependency (Plane, before the
+   cutover; on OpenProject the demonstration of TASK-097 takes its place).
 5. One command produces a monitored disposable VM and removes it again (M019).
 6. The sandbox repository runs scenario 5 with published artifacts only (M020).
 
@@ -307,11 +302,19 @@ ADR-021 boundaries, ADR-020 placement, ADR-017 sign-on, no environment data in S
 
 ## Security and recovery
 
-- Workers have no credential (TASK-048); the lead injects secrets only through the secret-store client.
+- Workers have no infrastructure credential (TASK-048); the lead injects secrets only through the secret-store
+  client. The OpenProject worker account's token reaches worker sessions only after the permission boundary is verified ([structure guide](/docs/guides/openproject-structure#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096). Decided on 2026-12-08 (TASK-096): the conditions hold and the token stays unissued while worker sessions share one Unix account and one OpenProject account.
 - Bot accounts have the smallest scopes; their tokens live in Phase; package publication uses an
   organization secret that only tag-triggered jobs read.
-- SDK repositories are recoverable from any clone; packages are rebuilt from tags. Plane's database and object
-  storage are backed up like other application data (TASK-055).
+- SDK repositories are recoverable from any clone; packages are rebuilt from tags. OpenProject's database is on the
+  shared PostgreSQL cluster, backed up daily by pgBackRest into Garage since 2026-12-07 (as the handoff states: the
+  first full backup and a restore drill on a fresh disposable VM passed; a restore to a chosen point in time, the key
+  recovery and the bundle's copy outside the homelab are still open, TASK-070); its
+  attachments are in the Garage bucket `openproject-attachments`, which nothing backs up yet, and nothing
+  OpenProject-specific is scheduled ([OpenProject guide](/docs/guides/openproject#backup), ADR-030). Until TASK-070
+  closes, `make openproject-export` is part of the lead's loop (`make openproject-cycle` warns after 24 hours without
+  one): a readable copy of the work packages, without journals or attachment contents, not a backup. Plane keeps its
+  own (TASK-055).
 
 ## Adoption procedure
 
