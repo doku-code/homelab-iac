@@ -62,7 +62,11 @@ def manifests():
     assert "Secret" not in kinds, "credentials and personal additions are written by make homepage-deploy, never from Git"
     (deployment,) = [o for o in objects if o["kind"] == "Deployment"]
     spec = deployment["spec"]
-    assert spec["replicas"] == 1 and spec["strategy"] == {"type": "Recreate"}, "one replica; the image volume is mounted once"
+    assert spec["replicas"] == 1, "one replica"
+    assert spec["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}}, \
+        "the new pod first: a Recreate rollout waits on an old pod whose node is lost and leaves no dashboard"
+    assert not any("persistentVolumeClaim" in v for v in spec["template"]["spec"]["volumes"]), \
+        "a volume one pod holds at a time needs another strategy: read the rollout again"
     pod = spec["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False, "the dashboard gets no Kubernetes credentials"
     assert pod["securityContext"]["runAsNonRoot"] is True
