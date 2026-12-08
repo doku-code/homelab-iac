@@ -2817,10 +2817,6 @@
           "field": "related"
         },
         {
-          "from": "GUIDE-agent-worker-rules",
-          "field": "related"
-        },
-        {
           "from": "GUIDE-openproject-cutover-runbook",
           "field": "related"
         },
@@ -3608,6 +3604,10 @@
         {
           "from": "ADR-022",
           "field": "superseded_by"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
         },
         {
           "from": "GUIDE-engineering-orchestration",
@@ -4846,22 +4846,21 @@
     },
     {
       "id": "GUIDE-agent-worker-rules",
-      "title": "Worker rules: how a delegated worker discovers work, reports and acknowledges",
-      "summary": "The working rules every worker brief includes: no credentials, plane-task.py mine and report through the broker, inbox and ack, discoveries never pull a worker off its assignment.",
+      "title": "Worker rules: how a delegated worker learns its assignment, reports and records discoveries",
+      "summary": "Worker rules after the cutover: no credentials, the assignment is the lead's brief, reports go to the lead in the session, discoveries are lines the lead decides on.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "worker-rules",
         "brief-template",
-        "worker-broker",
-        "messages",
-        "reporting"
+        "reporting",
+        "discovered-work"
       ],
       "applies_to": [],
       "source_paths": [
+        "scripts/agent-worker.sh",
         "scripts/plane-task.py",
-        "scripts/plane_broker.py",
-        "scripts/agent-worker.sh"
+        "services/plane/projects.yaml"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4872,7 +4871,7 @@
         "guide",
         "agents",
         "orchestration",
-        "plane"
+        "openproject"
       ],
       "component": null,
       "technology": null,
@@ -4881,23 +4880,25 @@
       "source": null,
       "version": null,
       "headings": [
-        "Worker rules: how a delegated worker discovers work, reports and acknowledges",
+        "Worker rules: how a delegated worker learns its assignment, reports and records discoveries",
         "Brief block",
         "Notes for the lead"
       ],
       "relations": {
         "related": [
           "GUIDE-engineering-orchestration",
-          "GUIDE-plane",
+          "GUIDE-openproject-structure",
+          "GUIDE-openproject-cutover-runbook",
           "ADR-021",
-          "ADR-022",
+          "ADR-030",
           "TASK-048",
-          "TASK-056"
+          "TASK-096",
+          "TASK-097"
         ],
         "source_paths": [
+          "scripts/agent-worker.sh",
           "scripts/plane-task.py",
-          "scripts/plane_broker.py",
-          "scripts/agent-worker.sh"
+          "services/plane/projects.yaml"
         ]
       },
       "backrefs": [
@@ -6611,6 +6612,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -6804,6 +6809,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-openproject-migration",
           "field": "related"
         },
@@ -6989,10 +6998,6 @@
         },
         {
           "from": "ARCH-dokulab-program",
-          "field": "related"
-        },
-        {
-          "from": "GUIDE-agent-worker-rules",
           "field": "related"
         },
         {
@@ -16912,10 +16917,6 @@
           "field": "related_tasks"
         },
         {
-          "from": "GUIDE-agent-worker-rules",
-          "field": "related"
-        },
-        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         },
@@ -19592,6 +19593,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
           "from": "M025",
           "field": "related_tasks"
         },
@@ -19693,6 +19698,10 @@
         {
           "from": "ADR-030",
           "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-agent-worker-rules",
+          "field": "related"
         },
         {
           "from": "GUIDE-engineering-orchestration",
@@ -22312,6 +22321,7 @@
     "openproject": [
       "ADR-027",
       "ADR-030",
+      "GUIDE-agent-worker-rules",
       "GUIDE-openproject",
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
@@ -22422,7 +22432,6 @@
       "ADR-027",
       "ADR-030",
       "ARCH-dokulab-program",
-      "GUIDE-agent-worker-rules",
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-plane",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
