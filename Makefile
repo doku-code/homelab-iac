@@ -3666,7 +3666,7 @@ homepage-pbs-token-check:
 	@set -eu; : "$${HOMEPAGE_PBS_TOKEN:?run under scripts/secrets.py run /homepage -- make …}"; \
 	for path in $(foreach p,$(PBS_TOKEN_CHECK_PATHS),'$(p)'); do \
 	  body="$$(printf 'Authorization: PBSAPIToken=$(PBS_DASHBOARD_TOKENID):%s\n' "$$HOMEPAGE_PBS_TOKEN" \
-	    | curl -sk -w '\n%{http_code}' --max-time 30 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
+	    | curl -q -sk -w '\n%{http_code}' --max-time 30 -H @- "https://$(PBS_HOST):8007/api2/json/$$path" || true)"; \
 	  code="$${body##*$$'\n'}"; body="$${body%$$'\n'*}"; [ -n "$$code" ] || code=000; \
 	  if [ "$$path" != nodes/localhost/report ]; then printf '%s %s\n' "$$code" "$$path"; continue; fi; \
 	  named="$$(printf '%s' "$$body" | grep -o client-key | wc -l | tr -d ' ')"; \

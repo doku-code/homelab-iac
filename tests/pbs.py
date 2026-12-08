@@ -1027,6 +1027,7 @@ sys.stdout.write(body + "\\n200")
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     for call in calls:
         assert not any("synthetic-token-value" in a for a in call["argv"]) and "-H" in call["argv"] and "@-" in call["argv"], call
+        assert call["argv"][0] == "-q", "curl reads no curlrc (a verbose or trace line there would write the header)"
         assert call["stdin"] == "Authorization: PBSAPIToken=homepage@pbs!dashboard:synthetic-token-value\n", call
         assert call["argv"][-1].startswith("https://192.168.0.15:8007/api2/json/"), call
     without = subprocess.run(["make", "-s", "-f", str(ROOT / "Makefile"), "-C", str(work), "homepage-pbs-token-check"], capture_output=True, text=True,
