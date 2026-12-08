@@ -211,7 +211,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-019 | accepted | [Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](decisions/ADR-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing.md) | k3s | Cilium 1.20 replaces Flannel, k3s' policy controller and kube-proxy on doku-lab; the k3s role owns the chart, Argo CD only what needs a working network |
 | ADR-020 | accepted | [Recovery-critical services run on their own guests outside k3s, behind an edge proxy pair](decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md) | platform | Phase, observability, Forgejo, Authentik and Vaultwarden move to one guest each on Proxmox; an edge proxy pair with a shared address fronts every name outside k3s; Traefik in k3s keeps the names of k3s applications. Narrows ADR-011. |
 | ADR-021 | accepted | [Autonomous engineering program: standing authorization, approval boundaries and repository organizations](decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md) | program | The lead session runs the DokuLab program under a standing authorization with a short operator decision list; SDKs in doku-automation, platform in doku-platform; homelab-iac stays the consumer. |
-| ADR-022 | proposed | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |
+| ADR-022 | superseded | [Plane owns the work state of program tasks; Git keeps their definition (proposal)](decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md) | plane | Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker. |
 | ADR-023 | accepted | [Data services: PostgreSQL first on the shared cluster, Garage for S3, centralized caches and brokers, explicit exceptions](decisions/ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) | data-services | Applications use the shared PostgreSQL, Garage and central caches and brokers; a bundled data server needs a listed exception with reason and task; embedded engines are fine. |
 | ADR-024 | accepted | [Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation](decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) | backup | PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port |
 | ADR-025 | proposed | [CI execution architecture: one validation label on a general-purpose runner pool, trusted publication and deployment apart](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md) | execution | Fork-reachable registrations on pool runners; ci-runner-01 trusted, publication off by default; label validation; node by memory preflight; egress rule an open decision. |
@@ -219,6 +219,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-027 | accepted | [OpenProject Community Edition replaces Plane as the operational project-management system](decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | engineering-platform | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
 | ADR-028 | proposed | [Package and image publication credentials live in Phase and are used from the workstation](decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | ci | No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113). |
 | ADR-029 | proposed | [Git and Forgejo hold the documentation; Wiki.js is its one portal](decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | engineering-platform | Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal |
+| ADR-030 | proposed | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | engineering-platform | From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022 |
 
 ## External references
 
@@ -403,6 +404,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-media-stack** [Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra](guides/media-stack.md) (current) `guide, media, jellyfin, lxc` — What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services.
 - **GUIDE-name-resolution-on-guests** [Name resolution on guests](guides/name-resolution-on-guests.md) (current) `guide, dns, observability, reliability` — Which resolver list each guest gets, why systemd-resolved stuck on a public resolver, the internal pair as the VMs' only resolvers, the alert, the runbook and the live checklist.
 - **GUIDE-openproject** [OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback](guides/openproject.md) (current) `guide, openproject, k3s, argocd, postgresql, garage` — OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092)
+- **GUIDE-openproject-cutover-runbook** [OpenProject cutover runbook](guides/openproject-cutover-runbook.md) (current) `guide, openproject, plane, cutover, orchestration` — TASK-097: the operator's ten cutover steps as lead commands with the expected last lines, stop conditions, the rollback to Plane and the proof that no write reaches Plane
 - **GUIDE-openproject-migration** [Migrating the task records into OpenProject](guides/openproject-migration.md) (current) `guide, openproject, program, migration` — scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.
 - **GUIDE-openproject-structure** [OpenProject structure as code](guides/openproject-structure.md) (current) `guide, openproject, program` — The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.
 - **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (current) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
@@ -465,7 +467,7 @@ _No commit records. Generate with `harness history sync`._
 - **conventions**: INV-engineering-audit-2026-12-part-3-repository-presentation-doc, TASK-108, TASK-110
 - **corosync**: TASK-106
 - **csi**: ADR-012
-- **cutover**: TASK-097
+- **cutover**: GUIDE-openproject-cutover-runbook, TASK-097
 - **dashboard**: TASK-027
 - **data-services**: ADR-023, ARCH-data-services, GUIDE-garage, REF-helm-charts-bundled-data-services
 - **database**: ADR-013, ADR-015
@@ -491,7 +493,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030, TASK-105
 - **harness**: TASK-001
@@ -538,12 +540,12 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, M026, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120
-- **openproject**: ADR-027, GUIDE-openproject, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
+- **openproject**: ADR-027, ADR-030, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations
-- **orchestration**: ADR-021, ADR-027, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
+- **orchestration**: ADR-021, ADR-027, ADR-030, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
-- **ownership**: ADR-022
+- **ownership**: ADR-022, ADR-030
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
 - **packaging**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
@@ -552,7 +554,7 @@ _No commit records. Generate with `harness history sync`._
 - **pgbackrest**: ARCH-backup-and-recovery, GUIDE-postgresql-backups, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
-- **plane**: ADR-022, ADR-027, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-plane, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098, TASK-100
+- **plane**: ADR-022, ADR-027, ADR-030, ARCH-dokulab-program, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, GUIDE-plane, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-plane-external-s3-garage, TASK-089, TASK-093, TASK-095, TASK-097, TASK-098, TASK-100
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
@@ -625,7 +627,7 @@ _No commit records. Generate with `harness history sync`._
 - **ci**: ADR-028
 - **data-services**: ADR-023, ARCH-data-services
 - **database**: ADR-013, ADR-015
-- **engineering-platform**: ADR-027, ADR-029
+- **engineering-platform**: ADR-027, ADR-029, ADR-030
 - **execution**: ADR-008, ADR-014, ADR-025
 - **identity**: ADR-017
 - **infrastructure**: ADR-003

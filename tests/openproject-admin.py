@@ -609,6 +609,40 @@ check("other-team: not a DokuLab project: kept" in out, "a project that is neith
 code, out, err = r("demo-plan")
 check(code == 0, "demo-plan afterwards: nothing to do")
 
+# TASK-097: the scratch hierarchy archived (reversible), never deleted; --prefix required; the real hierarchy untouched
+code, out, err = Run()("scratch-archive-plan")
+check(code == 1 and "need --prefix" in err, "scratch-archive without --prefix is refused")
+r = Run(approved=False)
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 1 and "needs OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=yes" in err and not r.fake.log,
+      f"scratch-archive-apply without its approval is refused before any request ({err.strip()})")
+r = Run()
+r.fake.structure_apply()
+r.fake.structure_apply("scratch-")
+scratch_parent = next(pid for pid, p in r.fake.projects.items() if p["identifier"] == "scratch-" + CONFIG["projects"]["parent"]["identifier"])
+for pid, p in r.fake.projects.items():   # the scratch projects under the scratch parent, as the structure tool makes them
+    if p["identifier"].startswith("scratch-") and pid != scratch_parent:
+        p["parent"] = scratch_parent
+before = set(r.fake.projects)
+scratch_idents = {p["identifier"] for p in r.fake.projects.values() if p["identifier"].startswith("scratch-")}
+code, out, err = r("scratch-archive-plan", "--prefix", "scratch-")
+check(code == 2 and "archive (scratch hierarchy" in out and not any(p.get("archived") for p in r.fake.projects.values())
+      and not [w for w in r.fake.writes if "/projects" in w[1]], f"scratch-archive-plan archives nothing ({code}; {err.strip()})")
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+archived = {p["identifier"] for p in r.fake.projects.values() if p.get("archived")}
+check(code == 0 and archived == scratch_idents and set(r.fake.projects) == before
+      and out.count("archived (read back)") == len(archived)
+      and out.index("scratch-" + CONFIG["projects"]["parent"]["identifier"] + ": archived") > out.index("archived (read back)"),
+      f"scratch-archive-apply archives exactly the scratch projects, the parent last, deletes nothing ({code}; {err.strip()}; {out})")
+check(r("scratch-archive-plan", "--prefix", "scratch-")[0] == 0, "scratch-archive-plan afterwards: nothing to do")
+r = Run()
+r.fake.structure_apply("scratch-")
+scratch_parent = next(pid for pid, p in r.fake.projects.items() if p["identifier"] == "scratch-" + CONFIG["projects"]["parent"]["identifier"])
+r.fake.add_project("someone-else", "Not scratch", parent=scratch_parent)
+code, out, err = r("scratch-archive-apply", "--prefix", "scratch-")
+check(code == 1 and "outside the scratch hierarchy (someone-else)" in out and not any(p.get("archived") for p in r.fake.projects.values()),
+      f"a foreign subproject under the scratch parent stops everything ({code}; {lines(out, 'PROBLEM')})")
+
 # the administrator's membership: deleted only when its links name the administrator and this DokuLab project
 r = Run()
 r("apply")
@@ -1033,10 +1067,12 @@ check(admin_text.count("Status board") == 0 and "DokuLab Lead" not in admin_text
       "structure.yaml is the only source: no status, role or board name in the tool")
 makefile = (ROOT / "Makefile").read_text()
 for target in ("openproject-admin-check:", "openproject-admin-plan:", "openproject-admin-apply:",
-               "openproject-admin-demo-plan:", "openproject-admin-demo-apply:"):
+               "openproject-admin-demo-plan:", "openproject-admin-demo-apply:",
+               "openproject-admin-scratch-archive-plan:", "openproject-admin-scratch-archive-apply:"):
     check(target in makefile, f"Makefile has {target}")
 for target, var in (("openproject-admin-apply", "OPENPROJECT_ADMIN_APPROVED"),
-                    ("openproject-admin-demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED")):
+                    ("openproject-admin-demo-apply", "OPENPROJECT_DEMO_REMOVAL_APPROVED"),
+                    ("openproject-admin-scratch-archive-apply", "OPENPROJECT_SCRATCH_ARCHIVE_APPROVED")):
     recipe = re.search(rf"^{target}:\n((?:\t.*\n)+)", makefile, re.M)
     body = recipe.group(1) if recipe else ""
     check(f'test "$({var})" = yes' in body and f"-- env {var}=$({var}) $(OPENPROJECT_ADMIN)" in body,

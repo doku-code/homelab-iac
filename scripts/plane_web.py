@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None, opener=None) -> int:
         ap.error("--remove is for views; pages are never deleted")
     if (args.only or args.update) and args.what != "pages":
         ap.error("--only and --update are for pages")
-    refusal = url_refusal(args.url)
+    refusal = url_refusal(args.url) or (args.apply and plane_projects.writes_refusal())
     if refusal:
         print(f"plane_web: refused: {refusal}", file=sys.stderr)
         return 2

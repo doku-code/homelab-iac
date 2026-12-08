@@ -170,6 +170,10 @@ def reconcile(dry_run: bool, ownership: str):
             remember_refused(refused)
         if result.returncode != 0:
             raise RuntimeError(f"plane-sync reconcile failed (exit {result.returncode}); see the log above")
+        if not report.exists() and "reconcile disabled: " in result.stderr:
+            # The cutover switch (TASK-097): main says writes: disabled; plane-sync read and wrote nothing, no report.
+            print(json.dumps({"plane_reconcile": {"mode": "disabled", "ownership": ownership}}))
+            return {"mode": "disabled"}
         outcome = json.loads(report.read_text())
     counts = {k: len(outcome.get(k) or []) for k in ("operations", "drift", "conflicts", "failed", "stale_labels",
                                                       "awaiting_migration", "waiting_for_project", "retired_here",

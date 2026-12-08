@@ -762,6 +762,16 @@ class Fake:
             if verb == "DELETE":
                 del self.projects[project["id"]]
                 return 204, [], b""
+            if verb == "PATCH":   # only archiving is modelled: `active` (18.0.1 archives active subprojects with it)
+                assert set(payload) == {"active"}, payload
+                if payload["active"] is False:
+                    todo = [project["id"]]
+                    while todo:
+                        pid = todo.pop()
+                        self.projects[pid]["archived"] = True
+                        todo += [c["id"] for c in self.projects.values() if c.get("parent") == pid and not c.get("archived")]
+                else:
+                    project["archived"] = False
             return self.json(200, self.project_json(project))
         m = re.fullmatch(r"/projects/(\d+)/types", path)
         if m:

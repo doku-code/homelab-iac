@@ -2518,6 +2518,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2744,14 +2748,14 @@
       "title": "Plane owns the work state of program tasks; Git keeps their definition (proposal)",
       "summary": "Proposal: Plane owns the work state of program tasks under a guard; tasks/ keeps definition and evidence; work may start in Plane and be promoted; workers act only through the lead's broker.",
       "importance": 3,
-      "lifecycle": "active",
+      "lifecycle": "superseded",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "decision",
-      "status": "proposed",
+      "status": "superseded",
       "path": "docs/decisions/ADR-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d.md",
       "tags": [
         "plane",
@@ -2786,6 +2790,9 @@
           "TASK-055",
           "TASK-056",
           "TASK-087"
+        ],
+        "superseded_by": [
+          "ADR-030"
         ]
       },
       "backrefs": [
@@ -2798,6 +2805,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
+          "from": "ADR-030",
+          "field": "supersedes"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -2807,6 +2822,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
           "field": "related"
         },
         {
@@ -3365,6 +3384,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
@@ -3520,12 +3547,79 @@
       },
       "backrefs": [
         {
+          "from": "ADR-030",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
         {
           "from": "TASK-129",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-030",
+      "title": "OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence",
+      "summary": "From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md",
+      "tags": [
+        "openproject",
+        "plane",
+        "orchestration",
+        "ownership"
+      ],
+      "component": "engineering-platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-027",
+          "ADR-022",
+          "ADR-021",
+          "ADR-029"
+        ],
+        "related_tasks": [
+          "TASK-096",
+          "TASK-097",
+          "TASK-098"
+        ],
+        "related_milestones": [
+          "M025"
+        ],
+        "supersedes": [
+          "ADR-022"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-022",
+          "field": "superseded_by"
+        },
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
         }
       ]
     },
@@ -5278,6 +5372,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-openproject-structure",
           "field": "related"
         },
@@ -6419,6 +6517,96 @@
       ]
     },
     {
+      "id": "GUIDE-openproject-cutover-runbook",
+      "title": "OpenProject cutover runbook",
+      "summary": "TASK-097: the operator's ten cutover steps as lead commands with the expected last lines, stop conditions, the rollback to Plane and the proof that no write reaches Plane",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "cutover",
+        "rollback",
+        "openproject-export",
+        "plane-sync",
+        "freeze"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/plane/projects.yaml",
+        "scripts/openproject-export.py",
+        "scripts/plane-sync.py",
+        "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
+        "scripts/openproject_cycle.py",
+        "scripts/openproject-migrate.py",
+        "scripts/openproject-admin.py",
+        "tests/fixtures/plane_writes.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/openproject-cutover-runbook.md",
+      "tags": [
+        "guide",
+        "openproject",
+        "plane",
+        "cutover",
+        "orchestration"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject cutover runbook",
+        "The branch and when its parts merge",
+        "Before the freeze",
+        "The ten steps",
+        "1. Freeze task-state writes",
+        "2. Checkpoint assignments and sessions",
+        "3. Capture final source changes",
+        "4. Final migration reconciliation",
+        "decide every undecided line in services/openproject/migration-decisions.yaml, commit it, then again:",
+        "5. Verify the destination",
+        "6. Switch the orchestration provider",
+        "7. Update the active assignment mappings",
+        "8. Disable Plane's write synchronization and broker",
+        "9. Resume scheduling",
+        "10. Verify that new writes land only in OpenProject",
+        "last line: plane unchanged: <n> item(s)",
+        "No write reaches Plane: what proves it",
+        "Rollback",
+        "After the cutover: what no longer enforces \"Done requires evidence\"",
+        "Tasks and harness status after the cutover",
+        "The demonstration checklist (acceptance criterion 3)"
+      ],
+      "relations": {
+        "related": [
+          "ADR-030",
+          "ADR-027",
+          "ADR-022",
+          "TASK-097",
+          "GUIDE-openproject-migration",
+          "GUIDE-plane",
+          "GUIDE-engineering-orchestration"
+        ],
+        "source_paths": [
+          "services/plane/projects.yaml",
+          "scripts/openproject-export.py",
+          "scripts/plane-sync.py",
+          "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
+          "scripts/openproject_cycle.py",
+          "scripts/openproject-migrate.py",
+          "scripts/openproject-admin.py",
+          "tests/fixtures/plane_writes.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-openproject-migration",
       "title": "Migrating the task records into OpenProject",
       "summary": "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
@@ -6495,6 +6683,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
+        },
         {
           "from": "GUIDE-openproject-structure",
           "field": "related"
@@ -6700,6 +6892,7 @@
         "Live steps (the lead, in this order)",
         "Retiring the bundled MinIO (not prepared here)",
         "Program tasks in Plane",
+        "The cutover switch (TASK-097)",
         "Projects",
         "What is published",
         "States",
@@ -6798,6 +6991,10 @@
         },
         {
           "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
           "field": "related"
         },
         {
@@ -11033,6 +11230,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "ADR-030",
+          "field": "related_milestones"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
           "field": "related"
         },
@@ -11955,6 +12156,7 @@
         "Roles (checklist E)",
         "Workflows (checklist F)",
         "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
+        "Archiving a project (`scratch-archive-plan|apply`, TASK-097)",
         "Accounts and API tokens (the live checklist's account step)",
         "Boards",
         "Disabled controls that carry state",
@@ -19464,6 +19666,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "ADR-030",
+          "field": "related_tasks"
+        },
+        {
           "from": "M025",
           "field": "related_tasks"
         },
@@ -19526,6 +19732,33 @@
           "TASK-095",
           "TASK-096"
         ],
+        "related_implementations": [
+          "services/plane/projects.yaml",
+          "scripts/plane_projects.py",
+          "scripts/plane-sync.py",
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/plane-board.py",
+          "scripts/plane_web.py",
+          "scripts/agent-worker.sh",
+          "windmill/f/plane/reconcile.py",
+          "scripts/openproject-export.py",
+          "scripts/openproject-admin.py",
+          "scripts/openproject_cycle.py",
+          "docs/guides/openproject-cutover-runbook.md"
+        ],
+        "related_tests": [
+          "tests/plane-sync.py",
+          "tests/plane-broker.py",
+          "tests/plane-orchestration.py",
+          "tests/plane-views.py",
+          "tests/plane-contract.py",
+          "tests/fixtures/plane_writes.py",
+          "tests/openproject-export.py",
+          "tests/openproject-admin.py",
+          "tests/openproject-structure.py",
+          "tests/openproject-migrate.py"
+        ],
         "milestone": [
           "M025"
         ]
@@ -19534,6 +19767,14 @@
         {
           "from": "ADR-027",
           "field": "related_tasks"
+        },
+        {
+          "from": "ADR-030",
+          "field": "related_tasks"
+        },
+        {
+          "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
         },
         {
           "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
@@ -19614,6 +19855,10 @@
       "backrefs": [
         {
           "from": "ADR-027",
+          "field": "related_tasks"
+        },
+        {
+          "from": "ADR-030",
           "field": "related_tasks"
         },
         {
@@ -21732,7 +21977,8 @@
       "ADR-026",
       "ADR-027",
       "ADR-028",
-      "ADR-029"
+      "ADR-029",
+      "ADR-030"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -21760,6 +22006,7 @@
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-openproject",
+      "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
@@ -22189,6 +22436,7 @@
       "ADR-012"
     ],
     "cutover": [
+      "GUIDE-openproject-cutover-runbook",
       "TASK-097"
     ],
     "dashboard": [
@@ -22383,6 +22631,7 @@
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-openproject",
+      "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-plane",
@@ -22662,7 +22911,9 @@
     ],
     "openproject": [
       "ADR-027",
+      "ADR-030",
       "GUIDE-openproject",
+      "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
@@ -22699,8 +22950,10 @@
     "orchestration": [
       "ADR-021",
       "ADR-027",
+      "ADR-030",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
+      "GUIDE-openproject-cutover-runbook",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M016",
       "M025",
@@ -22713,7 +22966,8 @@
       "DOC-project-overview"
     ],
     "ownership": [
-      "ADR-022"
+      "ADR-022",
+      "ADR-030"
     ],
     "packages": [
       "ADR-021",
@@ -22766,8 +23020,10 @@
     "plane": [
       "ADR-022",
       "ADR-027",
+      "ADR-030",
       "ARCH-dokulab-program",
       "GUIDE-agent-worker-rules",
+      "GUIDE-openproject-cutover-runbook",
       "GUIDE-plane",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",

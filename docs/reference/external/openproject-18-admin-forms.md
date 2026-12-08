@@ -11,7 +11,7 @@ source: https://github.com/opf/openproject/tree/v18.0.1
 source_authority: official
 verified: 2026-12-07
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [reference, external, openproject, administration]
 related: [GUIDE-openproject-structure, REF-openproject-api-v3]
 related_tasks: []
@@ -117,6 +117,21 @@ dependency of one of its permissions.
 | `app/controllers/projects/settings/work_packages/types_controller.rb` | the per-project way (`variant_id` from an autocompleter): not used |
 | `docs/api/apiv3/paths/project.yml` | `DELETE /api/v3/projects/:id`: 204, deleted by a background job; no status endpoint |
 | API v3 (`REF-openproject-api-v3`) | memberships filtered by `project` and `principal`; `DELETE /api/v3/memberships/:id` |
+
+### Archiving a project (`scratch-archive-plan|apply`, TASK-097)
+
+Read 2026-12-08 from the tag's source and the user guide; not yet seen live.
+
+| Source | Relied on |
+|---|---|
+| `app/models/projects/scopes/allowed_to.rb` | every permission path joins `projects.active = true`: members (`allowed_to_member_in_active_project_join`), non-members and anonymous (`…_in_active_project_condition`), enabled modules, administrators. `app/models/work_packages/scopes/allowed_to.rb` builds a non-administrator's visible work packages from that member union: an archived project's work packages are in no query, global ones included, of a non-administrator account (the lead). One more path: a work package shared with a user individually (`work_package_ids`), which the scratch hierarchy has none of |
+| `app/services/projects/archive_service.rb` | archiving sets `active` false (`update_attribute`, no validation) on the project and on its `active_subprojects`, sends `PROJECT_ARCHIVED`; it deletes and changes nothing else (memberships, work packages, versions, queries stay) |
+| `docs/api/apiv3` projects endpoint | `active` is a writable property ("whether the project is currently active or already archived"); `GET /api/v3/projects` with the filter `active` lists either |
+| User guide, project information | archiving is open to instance and project administrators (or a role with *Archive project*); an archived project leaves the project list and is unarchived from the Project lists dashboard (filter Active off, the row's menu) |
+
+Not settled: whether `PATCH /api/v3/projects/:id` with `active: false` runs the archive service (subprojects with it)
+or only the update service: the tool archives subprojects first and reads every project back, so either way leaves the
+same result; whether unarchiving a parent unarchives its subprojects (unarchive each, the parent first).
 
 ## Accounts and API tokens (the live checklist's account step)
 

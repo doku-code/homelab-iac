@@ -659,6 +659,18 @@ def worker_command(argv: list[str]) -> int | None:
         root, rest = Path(rest[1]), rest[2:]
     if not rest or rest[0] not in WORKER_COMMANDS:
         return None
+    # The cutover switch: after it Plane is no worker's assignment and no broker relays a spool; a worker reads its
+    # brief and reports to the lead (docs/guides/agent-worker-rules.md). `inbox` stays: the lead's mirror, read only.
+    refusal = None
+    if rest[0] != "inbox":
+        try:  # fail closed: a configuration that cannot be read is a refusal here (no writer behind it loads it again)
+            refusal = plane_projects.writes_refusal(plane_projects.load())
+        except plane_projects.ConfigError as error:
+            refusal = str(error)
+    if refusal:
+        warn(f"REFUSED {rest[0]}: {refusal}; nothing read from the mirror, nothing written to the spool; your assignment is "
+             "the lead's brief and your report goes to the lead")
+        return EXIT_REFUSED
     try:
         slug = (root / ".plane/slug").read_text(encoding="utf-8").strip()
     except OSError:
@@ -739,6 +751,11 @@ def main(argv: list[str] | None = None) -> int:
     if worker is not None:
         return worker
     args = parser().parse_args(argv)
+    if args.event not in ("members", "queue"):  # the cutover switch: nothing sent, nothing queued for a replay
+        refusal = plane_projects.writes_refusal()
+        if refusal:
+            warn(f"REFUSED {args.event}: {refusal}; nothing sent to Plane, nothing queued")
+            return emit({"status": "refused", "exit": EXIT_REFUSED, "detail": refusal, "before": None, "after": None})
     if args.event in ("broker", "refresh"):
         return broker_main(args, argv)
     if args.event == "promote":
