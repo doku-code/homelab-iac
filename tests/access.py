@@ -288,6 +288,16 @@ def probe_config(names, by_host):
     for n in names:
         if n["access"] in probes.NOT_PROBED:
             assert f'"{n["host"]}' not in text.split(probes.BEGIN)[1], f"{n['host']} is {n['access']}: never probed"
+    # No double message: no `web` probe (ServiceNotAnswering) asks a name's page or a URL an access probe asks. By name
+    # it keeps only the two health checks no declared path covers; the rest of it goes by address.
+    web = text.split('prometheus.exporter.blackbox "web" {')[1].split("\n}\n")[0]
+    web_urls = dict(re.findall(r'name    = "([^"]+)"\n\t\taddress = "([^"]+)"', web))
+    asked = {t["address"] for t in http}
+    pages = {f"https://{n['host']}/" for n in names if n["access"] in probes.PROBED}
+    assert not [name for name, url in web_urls.items() if url in asked or url in pages], "a web probe doubles an access probe"
+    assert {name for name, url in web_urls.items() if DOMAIN in url} == {"openproject", "phase"}, web_urls
+    assert not [url for name, url in web_urls.items() if DOMAIN in url and urlsplit(url).path in
+                [p for n in names if n["host"] == urlsplit(url).hostname for p in [n["path"], *n["machine"]]]]
     # Bounded: a handful of series per declared path, never per request or per redirect target.
     assert len(http) <= 4 * len(names) and len(dns) <= len(names)
     keep = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', text, re.S).group(1)

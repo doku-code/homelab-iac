@@ -271,7 +271,7 @@ def services():
     b.stat("Availability, 7 days", f"100 * avg(avg_over_time(probe_success{{{web}}}[7d]))", "percent", [("red", None), ("yellow", 99), ("green", 99.9)], w=6)
     b.row("Each service")
     b.table("Answering now (1) or not (0), worst first", f'label_replace(probe_success{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', h=12, w=8,
-            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address.")
+            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).")
     b.table("Availability over 7 days, worst first", f'label_replace(100 * avg_over_time(probe_success{{{web}}}[7d]), "service", "$1", "job", "integrations/blackbox/(.+)")', "percent", h=12, w=8,
             steps=[("red", None), ("yellow", 99), ("green", 99.9)])
     b.table("Answer time now", f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "s", h=12, w=8,

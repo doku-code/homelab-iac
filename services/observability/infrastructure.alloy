@@ -194,32 +194,12 @@ prometheus.exporter.blackbox "net" {
 	}
 }
 
+// By address (the backend itself, behind no front door) and the two application health checks the access probes do
+// not ask (openproject /health_checks/default, phase /api/health). What is reached by name is the access probes'
+// (TASK-104, below): grafana, authentik, netbox, wiki, vaultwarden, forgejo and nextcloud were retired from here,
+// each asked by the access probes at the same URL (or its page), so a failure is one alert, not two.
 prometheus.exporter.blackbox "web" {
 	config = "{ modules: { http: { prober: http, timeout: 10s, http: { valid_status_codes: [200, 301, 302, 303, 307, 401], tls_config: { insecure_skip_verify: true } } } } }"
-
-	target {
-		name    = "grafana"
-		address = "https://grafana.doku-lab.net/api/health"
-		module  = "http"
-	}
-
-	target {
-		name    = "authentik"
-		address = "https://auth.doku-lab.net/-/health/ready/"
-		module  = "http"
-	}
-
-	target {
-		name    = "netbox"
-		address = "https://netbox.doku-lab.net/login/"
-		module  = "http"
-	}
-
-	target {
-		name    = "wiki"
-		address = "https://wiki.doku-lab.net/"
-		module  = "http"
-	}
 
 	target {
 		name    = "openproject"
@@ -228,26 +208,8 @@ prometheus.exporter.blackbox "web" {
 	}
 
 	target {
-		name    = "vaultwarden"
-		address = "https://vault.doku-lab.net/alive"
-		module  = "http"
-	}
-
-	target {
 		name    = "phase"
 		address = "https://phase.doku-lab.net/api/health"
-		module  = "http"
-	}
-
-	target {
-		name    = "forgejo"
-		address = "https://git.doku-lab.net/api/v1/version"
-		module  = "http"
-	}
-
-	target {
-		name    = "nextcloud"
-		address = "https://cloud.doku-lab.net/status.php"
 		module  = "http"
 	}
 

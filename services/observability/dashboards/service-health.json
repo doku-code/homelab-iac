@@ -370,7 +370,7 @@
         "x": 0,
         "y": 6
       },
-      "description": "Each service is asked once a minute where it answers itself: inside the cluster, or at its own address.",
+      "description": "Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).",
       "targets": [
         {
           "refId": "A",

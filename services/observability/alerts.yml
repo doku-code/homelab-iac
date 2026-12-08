@@ -248,8 +248,8 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}
       # Every host's own resolver (alloy_agent, TASK-091): an internal name asked the way the host's programs ask it.
-      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every web probe
-      # by name (ServiceNotAnswering for many services at once) follows. docs/guides/name-resolution-on-guests.md.
+      # The services that host probes or pulls by name fail with it; when it is infra-observability-01, every access
+      # probe (AccessNotAsDeclared for many names at once, TASK-104) and the web probes by name follow. docs/guides/name-resolution-on-guests.md.
       - alert: InternalNamesNotResolving
         expr: 'probe_success{job="integrations/blackbox/internal-name"} == 0'
         for: 5m

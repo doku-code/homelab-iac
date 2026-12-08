@@ -62,8 +62,10 @@ label from a response or a redirect's query.
   [alert guide](alerts.md#accessibility-task-104): a front door, the LAN's DNS or Authentik's sign-in down is one
   alert, not one per name.
 - **What it does not show**: a signed-in session (that is [`scripts/sso-check.py`](../../scripts/sso-check.py), on
-  demand), what a machine can do with its credential, names reached only by address (the existing `web` probes and
-  `ServiceNotAnswering` keep those), and the view from outside the LAN (the public tunnel).
+  demand), what a machine can do with its credential, names reached only by address (the `web` probes and
+  `ServiceNotAnswering` keep those, with the two health checks no declared path asks: `openproject`
+  `/health_checks/default` and `phase` `/api/health`; the `web` probes by name of grafana, authentik, netbox, wiki,
+  vaultwarden, forgejo and nextcloud were retired: the access probes ask the same URLs), and the view from outside the LAN (the public tunnel).
 
 ## What never reaches Loki
 
