@@ -1,0 +1,90 @@
+{
+  "problems": [
+    {"level": 40, "msg": "synthetic global warning"}
+  ],
+  "repositories": {
+    "Homelab/homelab-iac": {
+      "problems": [
+        {"level": 50, "msg": "synthetic error: \"quoted\"\nand a second line"},
+        {"level": 40, "msg": "synthetic warning"},
+        {"level": 30, "msg": "synthetic info, not counted"}
+      ],
+      "branches": [
+        {"branchName": "renovate/argo-cd-10.x", "baseBranch": "main", "prNo": null, "prTitle": "Update Helm release argo-cd to v10.20.4",
+         "result": "needs-approval", "prBlockedBy": "NeedsApproval",
+         "upgrades": [{"datasource": "helm", "depName": "argo-cd", "packageName": "argo-cd", "currentValue": "10.18.1", "currentVersion": "10.18.1",
+                       "newValue": "10.20.4", "newVersion": "10.20.4", "packageFile": "Makefile", "updateType": "minor"}]},
+        {"branchName": "renovate/ghcr.io-gethomepage-homepage-2.x", "baseBranch": "main", "prNo": 42,
+         "prTitle": "Update ghcr.io/gethomepage/homepage Docker tag to v2.9.0 \"with quotes\" {and braces}",
+         "result": "pr-created",
+         "upgrades": [{"datasource": "docker", "depName": "ghcr.io/gethomepage/homepage", "currentValue": "v2.8.0", "newValue": "v2.9.0",
+                       "packageFile": "services/homepage/deployment.yaml", "updateType": "minor"}]},
+        {"branchName": "renovate/ansible-15.x", "baseBranch": "main", "prNo": null, "prTitle": "Update dependency ansible to v15",
+         "result": "needs-approval", "prBlockedBy": "NeedsApproval",
+         "upgrades": [{"datasource": "pypi", "depName": "ansible", "currentValue": "==14.4.0", "newValue": "==15.1.0",
+                       "packageFile": "requirements-controller.txt", "updateType": "major"}]},
+        {"branchName": "renovate/ansible-14.x", "baseBranch": "main", "prNo": null, "prTitle": "Update dependency ansible to v14.7.0",
+         "result": "not-scheduled",
+         "upgrades": [{"datasource": "pypi", "depName": "ansible", "currentValue": "==14.4.0", "newValue": "==14.7.0",
+                       "packageFile": "requirements-controller.txt", "updateType": "minor"}]},
+        {"branchName": "renovate/pypi-paramiko-vulnerability", "baseBranch": "main", "prNo": 43, "prTitle": "Update dependency paramiko to v4.0.1 [SECURITY]",
+         "result": "pr-created",
+         "upgrades": [{"datasource": "pypi", "depName": "paramiko", "currentValue": "==4.0.0", "newValue": "==4.0.1",
+                       "packageFile": "requirements-controller.txt", "updateType": "patch"}]},
+        {"branchName": "renovate/ghcr.io-renovatebot-renovate-45.x", "baseBranch": "main", "prNo": null, "prTitle": "Update ghcr.io/renovatebot/renovate Docker tag to v45.20.0",
+         "result": "pending",
+         "upgrades": [{"datasource": "docker", "depName": "ghcr.io/renovatebot/renovate", "currentValue": "45.14.1", "newValue": "45.20.0",
+                       "packageFile": "services/renovate/cronjob.yaml", "updateType": "minor"}]},
+        {"branchName": "renovate/unknown-result", "baseBranch": "main", "prNo": null, "result": "a-result-of-a-later-version", "upgrades": []}
+      ],
+      "packageFiles": {
+        "regex": [
+          {"packageFile": "Makefile", "deps": [
+            {"depName": "argo-cd", "datasource": "helm", "currentValue": "10.18.1", "currentVersion": "10.18.1",
+             "updates": [{"newValue": "10.20.4", "newVersion": "10.20.4", "updateType": "minor", "releaseTimestamp": "2026-11-20T10:00:00.000Z"}]}
+          ]},
+          {"packageFile": "ansible/roles/edge_proxy/defaults/main.yml", "deps": [
+            {"depName": "traefik/traefik", "datasource": "github-releases", "currentValue": "3.7.20", "skipReason": "github-token-required", "updates": []}
+          ]}
+        ],
+        "kubernetes": [
+          {"packageFile": "services/homepage/deployment.yaml", "deps": [
+            {"depName": "ghcr.io/gethomepage/homepage", "datasource": "docker", "currentValue": "v2.8.0",
+             "currentDigest": "sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18",
+             "updates": [{"newValue": "v2.9.0", "updateType": "minor", "newDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                          "releaseTimestamp": "2026-12-01T00:00:00.000Z"},
+                         {"newValue": "v2.8.0", "updateType": "pinDigest", "newDigest": "sha256:019d8f063a7299e7c1c51ee4a70b692291809af3244894fbec2c2ac7d1f71b18"}]},
+            {"depName": "docker.io/library/python", "datasource": "docker", "currentValue": "3.13.18-alpine3.24", "updates": []}
+          ]},
+          {"packageFile": "services/renovate/cronjob.yaml", "deps": [
+            {"depName": "ghcr.io/renovatebot/renovate", "datasource": "docker", "currentValue": "45.14.1",
+             "updates": [{"newValue": "45.20.0", "updateType": "minor"}]},
+            {"depName": "docker.io/library/python", "datasource": "docker", "currentValue": "3.13.18-alpine3.24", "updates": []}
+          ]}
+        ],
+        "helm-values": [
+          {"packageFile": "services/openproject/values.yaml", "deps": [
+            {"depName": "docker.io/postgres", "datasource": "docker", "currentValue": "18.7-alpine",
+             "updates": [{"newValue": "19.1-alpine", "updateType": "major", "releaseTimestamp": "2026-10-01T00:00:00.000Z"}]}
+          ]}
+        ],
+        "pip_requirements": [
+          {"packageFile": "requirements-controller.txt", "deps": [
+            {"depName": "ansible", "datasource": "pypi", "currentValue": "==14.4.0",
+             "updates": [{"newValue": "==14.7.0", "updateType": "minor", "releaseTimestamp": "2026-11-25T00:00:00.000Z"},
+                         {"newValue": "==15.1.0", "updateType": "major", "releaseTimestamp": "2026-11-10T00:00:00.000Z"}]},
+            {"depName": "paramiko", "datasource": "pypi", "currentValue": "==4.0.0",
+             "updates": [{"newValue": "==4.0.1", "updateType": "patch", "isVulnerabilityAlert": true, "releaseTimestamp": "2026-12-06T00:00:00.000Z"}]},
+            {"depName": "pytz", "datasource": "pypi", "currentValue": "==2026.6", "updates": []},
+            {"depName": "kubernetes", "datasource": "kubernetes-api", "currentValue": "v1", "updates": []}
+          ]}
+        ]
+      }
+    },
+    "doku-automation/doku-secrets-sdk": {
+      "problems": [{"level": 40, "msg": "synthetic warning of another repository"}],
+      "branches": [{"branchName": "renovate/lock-file-maintenance", "prNo": null, "result": "done", "upgrades": []}],
+      "packageFiles": {}
+    }
+  }
+}

@@ -12636,6 +12636,60 @@
       ]
     },
     {
+      "id": "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+      "title": "Renovate 45.14.1: the run report (reportType file) and what it holds",
+      "summary": "Renovate 45.14.1 reportType file: per repository packageFiles (updates, release dates, vulnerability flag) and branches (PR, result); read by versions.py",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/renovate-45-14-1-the-run-report-reporttype-file-and-what-it.md",
+      "tags": [
+        "reference",
+        "external",
+        "renovate"
+      ],
+      "component": null,
+      "technology": "Renovate (self-hosted, platform forgejo)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/renovatebot/renovate/tree/45.14.1/lib/instrumentation",
+      "version": "Renovate 45.14.1 (ghcr.io/renovatebot/renovate, the CronJob's pin)",
+      "headings": [
+        "Renovate 45.14.1: the run report (reportType file) and what it holds",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-131",
+          "TASK-130"
+        ],
+        "related_implementations": [
+          "services/renovate/config.js",
+          "services/renovate/versions.py",
+          "scripts/renovate-coverage.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-131",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "title": "systemd-resolved 257 - server switching and routing domains",
       "summary": "How systemd-resolved 257 (Debian 13) picks and switches DNS servers and routes a name to scopes: from the v257.13 man pages and source.",
@@ -14418,6 +14472,10 @@
         },
         {
           "from": "TASK-120",
+          "field": "related"
+        },
+        {
+          "from": "TASK-131",
           "field": "related"
         }
       ]
@@ -16996,6 +17054,10 @@
         },
         {
           "from": "TASK-062",
+          "field": "related"
+        },
+        {
+          "from": "TASK-131",
           "field": "related"
         }
       ]
@@ -22019,6 +22081,14 @@
           "field": "related"
         },
         {
+          "from": "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+          "field": "related_tasks"
+        },
+        {
+          "from": "TASK-131",
+          "field": "related"
+        },
+        {
           "from": "TASK-132",
           "field": "related"
         }
@@ -22036,7 +22106,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md",
       "tags": [],
       "component": null,
@@ -22056,6 +22126,35 @@
         "Completion summary"
       ],
       "relations": {
+        "related": [
+          "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+          "TASK-130",
+          "TASK-054",
+          "TASK-020"
+        ],
+        "related_implementations": [
+          "services/renovate/versions.py",
+          "services/renovate/components.json",
+          "services/renovate/cronjob.yaml",
+          "services/renovate/config.js",
+          "services/renovate/kustomization.yaml",
+          "services/renovate/coverage.yaml",
+          "scripts/renovate-coverage.py",
+          "scripts/docs-maps.py",
+          "scripts/grafana-dashboards.py",
+          "services/observability/dashboards/versions.json",
+          "services/observability/alerts.yml",
+          "services/observability/kube-state-metrics.yaml",
+          "ansible/roles/observability/templates/alertmanager.yml.j2",
+          "services/homepage/config/services.yaml"
+        ],
+        "related_tests": [
+          "tests/versions.py",
+          "tests/renovate.py",
+          "tests/renovate-coverage.py",
+          "tests/observability.py",
+          "tests/homepage-k3s.py"
+        ],
         "milestone": [
           "M017"
         ]
@@ -22064,6 +22163,10 @@
         {
           "from": "GUIDE-operating-system-patching",
           "field": "related"
+        },
+        {
+          "from": "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+          "field": "related_tasks"
         },
         {
           "from": "TASK-132",
@@ -22253,6 +22356,7 @@
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -22882,6 +22986,7 @@
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -23541,6 +23646,7 @@
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -23564,7 +23670,8 @@
       "TASK-106"
     ],
     "renovate": [
-      "ARCH-dokulab-program"
+      "ARCH-dokulab-program",
+      "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it"
     ],
     "repository": [
       "TASK-001"

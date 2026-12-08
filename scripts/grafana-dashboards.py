@@ -64,12 +64,30 @@ class Board:
                 "mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("text", None)])]}}, "overrides": []},
             "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": descending}]}})
 
+    def joined(self, title, targets, w=24, h=14, description="", overrides=(), renames=None):
+        """One row per component: instant queries in table format, joined on the label `component`."""
+        refs = [chr(65 + i) for i in range(len(targets))]
+        hidden = {"Time": True, "__name__": True, **{f"Time {i}": True for i in range(1, len(targets) + 1)}}
+        self.panels.append({
+            "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
+            "targets": [{"refId": ref, "expr": expr, "datasource": DS, "instant": True, "format": "table"} for ref, expr in zip(refs, targets)],
+            "transformations": [{"id": "joinByField", "options": {"byField": "component", "mode": "outer"}},
+                                {"id": "organize", "options": {"excludeByName": hidden, "renameByName": dict(renames or {})}}],
+            "fieldConfig": {"defaults": {"custom": {"filterable": True}}, "overrides": [
+                {"matcher": {"id": "byName", "options": name}, "properties": [{"id": key, "value": value} for key, value in props]}
+                for name, props in overrides]},
+            "options": {"showHeader": True, "sortBy": [{"displayName": "component", "desc": False}]}})
+
+    def text(self, title, content, w=24, h=5):
+        self.panels.append({"id": len(self.panels) + 1, "type": "text", "title": title, "gridPos": self._place(w, h),
+                            "options": {"mode": "markdown", "content": content}})
+
     def json(self):
         variables = [{"name": name, "label": label, "type": "query", "datasource": DS, "query": {"query": query, "refId": name}, "definition": query,
                       "refresh": 2, "includeAll": True, "multi": True, "allValue": ".+", "current": {"selected": True, "text": "All", "value": "$__all"}, "sort": 1}
                      for name, label, query in self.variables]
         return {"uid": self.uid, "title": self.title, "tags": list(self.tags), "timezone": "browser", "schemaVersion": 39, "version": 1, "editable": True,
-                "refresh": "1m", "time": {"from": "now-6h", "to": "now"}, "annotations": {"list": []}, "links": [],
+                "refresh": "1m", "time": {"from": "now-6h", "to": "now"}, "annotations": {"list": []}, "links": list(getattr(self, "links", [])),
                 "templating": {"list": variables}, "panels": self.panels}
 
 
@@ -368,8 +386,89 @@ def ci():
     return b
 
 
+def versions():
+    """Software versions (TASK-131): per component, what Git deploys, what Renovate's last run found upstream and
+    pending, and what runs; the run's own state. The component series are pushed by the Renovate CronJob's last
+    container (services/renovate/versions.py) once per run, so every query looks back with last_over_time (12 h: two
+    schedules and a margin); the running tag is kube-state-metrics' kube_pod_container_info, only for the components whose
+    pin is an image tag in a k3s manifest (homelab_renovate_component_image). Everything else is "not reported"."""
+    b = Board("versions", "Software versions: Git, upstream, running", ["renovate", "versions", "lifecycle"])
+    b.links = [{"title": "Renovate's pull requests (Forgejo)", "type": "link", "url": "https://git.doku-lab.net/doku-renovate", "targetBlank": True},
+               {"title": "Coverage inventory", "type": "link", "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/README.md",
+                "targetBlank": True}]
+    cron = 'namespace="renovate", cronjob="renovate"'
+    window = "[12h]"
+    info = f"last_over_time(homelab_renovate_component_info{window})"
+    current = f"({info} == on(component) group_left max by (component) ({info}))"
+    # One risk per component even after a risk change: the newest info series' (as `current` selects it).
+    risk = f"on(component) group_left(risk) (0 * max by (component, risk) ({current}))"
+
+    def state(name):
+        return f'last_over_time(homelab_renovate_component_state{{state="{name}"}}{window})'
+
+    image = 'label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?")'
+    running = f'label_replace({image}, "running", "$1", "image_spec", "[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?")'
+    # The newest image series of each component (its value is the push time): the pin before a bump does not linger.
+    images = f"last_over_time(homelab_renovate_component_image{window})"
+    expected = f"max by (component, namespace, repository, version) ({images} == on(component) group_left max by (component) ({images}))"
+    drift = (f'{expected} unless on(namespace, repository, version) label_replace({image}, "version", "$1", "image_spec", '
+             f'"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?") and on(namespace, repository) {image}')
+    released = f"last_over_time(homelab_renovate_component_update_released_timestamp_seconds{window})"
+    b.text("How to read this", "Six states, kept apart. **Detected upstream** and **pull request open** come from Renovate's last run "
+           "(its report, pushed by the CronJob's last container: no registry is polled for this page). **Merged in Git** is the pin "
+           "of `services/renovate/coverage.yaml` at the commit Argo CD synced (`desired`). **Running** is the tag kube-state-metrics "
+           "reports, only where the pin is an image tag of a Deployment, StatefulSet or DaemonSet (a CronJob's completed pods keep old "
+           "tags; Renovate itself runs as an init container, not collected); elsewhere it reads *not reported*, never the Git value. "
+           "Drift compares the tag only: a new digest under the same tag is not seen. "
+           "**Synced by Argo CD** and **verified** are not reported: Argo CD's metrics are not collected and no verification is "
+           "recorded as a metric. *security* is Renovate's vulnerability flag (PyPI only, OSV): Renovate is not vulnerability "
+           "management. Age: since the oldest pending release, not since the pull request.", h=5)
+    b.row("Renovate's run")
+    b.stat("Last completed run", f"time() - kube_cronjob_status_last_successful_time{{{cron}}}", "s",
+           [("green", None), ("yellow", 18000), ("red", 28800)], description="Every four hours; RenovateRunStale after two schedules (8 h).")
+    b.stat("Suspended", f"max(kube_cronjob_spec_suspend{{{cron}}})", steps=BAD_GOOD, description="1: suspended; RenovateSuspended after a day.")
+    b.stat("Failed runs kept", 'sum(kube_job_status_failed{namespace="renovate"}) or vector(0)', steps=[("green", None), ("yellow", 1), ("red", 3)],
+           description="Failed Jobs still in the history (at most three, a week each).")
+    b.stat("Version metrics pushed", "time() - max(last_over_time(homelab_renovate_report_timestamp_seconds[7d]))", "s",
+           [("green", None), ("yellow", 18000), ("red", 28800)], description="The last push of the CronJob's container versions (VersionMetricsStale).")
+    b.stat("Problems in the last run", f'sum(last_over_time(homelab_renovate_repository_problems{{level=~"error|fatal"}}{window})) or vector(0)',
+           steps=[("green", None), ("yellow", 1)], description="Errors Renovate recorded in its report, all repositories (logs -c renovate).")
+    b.stat("Branches waiting for approval", f'sum(last_over_time(homelab_renovate_repository_branches{{result="needs-approval"}}{window}))',
+           description="All repositories: updates held for a tick on the Dependency Dashboard.")
+    b.row("Components")
+    b.stat("Components per class", f"count by (class) ({current})", legend="{{class}}", w=12,
+           description="The class of the coverage inventory, derived from this run's report (services/renovate/README.md).")
+    b.stat("Components per state", f"sum by (state) (last_over_time(homelab_renovate_component_state{window}))", legend="{{state}}", w=12)
+    b.stat("Oldest pending update, per risk class", f"max by (risk) ((time() - {released}) + {risk} and on(component) ({state('update_available')} == 1))", "s",
+           [("green", None), ("yellow", 604800), ("red", 1209600)], legend="{{risk}}", w=12,
+           description="Since the release of the oldest update Renovate proposes, per risk class (platform-base: renovate.json's approval list). "
+                       "No release date (ghcr.io without a github.com token): not counted.")
+    b.stat("Running tag differs from Git", f"count({drift}) or vector(0)", steps=[("green", None), ("yellow", 1)], w=12,
+           description="Now, among the components whose running tag is reported; VersionDrift after a day.")
+    b.joined("Each component", [
+        current,
+        f"max by (component, running) ({running} * on(namespace, repository) group_left(component) max by (namespace, repository, component) "
+        f"({expected}))",
+        f"max by (component) ({state('update_available')})", f"max by (component) ({state('pr_open')})",
+        f"max by (component) ({state('needs_approval')})", f"max by (component) ({state('blocked')})", f"max by (component) ({state('security')})",
+        f"max by (component) (time() - {released}) and on(component) (max by (component) ({state('update_available')}) == 1)",
+        f"max by (component) ({drift})"], h=20,
+        description="desired: the pin in Git; latest: the newest version Renovate proposes, else the one it found current; running: the tag "
+                    "a container runs (not reported where nothing reports it). 1 = yes in the state columns.",
+        renames={"Value #C": "update available", "Value #D": "pull request open", "Value #E": "awaiting approval", "Value #F": "blocked",
+                 "Value #G": "security", "Value #H": "age of oldest pending", "Value #I": "drift"},
+        overrides=[("running", [("noValue", "not reported")]), ("Value #A", [("custom.hidden", True)]), ("Value #B", [("custom.hidden", True)]),
+                   ("age of oldest pending", [("unit", "s")])])
+    b.row("Over time")
+    b.graph("Components with an update available, pull request open, awaiting approval, blocked",
+            [(f'sum by (state) (last_over_time(homelab_renovate_component_state{{state=~"update_available|pr_open|needs_approval|blocked"}}{window}))', "{{state}}")],
+            w=12)
+    b.graph("Branches per result (all repositories)", [(f"sum by (result) (last_over_time(homelab_renovate_repository_branches{window})) > 0", "{{result}}")], w=12)
+    return b
+
+
 BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
-          "backups.json": backups}
+          "backups.json": backups, "versions.json": versions}
 
 
 def main():

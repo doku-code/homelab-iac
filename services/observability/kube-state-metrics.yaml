@@ -5,6 +5,9 @@ metricAllowlist:
   - kube_pod_status_phase
   - kube_pod_status_ready
   - kube_pod_container_status_restarts_total
+  # The image each container runs (its image_spec, as the manifest writes it): the running version of the version
+  # dashboard and VersionDrift (TASK-131). One series per container; a restart replaces it (container_id).
+  - kube_pod_container_info
   - kube_pod_container_status_waiting_reason
   - kube_pod_container_resource_limits
   # Outage of 2026-12-07: the N-1 memory rule (requests against allocatable), why a container restarted, and pods

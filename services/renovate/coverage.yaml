@@ -245,6 +245,12 @@ components:
   dep: ghcr.io/renovatebot/renovate
   app: renovate
   live: [ghcr.io/renovatebot/renovate]
+- component: Renovate version metrics (Python)
+  runs: k3s (renovate)
+  file: services/renovate/cronjob.yaml
+  pin: 'image: docker\.io/library/python:(?P<version>[^@\s]+)'
+  dep: docker.io/library/python
+  app: renovate
 - component: Release age of ghcr.io images (status renovate/stability-days)
   runs: k3s (renovate)
   file: services/renovate/cronjob.yaml
