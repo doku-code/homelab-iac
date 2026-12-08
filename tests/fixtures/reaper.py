@@ -286,6 +286,8 @@ def install() -> str:
     atexit.register(finish)
     for number in (signal.SIGTERM, signal.SIGHUP):
         previous = signal.getsignal(number)
+        if previous == signal.SIG_IGN:  # a run started to ignore it (nohup) keeps ignoring it, as scratch.install()
+            continue
 
         def stopped(signum, frame, previous=previous):
             # once: a repeated TERM, or a HUP after a TERM, does not restart (or nest) the cleanup

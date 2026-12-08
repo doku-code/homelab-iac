@@ -273,6 +273,26 @@ def check_install_order(base: Path) -> None:
     assert child.returncode == -signal.SIGTERM and left == [], (child.returncode, left)
 
 
+def check_ignored_signal() -> None:
+    """A run started with HUP ignored (nohup, a parent that ignores it) keeps ignoring it after reaper.install(): the
+    handler is never put over SIG_IGN, as scratch.install() does (TASK-122 review round 2, minor 1)."""
+    script = ("import sys, time; sys.path.append(sys.argv[1]); import reaper; reaper.install(); "
+              "print('ready', flush=True); time.sleep(1.5); print('survived', flush=True)")
+    env = {k: v for k, v in os.environ.items() if k != "TEST_PROCESS_MARK"}
+    child = subprocess.Popen(["sh", "-c", "trap '' HUP; exec \"$0\" \"$@\"", sys.executable, "-c", script,
+                              str(ROOT / "tests/fixtures")], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
+    try:
+        ready(child)
+        child.send_signal(signal.SIGHUP)
+        out, err = child.communicate(timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    assert child.returncode == 0 and "survived" in out, (child.returncode, out, err[-1000:])
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -391,6 +411,7 @@ def main():
         check_empty_environment()
         check_bounded_reap()
         check_install_order(base)
+        check_ignored_signal()
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):
