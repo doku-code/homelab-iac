@@ -1,0 +1,246 @@
+---
+title: 'Operating-system patching: how each class of host is patched, read and restarted'
+description: 'Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only report, its metrics, proposed alerts and what is not managed'
+published: true
+tags:
+- guide
+- current
+- patching
+- operations
+- observability
+editor: markdown
+date: '2026-12-08T00:00:00.000Z'
+dateCreated: '2026-12-08T00:00:00.000Z'
+---
+
+# Operating-system patching: how each class of host is patched, read and restarted
+
+> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [acf9dcdbee2f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/acf9dcdbee2f548390368a520217e2c8942cf423/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
+>
+> **Related:** [TASK-132 — Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) · [TASK-131 — Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) · [TASK-130 — Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) · [Proxmox hosts](/docs/guides/proxmox-hosts) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
+
+Renovate updates what the repository pins: charts, images, and the packages a role installs at a version (Alloy,
+Jellyfin). It does not patch operating systems, and nothing here declares an operating system to Renovate as a
+dependency: kernel, libc and OpenSSL updates come from each system's own channel. This page records, per class of host,
+what that channel is today, who applies it, what restarts, and how to read the state.
+
+Source of the table: [`services/os-patching/inventory.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/os-patching/inventory.yaml). Every host and
+group of the Ansible inventories, of the OpenTofu roots, of NetBox's devices and guests, and every group a playbook
+targets is in exactly one class or listed as stale (`tests/os-patching.py`). The table is generated:
+`scripts/os-patching.py table` after a change of the file (`--check` verifies it).
+
+## What is true today (2026-12-08, read from the repository, not from hosts)
+
+- **No role in this repository configures operating-system updates.** No `unattended-upgrades` configuration, no
+  reboot policy, no maintenance window exists in Git; `doku.infra.headless_baseline` refreshes the apt cache and
+  installs a few packages, nothing more. Where a host patches itself, it is because its image or appliance does so
+  by default. Every "unattended-upgrades" in the table is therefore **assumed** until the report below has read it.
+- The roles hold what they pin (`dpkg --set-selections hold`: Alloy everywhere, Jellyfin on the media container), so
+  automatic updates never move those packages; their versions are the repository's and Renovate's.
+- Nothing reboots automatically anywhere. Reboots are the operator's, by hand.
+
+## Classes
+
+<!-- os-patching:table:start -->
+| Class | Members | Mechanism (set by) | Owner | Restarts | Window | Pending reboot | Last patch | Collected |
+|---|---|---|---|---|---|---|---|---|
+| Proxmox VE nodes (Proxmox VE 9 (Debian 13 base)) | `proxmox_hosts` | **none, manual** (assumed): nothing; no role configures the hosts' packages (ansible/inventories/proxmox-hosts.yml is for the monitoring agent only) | operator | apt full-upgrade restarts the Proxmox services it updates (pveproxy, pvedaemon, pve-cluster, corosync); a new proxmox-kernel needs a reboot of the node, and its guests stop or move first (local disks: online migration with local disks). Five nodes: one down keeps quorum. | none defined; proposed: one node at a time, monthly and after a security advisory for the kernel or QEMU; guests moved first | running kernel (uname -r, already in VictoriaMetrics as node_uname_info) against the newest installed kernel image; /run/reboot-required is not reliable on Proxmox | last `upgrade` line of /var/log/dpkg.log (apt history in /var/log/apt/history.log) | yes |
+| Proxmox Backup Server (Proxmox Backup Server 4 (Debian 13 base), a VM on TrueNAS) | `pbs_servers`, `pbs` | **none, manual** (assumed): role pbs sets the pbs-no-subscription repository and disables the enterprise one; it upgrades nothing | operator | apt full-upgrade within 4.x (role pbs refuses another major version) restarts the PBS services; a kernel needs a VM reboot, during which no backup runs | none defined; proposed: outside the backup jobs' schedule (services/pbs/backup-jobs.yaml), then the restore test of the PBS guide | running against newest installed kernel | last `upgrade` line of /var/log/dpkg.log | yes |
+| k3s servers (Debian 13 (cloud image), VMs) | `k3s_cluster` | **unattended-upgrades** (assumed): the Debian cloud image's default, if it ships and enables it; no role configures it (doku.infra headless_baseline only refreshes the apt cache) | image default; operator for reboots | unattended-upgrades never reboots by default (Automatic-Reboot false); package scripts restart their own services. k3s itself is not an apt package: its version is the k3s role's and Renovate's. A reboot is one server at a time, drained, etcd quorum kept (three servers). | none defined; proposed: one server at a time after `kubectl drain`, never two in a day; the shared address moves with kube-vip | /run/reboot-required and its age; running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp (last successful unattended-upgrades run); dpkg.log | yes |
+| PostgreSQL members (Patroni) (Debian 13 (cloud image), VMs; PostgreSQL from the PostgreSQL project's repository) | `postgresql` | **unattended-upgrades** (assumed): the Debian cloud image's default, if it ships and enables it; no role configures it | image default; operator for restarts | PostgreSQL binaries are not held: a minor update installed under Patroni keeps the old binary running until the member restarts, and nothing reports that. Restart standbys first, the primary by switchover, as ansible/playbooks/restart-postgresql-pending.yml does for configuration. | none defined; proposed: the rolling procedure of restart-postgresql-pending.yml (standbys, then switchover), monthly | /run/reboot-required; running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
+| Debian service VMs outside k3s (Debian 13 (cloud image), VMs) | `deploy_runner`, `ci_runner`, `storage`, `dns`, `phase`, `authentik`, `observability` | **unattended-upgrades** (assumed): the Debian cloud image's default, if it ships and enables it; no role configures it | image default; operator for reboots | Service by service: dns is a keepalived pair (one at a time); storage serves NFS to k3s volumes (their pods stall during its reboot); observability goes blind while it reboots; authentik and phase take sign-in and secrets with them; a ci_runner reboot fails the running jobs. | none defined; proposed: weekly for the pairs (one member a day), monthly for the single VMs, announced for storage and observability | /run/reboot-required; running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
+| Debian service containers (LXC) (Debian 13 (Proxmox debian-13-standard template), containers) | `edge`, `vaultwarden`, `media`, `tailscale_routers`, `guests 306-307` | **none, manual** (assumed): nothing; the Proxmox template is not known to ship unattended-upgrades and no role installs it | operator | The kernel is the Proxmox node's: a container never needs a reboot for a kernel, only a restart (pct reboot) for its own libraries. edge and the Tailscale routers are pairs (one at a time); media holds Jellyfin at the role's version (dpkg hold). | none defined; proposed: weekly, one member of each pair a day | /run/reboot-required (set by some packages); the kernel check does not apply | dpkg.log | no: their roots reach them as root (the edge, media and vaultwarden roots' inventory outputs), while netbox.yml gives every VM and container the image's user (debian), and no inventory of the report lists the Tailscale routers; the report adds no access path of its own. Read by hand on the container, or once netbox.yml sets the containers' user |
+| Operator workstation (Ubuntu Desktop 26.04, VM) | `mgmt_control` | **unattended-upgrades** (assumed): Ubuntu's default (security origin); role admin_workstation does not change it | operator | No automatic reboot. The lead, the workers, the merge gate and the runners' timers run here: a reboot stops every session; reboot between sessions, never during a gate run. | none defined; proposed: when no session is active, at least monthly | /run/reboot-required (Ubuntu sets it); running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
+| Disposable and recovery VMs (Debian 13 (cloud image), short-lived) | `disposable`, `recovery_controller` | **rebuild** (assumed): a lease or a drill creates the VM from the dated image in its root and destroys it after | the workflow (TASK-058); operator for the image date | none; the VM is destroyed at the end of the lease | not applicable; proposed: move the pinned image date forward (the roots refuse an undated image) | not applicable | the image date in the root's variables | no: destroyed after their lease; their image date is their patch level |
+| Home Assistant OS (Home Assistant OS, VM) | `home_assistant` | **appliance-updater** (assumed): the Supervisor offers OS, Core and app updates in the web interface; the operator applies them | operator | an OS update reboots the VM; a Core update restarts Core (once hung the VM's kernel, see the Home Assistant guide) | none defined; proposed: after a backup, when nobody depends on the lights | the web interface (Settings, Updates); no SSH, not collected | the web interface's update history | no: no SSH and no apt; the Supervisor's web interface |
+| TrueNAS (TrueNAS 25.10) | `truenas` | **appliance-updater** (assumed): TrueNAS's own update train, applied by the operator from the web interface | operator | An update reboots the NAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage and the PBS VM stop with it. The largest blast radius of any host. | none defined; proposed: announced, after a configuration backup, with Forgejo's dependants (CI, Argo CD) idle | the web interface; the TrueNAS exporter reports truenas_info{version} only | the web interface's update history; truenas_info's version change in VictoriaMetrics | no: an appliance outside the Ansible inventories; its web interface |
+| pfSense (pfSense) | `pfsense` | **appliance-updater** (assumed): pfSense's own updater, applied by the operator; automation never signs in to pfSense | operator | an update reboots the gateway; LAN routing, DHCP and the way out stop for its duration | none defined; proposed: announced, with console access at hand | the web interface's dashboard | the web interface | no: automation never signs in to pfSense |
+| Switch and access point (QNAP QSS; TP-Link Omada firmware) | `switch`, `access-point` | **none, manual** (assumed): nothing; the vendor's web interface, by the operator | operator | a firmware update reboots the device; the switch carries every Proxmox host, so the whole site stops | none defined; proposed: with the cluster idle; the switch never with a node in maintenance | the device's web interface | the device's web interface | no: no Ansible access; the devices' web interfaces |
+| Windows guests (Windows 11, VMs kept off) | `windows`, `guests 500-599`, `guests 700-799` | **windows-update** (assumed): Windows' own defaults; role doku.infra guest_base sets the host name only | operator | Windows Update reboots on its own schedule while a VM runs; the VMs are kept off and receive nothing | none defined; proposed: patch before a VM is used again (it will be months behind) | Windows Update in the guest; not collected | Windows Update history in the guest | no: no apt; Windows Update in the guest, and the VMs are kept off |
+| Linux desktop guests (Ubuntu 26.04 and Fedora 44 desktops, VMs) | `linux` | **none, manual** (assumed): nothing in the repository; whatever the distribution's installer left (Ubuntu may apply security updates, Fedora does not by default) | operator | the operator's | none defined; proposed: before use, like the Windows guests | in the guest | in the guest | no: kept off and only in the Proxmox tag inventory, which the report does not use |
+
+Not managed, per class:
+
+- **Proxmox VE nodes**: which repository a node uses (no-subscription or enterprise) is not recorded in Git; firmware (BIOS, NVMe, the ConnectX-4 card) and CPU microcode packages; major upgrades (pve8to9-style), a separate procedure.
+- **Proxmox Backup Server**: the VM is stopped since its backup disk failed (November 2026); it receives nothing while off.
+- **k3s servers**: origins (security only, or updates too) are whatever the image sets; not in Git; no reboot is ever scheduled; kernels accumulate until someone reboots.
+- **PostgreSQL members (Patroni)**: whether unattended-upgrades' origins include the PostgreSQL repository (by default they do not); a PostgreSQL minor version waiting for a restart.
+- **Debian service VMs outside k3s**: origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version.
+- **Debian service containers (LXC)**: security updates, entirely, until a mechanism is chosen; the Tailscale routers are defined by no applied root (the legacy root describes where they used to be).
+- **Operator workstation**: snaps refresh on their own schedule (snapd), outside apt and this report.
+- **Disposable and recovery VMs**: a lease of up to 7 days runs with the image's packages plus whatever unattended-upgrades applies.
+- **Home Assistant OS**: nothing in the repository reads the version or pending updates (the API token is an operator step).
+- **TrueNAS**: an available TrueNAS update is not exported (apps' upgrades are, as truenas_app_upgrade_available).
+- **pfSense**: nothing in the repository reads pfSense's version or pending updates.
+- **Switch and access point**: firmware versions are not read by anything (the switch's SNMP view has no firmware field in snmp.yml).
+- **Windows guests**: every update while the VMs are off.
+- **Linux desktop guests**: which of these VMs still exist is not recorded since the move to doku-lab.
+<!-- os-patching:table:end -->
+
+## Reading the state: the read-only report
+
+`ansible/playbooks/report-os-patching.yml` reads, on every apt-based host it reaches, with a probe
+(`ansible/playbooks/files/os-patching-probe.py`) that changes nothing: apt is only simulated (`apt-get -s`, no lock,
+no cache file, no `apt-get update`: the package lists are read as they are and their age is reported), everything
+else is a file's existence or time. No become: every read works as the login user, so on a host whose login is root
+(the Proxmox nodes, PBS) nothing more happens than elsewhere. Ansible's own module files under the login user's
+`~/.ansible/tmp`, removed after each task, are the only trace. Per host:
+
+| Field | Read from |
+|---|---|
+| upgrades pending, security upgrades pending | `apt-get -s dist-upgrade`: `Inst` lines, and those whose origin is a `-security` suite (held packages are left out by apt) |
+| package lists age | `/var/lib/apt/periodic/update-success-stamp` (the last successful `apt update` of apt's daily job), else the newest `*InRelease` file's time, which is the archive's publication time (apt keeps the server's Last-Modified), not when the host last refreshed: lists refreshed today from an archive unchanged for a week read a week old |
+| unattended-upgrades installed, enabled | `dpkg-query`; `APT::Periodic::Unattended-Upgrade` from `apt-config` |
+| last successful unattended-upgrades run | `/var/lib/apt/periodic/upgrade-stamp` (apt.systemd.daily touches it only after a successful run) |
+| last upgrade of any package | last `upgrade` line of `/var/log/dpkg.log` (or the rotated `.1`) |
+| reboot required | `/run/reboot-required` (and its time), or the running kernel older than the newest installed one (not in containers: their kernel is the node's) |
+| reboot required since | the earlier of `/run/reboot-required`'s time and the newest kernel image's inode change time (`st_ctime`, when it was unpacked here; its mtime is the package's build time) |
+| running and newest installed kernel | `uname -r`; `/boot/vmlinuz-*` |
+
+Counts and timestamps only: no package name leaves a host. The lead runs it from the workstation:
+
+```bash
+# Read-only; the NetBox inventory reaches every VM Git defines, proxmox-hosts.yml the five nodes, pbs.yml the PBS VM.
+scripts/secrets.py run /netbox -- make os-patching-report
+# One host first: the limit names localhost too, because the play that writes the report runs on the controller.
+scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_ARGS='--limit pve-lab:localhost'
+# Same as the first, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):
+scripts/secrets.py run /netbox -- make os-patching-report OS_PATCHING_PUSH=yes
+```
+
+Result: `.local/os-patching/report.json` (0600; per host its groups, OS and the fields above, and `not_collected`:
+every inventory host that gave no result) and `.local/os-patching/metrics.prom`. `--check` is safe: the probe runs
+in check mode too, since it only reads.
+
+A host that fails or does not answer (today the stopped PBS VM) makes `ansible-playbook` exit non-zero: the target
+still writes, and with `OS_PATCHING_PUSH=yes` pushes, the metrics of the hosts that answered, then fails with
+Ansible's exit code. The previous report is removed before each run, so an old report never becomes metrics; when no
+host answered, no report is written and nothing is pushed.
+
+Not reached, by design (each class says why, `not_collected_because`): the LXC containers (their roots sign in as
+root, `netbox.yml` gives every guest the image's user, and the report adds no access path), the Tailscale routers (in
+none of the report's inventories), Home Assistant OS, the Windows and Linux desktop guests, the disposable VMs and the
+appliances.
+
+### Metrics
+
+Pushed by `scripts/os-patching.py metrics … --push` through `scripts/job_metrics.py` (the address the workstation's
+jobs use; `OS_PATCHING_METRICS_URL=off` disables it). Labels `job="os-patching"`, `instance` (the inventory name, the
+same as Alloy's) and `class` (the inventory class) only, one series per host and measure:
+
+`homelab_os_patch_upgrades_pending`, `homelab_os_patch_security_upgrades_pending`, `homelab_os_patch_reboot_required`,
+`homelab_os_patch_reboot_required_since_timestamp_seconds`, `homelab_os_patch_unattended_upgrades_enabled`,
+`homelab_os_patch_unattended_upgrades_last_success_timestamp_seconds`, `homelab_os_patch_last_upgrade_timestamp_seconds`,
+`homelab_os_patch_package_lists_timestamp_seconds`, `homelab_os_patch_kernel_running_is_newest` (not in containers),
+`homelab_os_patch_collected_timestamp_seconds`. A measure the host cannot give is left out, not sent as 0.
+
+Why the import API and not each host's textfile collector: a textfile on every host is a change on every host (a
+directory, a timer, and Alloy's textfile collector, today only on the PostgreSQL members for pgBackRest), which this
+read-only report must not make. The samples are pushed at irregular times: query them with `last_over_time(…[2d])` or
+`min_over_time`, never with an instant selector (VictoriaMetrics finds a sample only within minutes of it).
+
+## Proposed alerts (not applied)
+
+`services/observability/alerts.yml` has no switch to keep a rule off, so the proposals are here. One alert per class,
+never per package or per host. They are meaningful only once the report runs at least daily (open item 2); until
+then they would fire on stale data or not at all. N = 7 days for security upgrades, 14 days for a pending reboot.
+
+```yaml
+  - name: os-patching
+    rules:
+      # Security upgrades pending at every report for 7 days (at least 5 reports in the window): the host was not
+      # patched for security in a week, whatever arrived when. One alert per class; $value hosts.
+      - alert: SecurityUpgradesPendingLong
+        expr: 'count by (class) (min_over_time(homelab_os_patch_security_upgrades_pending[7d]) > 0 and count_over_time(homelab_os_patch_security_upgrades_pending[7d]) >= 5)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have had security upgrades pending for 7 days (.local/os-patching/report.json; docs/guides/operating-system-patching.md)"}
+      # A reboot required for more than 14 days, by the time the need arose (reboot-required's time, or the newest
+      # installed kernel's).
+      - alert: RebootPendingLong
+        expr: 'count by (class) ((time() - last_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds[2d])) > 14 * 86400 and last_over_time(homelab_os_patch_reboot_required[2d]) == 1)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have needed a reboot for over 14 days (window of the class: docs/guides/operating-system-patching.md)"}
+      # Only with a daily collection: without it, the two above are blind.
+      - alert: OsPatchReportStale
+        expr: '(time() - max(last_over_time(homelab_os_patch_collected_timestamp_seconds[14d])) > 2 * 86400) or absent_over_time(homelab_os_patch_collected_timestamp_seconds[14d])'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No operating-system patch report for over 2 days: SecurityUpgradesPendingLong and RebootPendingLong are blind"}
+      # A host that answered once and has stayed in not_collected since (stopped, unreachable, its probe failing): its
+      # series go absent and the two alerts above say nothing about it. Reports still arrive (else the rule above
+      # fires), and this host's last is over 2 days older than the newest. One alert per class.
+      - alert: OsPatchHostNotReported
+        expr: 'count by (class) (last_over_time(homelab_os_patch_collected_timestamp_seconds[14d]) < scalar(max(last_over_time(homelab_os_patch_collected_timestamp_seconds[14d]))) - 2 * 86400)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have not been in the patch report for over 2 days (not_collected in .local/os-patching/report.json)"}
+```
+
+A host that never answered has no series at all and raises nothing: it is only in the report's `not_collected` list
+(the PBS VM while it is stopped, for instance). Read that list after each run. A host absent for 14 days drops out of
+`OsPatchHostNotReported` too.
+
+Applying them needs the metric names in `tests/observability.py`'s allow-lists and `make observability-configure`.
+
+## Open list: unmanaged or inconsistent, with the smallest correction
+
+Done in TASK-132 (changes no host): the inventory, this page, the report, the tests, and item 7.
+
+1. **Nothing configures automatic updates** on the Debian VMs, and whether the cloud image enables
+   `unattended-upgrades` is assumed. Smallest correction: run the report once; then one small role (or a task in
+   `doku.infra.headless_baseline`) that states the origins (security only), `Automatic-Reboot "false"` and the
+   timers explicitly, so the behaviour is Git's and not the image's.
+2. **The report runs only by hand**, so the alerts above cannot work. Smallest correction: a daily user timer on the
+   workstation (as `netbox-autosync`) running `make os-patching-report OS_PATCHING_PUSH=yes`; it needs the read-only
+   NetBox token and SSH to the hosts, which the lead holds: the lead's decision. Alternative without the
+   workstation: the probe as a timer on each host writing a textfile for Alloy (a change on every host, and Alloy's
+   textfile directory made general, since the PostgreSQL members use theirs for pgBackRest).
+3. **The LXC containers** (edge pair, Vaultwarden, media, the Tailscale routers) have no update mechanism at all, as
+   far as the repository says. Smallest correction: the same role as item 1, applied to containers too.
+4. **No maintenance window is defined** for any class. Smallest correction: the operator picks the windows; the
+   proposals are in the table.
+5. **Proxmox nodes**: the repository does not record which apt repository each node uses, and `pve-management` ran
+   an older kernel than the others when the handoff was last written (reboot pending). Smallest correction: the report
+   on `proxmox-hosts.yml` reads the kernels; the repository of each node is one read-only line to add to the
+   inventory once read.
+6. **PostgreSQL minor updates** are not held: unattended-upgrades does not take them by default (its origins exclude
+   the PostgreSQL repository), and a manual `apt upgrade` would leave the old binary running under Patroni with
+   nothing reporting it. Smallest correction: hold the PostgreSQL packages in role `patroni_postgresql` (as Alloy and
+   Jellyfin are held) and move the minor version through the rolling procedure of
+   `restart-postgresql-pending.yml`; a decision for the PostgreSQL owner.
+7. **Stale inventories that reached other machines. Corrected**: each file is kept, lists no host and says why
+   (`runner.yml`'s form), so the targets that read it match nothing: those that pass `--limit` stop at "no hosts
+   matched"; a playbook that only names the host in `hosts:` (`make workstations-check`, `workstations-verify`)
+   warns, skips the play and ends with exit 0 after doing nothing.
+   - `runner-migration.yml`: `forgejo-runner-migration` at 192.168.0.31, which is `mgmt-vault-01` (CT 309). Through
+     it, `make runner-configure`, `runner-live-check`, `runner-migration-bootstrap` and `runner-migration-configure`
+     (none with an approval variable) reached the Vaultwarden container as a runner.
+   - `homelab.yml` (the default inventory of `ansible.cfg`): its `proxmox` group's `pve-lab` at 192.168.0.14, which
+     is `pve-compute`. Through it, `make workstations-check` and `workstations-verify` (no approval variable; the
+     latter's guard reads only tfvars) ran `configure-workstation-host.yml` in check mode as root against
+     `pve-compute`. `workstations-bootstrap` and `workstations-apply` need `WORKSTATIONS_HEADLESS_APPROVED`.
+     `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
+   - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
+     `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
+   - `garage.yml` (192.168.0.29) and `tfstate.yml` (192.168.0.30), used by `make garage-configure` and
+     `tfstate-configure` (no approval variable). The containers are gone and no current root or role assigns
+     those addresses.
+   Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
+   2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
+   current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.
+8. **Appliances report nothing**: TrueNAS's available system update is not exported (its exporter reports the
+   version and apps' upgrades only), pfSense, the switch, the access point and Home Assistant OS report no version or
+   pending update to the repository. Smallest correction: a `truenas_update_available` gauge in
+   `services/observability/truenas-exporter.py` (the API has `update.check_available`, not verified on 25.10); the
+   others stay manual, read in their web interfaces.
+9. **Guests kept off** (Windows, Linux desktops) receive nothing while off. Smallest correction: patch before use;
+   which Linux desktops still exist is not recorded.
+
+## Not verified
+
+Nothing on this page was read from a host by TASK-132: the worker that wrote it has no credentials. The probe was run
+once, read-only and unprivileged, on the machine it was written on, to check that it runs and what it prints. The
+mechanisms marked assumed, the stale entries (taken from `docs/handoff.md` and NetBox's `retired` list) and the
+proposed alert expressions (not evaluated by vmalert) are unverified until the lead's first report.

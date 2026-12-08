@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Development history
 
-> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [732d6abb6b2b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/732d6abb6b2bf30df7eb47b841548fd62899cb35/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
+> **ID:** GUIDE-map-history · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [a331ad32c7f1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a331ad32c7f12ecf635fa51cb24da15a772d34e2/docs/hubs/development-history.md) · `docs/hubs/development-history.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/development-history.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Current handoff and next steps](/docs/handoff)
 
@@ -101,7 +101,7 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-129 | [Wiki.js in the Charcoal Titanium theme through its supported theme configuration](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) | in-progress | M026 | 2026-12-08 |
 | TASK-130 | [Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) | in-progress | M017 | 2026-12-08 |
 | TASK-131 | [Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) | planned | M017 | 2026-12-08 |
-| TASK-132 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) | planned | M027 | 2026-12-08 |
+| TASK-132 | [Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) | in-progress | M027 | 2026-12-08 |
 | TASK-133 | [Homepage reconciled with the service inventory: no retired service, no installation placeholder, native widgets where they exist](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-133-homepage-reconciled-with-the-service-inventory-no-retired-se.md) | in-progress | M026 | 2026-12-08 |
 | TASK-134 | [Validation coverage guard: every test file is run by the validation or listed as an exception](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-134-validation-coverage-guard-every-test-file-is-run-by-the-vali.md) | in-progress | M024 | 2026-12-08 |
 <!-- map:tasks:end -->
