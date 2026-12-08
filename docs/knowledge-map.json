@@ -12924,8 +12924,8 @@
     },
     {
       "id": "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
-      "title": "Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs",
-      "summary": "Which braces the wiki's renderer drops (MDC inline props, markdown-it-attrs), from the upstream source and one live observation; why the export refuses every brace outside code",
+      "title": "Wiki.js 3.8.1: text in braces and square brackets, markdown-it-mdc and markdown-it-attrs",
+      "summary": "Which braces and square brackets the wiki's renderer drops (MDC props and spans, markdown-it-attrs), from the source and two live observations; why the export refuses braces and escapes brackets",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -12950,9 +12950,10 @@
       "source": "https://github.com/requarks/wiki/blob/3.8.1/frontend/src/renderers/markdown.js; npm markdown-it-mdc 0.2.12 (dist/index.mjs); npm markdown-it-attrs 5.0.1 (index.js, utils.js, patterns.js)",
       "version": "Wiki.js 3.8.1 (frontend/package.json pins the three packages above)",
       "headings": [
-        "Wiki.js 3.8.1: text in braces, markdown-it-mdc and markdown-it-attrs",
+        "Wiki.js 3.8.1: text in braces and square brackets, markdown-it-mdc and markdown-it-attrs",
         "Purpose",
         "What is observed, and what is read from the source",
+        "Square brackets: markdown-it-mdc's inline span",
         "What the project does",
         "Verification"
       ],
