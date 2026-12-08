@@ -9,10 +9,11 @@ of services/renovate/README.md, written by `make docs-maps` (scripts/docs-maps.p
                                          hand: what Renovate extracts (a dry run's report), the Dependency
                                          Dashboard's "Detected Dependencies", the images running in k3s
 
-The file and line of each pin, and the pinned version, are read from the tree. The snapshots only inform the table:
-a row whose pin moved after the extraction shows "snapshot older than pin", and the header names the snapshot's
-commit and how many of the files Renovate reads changed since. No check fails on the snapshots' age
-(tests/renovate-coverage.py decides only what the tree says offline).
+The file of each pin (linked, not its line) and the pinned version are read from the tree; nothing is read from git
+history, so the table moves only with a pin, a row or a snapshot. The snapshots only inform the table: a row whose pin
+moved after the extraction shows "snapshot older than pin". No check fails on the snapshots' age
+(tests/renovate-coverage.py decides only what the tree says offline); the refresh prints how many of the files
+Renovate reads changed since the snapshot it replaces, and stops on the gaps only snapshots show (snapshot_gaps).
 
   make renovate-coverage-refresh RENOVATE_PRESET=… [RENOVATE_DASHBOARD=…] [RENOVATE_LIVE=…]   all of the below
   renovate-coverage.py --dry-run PRESET.json --as-of WHEN       the CronJob's image (docker or podman run, see
@@ -65,7 +66,14 @@ MANAGED = [
                            "/(^|/)action\\.ya?ml$/"], r"^\s*(?:-\s*)?uses:\s*\S+@"),
     # A module or provider from somewhere else; a local module (`../…`) has no version of its own.
     ("terraform", ["/\\.(?:tf|tofu)$/"], r"^\s*source\s*=\s*\"(?!\.\.?/)"),
+    ("kustomize", ["/(^|/)kustomization\\.ya?ml$/"], r"^\s*helmCharts:|^\s*(?:-\s*)?newTag:"),
+    # Read by no manager: an image written literally into a template of a role (a Compose file, a static pod) still
+    # needs its row; one taken from a variable is pinned in the defaults or vars (the Ansible check of the test).
+    ("no manager (Ansible template)", ["/^ansible/.+\\.ya?ml\\.j2$/"],
+     r"^\s*(?:-\s*)?image:\s*[\"']?[^\s{\"'#]+[:@][^\s{]+\s*$"),
 ]
+# The preset's config:best-practices extends :ignoreModulesAndTests: Renovate reads nothing under these directories.
+IGNORED = re.compile(r"(^|/)(node_modules|bower_components|vendor|examples|__tests__|test|tests|__fixtures__)/")
 CHOSEN = ("intentionally pinned", "not supported by Renovate", "missing coverage", "unknown")
 TOKEN = ("no github.com token in the live run: Renovate skips every GitHub releases lookup (`GITHUB_COM_TOKEN` at "
          "`/renovate`, [Token](#token))")
@@ -182,25 +190,21 @@ def view(page):
     extracted = facts["extraction"]["deps"]
     lines, counts = [], {name: 0 for name in CLASSES}
     for row in rows:
-        line, version = pin_of(row)
+        _, version = pin_of(row)
         kind, reason = classify(row, extracted)
         counts[kind] += 1
         managers = sorted({f"{e['manager']} / {e['datasource'] or '—'}" + (f" ({e['skip']})" if e["skip"] else "")
                            for e in entries_of(row, extracted)})
         target = posixpath.relpath(row["file"], posixpath.dirname(page))
-        lines.append([row["component"], row["runs"], f"[{row['file']}:{line}]({target}#L{line})", f"`{version}`",
+        lines.append([row["component"], row["runs"], f"[{row['file']}]({target})", f"`{version}`",
                       live_of(row, facts["live"]["images"]), "; ".join(managers) or "none",
                       dashboard_of(row, facts["dashboard"]["deps"]), kind, reason])
     summary = ", ".join(f"{name} {count}" for name, count in counts.items() if count)
     extraction, live = facts["extraction"], facts["live"]
     omitted = live.get("omitted", [])
     commit = extraction.get("commit", "")
-    read = sorted({d["file"] for d in extracted} | set(managed_files(tracked_files())))
-    changed = changed_since(commit, read) if commit else None
-    since = ("not in this checkout's history" if changed is None
-             else f"{changed} of the {len(read)} files Renovate reads changed since")
     head = (f"{len(rows)} components: {summary}. Extraction: {extraction['source']}, {extraction['as_of']}, tree "
-            f"{commit[:12] or 'not recorded'} ({since}). Dashboard: {facts['dashboard']['as_of']}. Live: {live['as_of']}"
+            f"{commit[:12] or 'not recorded'}. Dashboard: {facts['dashboard']['as_of']}. Live: {live['as_of']}"
             + (f"; {len(omitted)} containers without a namespace in that list are left out (to be read again): "
                + ", ".join(f"`{o.split('@')[0].removeprefix('sha256:')[:40]}`" for o in omitted) if omitted else "")
             + ".\n\n")
@@ -224,7 +228,7 @@ def managed_files(files):
     for manager, patterns, content in MANAGED:
         regexes = [re.compile(p.strip("/")) for p in (patterns or config[manager]["managerFilePatterns"])]
         for name in files:
-            if name not in found and any(r.search(name) for r in regexes) and \
+            if name not in found and not IGNORED.search(name) and any(r.search(name) for r in regexes) and \
                     re.search(content, (ROOT / name).read_text(encoding="utf-8", errors="replace"), re.M):
                 found[name] = manager
     return found
@@ -405,6 +409,7 @@ def main():
         "extraction": {"as_of": "", "source": "", "deps": []}, "dashboard": {"as_of": "", "deps": []},
         "live": {"as_of": "", "images": []}}
     deps, source = None, args.source
+    previous = facts["extraction"].get("commit", "")
     if args.dry_run:
         deps, ref, image = dry_run(args.dry_run, args.engine)
         version, digest = image.split(":", 1)[1].split("@")
@@ -422,19 +427,34 @@ def main():
         facts["live"] = {"as_of": args.as_of, "images": images, "omitted": omitted}
     if deps is None and not (args.dashboard or args.live):
         sys.exit("nothing to refresh: give --dry-run, --extraction, --dashboard or --live (the table: make docs-maps)")
+    if deps is not None and previous:
+        # How old the replaced snapshot was: printed here only, never in the committed table (it would move with
+        # every unrelated change, and with a rewritten history).
+        read = sorted({d["file"] for d in deps} | set(managed_files(tracked_files())))
+        changed = changed_since(previous.split("+")[0], read)
+        print(f"previous extraction {previous[:12]}: " + ("not in this checkout's history" if changed is None else
+              f"{changed} of the {len(read)} files Renovate reads changed since"))
     write_facts(facts)
     print(f"{FACTS}: extraction {len(facts['extraction']['deps'])}, dashboard {len(facts['dashboard']['deps'])}, "
           f"live {len(facts['live']['images'])}; run make docs-maps")
-    gaps = snapshot_gaps(facts, load_rows())
+    gaps = snapshot_gaps(facts, load_rows(), fresh_extraction=deps is not None)
     if gaps:
         sys.exit(f"{len(gaps)} gap(s) in {DATA}: add the entries, then make docs-maps\n  " + "\n  ".join(gaps))
 
 
-def snapshot_gaps(facts, rows):
+def snapshot_gaps(facts, rows, fresh_extraction=True):
     """What the refreshed snapshots show that no entry answers for: an extracted dependency (in a file that is still
-    tracked) or a running image. Checked here, at the refresh, never in CI: the snapshots' age decides nothing there."""
+    tracked) or a running image; and, after a fresh extraction, an entry's dependency that Renovate does not extract
+    from the entry's files (a misspelt `dep:`, a pin Renovate stopped reading). Checked here, at the refresh, never in
+    CI: the snapshots' age decides nothing there."""
     tracked = set(tracked_files())
     gaps = []
+    if fresh_extraction:
+        for row in rows:
+            found = {e["depName"] for e in entries_of(row, facts["extraction"]["deps"])}
+            gaps += [f"{row['component']}: {dep} is not extracted from {row['file']}"
+                     + (f" or {', '.join(row['covers'])}" if row.get("covers") else "") + " (dep: misspelt, or not read)"
+                     for dep in deps_of(row) if dep not in found]
     for dep in facts["extraction"]["deps"]:
         owners = [r for r in rows if any(fnmatch.fnmatchcase(dep["file"], f) for f in [r["file"]] + r.get("covers", []))]
         if dep["file"] in tracked and not any(dep["depName"] in deps_of(r) for r in owners):

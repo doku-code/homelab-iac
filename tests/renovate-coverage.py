@@ -19,6 +19,8 @@ dependency or a running image that no entry answers for (scripts/renovate-covera
 import fnmatch
 import importlib.util
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -68,6 +70,45 @@ def moved_pin(rows, extracted):
     assert checked > 30, checked
 
 
+def unrelated_changes(rows):
+    """The committed table moves only with a pin, a row or a snapshot: an unrelated change (a Makefile variable above
+    the pins, a workflow step, a commit) leaves it as it is. Rendered from a copy of the files it reads."""
+    page = ROOT / PAGE
+    before = coverage.view(PAGE)
+    files = {coverage.DATA, coverage.FACTS, "Makefile", ".forgejo/workflows/validate.yml"} | {r["file"] for r in rows}
+    with tempfile.TemporaryDirectory(prefix="renovate-coverage-test-") as work:
+        for name in files:
+            (Path(work) / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, Path(work) / name)
+        makefile, workflow = Path(work) / "Makefile", Path(work) / ".forgejo/workflows/validate.yml"
+        makefile.write_text("UNRELATED_TOOL_VERSION := 0.5\n\n" + makefile.read_text())
+        text = workflow.read_text()
+        assert "    steps:\n" in text
+        workflow.write_text(text.replace("    steps:\n", "    steps:\n      - name: An unrelated step\n        run: true\n", 1))
+        root = coverage.ROOT
+        coverage.ROOT = Path(work)
+        try:
+            after = coverage.view(PAGE)
+        finally:
+            coverage.ROOT = root
+    assert after == before, f"{page}: the table moved with a change that is not a pin (line numbers, git history?)"
+
+
+def misspelt_dep(rows, facts):
+    """A row whose dependency a fresh extraction lacks (a typo in `dep:`) is a gap of the refresh. Simulated on the
+    saved extraction, comparing with the rows as they are: CI never fails on such a gap itself (a row added for a new
+    service is not in the extraction until the next refresh)."""
+    def missing(gaps):
+        return [g for g in gaps if "is not extracted from" in g]
+    as_is = missing(coverage.snapshot_gaps(facts, rows))
+    row = next(r for r in rows if isinstance(r.get("dep"), str) and not r.get("covers")
+               and not any(r["component"] + ":" in g for g in as_is))
+    typo = dict(row, dep=row["dep"] + "-typo")
+    gaps = [g for g in missing(coverage.snapshot_gaps(facts, [typo if r is row else r for r in rows])) if g not in as_is]
+    assert len(gaps) == 1 and row["dep"] + "-typo" in gaps[0], gaps
+    assert missing(coverage.snapshot_gaps(facts, [typo], fresh_extraction=False)) == []
+
+
 def main():
     rows = coverage.load_rows()
     data = yaml.safe_load((ROOT / coverage.DATA).read_text())
@@ -110,6 +151,8 @@ def main():
         proposed = re.findall(r"(\S+) \((?:major|minor|patch|digest)\)", reason.split("proposed: ", 1)[-1]) if "proposed: " in reason else []
         assert pinned not in proposed, f"{row['component']}: proposes {pinned}, which is the pin"
     moved_pin(rows, extraction["deps"])
+    unrelated_changes(rows)
+    misspelt_dep(rows, facts)
     assert all(image["namespace"] for image in facts["live"]["images"]), "a live image without a namespace"
 
     # Every Argo CD application.
