@@ -30,6 +30,7 @@ import itertools
 import os
 import signal
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -146,9 +147,38 @@ def _zombie(pid: int) -> bool:
         return True
 
 
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+def _contains(outer: str, inner: str) -> bool:
+    return inner == outer or inner.startswith(outer.rstrip("/") + "/")
+
+
+def checked_root(root) -> str:
+    """A scope's directory, resolved, or ValueError before anything is scanned (TASK-122 review, major 1). Every process
+    of the account with its working directory or an open file below it ends with the scope, so it must be a directory
+    strictly below the temporary root (a test's own mkdtemp or TemporaryDirectory), and must not be, or contain, the
+    home, the working directory or the repository: a scope on any of those would end the operator's tofu apply, editors
+    and other sessions."""
+    given = str(root)
+    if not given or not os.path.isabs(given):
+        raise ValueError(f"reaper: refusing the scope directory {given!r}: not an absolute path")
+    real = os.path.realpath(given)
+    temporary = os.path.realpath(tempfile.gettempdir())
+    if not real.startswith(temporary.rstrip("/") + "/"):
+        raise ValueError(f"reaper: refusing the scope directory {given!r} ({real}): not strictly below the temporary "
+                         f"root {temporary}")
+    for name, path in (("the home", Path.home()), ("the working directory", os.getcwd()), ("the repository", REPOSITORY)):
+        if _contains(real, os.path.realpath(path)):
+            raise ValueError(f"reaper: refusing the scope directory {given!r} ({real}): it is or contains {name}")
+    if not os.path.isdir(real):
+        raise ValueError(f"reaper: refusing the scope directory {given!r}: not a directory")
+    return real
+
+
 class Scope:
     def __init__(self, mark: str, roots):
-        self.mark, self.roots, self.groups, self.pids = mark, [str(r) for r in roots], set(), set()
+        self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], set(), set()
 
     def adopt(self, pid: int) -> None:
         """A process left alive on purpose: its process group when that is not this process's own, and the pid,

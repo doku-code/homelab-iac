@@ -144,6 +144,43 @@ def left_behind(case: str, run_dir: Path, controls=()) -> list[str]:
     return found
 
 
+def check_scope_refusals(base: Path) -> int:
+    """A scope's directory decides which processes of the account end with it (TASK-122 review, major 1): one that is
+    not a fresh directory strictly below the temporary root is refused when the Scope is made, before any process is
+    scanned. Checked on Scope itself, so that a reaper without the check fails this test without signalling anything
+    (a scope on "/" would end every process of the account)."""
+    sys.path.append(str(ROOT / "tests/fixtures"))
+    import reaper
+    outside = base / "link-outside"
+    outside.symlink_to(ROOT)
+    holds_cwd = base / "holds-cwd"
+    (holds_cwd / "inner").mkdir(parents=True)
+    refused = {"empty": "", "relative": ".", "the root": "/", "the temporary root": tempfile.gettempdir(),
+               "the repository": str(ROOT), "the home": str(Path.home()), "the working directory": os.getcwd(),
+               "a link that resolves outside": str(outside), "a parent of the working directory": str(holds_cwd),
+               "a temporary root's parent": str(Path(tempfile.gettempdir()).parent)}
+    accepted = []
+    cwd = os.getcwd()
+    try:
+        for name, root in refused.items():
+            if name == "a parent of the working directory":
+                os.chdir(holds_cwd / "inner")
+            try:
+                reaper.Scope("refusal-test", [root])
+                accepted.append(name)
+            except ValueError as error:
+                assert "refusing" in str(error), error
+            finally:
+                os.chdir(cwd)
+    finally:
+        os.chdir(cwd)
+    assert accepted == [], f"Scope accepted directories it must refuse: {accepted}"
+    fine = base / "fresh"
+    fine.mkdir()
+    reaper.Scope("refusal-test", [fine])  # a fresh directory below the temporary root
+    return len(refused)
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -254,6 +291,7 @@ def main():
         assert len(list(kept.iterdir())) == 3, list(kept.iterdir())  # the directory, the file, the child's directory
         shutil.rmtree(kept)
 
+        refusals = check_scope_refusals(base)
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM)):
@@ -277,7 +315,8 @@ def main():
           f"({pool_seconds:.1f} s) and leaves nothing; a bare fork's child never removes them; TEST_KEEP_TMP=1 keeps "
           f"them and says where; tests/plane-objects.py leaves nothing ({seconds:.1f} s); reaper.py leaves no "
           "process of a run (a grandchild in a new session that ignores TERM, with and without the test's "
-          "environment) after success, a failed assertion, a timeout, SIGTERM and SIGTERM to a pool's parent")
+          "environment) after success, a failed assertion, a timeout, SIGTERM and SIGTERM to a pool's parent, and "
+          f"spares the controls; a scope refuses {refusals} kinds of directory")
 
 
 if __name__ == "__main__":
