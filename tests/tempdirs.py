@@ -293,6 +293,31 @@ def check_ignored_signal() -> None:
     assert child.returncode == 0 and "survived" in out, (child.returncode, out, err[-1000:])
 
 
+def check_swapped_root(base: Path) -> None:
+    """A component of a scope's directory replaced by a symlink after the scope opened never steers the directory
+    selector elsewhere: the scope uses the directory it checked, resolved once, and reports one that now resolves
+    elsewhere (TASK-122 review round 2, minor 2)."""
+    import io
+    import reaper
+    swap = base / "swap"
+    (swap / "x" / "run").mkdir(parents=True)
+    (swap / "elsewhere" / "run").mkdir(parents=True)
+    opened = reaper.Scope("swap-test", [swap / "x" / "run"])
+    env = {k: v for k, v in os.environ.items() if k != "TEST_PROCESS_MARK"}
+    outside = subprocess.Popen(["sleep", "120"], cwd=swap / "elsewhere" / "run", env=env)
+    try:
+        (swap / "x").rename(swap / "x.old")
+        (swap / "x").symlink_to(swap / "elsewhere")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            opened.reap()
+        assert running(outside.pid), "a process outside the checked directory was ended through the swapped link"
+        assert "resolves elsewhere" in stderr.getvalue(), stderr.getvalue()
+    finally:
+        outside.kill()
+        outside.wait()
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -412,6 +437,7 @@ def main():
         check_bounded_reap()
         check_install_order(base)
         check_ignored_signal()
+        check_swapped_root(base)
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):

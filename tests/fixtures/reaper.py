@@ -113,7 +113,9 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     started at or after it (TASK-122 review, major 2): a shell, an editor or another session that was already in the
     directory or the group is never the run's. The mark needs no such filter: it is made of this run's pid and random
     bytes when install() runs, so only a process started by the run after that can carry it."""
-    roots = [os.path.realpath(r) for r in roots]
+    # `roots` are compared as given, never resolved again here: a Scope's are the real paths checked_root() returned,
+    # and a symlink put in their place later must not steer the selector elsewhere (TASK-122 review round 2, minor 2).
+    roots = [str(r) for r in roots]
     groups, pids = set(groups), dict(pids)
     skip, pid = {1}, os.getpid()  # pid 1: in a PID namespace (PrivatePIDs=) the unit's own first process, same uid
     while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
@@ -243,7 +245,18 @@ class Scope:
     def reap(self, strict: bool = False) -> list[int]:
         if os.getpid() != self.owner:
             return []
-        return reap(self.mark, self.roots, self.groups, self.pids, since=self.since, strict=strict)
+        # A directory that no longer resolves to itself (a component swapped for a symlink) is not used: what is below
+        # it now is not what was checked. Reported as a survivor is: an error at a passing scope's end, else stderr.
+        moved = [root for root in self.roots if os.path.realpath(root) != root]
+        roots = [root for root in self.roots if root not in moved]
+        try:
+            return reap(self.mark, roots, self.groups, self.pids, since=self.since, strict=strict)
+        finally:
+            if moved:
+                message = f"reaper: the scope directory {' '.join(moved)} now resolves elsewhere: not used"
+                if strict:
+                    raise RuntimeError(message)
+                print(message, file=sys.stderr)
 
 
 def _children() -> set[tuple[int, int]]:
