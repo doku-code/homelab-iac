@@ -472,15 +472,22 @@ def check_role_providers(defaults, gate_tasks):
     names = [t["name"] for t in gate_tasks]
     imported = next(t for t in gate_tasks if t.get("ansible.builtin.import_tasks") == "merge_gate_providers.yml")
     assert names.index(imported["name"]) == names.index("Install the gate's tools") + 1
-    assert defaults["agent_gate_provider_lock_roots"] == ["{{ role_path }}/../../.."]
+    assert "agent_gate_provider_lock_roots" not in defaults and defaults["agent_gate_provider_candidate_roots"] == []
+    assert defaults["agent_gate_provider_allow"] == []
     assert (ROOT / "ansible/roles/agent_worker").resolve().parents[2] == ROOT
     tasks = yaml.safe_load((ROLE / "tasks/merge_gate_providers.yml").read_text())
     by_name = {t["name"]: t for t in tasks}
     listing = by_name["List the providers the lock files name (the gate's parser, on the controller)"]
+    # Main is the checkout the role runs from (its refs/heads/main), never a variable; candidates and the allowance follow.
     assert listing["ansible.builtin.command"]["argv"] == (
-        "{{ [ansible_playbook_python, '-I', '-B', role_path ~ '/../../../scripts/merge-gate-steps.py', '--provider-locks']"
-        " + agent_gate_provider_lock_roots + ['--max-new-versions', agent_gate_provider_max_new_versions | string] }}")
+        "{{ [ansible_playbook_python, '-I', '-B', role_path ~ '/../../../scripts/merge-gate-steps.py', '--provider-locks',"
+        " role_path ~ '/../../..'] + agent_gate_provider_candidate_roots"
+        " + ['--max-new-versions', agent_gate_provider_max_new_versions | string]"
+        " + (agent_gate_provider_allow | map('regex_replace', '^', '--allow-provider=') | list) }}")
     assert "loop" not in listing and listing["delegate_to"] == "localhost", "every root in one call: main first decides"
+    former = by_name["Refuse the former list of lock roots (main is no longer a variable)"]["ansible.builtin.assert"]
+    assert former["that"] == ["agent_gate_provider_lock_roots is not defined"]
+    assert order_of(tasks, "Refuse the former list of lock roots (main is no longer a variable)") < order_of(tasks, listing["name"])
     assert defaults["agent_gate_provider_max_new_versions"] == M.MAX_NEW_VERSIONS == 2
     # The registry's providers.v1 is pasted after https://<host>: only a path on that host is accepted (finding 8).
     path_check = by_name["Require each provider API to be a path on the registry's own host"]["ansible.builtin.assert"]
@@ -1054,14 +1061,14 @@ def lock_text(source, version, zh, h1=("h1:K8NuSgN6Yz3bm72phs75M4x46pQru2L+gSUs8
 def check_providers(tmp: Path):
     """TASK-119: the lock files read as data, the mirror the role lays out, and every refusal naming the role."""
     # The repository's own lock files: one version of one provider on both registries, each with zh hashes.
-    locks, problems = M.provider_locks(ROOT, committed=True)
+    locks, problems = M.provider_locks(ROOT, committed=M.commit_of(ROOT, "HEAD"))
     assert problems == [], problems
     tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.terraform.lock.hcl"], capture_output=True,
                              text=True, check=True).stdout.split()
     assert tracked and sorted(f for e in locks.values() for f in e["files"]) == sorted(tracked), "every lock file, read once"
     assert {k[0] for k in locks} <= set(M.PROVIDER_HOSTS) and all(len(e["zh"]) >= 1 for e in locks.values())
-    listed = json.loads(run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(ROOT)], tmp, os.environ).stdout)
-    assert sorted(f for e in listed for f in e["files"]) == sorted(tracked)
+    # The CLI's list (run over toy repositories in check_provider_roots: a gate's checkout has no refs/heads/main).
+    listed = M.provider_entries(locks)
     assert {(e["host"], e["namespace"], e["type"], e["version"]) for e in listed} == set(locks)
     assert all(e["zip"] == M.provider_zip(e["type"], e["version"]) and e["platform"] == "linux_amd64"
                and e["path"] == f"{e['host']}/{e['namespace']}/{e['type']}/{e['zip']}" for e in listed)
@@ -1112,10 +1119,15 @@ def check_providers(tmp: Path):
         refused([f"stacks/{name}/.terraform.lock.hcl", *words])
         (repo / f"stacks/{name}/.terraform.lock.hcl").unlink()
     # A few MB that never close a block: read in linear time (the old lazy pattern took hours on this).
+    # A file just under the cap that opens one block and never closes it: every line is scanned, refused in time.
     pathological = tmp / "pathological"
-    write_files(pathological, {"s/.terraform.lock.hcl": 'provider "a" {\n' * 60000 + "  x\n" * 60000})
+    body = 'provider "a" {\n' + "  x\n" * ((M.LOCK_MAX_BYTES - 20) // 4)
+    assert M.LOCK_MAX_BYTES - 8 < len(body) <= M.LOCK_MAX_BYTES
+    write_files(pathological, {"s/.terraform.lock.hcl": body})
     started = time.monotonic()
-    assert M.provider_locks(pathological)[1] and time.monotonic() - started < 2
+    problems = M.provider_locks(pathological)[1]
+    assert problems == ["s/.terraform.lock.hcl: a provider block this reader cannot read (provider 'a' is never closed)"], problems
+    assert time.monotonic() - started < 2
     shutil.rmtree(pathological)
     assert M.check_providers(repo, tools, uid)[0] == []
 
@@ -1194,52 +1206,102 @@ def check_providers(tmp: Path):
 
 
 def check_provider_roots(tmp: Path):
-    """The role's list (findings 1 and 2): read from each root's committed tree, main first; a further root may add
-    only versions of main's providers, at most MAX_NEW_VERSIONS each; any refusal fails before a download."""
+    """The role's list (review rounds 1 to 3): main is refs/heads/main of the first root, whatever is checked out;
+    candidates are read at HEAD and may add only versions of main's providers (or one --allow-provider names), at most
+    MAX_NEW_VERSIONS per provider over all of them; main's zh: alone decides for main's versions; git runs isolated;
+    any refusal fails before a download."""
     env = toy_env(tmp)
-    zh = ["1" * 64]
-    main, cand = tmp / "roots-main", tmp / "roots-cand"
-    for repo in (main, cand):
+    zh, other_zh = ["1" * 64], ["2" * 64]
+    main, cand, cand2 = tmp / "roots-main", tmp / "roots-cand", tmp / "roots-cand2"
+    for repo in (main, cand, cand2):
         repo.mkdir()
         git(repo, env, "init", "-q")
     write_files(main, {"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", zh),
                        "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/null", "3.2.0", zh)})
-    commit_all(main, env, "main")
-    # What is not committed changes nothing: an untracked lock file, a modified one.
+    main_commit = commit_all(main, env, "main")
+    expected = [("registry.opentofu.org", "bpg", "proxmox", "0.112.0"), ("registry.terraform.io", "hashicorp", "null", "3.2.0")]
+    # What is not committed on main changes nothing: an untracked lock file, a modified one; nor does the branch the
+    # checkout has out (a candidate's, with its own lock files): main is refs/heads/main.
     write_files(main, {"s/c/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh),
                        "s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.999.0", zh)})
-    found, problems = M.provider_list([main])
-    assert problems == [] and sorted(found) == [("registry.opentofu.org", "bpg", "proxmox", "0.112.0"),
-                                                ("registry.terraform.io", "hashicorp", "null", "3.2.0")], (found, problems)
-    git(main, env, "checkout", "-q", "--", ".")
-    (main / "s/c/.terraform.lock.hcl").unlink()
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "-b", "candidate")
+    commit_all(main, env, "a candidate's lock files on the checked-out branch")
+    found, problems, commit = M.provider_list(main)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, "HEAD is not main"
+    # An inherited GIT_DIR (or object directory, or configuration) does not point the parser's git elsewhere.
+    hostile = dict(os.environ, GIT_DIR=str(cand / ".git"), GIT_OBJECT_DIRECTORY=str(cand / ".git/objects"),
+                   GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(tmp / "hooks"))
+    write_files(cand, {"s/x/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/x", "1.0.0", zh)})
+    commit_all(cand, env, "elsewhere")
+    saved = dict(os.environ)
+    try:
+        os.environ.update(hostile)
+        found, problems, commit = M.provider_list(main)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    assert problems == [] and sorted(found) == expected and commit == main_commit, (found, problems)
+    git(main, env, "checkout", "-q", "main")
+    assert not list((main / "s").rglob("c")) and sorted(M.provider_list(main)[0]) == expected
 
-    def candidate(files):
-        for old in cand.rglob(M._LOCK_NAME):
+    def candidate(files, repo=cand, roots=None, **options):
+        for old in repo.rglob(M._LOCK_NAME):
             old.unlink()
-        write_files(cand, files)
-        commit_all(cand, env, "candidate")
-        return M.provider_list([main, cand])
+        write_files(repo, files)
+        commit_all(repo, env, "candidate")
+        return M.provider_list(main, roots or [repo], **options)[:2]
 
     # A bump of a provider main names: allowed, up to two new versions per provider.
     found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", zh),
                                  "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.114.0", zh)})
     assert problems == [] and ("registry.opentofu.org", "bpg", "proxmox", "0.113.0") in found and len(found) == 4, problems
     assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["files"] == [f"{cand}/s/a/.terraform.lock.hcl"]
+    # For a version main names, main's zh: alone decides; a candidate's hashes count for the versions it adds.
+    found, problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.112.0", other_zh),
+                                 "s/d/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.113.0", other_zh)})
+    assert problems == [] and found[("registry.opentofu.org", "bpg", "proxmox", "0.112.0")]["zh"] == zh, found
+    assert found[("registry.opentofu.org", "bpg", "proxmox", "0.113.0")]["zh"] == other_zh
     # A provider main does not name (the same type under another namespace, or on the other registry): refused.
     for source in ("registry.terraform.io/attacker/proxmox", "registry.terraform.io/bpg/proxmox"):
         problems = candidate({"s/a/.terraform.lock.hcl": lock_text(source, "0.112.0", zh)})[1]
         assert any(f"{cand}/s/a/.terraform.lock.hcl" in p and "does not name" in p for p in problems), (source, problems)
-    # Too many versions of one provider.
+    # --allow-provider admits exactly the named provider, under the same cap; the rest of that tree stays bound by main.
+    new = ("registry.terraform.io", "hashicorp", "random")
+    files = {"s/a/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", "3.6.0", zh),
+             "s/b/.terraform.lock.hcl": lock_text("registry.terraform.io/attacker/proxmox", "1.0.0", zh)}
+    found, problems = candidate(files, allow=[new])
+    assert (*new, "3.6.0") in found and len(problems) == 1 and "attacker/proxmox" in problems[0], problems
+    found, problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.terraform.io/hashicorp/random", f"3.{n}.0", zh)
+                                 for n in range(3)}, allow=[new])
+    assert len(problems) == 1 and "more than 2 new versions of registry.terraform.io/hashicorp/random" in problems[0], problems
+    # Too many versions of one provider, in one root or over several: the cap counts per provider over all of them.
     problems = candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh)
                           for n in range(5)})[1]
     assert len(problems) == 3 and all("more than 2 new versions of registry.opentofu.org/bpg/proxmox" in p for p in problems), problems
-    # The CLI fails before printing a list (the role downloads nothing), with the cap set by the role's variable.
+    candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.130.0", zh),
+               "s/b/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.131.0", zh)})
+    problems = candidate({"s/a/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", "0.132.0", zh)},
+                         repo=cand2, roots=[cand, cand2])[1]
+    assert len(problems) == 1 and "0.132.0" in problems[0] and "over every root other than main" in problems[0], problems
+    # The CLI fails before printing a list (the role downloads nothing), with the cap and the allowance set by the
+    # role's variables; it names main's commit.
+    candidate({f"s/{n}/.terraform.lock.hcl": lock_text("registry.opentofu.org/bpg/proxmox", f"0.12{n}.0", zh) for n in range(5)})
     result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand)], tmp, env, check=False)
     assert result.returncode == 1 and result.stdout == "" and "more than 2 new versions" in result.stderr
+    assert f"main is {main_commit} (refs/heads/main of {main})" in result.stderr
     result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand), "--max-new-versions", "5"],
                  tmp, env, check=False)
     assert result.returncode == 0 and len(json.loads(result.stdout)) == 7, result.stderr
+    candidate(files)
+    result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), str(cand),
+                  "--allow-provider=registry.terraform.io/hashicorp/random"], tmp, env, check=False)
+    assert result.returncode == 1 and "attacker/proxmox" in result.stderr and "random" not in result.stderr.split("allowed beyond it")[0]
+    for wrong in ("hashicorp/random", "evil.example/x/y", "registry.terraform.io/x/../y"):
+        result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(main), f"--allow-provider={wrong}"],
+                     tmp, env, check=False)
+        assert result.returncode == 2 and result.stdout == "", wrong
     result = run([sys.executable, "-I", "-B", str(STEPS), "--provider-locks", str(tmp / "not-a-repository")], tmp, env, check=False)
     assert result.returncode == 1 and result.stdout == "" and "cannot be read" in result.stderr
 

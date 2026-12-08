@@ -401,11 +401,26 @@ def _lock_files_worktree(root: Path):
         yield str(rel), (f"{size} bytes, more than {LOCK_MAX_BYTES}" if size > LOCK_MAX_BYTES else None), path.read_bytes
 
 
-def _lock_files_committed(root: Path):
-    """The same from root's committed tree (HEAD), never its working tree: an untracked or modified lock file changes
-    nothing (review of TASK-119, finding 2)."""
-    listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "-l", "--full-tree", "HEAD"],
-                             capture_output=True, check=True).stdout
+# The parser's git, isolated as the gate's own (`ggit` in merge-gate.sh): no system or global configuration, no
+# fsmonitor or hooks, no lazy fetch of a partial clone, and nothing inherited that points git elsewhere (GIT_DIR,
+# GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_CONFIG_*: every GIT_* variable is dropped).
+_GIT_ISOLATION = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
+def _git(root: Path, *args: str) -> bytes:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_NO_LAZY_FETCH="1")
+    return subprocess.run(["git", *_GIT_ISOLATION, "-C", str(root), *args], capture_output=True, check=True, env=env).stdout
+
+
+def commit_of(root: Path, ref: str) -> str:
+    return _git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode().strip()
+
+
+def _lock_files_committed(root: Path, commit: str):
+    """The same from a commit's tree, never root's working tree: an untracked or modified lock file changes nothing
+    (review of TASK-119, finding 2)."""
+    listing = _git(root, "ls-tree", "-r", "-z", "-l", "--full-tree", commit)
     for record in listing.split(b"\0"):
         meta, _, name = record.decode("utf-8", "surrogateescape").partition("\t")
         if not name or name.rsplit("/", 1)[-1] != _LOCK_NAME:
@@ -417,8 +432,7 @@ def _lock_files_committed(root: Path):
         if int(size) > LOCK_MAX_BYTES:
             yield name, f"{size} bytes, more than {LOCK_MAX_BYTES}", None
             continue
-        yield name, None, lambda oid=oid: subprocess.run(["git", "-C", str(root), "cat-file", "blob", oid],
-                                                          capture_output=True, check=True).stdout
+        yield name, None, lambda oid=oid: _git(root, "cat-file", "blob", oid)
 
 
 def _lock_blocks(text: str) -> tuple[list[tuple[str, list[str], list[str]]], str | None]:
@@ -449,14 +463,15 @@ def _lock_blocks(text: str) -> tuple[list[tuple[str, list[str], list[str]]], str
     return blocks, None
 
 
-def provider_locks(root: Path, committed: bool = False) -> tuple[dict, list[str]]:
+def provider_locks(root: Path, committed: str | None = None) -> tuple[dict, list[str]]:
     """(host, namespace, type, version) -> {"zh": sorted zip hashes, "files": lock files} for every lock file below
-    root (its working tree, or with committed its HEAD), and the problems: a lock file that is a symlink, too large,
+    root (its working tree, or the tree of the commit `committed`), and the problems: a lock file that is a symlink, too large,
     under a dot directory (tofu would read it from a root there, so it is not skipped) or not read exactly, a host the
     mirror does not serve, a name or version outside the plain forms."""
     found: dict = {}
     problems: list[str] = []
-    for rel, problem, read in (_lock_files_committed if committed else _lock_files_worktree)(root):
+    files = _lock_files_committed(root, committed) if committed else _lock_files_worktree(root)
+    for rel, problem, read in files:
         parts = rel.split("/")
         if problem is None and any(part.startswith(".") for part in parts[:-1]):
             problem = "under a dot directory: tofu would still read it from a root there"
@@ -492,34 +507,58 @@ def provider_locks(root: Path, committed: bool = False) -> tuple[dict, list[str]
     return found, problems
 
 
-def provider_list(roots: list[Path], max_new: int = MAX_NEW_VERSIONS) -> tuple[dict, list[str]]:
-    """The role's list: the providers the committed lock files of every root name. The first root is main and names
-    what may be mirrored; another root (a candidate, for a bump) may add only versions of providers main names, at
-    most max_new per provider, so a lock file a candidate writes cannot have root download any provider, or any number
-    of versions (review of TASK-119, finding 1). Its entries carry the root they come from in `files`."""
-    found, problems = provider_locks(roots[0], committed=True)
-    keys = {key[:3] for key in found}
-    for root in roots[1:]:
-        more, extra = provider_locks(root, committed=True)
+def provider_entries(locks: dict) -> list[dict]:
+    """The role's list as JSON entries: one per provider version, with its zip, its path in the mirror and its zh."""
+    return [{"host": h, "namespace": n, "type": t, "version": v, "zip": provider_zip(t, v), "platform": PROVIDER_PLATFORM,
+             "path": f"{h}/{n}/{t}/{provider_zip(t, v)}", "zh": e["zh"], "files": e["files"]}
+            for (h, n, t, v), e in sorted(locks.items())]
+
+
+def provider_key(text: str) -> tuple[str, str, str] | None:
+    """host/namespace/type as the reader accepts it, or None."""
+    parts = text.split("/")
+    if len(parts) == 3 and parts[0] in PROVIDER_HOSTS and all(_PROVIDER_PART.fullmatch(p) for p in parts[1:]):
+        return parts[0], parts[1], parts[2]
+    return None
+
+
+def provider_list(main: Path, candidates: list[Path] = (), max_new: int = MAX_NEW_VERSIONS,
+                  allow: list[tuple[str, str, str]] = ()) -> tuple[dict, list[str], str]:
+    """The role's list, and main's commit: the providers the lock files of main's tree (refs/heads/main of the checkout
+    `main`, whatever it has checked out) name, and from each candidate's HEAD only versions of those providers, at
+    most max_new new versions per provider over all candidates together, so a lock file a candidate writes cannot have
+    root download any provider, or any number of versions (review of TASK-119, finding 1). A provider in `allow` is
+    admitted beyond main's set, under the same cap; nothing else of that tree is. For a version main names, main's zh:
+    hashes alone decide (a candidate's hashes count only for the versions it adds). Entries carry the candidate root
+    they come from in `files`."""
+    commit = commit_of(main, "refs/heads/main")
+    found, problems = provider_locks(main, committed=commit)
+    named = {key[:3] for key in found}
+    admitted = named | set(allow)
+    main_versions = set(found)
+    added: dict = {}
+    for root in candidates:
+        more, extra = provider_locks(root, committed=commit_of(root, "HEAD"))
         problems += [f"{root}: {p}" for p in extra]
-        added: dict = {}
         for key, entry in sorted(more.items()):
-            files = ", ".join(f"{root}/{f}" for f in entry["files"])
-            if key[:3] not in keys:
-                problems.append(f"{files}: {'/'.join(key[:3])} is a provider the first root ({roots[0]}) does not "
-                                "name: only main's providers are mirrored")
+            files = [f"{root}/{f}" for f in entry["files"]]
+            if key[:3] not in admitted:
+                problems.append(f"{', '.join(files)}: {'/'.join(key[:3])} is a provider main ({commit[:12]}) does not "
+                                "name: only main's providers are mirrored, and one named by --allow-provider")
                 continue
-            if key not in found:
-                added.setdefault(key[:3], []).append(key[3])
-                if len(added[key[:3]]) > max_new:
-                    problems.append(f"{files}: more than {max_new} new versions of {'/'.join(key[:3])} "
-                                    f"({', '.join(added[key[:3]])}): at most {max_new} per provider from a root other "
-                                    "than main")
+            if key not in main_versions:
+                versions = added.setdefault(key[:3], set())
+                versions.add(key[3])
+                if len(versions) > max_new:
+                    problems.append(f"{', '.join(files)}: more than {max_new} new versions of {'/'.join(key[:3])} "
+                                    f"({', '.join(sorted(versions))}): at most {max_new} per provider over every "
+                                    "root other than main")
                     continue
             target = found.setdefault(key, {"zh": [], "files": []})
-            target["zh"] = sorted(set(target["zh"]) | set(entry["zh"]))
-            target["files"] += [f"{root}/{f}" for f in entry["files"]]
-    return found, problems
+            if key not in main_versions:
+                target["zh"] = sorted(set(target["zh"]) | set(entry["zh"]))
+            target["files"] += files
+    return found, problems, commit
 
 
 def check_providers(root: Path, tools: Path, owner_uid: int = 0) -> tuple[list[str], list[str]]:
@@ -1180,8 +1219,9 @@ def main() -> int:
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
     group.add_argument("--provider-locks", type=Path, nargs="+", metavar="ROOT",
-                       help="the providers the committed lock files of ROOT (main) and of each further ROOT (only "
-                            "versions of main's providers, at most --max-new-versions each) name, as JSON (the role's list)")
+                       help="the providers the lock files of the first ROOT's refs/heads/main and of each further ROOT's "
+                            "HEAD (only versions of main's providers, at most --max-new-versions each over all of "
+                            "them) name, as JSON (the role's list); main's commit on stderr")
     group.add_argument("--check-providers", nargs=2, type=Path, metavar=("ROOT", "TOOLS"),
                        help="refuse a lock file below ROOT that names a provider TOOLS/providers lacks")
     group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
@@ -1199,7 +1239,9 @@ def main() -> int:
     group.add_argument("--cpu-budget", action="store_true",
                        help="print `cpus=N jobs=N test_jobs=N source=...`: the bound for the steps (TASK-118)")
     parser.add_argument("--max-new-versions", type=int, default=MAX_NEW_VERSIONS,
-                        help="--provider-locks: new versions per provider a root other than the first may add")
+                        help="--provider-locks: new versions per provider the roots other than the first may add")
+    parser.add_argument("--allow-provider", action="append", default=[], metavar="HOST/NAMESPACE/TYPE",
+                        help="--provider-locks: a provider main does not name that the further roots may add")
     parser.add_argument("--cgroup", help="--cpu-budget: this cgroup path (default: this process's own)")
     parser.add_argument("--cgroup-root", type=Path, default=CGROUP_ROOT)
     parser.add_argument("--jobs", type=int, help="--cpu-budget: concurrent steps set by hand (MERGE_GATE_JOBS)")
@@ -1277,18 +1319,22 @@ def main() -> int:
         if args.max_new_versions < 0:
             print("merge-gate-steps: --max-new-versions must be 0 or more", file=sys.stderr)
             return 2
+        allow = [provider_key(text) for text in args.allow_provider]
+        if None in allow:
+            print(_printable(f"merge-gate-steps: --allow-provider takes host/namespace/type on {' or '.join(PROVIDER_HOSTS)}: "
+                             f"{args.allow_provider!r}"), file=sys.stderr)
+            return 2
         try:
-            locks, problems = provider_list(args.provider_locks, args.max_new_versions)
+            locks, problems, commit = provider_list(args.provider_locks[0], args.provider_locks[1:], args.max_new_versions, allow)
+            print(f"merge-gate-steps: main is {commit} (refs/heads/main of {args.provider_locks[0]})"
+                  + "".join(f"; allowed beyond it: {'/'.join(key)}" for key in allow), file=sys.stderr)
         except (OSError, subprocess.CalledProcessError) as error:
             locks, problems = {}, [f"the committed lock files cannot be read: {error}"]
         for problem in problems:
             print(_printable(f"merge-gate-steps: PROVIDER {problem}"), file=sys.stderr)
         if problems:
             return 1
-        print(json.dumps([{"host": h, "namespace": n, "type": t, "version": v, "zip": provider_zip(t, v),
-                           "platform": PROVIDER_PLATFORM, "path": f"{h}/{n}/{t}/{provider_zip(t, v)}",
-                           "zh": e["zh"], "files": e["files"]}
-                          for (h, n, t, v), e in sorted(locks.items())]))
+        print(json.dumps(provider_entries(locks)))
         return 0
     if args.check_providers:
         problems, served = check_providers(*args.check_providers, TOOL_OWNER_UID)
