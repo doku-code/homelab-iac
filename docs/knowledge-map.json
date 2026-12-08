@@ -22336,6 +22336,23 @@
         "Completion summary"
       ],
       "relations": {
+        "related_implementations": [
+          "tests/test-coverage.py",
+          "tests/fixtures/make_refusal.py",
+          ".forgejo/workflows/validate.yml",
+          "services/ci-images/base/Dockerfile"
+        ],
+        "related_tests": [
+          "tests/test-coverage.py",
+          "tests/argocd.py",
+          "tests/headlamp.py",
+          "tests/ingress.py",
+          "tests/plane.py",
+          "tests/tailscale-auth.py",
+          "tests/workstation-headless.py",
+          "tests/program-board.py",
+          "tests/ci-runner.py"
+        ],
         "milestone": [
           "M024"
         ]

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
 source_paths: [ansible/playbooks/configure-ci-runner.yml, scripts/ci-collector.py, services/forgejo/ci-collector, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
@@ -393,7 +393,8 @@ minutes.
 ## A new ci-base version (TASK-113, audit A2-03)
 
 The image is built by `publish-ci-base.yml` (step 11; its credential: "Image publication" above), from `node:22-bookworm` by digest, gitleaks checked
-against the sha256 `validate.yml` pins, Debian's python3 and python3-venv, no Infisical CLI (no workflow of
+against the sha256 `validate.yml` pins, helm (`HELM_VERSION`, checked against `HELM_SHA256` from get.helm.sh's
+`.sha256sum` file; the offline tests' chart renderings, TASK-134), Debian's python3 and python3-venv, no Infisical CLI (no workflow of
 homelab-iac, the SDKs, the collection or doku-tofu-modules calls it; the Makefile's `infisical` calls run on the
 workstation). Before the first new version the lead greps the private repositories, which this clone cannot read:
 
@@ -408,7 +409,11 @@ After the publication:
 
 1. `make ci-base-digest CI_BASE_VERSION=<version>` (anonymous) prints `git.doku-lab.net/doku-code/ci-base:<version>@sha256:<digest>`,
    equal to the run's last line. Put it into `ci_runner_ci_base_image` (`configure-ci-runner.yml`), one line, through
-   the merge gate.
+   the merge gate. In the same change, once the image carries helm, set `CHART_RENDER_REQUIRED: "1"` in the `env:`
+   of validate.yml's job: from then on a missing helm, or a chart that cannot be downloaded, fails the chart tests
+   instead of printing SKIPPED (tests/chart_render.py; the merge gate, which has no helm, keeps skipping them). The
+   runners then need egress to the chart repositories (the repositories and OCI registries the Argo CD applications
+   and the Makefile's chart pins name).
 2. Configure ci-runner-02, then ci-runner-01, each while idle (as above). On each, `sudo grep -c '@sha256:' /etc/forgejo-runner/config.yml`
    counts every label, and the first job's log pulls the image by digest.
 3. cem's image: `ssh debian@192.168.0.33 "sudo podman image inspect git.doku-lab.net/cem/cem-ci:1.0.3 --format '{{.Digest}}'"`

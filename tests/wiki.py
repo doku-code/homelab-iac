@@ -70,11 +70,13 @@ def chart():
     assert re.fullmatch(r"\d+\.\d+\.\d+", source["targetRevision"]) and source["helm"]["releaseName"] == "wiki"
     assert application["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         print("SKIPPED: the chart rendering (helm is not installed); run tests/wiki.py where helm is")
         return None
     result = subprocess.run(["helm", "template", "wiki", f"oci://{source['repoURL']}/{source['chart']}", "--version", source["targetRevision"],
                              "--namespace", "wiki", "-f", str(DIR / "values.yaml")], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "the chart could not be downloaded, and CHART_RENDER_REQUIRED=1 requires the rendering (the runner needs egress to the chart repository): " + result.stderr.strip()[-300:]  # tests/chart_render.py
         print(f"SKIPPED: the chart rendering (the chart could not be downloaded: {result.stderr.strip()[-160:]})")
         return None
     if result.returncode != 0:

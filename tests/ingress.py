@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Ingress certificates: render the pinned cert-manager chart and check issuer, certificate and Traefik store.
 
-Needs `helm`, `openssl` and the chart download; no cluster access.
+Needs `openssl`; the chart rendering needs `helm` and the chart download: without them (the merge gate's steps unit)
+it prints SKIPPED and the other checks run (tests/chart_render.py). No cluster access.
 """
 import re
 import subprocess
 from pathlib import Path
 
 import yaml
+
+import sys
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/chart_render.py
+from chart_render import ChartUnavailable, template  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/ingress"
@@ -22,11 +27,16 @@ def make_var(name):
 def main():
     version, repo = make_var("INGRESS_CERT_MANAGER_CHART"), make_var("INGRESS_CERT_MANAGER_REPO")
     assert re.fullmatch(r"v\d+\.\d+\.\d+", version), "the chart version is pinned"
-    rendered = subprocess.run(
-        ["helm", "template", "cert-manager", "cert-manager", "--repo", repo, "--version", version,
-         "--namespace", "cert-manager", "-f", str(DIR / "cert-manager.yaml")], capture_output=True, text=True)
-    assert rendered.returncode == 0, rendered.stderr
-    docs = [d for d in yaml.safe_load_all(rendered.stdout) if d]
+    try:
+        rendered([d for d in yaml.safe_load_all(template(
+            ["cert-manager", "cert-manager", "--repo", repo, "--version", version, "--namespace", "cert-manager",
+             "-f", str(DIR / "cert-manager.yaml")])) if d])
+    except ChartUnavailable as reason:  # the issuer, certificate, store and guards below need no chart
+        print(f"SKIPPED: the chart rendering ({reason}); run tests/ingress.py where helm and the chart download are")
+    others()
+
+
+def rendered(docs):
     deployments = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}
     assert len(deployments) == 3, sorted(deployments)
     assert all(d["spec"]["replicas"] == 1 for d in deployments.values()), "single replicas for now"
@@ -36,6 +46,8 @@ def main():
     assert any(a.startswith("--dns01-recursive-nameservers=1.1.1.1:53") for a in args)
     assert not any(d["kind"] == "ServiceMonitor" for d in docs)
 
+
+def others():
     issuer, certificate = yaml.safe_load_all((DIR / "certificates.yaml").read_text())
     acme = issuer["spec"]["acme"]
     assert issuer["kind"] == "ClusterIssuer" and acme["server"] == "https://acme-v02.api.letsencrypt.org/directory"

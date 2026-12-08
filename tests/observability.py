@@ -54,10 +54,12 @@ def render(release, chart, repo_var, version_var, values):
     version = make_var(version_var)
     assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{chart} chart is pinned"
     if not shutil.which("helm"):
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "helm is not installed, and CHART_RENDER_REQUIRED=1 requires it"  # tests/chart_render.py
         raise ChartsUnavailable("helm is not installed")
     result = subprocess.run(["helm", "template", release, chart, "--repo", make_var(repo_var), "--version", version,
                              "--namespace", "monitoring", "-f", str(OBS / values)], capture_output=True, text=True)
     if result.returncode != 0 and UNREACHABLE.search(result.stderr) and not internet_reachable():
+        assert os.environ.get("CHART_RENDER_REQUIRED") != "1", "the chart could not be downloaded, and CHART_RENDER_REQUIRED=1 requires the rendering (the runner needs egress to the chart repository): " + result.stderr.strip()[-300:]  # tests/chart_render.py
         raise ChartsUnavailable(f"the chart could not be downloaded: {result.stderr.strip()[-160:]}")
     assert result.returncode == 0, result.stderr
     return [d for d in yaml.safe_load_all(result.stdout) if d], result.stdout

@@ -389,6 +389,33 @@ jobs:
       - name: Test the dashboard on k3s (cards, widgets, data sources, config digest, widget API) offline
         run: .venv/bin/python tests/homepage-k3s.py
 
+      # TASK-134: the k3s services' own tests. Each chart rendering prints SKIPPED where helm is not installed or the
+      # chart cannot be downloaded, and every other check runs. The merge gate's steps unit has no helm on its PATH and
+      # no network, so there the renderings are always SKIPPED: a wrong chart version or repository shows only where
+      # helm renders. The ci-base image gets helm (services/ci-images/base/Dockerfile); the change that moves the
+      # runners to that image also sets CHART_RENDER_REQUIRED: "1" in this job's env:, after which a missing helm or a
+      # chart download that fails (the runners need egress to the chart repositories) fails every chart test here
+      # instead of skipping. Until then the chart renderings run only where a person has helm.
+      - name: Test the k3s services offline (Argo CD, Headlamp, cert-manager, Plane)
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/argocd.py
+          .venv/bin/python tests/headlamp.py
+          .venv/bin/python tests/ingress.py
+          .venv/bin/python tests/plane.py
+
+      - name: Test the workstation and Tailscale helper scripts and the program board offline
+        run: |
+          set -euo pipefail
+          .venv/bin/python tests/tailscale-auth.py
+          .venv/bin/python tests/workstation-headless.py
+          make program-board-check
+
+      # TASK-134: a test file that no step runs, directly or through Make, fails here unless tests/test-coverage.py
+      # lists it with the reason.
+      - name: Test that every test file runs in the validation
+        run: .venv/bin/python tests/test-coverage.py
+
       - name: Test Renovate manifests and configuration offline
         run: .venv/bin/python tests/renovate.py
 
