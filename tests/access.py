@@ -229,6 +229,9 @@ def alloy_block(text, component):
     config = yaml.safe_load(re.search(r'config = "([^"\n]+)"', body).group(1))["modules"]
     targets = []
     for chunk in re.findall(r"\ttarget \{\n(.*?)\n\t\}", body, re.S):
+        # Only the attributes Alloy 1.22's target block knows (alloy fmt would not catch another one:
+        # docs/reference/external/alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh.md).
+        assert re.findall(r"^\t\t(\w+)\s*=", chunk, re.M) == ["name", "address", "module", "labels"], chunk
         fields = dict(re.findall(r'(\w+)\s+= "([^"]*)"', chunk.split("labels")[0]))
         fields["labels"] = dict(re.findall(r'(\w+) = "([^"]*)"', chunk.split("labels", 1)[1]))
         targets.append(fields)

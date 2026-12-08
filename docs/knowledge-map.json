@@ -11694,6 +11694,55 @@
       ]
     },
     {
+      "id": "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
+      "title": "Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks",
+      "summary": "Alloy 1.22.0: a blackbox target block accepts labels (map, optional, since 1.0.0; exporter labels win, job is rewritten); alloy fmt checks syntax only, not unknown arguments.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh.md",
+      "tags": [
+        "reference",
+        "external",
+        "alloy",
+        "observability"
+      ],
+      "component": null,
+      "technology": "Grafana Alloy",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/alloy/blob/v1.22.0/internal/component/prometheus/exporter/blackbox/blackbox.go",
+      "version": "1.22.0 (package 1.22.0-1, alloy_agent_version of ansible/roles/alloy_agent)",
+      "headings": [
+        "Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "`alloy fmt`",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_tasks": [
+          "TASK-104"
+        ],
+        "related_implementations": [
+          "scripts/access-probes.py",
+          "services/observability/infrastructure.alloy"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "title": "ansible-core 2.21: inventory sources that fail to parse",
       "summary": "ansible-core 2.21.7 (ansible 14.4.0): an unparsable inventory source only warns unless INVENTORY_ANY_UNPARSED_IS_FAILED is true; exit 1 then",
@@ -20670,6 +20719,10 @@
         {
           "from": "M026",
           "field": "related_tasks"
+        },
+        {
+          "from": "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
+          "field": "related_tasks"
         }
       ]
     },
@@ -22527,6 +22580,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -22870,6 +22924,7 @@
       "TASK-104"
     ],
     "alloy": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "TASK-020",
       "TASK-120"
     ],
@@ -23156,6 +23211,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
@@ -23524,6 +23580,7 @@
       "GUIDE-operating-system-patching",
       "GUIDE-tracing-a-failed-request",
       "M026",
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "TASK-020",
       "TASK-031",
@@ -23823,6 +23880,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
