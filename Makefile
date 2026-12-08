@@ -2740,16 +2740,18 @@ renovate-check:
 	$(VENV)/bin/python tests/renovate-coverage.py
 
 # The coverage inventory's snapshots (services/renovate/README.md, "Coverage inventory"), then the table. The lead runs
-# it while handling every Renovate pull request (on its branch, before lead-integrate.sh) and after every new service.
-# Needs Node.js (npx) and the public registries; no credential, no cluster: Renovate gets only PATH and HOME.
+# it weekly and after every new service, on a branch of its own; never for a Renovate pull request (no check depends
+# on the snapshots' age, and nobody commits to Renovate's branches). It runs the CronJob's image by digest with docker
+# (or podman): a read-only root, an empty HOME on a tmpfs, a copy of the tracked files read-only, one output directory,
+# no credential, no socket, the default network. Nothing of the cluster: the image list is handed over as a file.
 #   RENOVATE_PRESET     required: default.json of doku-platform/renovate-config at the tag renovate.json extends
 #   RENOVATE_DASHBOARD  optional: the Dependency Dashboard issue's body, saved to a file
 #   RENOVATE_LIVE       optional: namespace<TAB>image<TAB>imageID of every container, read from the cluster by the lead
-#   RENOVATE_CMD        optional: the Renovate command (default: npx renovate@<the CronJob's version>)
+#   RENOVATE_ENGINE     optional: docker (default) or podman
 .PHONY: renovate-coverage-refresh
 renovate-coverage-refresh:
 	@test -n "$(RENOVATE_PRESET)" || { echo "Set RENOVATE_PRESET to the shared preset's default.json at the tag renovate.json extends" >&2; exit 1; }
-	$(VENV)/bin/python scripts/renovate-coverage.py --dry-run "$(RENOVATE_PRESET)" $(if $(RENOVATE_CMD),--renovate "$(RENOVATE_CMD)") \
+	$(VENV)/bin/python scripts/renovate-coverage.py --dry-run "$(RENOVATE_PRESET)" --engine "$(or $(RENOVATE_ENGINE),docker)" \
 	  $(if $(RENOVATE_DASHBOARD),--dashboard "$(RENOVATE_DASHBOARD)") $(if $(RENOVATE_LIVE),--live "$(RENOVATE_LIVE)") \
 	  --as-of "$$(date -u +%Y-%m-%dT%H:%MZ)"
 	$(MAKE) docs-maps

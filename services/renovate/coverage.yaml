@@ -134,6 +134,9 @@ components:
   pin: 'chart: netbox\n\s+targetRevision: (?P<version>\S+)'
   dep: ghcr.io/netbox-community/netbox-chart/netbox
   app: netbox
+  # The chart's own helper images (an init container, a job), not set in values.yaml: they move with the chart.
+  namespace: netbox
+  live: [docker.io/library/busybox, docker.io/rancher/kubectl]
 - component: NetBox (image)
   runs: k3s (netbox)
   file: services/netbox/values.yaml
@@ -531,16 +534,17 @@ components:
     (invalid-value); the provider moves with the module, so neither is proposed. ci-runner-pool is at v1.1.0, the
     others at v1.2.0. Not closed: a commit pin with its tag is a form for a regex manager (currentDigest and
     currentValue), not the annotated one
-- component: Legacy Terraform roots (10) and the local modules
+- component: Legacy Terraform roots (10), the example root and the local modules
   runs: guests that are gone
   file: terraform/stacks/pve-core-garage/versions.tf
   pin: 'source\s+= "bpg/proxmox"\n\s+version\s+= "(?P<version>[^"]+)"'
   dep: proxmox
-  covers: [terraform/stacks/deb13-monitoring/versions.tf, terraform/stacks/pve-compute-forgejo-runner/versions.tf, terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf, terraform/stacks/pve-core-garage/versions.tf, terraform/stacks/pve-core-tfstate/versions.tf, terraform/stacks/pve-lab-controller/versions.tf, terraform/stacks/pve-lab-k3s/versions.tf, terraform/stacks/pve-lab-workstations/versions.tf, terraform/stacks/pve-tailscale-routers/versions.tf, terraform/stacks/pve-core-windmill/main.tf, terraform/modules/headless-vm/main.tf, terraform/modules/media-datastore/main.tf]
+  covers: [terraform/examples/cloud-image-vm/versions.tf, terraform/stacks/deb13-monitoring/versions.tf, terraform/stacks/pve-compute-forgejo-runner/versions.tf, terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf, terraform/stacks/pve-core-garage/versions.tf, terraform/stacks/pve-core-tfstate/versions.tf, terraform/stacks/pve-lab-controller/versions.tf, terraform/stacks/pve-lab-k3s/versions.tf, terraform/stacks/pve-lab-workstations/versions.tf, terraform/stacks/pve-tailscale-routers/versions.tf, terraform/stacks/pve-core-windmill/main.tf, terraform/modules/headless-vm/main.tf, terraform/modules/media-datastore/main.tf]
   class: intentionally pinned
   reason: >-
     the guests are gone: never init or apply them (AGENTS.md). The local modules take the provider of the root that
-    uses them; headless-vm moves to doku-tofu-modules (TASK-057)
+    uses them; headless-vm moves to doku-tofu-modules (TASK-057). The example root (terraform/examples/cloud-image-vm)
+    is validated in CI only and disabled with them in renovate.json
 # --- TrueNAS: applications and VMs -------------------------------------------------------------------------------
 - component: Garage (S3)
   runs: TrueNAS app (catalog)

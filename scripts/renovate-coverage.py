@@ -6,16 +6,17 @@ of services/renovate/README.md, written by `make docs-maps` (scripts/docs-maps.p
   services/renovate/coverage.yaml        the components: owning file, a pattern that finds the pin, the depName
                                          Renovate reads, the live images, and a reason where one is needed
   services/renovate/coverage-facts.json  three snapshots, each refreshed from its source by this script, never by
-                                         hand: what Renovate extracts (a local dry run's report), the Dependency
+                                         hand: what Renovate extracts (a dry run's report), the Dependency
                                          Dashboard's "Detected Dependencies", the images running in k3s
 
-The file and line of each pin, and the pinned version, are read from the repository at the commit, so the table is
-stale (`make docs-maps-check`, tests/renovate-coverage.py) as soon as a pin moves. The extraction snapshot records the
-commit it was taken at and, per file it vouches for, a hash of the lines that can hold a version (VERSION_LINE):
-tests/renovate-coverage.py fails when one of them changed since, or a manifest naming an image or chart appeared.
+The file and line of each pin, and the pinned version, are read from the tree. The snapshots only inform the table:
+a row whose pin moved after the extraction shows "snapshot older than pin", and the header names the snapshot's
+commit and how many of the files Renovate reads changed since. No check fails on the snapshots' age
+(tests/renovate-coverage.py decides only what the tree says offline).
 
   make renovate-coverage-refresh RENOVATE_PRESET=… [RENOVATE_DASHBOARD=…] [RENOVATE_LIVE=…]   all of the below
-  renovate-coverage.py --dry-run PRESET.json --as-of WHEN       run Renovate (lookup only) and take its report
+  renovate-coverage.py --dry-run PRESET.json --as-of WHEN       the CronJob's image (docker or podman run, see
+                                                                container_command) on a copy of the tracked files
   renovate-coverage.py --extraction REPORT.json --as-of WHEN    a Renovate --report-type=file report of this tree
   renovate-coverage.py --dashboard ISSUE.md --as-of WHEN        the Dependency Dashboard issue's body
   renovate-coverage.py --live IMAGES.tsv --as-of WHEN           namespace, image, image ID per container (read by the
@@ -27,17 +28,16 @@ The class of a component is derived, not chosen, wherever Renovate's extraction 
   tracked with a constraint  extracted and looked up, and moved under a condition (the reason says which)
   missing coverage           extracted but skipped for a reason we can fix (no github.com token), or not extracted
                              and Renovate could read it (the reason says why it is not closed)
+  snapshot older than pin    extracted, but the pin moved after the extraction: nothing is derived until a refresh
 and chosen, with a reason, only where Renovate does not read the pin: intentionally pinned, not supported by
 Renovate, missing coverage, unknown.
 """
 import argparse
 import fnmatch
-import hashlib
 import json
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -52,14 +52,20 @@ FACTS = "services/renovate/coverage-facts.json"
 CLASSES = ("automatically tracked", "tracked with a constraint", "pending update", "intentionally pinned",
            "not supported by Renovate", "missing coverage", "unknown", "snapshot older than pin")
 REFRESH = "`make renovate-coverage-refresh`"
-# The files of the managers that read images and charts: renovate.json's kubernetes and argocd patterns, and the
-# helm-values manager's default (Renovate 45.14.1, lib/modules/manager/helm-values).
-HELM_VALUES_DEFAULT = "/(^|/)values\\.ya?ml$/"
-IMAGE_OR_CHART = re.compile(r"^\s*(?:-\s*)?(?:image|chart):", re.M)
-# A line that can hold what Renovate reads: something shaped like a version, a digest, an annotation, or a key that
-# names an image, chart or action. The snapshot keeps a hash of these lines per file; any other line may change freely.
-VERSION_LINE = re.compile(r"\d+\.\d+|sha256:|renovate:|^\s*(?:-\s*)?(?:image|chart|repository|tag|targetRevision|version"
-                          r"|uses|name)\s*:|^\s*FROM\s|:=")
+# The files a manager reads a pinned image, chart, action or module from, and what such a file contains: each needs a
+# row in coverage.yaml (tests/renovate-coverage.py, offline). The patterns are renovate.json's for kubernetes and
+# argocd, and Renovate 45.14.1's defaults for the others (lib/modules/manager/*/index.ts, defaultConfig).
+MANAGED = [
+    ("kubernetes", None, r"^\s*(?:-\s*)?(?:image|chart):"),
+    ("argocd", None, r"^\s*(?:-\s*)?chart:|^\s*repoURL:"),
+    ("helm-values", ["/(^|/)values\\.ya?ml$/"], r"^\s*(?:-\s*)?(?:image|repository):"),
+    ("docker-compose", ["/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/"], r"^\s*image:"),
+    ("dockerfile", ["/(^|/|\\.)([Dd]ocker|[Cc]ontainer)file$/", "/(^|/)([Dd]ocker|[Cc]ontainer)file[^/]*$/"], r"^\s*FROM\s"),
+    ("forgejo workflows", ["/(^|/)(workflow-templates|\\.(?:github|gitea|forgejo)/(?:workflows|actions))/.+\\.ya?ml$/",
+                           "/(^|/)action\\.ya?ml$/"], r"^\s*(?:-\s*)?uses:\s*\S+@"),
+    # A module or provider from somewhere else; a local module (`../…`) has no version of its own.
+    ("terraform", ["/\\.(?:tf|tofu)$/"], r"^\s*source\s*=\s*\"(?!\.\.?/)"),
+]
 CHOSEN = ("intentionally pinned", "not supported by Renovate", "missing coverage", "unknown")
 TOKEN = ("no github.com token in the live run: Renovate skips every GitHub releases lookup (`GITHUB_COM_TOKEN` at "
          "`/renovate`, [Token](#token))")
@@ -119,7 +125,8 @@ def classify(row, extracted):
     """The row's class and reason."""
     entries = entries_of(row, extracted)
     if deps_of(row) and not entries:
-        raise SystemExit(f"{DATA}: {row['component']}: {deps_of(row)} is not in the extraction snapshot of {row['file']}")
+        # A row added after the snapshot (a new service): the next refresh shows what Renovate makes of it.
+        return "snapshot older than pin", f"{', '.join(deps_of(row))} is not in the extraction snapshot yet; refresh it ({REFRESH})"
     skips = {e["skip"] for e in entries if e["skip"]}
     # Looked up by one manager is tracked, whatever another manager switched off for the same pin does.
     active = [e for e in entries if not e["skip"]]
@@ -187,8 +194,13 @@ def view(page):
     summary = ", ".join(f"{name} {count}" for name, count in counts.items() if count)
     extraction, live = facts["extraction"], facts["live"]
     omitted = live.get("omitted", [])
+    commit = extraction.get("commit", "")
+    read = sorted({d["file"] for d in extracted} | set(managed_files(tracked_files())))
+    changed = changed_since(commit, read) if commit else None
+    since = ("not in this checkout's history" if changed is None
+             else f"{changed} of the {len(read)} files Renovate reads changed since")
     head = (f"{len(rows)} components: {summary}. Extraction: {extraction['source']}, {extraction['as_of']}, tree "
-            f"{extraction.get('commit', 'not recorded')[:12]}. Dashboard: {facts['dashboard']['as_of']}. Live: {live['as_of']}"
+            f"{commit[:12] or 'not recorded'} ({since}). Dashboard: {facts['dashboard']['as_of']}. Live: {live['as_of']}"
             + (f"; {len(omitted)} containers without a namespace in that list are left out (to be read again): "
                + ", ".join(f"`{o.split('@')[0].removeprefix('sha256:')[:40]}`" for o in omitted) if omitted else "")
             + ".\n\n")
@@ -200,28 +212,30 @@ def view(page):
 
 
 def tracked_files():
-    run = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT, check=True, capture_output=True)
+    """The files git tracks (never an untracked one), as they are on disk."""
+    run = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)
     return sorted(name for name in run.stdout.decode().split("\0") if name and (ROOT / name).is_file())
 
 
-def manifest_files(files):
-    """The tracked files the kubernetes, argocd and helm-values managers would read that name an image or a chart."""
+def managed_files(files):
+    """{file: manager} for the files a manager reads that pin an image, chart, action or module (MANAGED)."""
     config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
-    patterns = config["kubernetes"]["managerFilePatterns"] + config["argocd"]["managerFilePatterns"] + [HELM_VALUES_DEFAULT]
-    regexes = [re.compile(p.strip("/")) for p in patterns]
-    return [f for f in files if any(r.search(f) for r in regexes)
-            and IMAGE_OR_CHART.search((ROOT / f).read_text(encoding="utf-8", errors="replace"))]
+    found = {}
+    for manager, patterns, content in MANAGED:
+        regexes = [re.compile(p.strip("/")) for p in (patterns or config[manager]["managerFilePatterns"])]
+        for name in files:
+            if name not in found and any(r.search(name) for r in regexes) and \
+                    re.search(content, (ROOT / name).read_text(encoding="utf-8", errors="replace"), re.M):
+                found[name] = manager
+    return found
 
 
-def fingerprint(path):
-    lines = [line for line in (ROOT / path).read_text(encoding="utf-8", errors="replace").splitlines() if VERSION_LINE.search(line)]
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
-
-
-def snapshot_files(deps, files):
-    """What the extraction snapshot vouches for: every file it extracted from, and every manifest naming an image or a
-    chart (extracted or not)."""
-    return sorted({d["file"] for d in deps} | set(manifest_files(files)))
+def changed_since(commit, files):
+    """How many of `files` differ between the snapshot's commit and the tree on disk; None when the commit is not in
+    this checkout's history (a shallow clone)."""
+    base = commit.split("+", 1)[0]
+    run = subprocess.run(["git", "diff", "--name-only", base, "--", *files], cwd=ROOT, capture_output=True, text=True)
+    return len(run.stdout.split()) if run.returncode == 0 else None
 
 
 def commit_of_tree():
@@ -231,10 +245,11 @@ def commit_of_tree():
     return head + ("+local changes" if dirty else "")
 
 
-def renovate_version():
-    """The Renovate version the CronJob runs (services/renovate/cronjob.yaml)."""
+def renovate_image():
+    """The image the CronJob runs, by tag and digest (services/renovate/cronjob.yaml): (reference, version)."""
     text = (ROOT / "services/renovate/cronjob.yaml").read_text(encoding="utf-8")
-    return re.search(r"image: ghcr\.io/renovatebot/renovate:([0-9.]+)@", text)[1]
+    match = re.search(r"image: (ghcr\.io/renovatebot/renovate:([0-9.]+)@sha256:[0-9a-f]{64})\s*$", text, re.M)
+    return match[1], match[2]
 
 
 def inline_preset(config, preset):
@@ -250,24 +265,38 @@ def inline_preset(config, preset):
     return ref, merged
 
 
-def dry_run(preset_path, report, renovate):
-    """A lookup-only Renovate run (--platform=local) on a copy of the tracked files, with the preset inlined. No
-    token is passed: only PATH and HOME reach Renovate, which reads public registries only."""
+def container_command(engine, image, tree, out, uid, gid):
+    """`docker run` (or podman) of the CronJob's image on a copy of the tracked tree: a read-only root, an empty HOME
+    on a tmpfs, the tree read-only, one writable output directory, the caller's uid, no capability, no credential (no
+    environment but these variables, no socket, no other mount), the default bridge network for the registries."""
+    return [engine, "run", "--rm", "--read-only", "--user", f"{uid}:{gid}", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,nosuid,nodev,size=2g",
+            "--env", "HOME=/tmp", "--env", "RENOVATE_BASE_DIR=/tmp/renovate", "--env", "LOG_LEVEL=warn",
+            "--volume", f"{tree}:/work:ro", "--volume", f"{out}:/out:rw", "--workdir", "/work", image,
+            # Flags only: the image's entrypoint hands them to renovate, as for the CronJob (no command, no args).
+            "--platform=local", "--dry-run=lookup", "--onboarding=false", "--report-type=file",
+            "--report-path=/out/report.json"]
+
+
+def dry_run(preset_path, engine):
+    """A lookup-only Renovate run (--platform=local) of the CronJob's own image on a copy of the tracked files, the
+    preset inlined. Returns (deps, preset ref, image)."""
+    image, _ = renovate_image()
     with tempfile.TemporaryDirectory(prefix="renovate-coverage-") as work:
+        tree, out = Path(work) / "tree", Path(work) / "out"
+        out.mkdir()
         for name in tracked_files():
             source = ROOT / name
             if source.is_symlink():
                 continue
-            (Path(work) / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, Path(work) / name)
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, tree / name)
         config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
         ref, merged = inline_preset(config, json.loads(Path(preset_path).read_text(encoding="utf-8")))
-        (Path(work) / "renovate.json").write_text(json.dumps(merged, indent=2), encoding="utf-8")
-        command = shlex.split(renovate or f"npx --yes --package renovate@{renovate_version()} renovate")
-        env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ} | {"LOG_LEVEL": "warn"}
-        subprocess.run(command + ["--platform=local", "--dry-run=lookup", "--onboarding=false", "--report-type=file",
-                                  f"--report-path={Path(report).resolve()}"], cwd=work, env=env, check=True)
-    return ref
+        (tree / "renovate.json").write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        # The engine runs as the caller (rootless podman needs its HOME); the container gets only the --env above.
+        subprocess.run(container_command(engine, image, tree, out, os.getuid(), os.getgid()), check=True)
+        return from_report(out / "report.json"), ref, image
 
 
 UPDATE_RULE_KEYS = {"description", "matchFileNames", "matchPackageNames", "matchUpdateTypes", "enabled"}
@@ -361,9 +390,9 @@ def from_live(path, omit_unnamespaced=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", metavar="PRESET_JSON",
-                        help="run Renovate (lookup only) on a copy of the tracked files, the shared preset's default.json "
-                             "at the tag renovate.json extends inlined, and take its report as the extraction")
-    parser.add_argument("--renovate", help="the Renovate command for --dry-run (default: npx renovate@<cronjob.yaml's version>)")
+                        help="run the CronJob's Renovate image (lookup only) on a copy of the tracked files, the shared "
+                             "preset's default.json at the tag renovate.json extends inlined; its report is the extraction")
+    parser.add_argument("--engine", default="docker", help="the container engine for --dry-run: docker (default) or podman")
     parser.add_argument("--extraction", metavar="REPORT_JSON", help="an existing --report-type=file report of this tree")
     parser.add_argument("--dashboard")
     parser.add_argument("--live")
@@ -377,22 +406,15 @@ def main():
         "live": {"as_of": "", "images": []}}
     deps, source = None, args.source
     if args.dry_run:
-        with tempfile.TemporaryDirectory(prefix="renovate-coverage-report-") as work:
-            report = str(Path(work) / "report.json")
-            ref = dry_run(args.dry_run, report, args.renovate)
-            deps = from_report(report)
-        version = renovate_version()
-        if args.renovate:  # the version the given command reports, never its path
-            version = subprocess.run(shlex.split(args.renovate) + ["--version"], check=True, capture_output=True,
-                                     text=True).stdout.strip().splitlines()[-1]
-        source = source or (f"local dry run of Renovate {version} (platform local, lookup only, "
-                            f"{ref.split('>', 1)[1]} inlined, no token)")
+        deps, ref, image = dry_run(args.dry_run, args.engine)
+        version, digest = image.split(":", 1)[1].split("@")
+        source = source or (f"dry run of Renovate {version} (the CronJob's image, {digest[:19]}; platform local, lookup "
+                            f"only, {ref.split('>', 1)[1]} inlined, no token)")
     elif args.extraction:
         deps = from_report(args.extraction)
     if deps is not None:
-        files = tracked_files()
         facts["extraction"] = {"as_of": args.as_of, "source": source or "Renovate report", "commit": commit_of_tree(),
-                               "deps": deps, "fingerprints": {f: fingerprint(f) for f in snapshot_files(deps, files)}}
+                               "deps": deps}
     if args.dashboard:
         facts["dashboard"] = {"as_of": args.as_of, "deps": from_dashboard(args.dashboard)}
     if args.live:
@@ -403,6 +425,24 @@ def main():
     write_facts(facts)
     print(f"{FACTS}: extraction {len(facts['extraction']['deps'])}, dashboard {len(facts['dashboard']['deps'])}, "
           f"live {len(facts['live']['images'])}; run make docs-maps")
+    gaps = snapshot_gaps(facts, load_rows())
+    if gaps:
+        sys.exit(f"{len(gaps)} gap(s) in {DATA}: add the entries, then make docs-maps\n  " + "\n  ".join(gaps))
+
+
+def snapshot_gaps(facts, rows):
+    """What the refreshed snapshots show that no entry answers for: an extracted dependency (in a file that is still
+    tracked) or a running image. Checked here, at the refresh, never in CI: the snapshots' age decides nothing there."""
+    tracked = set(tracked_files())
+    gaps = []
+    for dep in facts["extraction"]["deps"]:
+        owners = [r for r in rows if any(fnmatch.fnmatchcase(dep["file"], f) for f in [r["file"]] + r.get("covers", []))]
+        if dep["file"] in tracked and not any(dep["depName"] in deps_of(r) for r in owners):
+            gaps.append(f"{dep['file']}: {dep['depName']} is extracted and no entry answers for it")
+    claimed = {repository for r in rows for repository in r.get("live", [])}
+    gaps += [f"{image['namespace']}: {image['repository']} runs and no entry claims it (live)"
+             for image in facts["live"]["images"] if image["repository"] not in claimed]
+    return gaps
 
 
 if __name__ == "__main__":
