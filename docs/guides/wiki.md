@@ -9,13 +9,13 @@ created: 2026-12-05
 updated: 2026-12-08
 tags: [guide, wiki, ci, monitoring, forgejo]
 topics: [wiki, forgejo, ci, observability, backup, sdk, security]
-source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
+source_paths: [scripts/wiki-export.py, scripts/wiki-admin.py, scripts/forgejo-external-wiki.py, services/forgejo/external-wiki.yaml, tests/forgejo-external-wiki.py, .forgejo/workflows/harness-wiki-publish.yml, services/wiki/values.yaml, services/wiki/access.yaml, renovate.json, tests/renovate.py, windmill/f/wiki/freshness.py, services/observability/alerts.yml, services/observability/cluster.alloy, tests/wiki.py]
 related: [ADR-029, TASK-111, TASK-088, TASK-029, TASK-035, TASK-070, TASK-087, ADR-017, ADR-022, ARCH-dokulab-program, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr]
 ---
 
 # Wiki.js documentation portal
 
-`https://wiki.doku-lab.net` (Wiki.js 3.5.0 on k3s, [`services/wiki`](../../services/wiki/values.yaml)) is the
+`https://wiki.doku-lab.net` (Wiki.js on k3s, the version in `image.tag`, [upgrading](#upgrading-wikijs): [`services/wiki`](../../services/wiki/values.yaml)) is the
 human-readable portal of the DokuLab documentation, and the only one ([ADR-029](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md)).
 Git is the only source: every page is generated, the wiki never writes to Git, and nothing is maintained in the wiki
 by hand. An editing workflow from the wiki would need its own reviewed decision. Behaviour of the wiki itself: [Wiki.js 3.5 reference](../reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md).
@@ -253,6 +253,79 @@ PostgreSQL backup.
 The wiki is not needed to recover anything: every page is generated from Git and readable there, and the wiki runs
 on k3s with nothing outside it depending on it. A wiki lost with its database is rebuilt by `make wiki-deploy`, then
 `make wiki-configure` (configure, sync, import of the whole branch).
+
+## Upgrading Wiki.js
+
+**How a new version arrives.** Renovate proposes it; nobody edits the pin by hand. The chart
+(`services/argocd/apps/wiki.yaml`, OCI `ghcr.io/requarks/charts/wiki`) and the image (`services/wiki/values.yaml`,
+`image.tag` and `image.digest`) come in **one** pull request, "Wiki.js chart and image" (the `groupName` rule in
+`renovate.json`), at the same version, the image pinned by the digest of that tag. The chart is built with its
+`appVersion` equal to its version, and its `wiki.imageRef` runs `repository@digest` when `image.digest` is set, writing
+`image.tag` only into the label `app.kubernetes.io/version` (the reason the digest has its own key). Renovate's
+`helm-values` manager reads `repository` and `tag` but never a separate `digest`, so a regex manager in `renovate.json`
+reads and rewrites the three lines together, and `helm-values` is switched off for this one file. Without that, the
+image was invisible to Renovate and a chart update would have left it at the old version. `tests/renovate.py` checks
+the extraction, a replacement round trip and the group; `tests/wiki.py` checks that the rendered Deployment runs the
+digest with the chart's version in its label. A local dry run of Renovate 45.14.1 on this configuration (TASK-128,
+2026-12-08) found exactly one branch, `renovate/wiki.js-chart-and-image`: chart 3.5.0 → 3.8.1 and image 3.5.0 → 3.8.1
+at `sha256:6cca7e54…dc674`. The shared preset's schedule and three-day minimum release age apply.
+
+**Reading the pull request before merging (3.5.0 → 3.8.1, reviewed 2026-12-08 from the release notes and the
+upstream source of both tags):**
+
+- **Database migrations: seven, forward only.** Wiki.js 3.x applies Drizzle migrations at start
+  (`backend/core/db.ts`); a migration is a `migration.sql` with no down step, so none is reversible by the
+  application. Schema additions with defaults: `pages.isTemplate` with an index, `storageOutbox.batchId`,
+  `importSessions.editor`. Data rewrites: custom blocks get a version (`block-versions`; this wiki has none), the
+  theme gets `underlineLinks: false`, waiting notification events replace `page.publishState` with `page.isLive`, and
+  **`unique-folder-paths` deletes duplicate folder rows** created by concurrent writes, re-points their menus, then
+  adds a unique index. That last one is a repair, and it cannot be undone without a restore.
+- **Configuration: nothing this deployment uses changed.** The chart (`dev/chart`), its default values, the
+  server's configuration schema (`backend/core/config.ts`, `config.sample.yml`) and the OIDC module are byte-for-byte
+  the same at both tags. The interfaces `scripts/wiki-admin.py` uses are unchanged or only extended: the tree
+  (`backend/api/tree.ts` the same; the tree schema gains `isFeedbackIdea`), the pages endpoints (a new
+  `…/pages/templates`, `isTemplate` and `locale` added to answers), the navigation API and the metrics model the
+  same, the Git target's pull and import the same (its changes batch the commits of the push direction, which this
+  pull-only target does not use). The sign-in callback keeps the page a login started from (`from`); the login
+  itself is unchanged.
+- **Rendering: nothing the export works around changed.** The Markdown renderer (`frontend/src/renderers/markdown.js`)
+  gains only an optional CJK emphasis module; its other modules, the fence helper, the HTML sanitizer and the
+  front-end dependencies (`frontend/package.json`: markdown-it, its multimd-table plugin, Mermaid) are the same; the
+  diagram block gains only a `version` field. The 3.7.0 fix "table attributes line handling" (5f26072) is in the
+  editor's table helper (`markdownTable.js`), which the renderer does not use. So both export forms keep their reason
+  at 3.8.1: the diagram block around a Mermaid fence, and the separator line between adjacent tables
+  ([Verifying the rendered pages](#verifying-the-rendered-pages)). Recheck them at the next upgrade the same way: the renderer's
+  source and dependencies first, then a page published without the form and `make wiki-verify`.
+- **Security fixes** in 3.6.0–3.8.1 (history view sanitizing, websocket origin, TOTP reuse, iconify sizes,
+  per-page review permission, comment permissions) are the main reason to take the upgrade.
+
+**What a rollback can and cannot do.** Reverting the merge commit returns Argo CD to the 3.5.0 chart and image, but
+not the database: the seven migrations stay applied, 3.5.0 has never run against that schema, and the folder rows the
+last migration deleted do not come back. The supported rollback is therefore the database dump taken just before,
+restored with 3.5.0. pgBackRest's point-in-time recovery restores the whole cluster, every application with it, so it
+is not the tool for one application. Pages lose nothing in either case: they come from Git, and `make wiki-sync`
+imports the branch again. The settings, accounts, sign-in methods and menus are what the dump protects.
+
+**Before merging (the lead):**
+
+1. A dump of the database `wiki` alone, on a database host as `postgres` (the workstation is not an allowed client,
+   see the [Plane guide](plane.md)): `pg_dump -Fc wiki > wiki-<date>-3.5.0.dump`, kept until the checks below pass.
+   Restore if needed: scale the Deployment to 0, `pg_restore --clean --if-exists -d wiki`, revert the merge, sync.
+2. `scripts/secrets.py run /wiki -- make wiki-verify` on 3.5.0, so that any difference after the upgrade is the
+   upgrade's.
+
+**After Argo CD has reconciled (the lead):**
+
+1. **Version:** the pod runs the new digest
+   (`kubectl --context doku-lab -n wiki get pods -o jsonpath='{..imageID}'` ends with the digest in
+   `values.yaml`), the label `app.kubernetes.io/version` is the new tag, and the log shows the
+   migrations applied with no error.
+2. **Login:** the local administrator signs in, and an Authentik account signs in through OIDC.
+3. **Publication:** `scripts/secrets.py run /wiki -- make wiki-sync`, then `make wiki-status` reports the export's
+   page count and the Git target healthy.
+4. **Pages:** `scripts/secrets.py run /wiki -- make wiki-verify` shows 0 differences (a difference that 3.5.0 did not
+   show is the upgrade's: read it before keeping the version).
+5. The metrics scrape still answers (`wiki_pages_total` in Prometheus), and the freshness check's next run passes.
 
 ## The Wiki tab of each repository
 
