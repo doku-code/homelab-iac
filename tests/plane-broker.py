@@ -19,6 +19,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -925,6 +926,22 @@ def test_worker_commands():
     broken.write_text("writes: sideways\n")
     result = w.run("plane-task.py", "--root", str(clone), "mine", env={**env, "PLANE_PROJECTS_CONFIG": str(broken)})
     assert result.returncode == 3 and "REFUSED mine: " in result.stderr and log.read_text() == "", result.stderr
+    # Review round 2, finding 6: a clone prepared before the cutover, running its own plane-task.py after it, with no
+    # PLANE_PROJECTS_CONFIG: the switch is read from the clone's own services/plane/projects.yaml.
+    own = w.tmp / "own-clone"
+    shutil.copytree(ROOT / "scripts", own / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    (own / "services/plane").mkdir(parents=True)
+    committed = (ROOT / "services/plane/projects.yaml").read_text()
+    (own / "services/plane/projects.yaml").write_text(re.sub(r"^writes:.*$", "writes: disabled", committed, flags=re.M))
+    (own / ".plane").mkdir()
+    (own / ".plane/slug").write_text("w1\n")
+    clean = {k: v for k, v in w.env.items() if k != "PLANE_PROJECTS_CONFIG"}
+    for args in (["mine"], ["report", "progress", "--text", "half way"]):
+        log.write_text("")
+        result = subprocess.run([sys.executable, str(own / "scripts/plane-task.py"), *args], capture_output=True, text=True,
+                                env={**clean, **env}, cwd=own)
+        assert result.returncode == 3 and f"REFUSED {args[0]}: " in result.stderr and log.read_text() == "", (args, result.stderr)
+    assert sorted(p.relative_to(w.spool) for p in w.spool.rglob("*")) == outboxes, "nothing written to the spool"
     (clone / ".plane/slug").write_text("../w2\n")
     result = w.run("plane-task.py", "--root", str(clone), "mine", env=env)
     assert result.returncode == 2 and "is not a worker slug" in result.stderr
@@ -1071,6 +1088,15 @@ def test_agent_worker_prepare():
         result = subprocess.run(["bash", str(script), "prepare", "w8", str(source)], capture_output=True, text=True,
                                 env={**env, "PLANE_PROJECTS_CONFIG": str(tmp / "missing.yaml")})
         assert result.returncode == 2 and "cannot be read" in result.stderr and not (area / "w8").exists(), result.stderr
+        # Review round 2, nit 7: only exactly `writes: enabled` is enabled; any other spelling counts as disabled.
+        for n, text in enumerate(('writes: "enabled"\n', "writes: enabled # on\n", "writes: Enabled\n", "routing: repository\n",
+                                  "writes: enabled\nwrites: enabled\n")):
+            odd = tmp / f"odd-{n}.yaml"
+            odd.write_text(text)
+            result = subprocess.run(["bash", str(script), "prepare", f"x{n}", str(source)], capture_output=True, text=True,
+                                    env={**env, "PLANE_PROJECTS_CONFIG": str(odd)})
+            assert result.returncode == 0 and not (area / f"x{n}/.plane").exists() and not (spool / f"x{n}").exists(), \
+                (text, result.stderr)
         result = worker("remove", "w1")
         assert result.returncode == 0 and not (area / "w1").exists()
         assert (spool / "w1/outbox.jsonl").read_text() == '{"v": 1}\n', "remove keeps the spool"

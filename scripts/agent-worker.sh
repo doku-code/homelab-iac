@@ -162,10 +162,13 @@ print(rows[-1]["sessionId"] if rows else "")' "$1"
 # plane_writes: enabled or disabled, the cutover switch (TASK-097, ADR-030) of services/plane/projects.yaml (the file
 # PLANE_PROJECTS_CONFIG names in the offline tests). After the cutover a worker gets no Plane interface: its assignment
 # is the lead's brief, its report goes to the lead (docs/guides/agent-worker-rules.md).
+# Fail closed: only exactly one line `writes: enabled` is enabled; any other value (quoted, commented, misspelled),
+# no line or two lines count as disabled.
 plane_writes() {
-  local config=${PLANE_PROJECTS_CONFIG:-$REPO/services/plane/projects.yaml}
+  local config=${PLANE_PROJECTS_CONFIG:-$REPO/services/plane/projects.yaml} lines
   [[ -f $config && -r $config ]] || die "$config cannot be read"
-  if grep -qE '^writes:[[:space:]]*disabled[[:space:]]*$' "$config"; then echo disabled; else echo enabled; fi
+  lines=$(grep -cE '^writes:' "$config" || true)
+  if [[ $lines == 1 ]] && grep -qE '^writes:[[:space:]]*enabled[[:space:]]*$' "$config"; then echo enabled; else echo disabled; fi
 }
 
 # plane_event <event> <TASK> [args]: report an orchestration event to Plane; never fails the caller.
