@@ -122,8 +122,9 @@ the same in both kinds) and its `h1:K8Nu…`. Both registries point at the same 
 
 **Design.** `scripts/merge-gate-steps.py --provider-locks` reads the lock files as data (only the two registries,
 plain names and versions, their `zh:` hashes); the `agent_worker` role (`tasks/merge_gate_providers.yml`) runs it on
-the controller over `agent_gate_provider_lock_roots` (default: the checkout it runs from), so the version list is
-derived from the lock files when the role is applied and cannot drift; it asks each registry's download API for the
+the controller over `agent_gate_provider_lock_roots` (default: the checkout it runs from; each root's committed
+tree, and a root after the first may only add at most two versions of providers the first names), so the version
+list is derived from the lock files when the role is applied and cannot drift; it asks each registry's download API for the
 zip, requires the published SHA-256 to be one of the lock files' `zh:` hashes, downloads it with `get_url` checked
 against that sum into `/opt/merge-gate-tools/providers` (root-owned), removes every zip no lock file names and writes
 `providers.tfrc` (filesystem mirror, no `direct`). `scripts/merge-gate.sh` (main's executor), with
@@ -183,9 +184,13 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| tests/merge-gate.py | lock reader, mirror check and refusals (check_providers), the role's tasks (check_role_providers), the gate's export and pre-check through lead-integrate.sh (check_tool_verification) | `.venv/bin/python tests/merge-gate.py` | pass |
-| tests/agent-worker.py | the provider tasks run through check mode | `.venv/bin/python tests/agent-worker.py` | pass |
-| tests/collection-adoption.py | the Galaxy install retried (stub failing 0, 2, 3, 9 times) | `.venv/bin/python tests/collection-adoption.py` | pass |
+| tests/merge-gate.py | the lock reader and its refusals (other registry, odd name or version, no zh, unreadable, symlinked, over 1 MB, under a dot directory, indented or unclosed block; a pathological file read in under 2 s), the mirror check (missing version, tampered, writable or symlinked zip, writable directory, symlinked, writable or different configuration), control characters stripped from printed paths (check_providers); the role's list from committed trees only, main's providers only, at most 2 new versions each, through the CLI (check_provider_roots); the role's tasks compared as YAML, not run (check_role_providers); the gate's export and pre-check through lead-integrate.sh (check_tool_verification) | `.venv/bin/python tests/merge-gate.py` | pass |
+| tests/agent-worker.py | a static check: the provider tasks file is among the role files whose guards and paths it reads; it runs no task | `.venv/bin/python tests/agent-worker.py` | pass |
+| tests/collection-adoption.py | the Galaxy install retried (stub failing 0, 2, 3, 9 times); a GALAXY_INSTALL_ATTEMPTS that is not a whole number from 1 fails at once | `.venv/bin/python tests/collection-adoption.py` | pass |
+
+The role's provider tasks (discovery, download, the `zh:` assertion, the prune) are run by no automated test: only by
+the throwaway playbook of the evidence below and, for the list, the API-path check and the parser call, a throwaway
+localhost playbook of round 2. The live `--check` apply is their real proof.
 
 ## Evidence
 
@@ -197,6 +202,7 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 | `.venv/bin/python tests/merge-gate.py` | `merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok (2 jobs)` (887 s) | 752c549d50 | 2026-12-08 |
 | `.venv/bin/python tests/agent-worker.py` | `agent-worker: ok` | fea34c2d30 | 2026-12-08 |
 | `.venv/bin/python tests/collection-adoption.py` | PASS (the Galaxy install retried) | 8f360567bd | 2026-12-08 |
+| review round 2 (findings 1-10 of the security review) | 1-4, 6-10 fixed, 5 corrected in this table; `tests/merge-gate.py` `merge gate: parser, tools, gate, integration, pre-push hook, role and default goal ok (2 jobs)`; `tests/agent-worker.py` ok; `tests/collection-adoption.py` PASS; a throwaway localhost playbook ran the role's list, API-path and assert tasks: 2 providers read, providers.v1 `https://…`, `//…`, `@…` refused | e7bbcb7831, 292af91596 | 2026-12-08 |
 | live: role applied, gate with the registries blocked, durations before and after | not verified (the lead's) | | |
 
 ## Completion summary
