@@ -34,6 +34,7 @@ in [INV-legacy-inventory](/docs/investigations/legacy-inventory); the current st
 
 ## Structure
 
+::block-diagram
 ```mermaid
 flowchart TB
   subgraph phys["New Proxmox cluster doku-lab (ADR-010)"]
@@ -75,6 +76,7 @@ flowchart TB
   pg -. database backups .-> nas
   apps -. application backups .-> nas
 ```
+::
 
 ### Layers and owners
 

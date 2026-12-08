@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2ae7154a50d3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2ae7154a50d338765d976e7c1d3924ea3dfa6d86/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [72414d6012b8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/72414d6012b89c8cee4b347631fe2ba8ab37eb55/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -85,7 +85,7 @@ The table lists paths, never values.
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan`, `make truenas-vms-plan` |
-| `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync` |
+| `/wiki` | `make wiki-configure`, `make wiki-deploy`, `make wiki-sync`, `make wiki-verify` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |
 <!-- map:secret-paths:end -->
 

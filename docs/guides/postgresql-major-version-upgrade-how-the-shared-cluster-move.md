@@ -53,6 +53,7 @@ scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFI
 #    every member ok; then make postgresql-status shows three members, one leader, the new version.
 ```
 
+::block-diagram
 ```mermaid
 flowchart TD
   A[Checks: three healthy members, new packages, pg_upgrade --check on the running leader] --> B[Full dump: on the leader and on the workstation]
@@ -63,6 +64,7 @@ flowchart TD
   F --> G[Each standby copies the leader, one at a time]
   G --> H[Statistics, extension updates, final state]
 ```
+::
 
 - Nothing stops before the checks pass and the dump exists. `pg_upgrade --check` runs against the live leader.
 - The applications have no database from C to F. On 2026-11-27 that was about one minute (1.4 GiB of data).

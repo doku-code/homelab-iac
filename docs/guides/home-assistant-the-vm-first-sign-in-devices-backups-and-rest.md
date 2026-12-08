@@ -211,6 +211,8 @@ by area, so a new bulb follows its room's looks.
 | Bedroom ambiance | bedroom | 15 %, warm amber |
 | Good night | every light | the others fade out in 5 s, the bedroom in 30 s |
 
+[//]: # (end of table)
+
 | Automation | When | Guard |
 |---|---|---|
 | Welcome home | the number of people home goes up | between 30 min before sunset and 30 min after sunrise, the entrance off; it turns off after 15 min unless someone changed it |

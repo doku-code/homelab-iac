@@ -184,6 +184,8 @@ into temporary directories, never installed.
 | Pod → ClusterIP Service, across nodes | 2.27 Gbit/s | – | same as direct: kube-proxy adds nothing measurable at this rate |
 | Pod ↔ pod, same node | 46.6 Gbit/s | – | |
 
+[//]: # (end of table)
+
 | Latency (ICMP, 200–500 packets at 10 ms) | min / avg / max / mdev (ms) | Loss |
 | --- | --- | --- |
 | Host ↔ host and VM ↔ VM, all 16 paths | avg 0.11–0.39, max 1.9 | 0 % |

@@ -51,6 +51,7 @@ the operator's instructions (2026-12-04).
 
 ## Architecture
 
+::block-diagram
 ```mermaid
 flowchart LR
   subgraph auto[doku-automation]
@@ -73,6 +74,7 @@ flowchart LR
   RENJOB -.pull requests.-> HL & auto & plat
   HL -->|Argo CD| K3S[(k3s: Renovate, Plane)]
 ```
+::
 
 - **SDK** (`doku-automation`): a capability with a public interface (Python API and CLI, OpenTofu module
   variables/outputs, Ansible role arguments), no DokuLab value in code or defaults, offline tests, its own
@@ -106,6 +108,7 @@ Workstreams (Infrastructure, Automation SDK, Engineering Platform, Operational W
 and Recovery, Experiments, Home Services) are labels, not projects. One authoritative item per piece of work,
 referenced elsewhere.
 
+::block-diagram
 ```mermaid
 flowchart LR
   T[tasks/ in Git] -->|reconciliation| P[(Plane: Program Management + repository projects)]
@@ -118,6 +121,7 @@ flowchart LR
   B -->|inbox, mirror| W
   P -.promote: task with plane: ref.-> T
 ```
+::
 
 Collaboration model:
 - Work starts in Git (a task with a program block) or in Plane (an item a person or a worker filed). A Plane item

@@ -22,6 +22,7 @@ Start with the [platform architecture](/docs/architecture/platform): the target,
 and the constraints. The [project overview](/docs/project-overview) says why; the decisions are listed in
 [architecture decisions](/docs/hubs/architecture-decisions).
 
+::block-diagram
 ```mermaid
 flowchart TB
   hw["Proxmox VE cluster doku-lab<br/>five hosts"] --> vm["Guests<br/>OpenTofu creates, Ansible configures"]
@@ -35,6 +36,7 @@ flowchart TB
   pg --> apps
   forgejo["Forgejo<br/>source and CI"] --> argo
 ```
+::
 
 ## Layers
 

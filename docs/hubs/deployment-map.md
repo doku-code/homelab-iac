@@ -25,6 +25,7 @@ Three steps, each with its own tool, all started from the operator workstation t
 explicit approval variable. Plan before apply; nothing is applied by CI except the gated deployments of the
 deployment runner.
 
+::block-diagram
 ```mermaid
 flowchart LR
   tofu["OpenTofu root<br/>make x-plan, x-apply"] --> guest["Guest on Proxmox"]
@@ -34,6 +35,7 @@ flowchart LR
   secret["make x-deploy<br/>Secrets from Phase"] --> argo
   argo --> service["Service on k3s"]
 ```
+::
 
 ## Guests: OpenTofu roots
 

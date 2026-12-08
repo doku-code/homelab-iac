@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [0e10c41851c0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0e10c41851c0eb5b21c219a1c98079f23509c989/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9974b8ebffc4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9974b8ebffc492c6256338fc8bdb8559ef526fe8/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests)
 
@@ -64,6 +64,13 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `MemoryAvailableCritical` | critical | under 10 % for 5 minutes: without swap the page cache is all that is left | the same, then move or stop the largest workload |
 | `MemoryStalling` | warning | tasks waited for memory over 10 % of the time (PSI some, 5 minutes) | `cat /proc/pressure/memory`; the memory alerts above |
 | `MemoryThrashing` | critical | over 30 % (56 % on 2026-12-07): load climbs, services time out | as above; expect `HostOomKill` |
+| `CpuPressureHigh` | warning | tasks waited for a CPU over 60 % of the time (PSI cpu some, 5 minutes) for 30 minutes: longer than one merge-gate unit at its budget (TASK-120) | `top`; on the workstation `systemd-cgtop`: the merge gate's units and `dokulab-workers.slice` |
+| `CpuSaturated` | critical | over 90 % for 15 minutes: a runnable task waits nearly all the time (the workstation on 2026-12-07: load above 20 on 12 CPUs); holds `CpuPressureHigh` | as above; stop or pause the largest consumer |
+| `SwapFilling` | warning | three quarters of the swap used for 30 minutes (hosts without swap give no series) | `free -h`; the memory alerts say whether it thrashes |
+| `SwapNearlyFull` | critical | 95 % for 10 minutes: the next allocation without a page is the OOM killer's (the workstation's 4 GiB were full on 2026-12-07); holds `SwapFilling` | as above; expect `HostOomKill` |
+| `DiskFillingUp` | warning | a disk (not tmpfs) over 75 %, or over 60 % and full within 4 days at the last day's rate, for an hour (TASK-125: the workstation's 53 to 76 % of 2026-12-07 warns near 70 % when it takes three days, at 75 % when it takes six) | `df -h`, `du -xh -d1` from the mount; on the workstation `make lead-cleanup` (dry run), then `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` |
+| `DiskAlmostFull` | warning | over 85 % for 15 minutes (unchanged); holds `DiskFillingUp` of the same disk | as above, now |
+| `TmpfsFilling` | warning | a tmpfs `/tmp` (the workstation's, 7.6 GB of memory, the sessions' scratch) three quarters full for 10 minutes; holds `DiskAlmostFull` of the same mount | `du -xh -d1 /tmp`; `make lead-cleanup` as above (finished sessions' temporary directories) |
 | `HostOomKill` | warning | the kernel's global OOM killer ran (any host, agent counter `node_vmstat_oom_kill`) | `journalctl -k -g 'Out of memory'` on the host: what was killed |
 | `KubernetesApiDown` | critical | `https://192.168.0.45:6443` (kube-vip) gives no answer for 2 minutes, probed from the observability VM | `KubernetesApiServerNotAnswering`, `EtcdNoLeader`; `journalctl -u k3s` on the servers |
 | `KubernetesApiServerNotAnswering` | warning | one server's port 6443 gives no answer for 3 minutes | `systemctl status k3s` and `journalctl -u k3s` on it |
@@ -233,6 +240,85 @@ fires for each source.
   alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
   the deployed file and the running vmalert stay as they were, and no restart happens.
 
+## The workstation's agent (TASK-120)
+
+The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
+writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
+not include the workstation). Its row is **The workstation (mgmt-control-01)** at the bottom of the dashboard
+*Virtual machines* (Homepage card *Workstation*): CPU and memory pressure, swap in use, load per CPU.
+
+- Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
+  of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and
+  they would become labels). Of tmpfs, `/tmp` only (TASK-125: the sessions' scratch, alert `TmpfsFilling`); `/run`,
+  `/run/user/<uid>` and `/dev/shm` are dropped, the reasons in the role's defaults
+  (`alloy_agent_workstation_tmpfs_mountpoints`); the other hosts measure no tmpfs. Of the system journal, by allow-list (`alloy_agent_journal_units` and the reasons
+  beside it in the role's defaults), from the agent's first start on (no history): the kernel's own messages (OOM
+  killer, filesystem and disk errors: facility 0 and identifier `kernel` only, since user space writes through
+  `/dev/kmsg` too), `ssh`, the package updates, journald, `systemd-oomd`, the filesystem checks, `smartmontools`,
+  `fstrim`, Alloy's own warnings and errors; and systemd's own state changes (units started, stopped, failed, their
+  CPU), rebuilt from their structured fields only (`unit=… job=… result=… exit=… cpu_nsec=…`), never systemd's text.
+- What those lines can still name, so the operator knows: a rebuilt `unit=` can carry a mount path (mount, automount
+  and swap units are named after their path), a disk's serial number (device units) or a name the caller of
+  `systemd-run --unit=` chose. sshd's lines carry user names, source addresses and key fingerprints, and an "Invalid
+  user" line can carry a password typed into the user-name prompt. The kernel's lines can carry program names,
+  cgroup paths and an occasional executable path (OOM reports, segfaults), never a command line; `systemd-oomd`
+  names the cgroups of desktop applications.
+- Not collected: any user's journal or user unit, any entry from an account at uid 1000 or above, `sudo`, `su` and
+  `pkexec` lines wherever they come from, the merge gate's and the workers' output, the desktop (`gdm`, `xrdp`,
+  applications, the terminal), cron, every other system unit, audit records, systemd's or journald's lines written
+  to `/dev/kmsg`, Alloy's lines below warning; no process collector, no command line. A line of systemd's not in the
+  rebuilt form, or still in the journal's JSON form, is dropped before the redaction. The `alloy` account is in
+  `systemd-journal` only there, not `adm` (which reads `/var/log/auth.log`).
+- Not available without a new component: CPU and memory per unit (`dokulab-workers.slice`, `merge-gate-*`). The node
+  exporter reads the host, not cgroups; Alloy's built-in `prometheus.exporter.cadvisor` would give them (with
+  container and cgroup names, no command lines) and is not added. The gate report keeps recording each unit's CPU
+  (TASK-118).
+
+The lead, on the workstation (installs the pinned Alloy package and its configuration, restarts only Alloy; the
+rules first, so the two alerts exist when the metrics arrive):
+
+```
+make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+make observability-workstation OBSERVABILITY_WORKSTATION_APPROVED=yes
+```
+
+Before applying, whether systemd has already written to `/dev/kmsg` on this host (the lines the kernel rule now
+leaves out): `journalctl _TRANSPORT=kernel SYSLOG_IDENTIFIER=systemd --since -30d | head`.
+
+First reads after the apply (review 120, the lead's checklist; in each, `S` stands for
+`{job="journal",instance="mgmt-control-01"}`), in Grafana *Explore*:
+
+| What it shows | Query or command | Expected |
+|---|---|---|
+| Which units are shipped | `sum by (unit, level) (count_over_time(S[12h]))` | only the listed units, `init.scope`, and no unit (kernel) |
+| systemd's lines arriving as kernel lines (finding 1) | <code>&#123;job&#61;&#34;journal&#34;&#44;instance&#61;&#34;mgmt&#45;control&#45;01&#34;&#44;unit&#61;&#34;&#34;&#125; &#124;&#126; &#34;&#94;&#40;Started&#124;Starting&#124;Stopped&#124;Stopping&#124;Finished&#124;Reached&#124;Created&#124;Removed&#124;Mounted&#124;Reloading&#41; &#34;</code> | nothing |
+| systemd lines not in the rebuilt form | <code>&#123;job&#61;&#34;journal&#34;&#44;instance&#61;&#34;mgmt&#45;control&#45;01&#34;&#44;unit&#61;&#34;init&#46;scope&#34;&#125; &#33;&#126; &#34;&#94;unit&#61;&#91;&#94; &#93;&#43;&#40; &#40;job&#124;result&#124;unit&#95;result&#124;exit&#124;status&#124;cpu&#95;nsec&#41;&#61;&#91;&#94; &#93;&#42;&#41;&#42;&#36;&#34;</code> | nothing |
+| Anything that looks like a command line or raw JSON | <code>S &#124;&#126; &#34;&#40;&#63;i&#41;COMMAND&#61;&#124;sudo &#124;claude&#45;worker&#124;secrets&#92;&#92;&#46;py&#124;&#95;CMDLINE&#124;&#92;&#92;&#92;&#34;&#95;&#91;A&#45;Z&#93;&#43;&#92;&#92;&#92;&#34;&#58;&#124;&#47;srv&#47;agent&#45;work&#124;&#47;home&#47;&#124; &#45;&#45;&#91;a&#45;z&#93;&#34;</code> | read every hit |
+| Something secret-shaped reached the redaction | <code>S &#124;&#61; &#34;&#60;redacted&#62;&#34;</code> | nothing |
+| Alloy debug lines | <code>&#123;job&#61;&#34;journal&#34;&#44;instance&#61;&#34;mgmt&#45;control&#45;01&#34;&#44;unit&#61;&#34;alloy&#46;service&#34;&#125; &#124;&#126; &#34;level&#61;debug&#34;</code> | nothing |
+| The drop rules work at all | `sum(count_over_time(S[1h]))`, against <code>journalctl &#45;&#45;since &#45;1h &#124; wc &#45;l</code> on the host | Loki a small fraction; a similar number means the drops are not working |
+| Metric names | `count by (__name__) ({instance="mgmt-control-01"})` | no `node_processes_*` or `namedprocess_*` |
+| Mount labels (finding 3) | `count by (mountpoint, fstype) (node_filesystem_size_bytes{instance="mgmt-control-01"})` | no paths under `/home` or `/srv/agent-work` |
+
+Also `journalctl -u alloy -p warning -n 50` on the workstation for write errors. Then:
+
+- the unit: `systemctl status alloy` (active);
+- the field names: `{job="journal", instance="mgmt-control-01", unit="init.scope"}` shows `unit=… job=…` lines
+  while a unit starts (the next gate run); none means the fields are named otherwise and systemd's lines are dropped,
+  which loses information but leaks nothing;
+- the dashboard row: four panels with one series each;
+- tmpfs (TASK-125): `count by (instance, mountpoint) (node_filesystem_size_bytes{fstype="tmpfs"})` lists
+  `mgmt-control-01` with `/tmp` only, and the one other instance that already exported tmpfs before: if that one has a
+  `/tmp` tmpfs, `TmpfsFilling` covers it too;
+- the disks: `max_over_time((1 - node_filesystem_avail_bytes{instance="mgmt-control-01"} /
+  node_filesystem_size_bytes{instance="mgmt-control-01"})[1h:])` by mount: `/` about 53 %, `/tmp` its scratch;
+  `DiskFillingUp`, `DiskAlmostFull` and `TmpfsFilling` inactive on every host in vmalert after the first hour (none
+  of the 39 filesystems read on 2026-12-07 was above 60 %; a new one firing is a disk to look at, not noise to tune);
+- the two alerts' state: `CpuPressureHigh`, `CpuSaturated`, `SwapFilling` and `SwapNearlyFull` inactive in vmalert
+  (Grafana *Alerting* or Alertmanager); during the next merge gate, the CPU pressure panel's peak, which says
+  whether the root's PSI includes the gate unit's throttling (TASK-118 measured 79 % for the unit, 2.5 % for the
+  user slice).
+
 ## Safe delivery test
 
 Proves that a new rule reaches Discord through the existing route, touching no workload: a synthetic
@@ -290,6 +376,14 @@ curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delive
 and `delete_series` removes them from the history as well, with the `ALERTS` series vmalert wrote for them.
 
 ## Not verified until read live
+
+- The workstation's journal (TASK-120): Alloy, without a `path` and in `systemd-journal`, reads the per-user files
+  too (`user-1000*`, `user-1001*`, review 120); every entry there comes from a uid from 1000 or a unit below
+  `user-N.slice`, and both are dropped by relabelling. That systemd's lines carry `UNIT`, `JOB_TYPE`, `JOB_RESULT`,
+  `UNIT_RESULT`, `EXIT_CODE`, `EXIT_STATUS` and `CPU_USAGE_NSEC` as documented is not verified; an unrebuilt systemd
+  line is dropped, so a difference loses lines, never leaks. Nor whether Alloy, resuming from its saved cursor after a
+  stop longer than its one-minute `max_age`, skips the older entries (lost, never sent unfiltered).
+- The CPU pressure thresholds against the workstation's ordinary day under the budget: its root PSI was not measured.
 
 - `etcd_server_leader_changes_seen_total` is in the etcd allow-list but was reported absent:
   `count(etcd_server_leader_changes_seen_total)` should be 3; until it is, `EtcdLeaderChangesFrequent` cannot fire.

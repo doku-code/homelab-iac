@@ -50,6 +50,7 @@ tools keep a local `admin` (same password) and only answer Traefik, each other a
 
 ## How a request travels
 
+::block-diagram
 ```mermaid
 flowchart LR
   person([Request in Seerr]) --> seerr[Seerr]
@@ -66,6 +67,7 @@ flowchart LR
   test --> jellyfin[Jellyfin]
   plex[(Plex library on the NAS, read-only)] --> jellyfin
 ```
+::
 
 - Seerr is where a title is asked for. Radarr (movies) and Sonarr (series) keep the list of wanted titles, pick a
   release, follow the download and file the result. Prowlarr holds the indexers and pushes them to both.

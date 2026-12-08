@@ -24,6 +24,7 @@ One LAN, 192.168.0.0/24, behind pfSense (never changed by automation). `dns-01` 
 almost all of them point at the cluster's shared address, where Traefik picks the route and presents the
 certificate that cert-manager keeps valid.
 
+::block-diagram
 ```mermaid
 flowchart LR
   client["A machine on the LAN"] -->|asks a name| dns["dns-01 · 192.168.0.20<br/>AdGuard Home"]
@@ -33,6 +34,7 @@ flowchart LR
   traefik --> outside["TrueNAS, Proxmox hosts,<br/>switch, pfSense"]
   internet["Internet"] -->|Cloudflare tunnel| traefik
 ```
+::
 
 ## Names answered on the LAN
 

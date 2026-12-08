@@ -170,11 +170,11 @@ specification does not name the algorithm; the source suggests MD5, so expect a 
 
 | File | Content | In Git |
 |---|---|---|
-| `.local/openproject/<real\|scratch>/manifest.json` | written by `plan`: its inputs (the commit, and the SHA-256 of the export, the decisions file and the attachments manifest), source counts (records, by project, by status, relations, the export's counts), the identifiers, the expected destination of each record (titles, and the SHA-256 of each description and title), every blocking line (CONFLICT, UNSUPPORTED) with the decision that matched it, the decisions that matched nothing. `apply` and `verify` compute it again from the same inputs and refuse unless it is the same, byte for byte ("plan again and review") | no |
+| <code>&#46;local&#47;openproject&#47;&#60;real&#124;scratch&#62;&#47;manifest&#46;json</code> | written by `plan`: its inputs (the commit, and the SHA-256 of the export, the decisions file and the attachments manifest), source counts (records, by project, by status, relations, the export's counts), the identifiers, the expected destination of each record (titles, and the SHA-256 of each description and title), every blocking line (CONFLICT, UNSUPPORTED) with the decision that matched it, the decisions that matched nothing. `apply` and `verify` compute it again from the same inputs and refuse unless it is the same, byte for byte ("plan again and review") | no |
 | `services/openproject/migration-decisions.yaml` | the lead's decision for every blocking line, and the attachment count in Plane (section Decisions) | yes, reviewed with the plan |
-| `.local/openproject/<real\|scratch>/decisions-todo.yaml` | written by `plan`: the undecided lines as entries to complete | no |
+| <code>&#46;local&#47;openproject&#47;&#60;real&#124;scratch&#62;&#47;decisions&#45;todo&#46;yaml</code> | written by `plan`: the undecided lines as entries to complete | no |
 | `services/openproject/migration-manifest.json` and `.sha256` | the same bytes and their hash, written by a real `plan`: the audit trail of what was approved. No description, comment or withheld title is in it (their SHA-256 stand in) | the lead commits it with the approval of the plan |
-| `.local/openproject/<real\|scratch>/mapping.json` | TASK id → Plane item, project, work package, source, status, last run; the runs with `stopped`/`finished`. Written atomically (0600) after every change: the checkpoint | no |
+| <code>&#46;local&#47;openproject&#47;&#60;real&#124;scratch&#62;&#47;mapping&#46;json</code> | TASK id → Plane item, project, work package, source, status, last run; the runs with `stopped`/`finished`. Written atomically (0600) after every change: the checkpoint | no |
 | `services/openproject/mapping.yaml` | the mapping without the run evidence (TASK → Plane ref, project, work package id, source, status); written by a real `apply` only | the lead commits it after the real run |
 
 ## Decisions

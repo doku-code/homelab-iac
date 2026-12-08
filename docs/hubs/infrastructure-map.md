@@ -24,6 +24,7 @@ which `make netbox-docs` writes from NetBox; NetBox itself follows the cluster e
 moved shows on its new host here after the next `make netbox-docs`.
 
 <!-- map:infrastructure-diagram:start -->
+::block-diagram
 ```mermaid
 flowchart TB
   access_point["access-point · 192.168.0.2<br/>Access point"]
@@ -79,6 +80,7 @@ flowchart TB
   switch --- pve_management
   switch --- truenas
 ```
+::
 <!-- map:infrastructure-diagram:end -->
 
 ## Devices

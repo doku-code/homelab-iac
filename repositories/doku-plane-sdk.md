@@ -144,21 +144,21 @@ doku-secrets run /plane -- doku-plane archive-project --project SYNCTEST --confi
 | `apply --items F --project P [flags]` | JSON result: `summary`, `applied`, `failed`, `orphaned`; exit 1 when an item failed | creates, updates |
 | `whoami` | the user of the key | no |
 | `items list --project P [--external-source S]` | id, key (`PROG-12`), title, state, priority, external source and id | no |
-| `board --project P [--ready --ready-state S \| --in-flight]` | JSON `doku-plane-board/1`: the managed items (see [Board](#board)) | no |
+| <code>board &#45;&#45;project P &#91;&#45;&#45;ready &#45;&#45;ready&#45;state S &#124; &#45;&#45;in&#45;flight&#93;</code> | JSON `doku-plane-board/1`: the managed items (see [Board](#board)) | no |
 | `event --external-id X [--to S] [--expect A,B] [--add-label L] [--remove-label L] [--exclusive-label-prefix P] [--comment-file F] --event-key K [--dry-run]` | JSON `doku-plane-event/1`; exit 0 applied/unchanged, 3 conflict, 1 refused/failed | state, labels, one comment |
 | `priority --external-id X --to P [--expect A,B] --event-key K [--dry-run]` | same, for the priority | priority, one comment |
-| `setup plan\|apply --project P --spec F` | states (create, rename in place, group/colour) and labels (label groups) | creates, renames, updates |
-| `demo-cleanup plan\|apply --project P --names-file F [--bot-id ID]` | candidates, refusals; apply archives, deletes what cannot be archived | archives, **deletes** |
+| <code>setup plan&#124;apply &#45;&#45;project P &#45;&#45;spec F</code> | states (create, rename in place, group/colour) and labels (label groups) | creates, renames, updates |
+| <code>demo&#45;cleanup plan&#124;apply &#45;&#45;project P &#45;&#45;names&#45;file F &#91;&#45;&#45;bot&#45;id ID&#93;</code> | candidates, refusals; apply archives, deletes what cannot be archived | archives, **deletes** |
 | `archive-project --project P --confirm IDENTIFIER [--dry-run]` | archives the project | archives |
-| `worker mine\|backlog\|show\|comments\|inbox` | reads the mirror and the spool (offline, no key) | no |
-| `worker progress\|evidence\|blocker\|clarify\|review-request\|ready-for-review\|ack\|create\|propose-dependency …` | appends one request to the outbox (offline, no key) | the outbox file |
+| <code>worker mine&#124;backlog&#124;show&#124;comments&#124;inbox</code> | reads the mirror and the spool (offline, no key) | no |
+| <code>worker progress&#124;evidence&#124;blocker&#124;clarify&#124;review&#45;request&#124;ready&#45;for&#45;review&#124;ack&#124;create&#124;propose&#45;dependency &#8230;</code> | appends one request to the outbox (offline, no key) | the outbox file |
 | `broker process --policy F --spool DIR --ledger DIR [--lock F]` | validates and executes the outbox requests; JSON `doku-plane-broker/1`; exit 1 when a request failed (retried next run) or a spool was refused | comments, labels, policy transitions, items |
 | `broker mirror --policy F --out DIR [--project P] [--trust-me] [--trusted-author ID]` | writes the mirror | files only |
 | `broker deliver --policy F --spool DIR --ledger DIR [--lock F] [--trust-me] [--trusted-author ID]` | turns new and edited comments on assignments into inbox messages, once per version | files only |
 | `program --project P … [--ready-state S] [--ledger DIR]` | JSON `doku-plane-program/1` across projects | no |
 | `create-item --project P --title T [--relates-to K] [--blocked-by K] [--blocking K] …` | a work item in any project with relations across projects | creates |
 | `adopt --item K --external-source S --external-id I [--dry-run]` | sets the identity on an existing item; refused if it has another | updates |
-| `accept-dependency\|decline-dependency --item K --blocked-by K --event-key E` | creates the relation (accept), records the event, clears `proposed-dep` | relation, labels, one comment |
+| <code>accept&#45;dependency&#124;decline&#45;dependency &#45;&#45;item K &#45;&#45;blocked&#45;by K &#45;&#45;event&#45;key E</code> | creates the relation (accept), records the event, clears `proposed-dep` | relation, labels, one comment |
 | `project create --name N --identifier I` · `project update --project P …` · `project archive --project P --confirm I` | project lifecycle | creates, updates, archives |
 
 Flags of `plan` and `apply`:
@@ -170,9 +170,9 @@ Flags of `plan` and `apply`:
 | `--create-states` | off | create missing states, with the group from the file's `states` map (default `backlog`) |
 | `--orphan-state NAME --move-orphans` | off | move managed items gone from the input to this state (else: reported only) |
 | `--owned-label-prefix P` | none | labels starting with `P` (ending with `:` or `/`) belong to the sync; repeatable (see [Ownership](#ownership)) |
-| `--state-policy own\|create-only\|guarded` | `own` | who owns the state after creation (see [Ownership](#ownership)); `guarded` needs `--guard F` |
+| <code>&#45;&#45;state&#45;policy own&#124;create&#45;only&#124;guarded</code> | `own` | who owns the state after creation (see [Ownership](#ownership)); `guarded` needs `--guard F` |
 | `--guard F` | none | the guard table, JSON: `people_states`, `event_states`, `done_state`, optional `revert_comment` (see `examples/guard.json`) |
-| `--priority-policy own\|create-only` | `own` | `create-only`: the priority is set when the item is created, then it is Plane's |
+| <code>&#45;&#45;priority&#45;policy own&#124;create&#45;only</code> | `own` | `create-only`: the priority is set when the item is created, then it is Plane's |
 | `--owned-module NAME` | none | modules whose membership the sync manages: a managed item the input no longer puts in one is taken out of it; repeatable |
 | `--owned-label-group NAME` | none | labels whose parent label (label group) is `NAME` belong to the sync, like an owned prefix; repeatable |
 | `--max-attempts N` | 3 | attempts per request on 429, 5xx (GET/PATCH) and connection errors (every command) |

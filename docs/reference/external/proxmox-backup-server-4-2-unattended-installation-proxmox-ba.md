@@ -113,11 +113,11 @@ pinned `debian:13-slim`. [verified: Packages index 2026-12-05]
 
 | Command | Purpose | Notes |
 |---|---|---|
-| `key create [<path>] [--kdf none\|scrypt\|pbkdf2] [--hint]` | client key (AES-256-GCM) | default scrypt (password); Proxmox VE's `autogen` runs `key create --kdf none <storage>.enc` |
+| <code>key create &#91;&#60;path&#62;&#93; &#91;&#45;&#45;kdf none&#124;scrypt&#124;pbkdf2&#93; &#91;&#45;&#45;hint&#93;</code> | client key (AES-256-GCM) | default scrypt (password); Proxmox VE's `autogen` runs `key create --kdf none <storage>.enc` |
 | `key create-master-key` | RSA master key pair | asks for the master password; writes `master-public.pem`, `master-private.pem` in the current directory |
 | `key import-with-master-key [<path>] --encrypted-keyfile <f> --master-keyfile <f> [--kdf …]` | recover the client key from a backup's `rsa-encrypted.key` | asks for the master password |
-| `key show [<path>] [--output-format text\|json\|json-pretty]` | a key's fingerprint, kdf, dates | |
-| `key paperkey [<path>] [--output-format text\|html] [--subject]` | printable copy (QR code + text) | works for master private keys too |
+| <code>key show &#91;&#60;path&#62;&#93; &#91;&#45;&#45;output&#45;format text&#124;json&#124;json&#45;pretty&#93;</code> | a key's fingerprint, kdf, dates | |
+| <code>key paperkey &#91;&#60;path&#62;&#93; &#91;&#45;&#45;output&#45;format text&#124;html&#93; &#91;&#45;&#45;subject&#93;</code> | printable copy (QR code + text) | works for master private keys too |
 | `restore <snapshot> rsa-encrypted.key <target> [--ns] [--repository]` | fetch the encrypted key copy | needs no encryption key |
 | `snapshot list [<group>] [--ns] [--output-format json]` | snapshots | |
 | `namespace create [<ns>]` | namespaces | |

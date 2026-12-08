@@ -53,6 +53,7 @@ check fails when one of them no longer says what the repository says.
 ## The cluster at a glance
 
 <!-- map:infrastructure-diagram:start -->
+::block-diagram
 ```mermaid
 flowchart TB
   access_point["access-point · 192.168.0.2<br/>Access point"]
@@ -108,6 +109,7 @@ flowchart TB
   switch --- pve_management
   switch --- truenas
 ```
+::
 <!-- map:infrastructure-diagram:end -->
 
 Details, sizes and addresses: [infrastructure map](/docs/hubs/infrastructure-map); every device, cable and address:

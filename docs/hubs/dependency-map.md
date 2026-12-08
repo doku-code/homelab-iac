@@ -24,6 +24,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 An arrow reads "needs". Nothing below k3s needs k3s: the data, the names and the workstation keep working when the
 cluster is down.
 
+::block-diagram
 ```mermaid
 flowchart BT
   proxmox["Proxmox hosts"]
@@ -45,6 +46,7 @@ flowchart BT
   monitoring -. sign-in .-> authentik
   forgejo --> ingress
 ```
+::
 
 - Every service keeps a local administrator: Authentik being down locks nobody out of the tools that repair it
   ([ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)).
@@ -66,6 +68,7 @@ Taking one host down for maintenance: see [operations](/docs/hubs/operations).
 The milestones and what each one waits for (green: completed, blue: active).
 
 <!-- map:milestone-graph:start -->
+::block-diagram
 ```mermaid
 flowchart LR
   M000["M000<br/>Infrastructure inventory and migration planning"]
@@ -124,4 +127,5 @@ flowchart LR
   classDef active fill:#1f4b7a,stroke:#388bfd,color:#fff
   class M000,M009,M010,M013,M014,M015,M016,M017,M018,M019,M023,M024,M025,M026,M027 active
 ```
+::
 <!-- map:milestone-graph:end -->

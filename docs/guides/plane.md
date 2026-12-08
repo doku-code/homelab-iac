@@ -619,7 +619,7 @@ Plane's allow-lists; the contract test runs that pipeline):
 | one-level lists | as is |
 | task lists `- [ ]` / `- [x]`, `1. [ ]` | rewritten to `☐` / `☑` items, numbering kept (the SDK renders no checkbox; Plane's own task list needs `data-type`/`data-checked` attributes the SDK's canonical form drops) |
 | nested list items | flattened, marked `↳` |
-| tables | one list item per row, `**Header**: value; …` (the SDK renders no table); `\|` and a pipe in inline code stay in their cell |
+| tables | one list item per row, `**Header**: value; …` (the SDK renders no table); <code>&#124;</code> and a pipe in inline code stay in their cell |
 | a link whose text is an http(s) address other than its target | the target shown after it, in parentheses |
 | raw HTML in the text | escaped: shown as text, never markup |
 

@@ -106,6 +106,8 @@ missing from the list of a node that is up is still reported as gone (`Not on Pr
 | 192.168.0.0/24 |  | Active | LAN, gateway 192.168.0.1 (pfSense) |
 | 192.168.0.240/29 |  | Reserved | Disposable-VM workflow (TASK-058): slots lab-disp-01..04 at .241-.244 (VMIDs 901-904, pve-lab), above the DHCP pool; agents may write metrics and logs (ansible/vars/edge.yml) |
 
+[//]: # (end of table)
+
 | Address range | For | Description |
 |---|---|---|
 | 192.168.0.33 to 192.168.0.35 | CI runner | CI runners (VMIDs 303-305): .33 ci-runner-01, the trusted runner; .34-.35 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet) |
