@@ -71,7 +71,7 @@ def cronjob():
     # node with OpenProject's web pod, by a required rule whose selector names that pod in its own namespace.
     mebibytes = {"Mi": 1, "Gi": 1024}
     request, limit = (int(v[:-2]) * mebibytes[v[-2:]] for v in (resources["requests"]["memory"], resources["limits"]["memory"]))
-    assert 1280 <= request <= limit, "the memory request covers a real run (more than a gigabyte)"
+    assert 1280 <= request == limit, "the memory request covers a real run and is its ceiling: killed alone, never the node"
     (term,) = pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
     assert term["topologyKey"] == "kubernetes.io/hostname" and term["namespaces"] == ["openproject"], term
     assert term["labelSelector"] == {"matchLabels": {"app.kubernetes.io/name": "openproject",
