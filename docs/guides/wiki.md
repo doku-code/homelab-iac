@@ -231,6 +231,49 @@ After publication (the lead), the escaped form, which only the source proves:
 - (b) a heading with an escaped pair: its anchor, and the page title;
 - (c) a bare URL with brackets still links.
 
+### In a browser: `make wiki-browser-check`
+
+What `verify` cannot see, a reader's browser shows: `scripts/wiki-browser-check.py` drives a headless Firefox and reads
+each page after the wiki's scripts ran (TASK-111, TASK-129). Run on the operator workstation, where the Firefox snap
+and its `geckodriver` are installed:
+
+```
+scripts/secrets.py run /wiki -- make wiki-browser-check                                   # exit 1 on any failure
+scripts/secrets.py run /wiki -- make wiki-browser-check WIKI_BROWSER_PAGES="docs/guides/openproject"   # more pages
+```
+
+It visits, as a visitor without a session, the home page (it must show the sign-in) and the sign-in page, follows the
+Authentik control (it must reach `AUTHENTIK_URL`'s host, `auth.doku-lab.net`; nothing is entered), then signs in as
+the local administrator from the page, the one call that is not a `GET` (`PUT /_api/sites/{site}/auth/login`, as
+`wiki-admin.py` does; `WIKI_ADMIN_PASSWORD` from the environment, never an argument, never printed or written). It
+then reads the default pages (the portal, `docs/home`, `docs/hubs/architecture-map`, `docs/guides/wiki`: a diagram,
+tables, code and prose links between them) and those named, then every address of the side menu. Firefox runs with
+a fresh profile in a directory of its own (`geckodriver --profile-root`, under `~/snap/firefox/common`, never the
+operator's profile), removed with the session cookie on every exit, an interruption included. Geckodriver listens on
+`127.0.0.1:4477`; when that port is taken the check stops (exit 2) and says so. Facts and full-page screenshots go to
+`.local/wiki-browser/` (`facts.json`, one PNG per page); `wiki-browser-check.py --facts .local/wiki-browser/facts.json`
+evaluates a recorded run again without a browser.
+
+One line per failure (`FAIL <where>: <kind>: <detail>`), then the summary as the last line:
+
+| Kind | Fails when |
+|------|------------|
+| `unsettled` | the page's text kept changing or a spinner showed for 30 s (20 s for a menu address) |
+| `not-found` | a page or a menu address answers "This page does not exist" |
+| `diagram` | a `block-diagram` with no drawing in its shadow root (its error text in the detail), or a Mermaid fence shown as code |
+| `pipe-table` | a paragraph or list line that is a row of pipes: a table not rendered as one |
+| `empty-code` | a code block without text |
+| `backslash` | a visible backslash before a bracket, outside code |
+| `soft-break` | a `<br>` inside a paragraph (tables and code apart): the site's `lineBreaks` on, or a render made while it was |
+| `colour` | the computed colour of the content text, a prose link, a code block or a table head (`thead`, the bar; its `th` cells are transparent upstream) differs from the palette (`tokens.json` through `theme.css`), or no page showed one |
+| `anonymous` | a visitor without a session is not sent to the sign-in |
+| `sso` | no Authentik control, or it leads elsewhere than the Authentik host |
+| `menu` | the side menu held no address |
+
+When the wiki reads as it should, the last line is `wiki-browser-check: PASS: <n> page(s), <m> menu address(es)`
+(exit 0); otherwise `wiki-browser-check: FAIL, <k> problem(s): …` (exit 1). The evaluation is tested offline against
+recorded facts (`tests/wiki-browser.py`); the browser run itself needs the live wiki and is the lead's.
+
 The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
 `^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with
 the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's

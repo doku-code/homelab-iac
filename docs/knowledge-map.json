@@ -8067,6 +8067,7 @@
         "Removed and renamed pages",
         "Failure detection",
         "Verifying the rendered pages",
+        "In a browser: `make wiki-browser-check`",
         "Markdown options",
         "Theme (TASK-129)",
         "Read access and sensitive content",

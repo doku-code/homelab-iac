@@ -517,6 +517,11 @@ jobs:
           .venv/bin/python scripts/wiki-export.py --out "$out/tree" --no-repositories
           rm -rf "$out"
 
+      # The evaluation of wiki-browser-check's recorded DOM facts and its driven part against a fake WebDriver: no
+      # browser, no network; it binds 127.0.0.1:4477 a moment to see that a taken port is refused (TASK-111, TASK-129).
+      - name: Test the wiki browser check offline
+        run: .venv/bin/python tests/wiki-browser.py
+
       - name: Parse configuration and check script syntax
         run: .venv/bin/python scripts/check-quality.py
 
