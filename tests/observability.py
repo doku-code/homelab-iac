@@ -241,7 +241,8 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, min_over_time, last_over_time (the newest sample of the
+    window), quantile_over_time (linear interpolation
     between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
     evaluation time, as Prometheus), rate (the increase between the first and last sample of the
     window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
@@ -324,7 +325,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "last_over_time", "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
             self.take()
             self.take("(")
             args = []
@@ -428,6 +429,9 @@ class PromQL:
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
             if name == "max_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name in ("min_over_time", "last_over_time"):
+                pick = min if name == "min_over_time" else (lambda values: values[-1])
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(pick(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "quantile_over_time":
                 q = self.eval(args[0], series, at)
                 result = []

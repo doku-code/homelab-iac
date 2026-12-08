@@ -194,7 +194,7 @@
         "x": 8,
         "y": 1
       },
-      "description": "Hosts whose class expects a report and that gave none (down, unreachable, probe failed). Three reports in a row: OsPatchHostNotCollected.",
+      "description": "Hosts whose class expects a report and that gave none (down, unreachable, probe failed). For three days: OsPatchHostNotCollected.",
       "targets": [
         {
           "refId": "A",
@@ -310,11 +310,11 @@
         "x": 16,
         "y": 1
       },
-      "description": "Among the hosts collected. More than 14 days: OsPatchRebootPendingLong, one alert per class.",
+      "description": "Among the hosts collected at their last report. More than 14 days: OsPatchRebootPendingLong, one alert per class.",
       "targets": [
         {
           "refId": "A",
-          "expr": "count(last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[3d]) == 1) or vector(0)",
+          "expr": "count((last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1 and last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[60h]) == 1) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -374,7 +374,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(last_over_time(homelab_os_patch_security_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[3d]) > 0) or vector(0)",
+          "expr": "count((last_over_time(homelab_os_patch_security_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1 and last_over_time(homelab_os_patch_security_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[60h]) > 0) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -432,7 +432,7 @@
     {
       "id": 9,
       "type": "table",
-      "title": "Hosts: the last report of each (empty cells: not collected)",
+      "title": "Hosts: the last report of each (not collected: value cells empty)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -443,11 +443,11 @@
         "x": 0,
         "y": 6
       },
-      "description": "OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). A host that answered no report since 3 days has no row; one whose class expects a report and that gave none reads \"not collected\" with every other cell empty. Ages are seconds since the time the host gave.",
+      "description": "OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. Ages are seconds since the time the host gave.",
       "targets": [
         {
           "refId": "A",
-          "expr": "last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -457,7 +457,7 @@
         },
         {
           "refId": "B",
-          "expr": "last_over_time(homelab_os_patch_os_info{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_os_info{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -467,7 +467,7 @@
         },
         {
           "refId": "C",
-          "expr": "last_over_time(homelab_os_patch_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -477,7 +477,7 @@
         },
         {
           "refId": "D",
-          "expr": "last_over_time(homelab_os_patch_security_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_security_upgrades_pending{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -487,7 +487,7 @@
         },
         {
           "refId": "E",
-          "expr": "last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -497,7 +497,7 @@
         },
         {
           "refId": "F",
-          "expr": "time() - last_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(time() - last_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_reboot_required{job=\"os-patching\",class=~\"$class\"}[60h]) == 1 and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -507,7 +507,7 @@
         },
         {
           "refId": "G",
-          "expr": "last_over_time(homelab_os_patch_kernel_info{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_kernel_info{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -517,7 +517,7 @@
         },
         {
           "refId": "H",
-          "expr": "last_over_time(homelab_os_patch_unattended_upgrades_enabled{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(last_over_time(homelab_os_patch_unattended_upgrades_enabled{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -527,7 +527,7 @@
         },
         {
           "refId": "I",
-          "expr": "time() - last_over_time(homelab_os_patch_last_upgrade_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "(time() - last_over_time(homelab_os_patch_last_upgrade_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[60h])) and on (instance) last_over_time(homelab_os_patch_host_collected{job=\"os-patching\",class=~\"$class\"}[60h]) == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -537,7 +537,7 @@
         },
         {
           "refId": "J",
-          "expr": "time() - last_over_time(homelab_os_patch_collected_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[3d])",
+          "expr": "time() - last_over_time(homelab_os_patch_collected_timestamp_seconds{job=\"os-patching\",class=~\"$class\"}[7d])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

@@ -395,17 +395,21 @@ def ci():
 
 def os_patching():
     """Operating-system patching (TASK-132): what the daily report pushes (scripts/os-patching.py metrics), one sample
-    per host and measure a day, so every query reads the last value of a window of days. A host whose class expects a
-    report and that gave none has only `host_collected` 0: its other cells stay empty and read "not collected"."""
+    per host and measure a day. A host's current value is the last sample of 60 hours (one missed day, the timer's
+    delay and a margin, as the rules). Its values are shown only when its last report collected it: a host that
+    stopped answering reads "not collected" with its value cells empty, never its old values and never 0."""
     b = Board("os-patching", "Operating-system patching", ["os-patching", "hosts"],
               [("class", "Class", 'label_values(homelab_os_patch_host_collected{job="os-patching"}, class)')])
     s = 'job="os-patching",class=~"$class"'
 
     def last(measure):
-        return f"last_over_time(homelab_os_patch_{measure}{{{s}}}[3d])"
+        return f"last_over_time(homelab_os_patch_{measure}{{{s}}}[60h])"
+
+    def current(expr):
+        return f"({expr}) and on (instance) {last('host_collected')} == 1"
 
     def age(measure):
-        return f"time() - {last(measure)}"
+        return current(f"time() - {last(measure)}")
 
     b.row("The report")
     b.stat("Last full report", 'time() - max(last_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d]))', "s",
@@ -414,29 +418,35 @@ def os_patching():
     b.stat("Hosts collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="collected"}[7d])')
     b.stat("Expected, not collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"}[7d])',
            steps=[("green", None), ("yellow", 1)],
-           description="Hosts whose class expects a report and that gave none (down, unreachable, probe failed). Three reports in a row: OsPatchHostNotCollected.")
+           description="Hosts whose class expects a report and that gave none (down, unreachable, probe failed). For three days: OsPatchHostNotCollected.")
     b.stat("Left out by design", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"}[7d])',
            description="Classes with collected: false in services/os-patching/inventory.yaml (no apt, LXC containers, disposable and desktop guests).")
-    b.stat("Hosts needing a reboot", f"count({last('reboot_required')} == 1) or vector(0)", steps=[("green", None), ("yellow", 1)],
-           description="Among the hosts collected. More than 14 days: OsPatchRebootPendingLong, one alert per class.")
-    b.stat("Hosts with security upgrades pending", f"count({last('security_upgrades_pending')} > 0) or vector(0)", steps=[("green", None), ("yellow", 1)],
+    b.stat("Hosts needing a reboot", f"count({current(last('reboot_required'))} and {last('reboot_required')} == 1) or vector(0)",
+           steps=[("green", None), ("yellow", 1)],
+           description="Among the hosts collected at their last report. More than 14 days: OsPatchRebootPendingLong, one alert per class.")
+    b.stat("Hosts with security upgrades pending", f"count({current(last('security_upgrades_pending'))} and {last('security_upgrades_pending')} > 0) or vector(0)",
+           steps=[("green", None), ("yellow", 1)],
            description="Pending a week apart on a host without automatic updates: OsPatchSecurityPendingWithoutAutomaticUpdates.")
     b.row("Per host")
     yes_no = [(1, "yes", "green"), (0, "no", "red")]
-    b.joined("Hosts: the last report of each (empty cells: not collected)", [
+    reboot_for = (f"(time() - {last('reboot_required_since_timestamp_seconds')}) and on (instance) {last('reboot_required')} == 1 "
+                  f"and on (instance) {last('host_collected')} == 1")
+    b.joined("Hosts: the last report of each (not collected: value cells empty)", [
         ("Collected", last("host_collected"), "none", [(1, "yes", "green"), (0, "not collected", "red")], False),
-        ("OS", last("os_info"), "none", [], True),
-        ("Pending", last("upgrades_pending"), "none", [], False),
-        ("Security pending", last("security_upgrades_pending"), "none", [], False),
-        ("Reboot required", last("reboot_required"), "none", [(1, "yes", "orange"), (0, "no", "green")], False),
-        ("Reboot pending for", age("reboot_required_since_timestamp_seconds"), "s", [], False),
-        ("Kernel", last("kernel_info"), "none", [], True),
-        ("Automatic updates", last("unattended_upgrades_enabled"), "none", yes_no, False),
+        ("OS", current(last("os_info")), "none", [], True),
+        ("Pending", current(last("upgrades_pending")), "none", [], False),
+        ("Security pending", current(last("security_upgrades_pending")), "none", [], False),
+        ("Reboot required", current(last("reboot_required")), "none", [(1, "yes", "orange"), (0, "no", "green")], False),
+        ("Reboot pending for", reboot_for, "s", [], False),
+        ("Kernel", current(last("kernel_info")), "none", [], True),
+        ("Automatic updates", current(last("unattended_upgrades_enabled")), "none", yes_no, False),
         ("Last upgrade", age("last_upgrade_timestamp_seconds"), "s", [], False),
-        ("Last collected", age("collected_timestamp_seconds"), "s", [], False),
+        ("Last collected", 'time() - last_over_time(homelab_os_patch_collected_timestamp_seconds{' + s + '}[7d])', "s", [], False),
     ], h=16, description="OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). "
-                         "A host that answered no report since 3 days has no row; one whose class expects a report and that gave "
-                         "none reads \"not collected\" with every other cell empty. Ages are seconds since the time the host gave.")
+                         "Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects "
+                         "a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which "
+                         "says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. "
+                         "Ages are seconds since the time the host gave.")
     b.row("Over time")
     b.graph("Upgrades pending per host", [(f"max_over_time(homelab_os_patch_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
     b.graph("Security upgrades pending per host", [(f"max_over_time(homelab_os_patch_security_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)

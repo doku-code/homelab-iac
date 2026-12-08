@@ -3473,6 +3473,10 @@ netbox-inventory:
 # A host that fails or is unreachable (the stopped PBS VM) makes ansible-playbook exit non-zero: the metrics of the
 # hosts that answered are still written (and pushed), then the target fails with ansible's exit code. The previous
 # report is removed first, so metrics never come from an old one; no report (every host failed) means no metrics.
+# An inventory source that cannot be parsed (NetBox down, a wrong token) is fatal, not a warning that would drop every
+# VM from the run (ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED; docs/reference/external/ansible-core-2-21-inventory-*).
+# A report with no host collected, or, when netbox.yml is a source, none of a class NetBox supplies, is no report:
+# scripts/os-patching.py metrics exits 3 and writes neither the run's freshness nor any host as missing.
 # os-patching-check: offline, the inventory's classes, the guide's table and the playbook's syntax.
 OS_PATCHING_INVENTORY ?= -i ansible/inventories/netbox.yml -i ansible/inventories/proxmox-hosts.yml -i ansible/inventories/pbs.yml
 OS_PATCHING_DIR ?= $(CURDIR)/.local/os-patching
@@ -3483,7 +3487,7 @@ os-patching-report:
 	if [ -n "$${NETBOX_READ_TOKEN:-}" ]; then export NETBOX_TOKEN="$$NETBOX_READ_TOKEN"; \
 	else case "$(OS_PATCHING_INVENTORY)" in *netbox.yml*) echo "Set NETBOX_READ_TOKEN in the environment (store path /netbox)" >&2; exit 1;; esac; fi; \
 	rm -f "$(OS_PATCHING_DIR)/report.json" "$(OS_PATCHING_DIR)/metrics.prom"; rc=0; mrc=0; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml \
+	ANSIBLE_HOST_KEY_CHECKING=True ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True $(ANSIBLE) $(OS_PATCHING_INVENTORY) ansible/playbooks/report-os-patching.yml \
 	  -e os_patching_report_dir="$(OS_PATCHING_DIR)" $(OS_PATCHING_ARGS) || rc=$$?; \
 	if [ -f "$(OS_PATCHING_DIR)/report.json" ]; then \
 	  $(VENV)/bin/python scripts/os-patching.py metrics "$(OS_PATCHING_DIR)/report.json" --out "$(OS_PATCHING_DIR)/metrics.prom" $(if $(filter yes,$(OS_PATCHING_PUSH)),--push,) || mrc=$$?; \
@@ -3500,7 +3504,8 @@ os-patching-report:
 # (scripts/secrets.py run /netbox); no credential is in a unit file or in Git. It pushes the metrics
 # (OS_PATCHING_PUSH=yes) and runs with OS_PATCHING_PARTIAL_OK=yes: a host that failed or did not answer
 # (ansible-playbook exit 2 or 4) is a partial report, not a failed unit. The unit fails when no report was written,
-# when the push failed, or on any other ansible-playbook exit code. Its freshness is its own push
+# when an inventory source could not be parsed, when no host (or none from NetBox) was collected, when the push
+# failed, or on any other ansible-playbook exit code. Its freshness is its own push
 # (homelab_os_patch_report_timestamp_seconds; alert OsPatchReportStale), not job-success-metric.py, whose
 # AutomationJobStale wants a success every 30 minutes.
 # `systemctl --user list-timers os-patching-report.timer`; log: `journalctl --user -u os-patching-report`.
