@@ -3568,7 +3568,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "decision",
-      "status": "accepted",
+      "status": "proposed",
       "path": "docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md",
       "tags": [
         "openproject",
@@ -6530,8 +6530,11 @@
         "scripts/openproject-export.py",
         "scripts/plane-sync.py",
         "scripts/plane-task.py",
+        "scripts/agent-worker.sh",
         "scripts/openproject_cycle.py",
-        "scripts/openproject-migrate.py"
+        "scripts/openproject-migrate.py",
+        "scripts/openproject-admin.py",
+        "tests/fixtures/plane_writes.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -6560,6 +6563,7 @@
         "2. Checkpoint assignments and sessions",
         "3. Capture final source changes",
         "4. Final migration reconciliation",
+        "decide every undecided line in services/openproject/migration-decisions.yaml, commit it, then again:",
         "5. Verify the destination",
         "6. Switch the orchestration provider",
         "7. Update the active assignment mappings",
@@ -6569,6 +6573,7 @@
         "last line: plane unchanged: <n> item(s)",
         "No write reaches Plane: what proves it",
         "Rollback",
+        "After the cutover: what no longer enforces \"Done requires evidence\"",
         "Tasks and harness status after the cutover",
         "The demonstration checklist (acceptance criterion 3)"
       ],
@@ -6587,8 +6592,11 @@
           "scripts/openproject-export.py",
           "scripts/plane-sync.py",
           "scripts/plane-task.py",
+          "scripts/agent-worker.sh",
           "scripts/openproject_cycle.py",
-          "scripts/openproject-migrate.py"
+          "scripts/openproject-migrate.py",
+          "scripts/openproject-admin.py",
+          "tests/fixtures/plane_writes.py"
         ]
       },
       "backrefs": []
@@ -12084,6 +12092,7 @@
         "Roles (checklist E)",
         "Workflows (checklist F)",
         "Projects: types, members, demonstration projects (checklist H, the OpenProject guide's step 6)",
+        "Archiving a project (`scratch-archive-plan|apply`, TASK-097)",
         "Accounts and API tokens (the live checklist's account step)",
         "Boards",
         "Disabled controls that carry state",
@@ -19625,6 +19634,33 @@
         "depends_on": [
           "TASK-095",
           "TASK-096"
+        ],
+        "related_implementations": [
+          "services/plane/projects.yaml",
+          "scripts/plane_projects.py",
+          "scripts/plane-sync.py",
+          "scripts/plane-task.py",
+          "scripts/plane_broker.py",
+          "scripts/plane-board.py",
+          "scripts/plane_web.py",
+          "scripts/agent-worker.sh",
+          "windmill/f/plane/reconcile.py",
+          "scripts/openproject-export.py",
+          "scripts/openproject-admin.py",
+          "scripts/openproject_cycle.py",
+          "docs/guides/openproject-cutover-runbook.md"
+        ],
+        "related_tests": [
+          "tests/plane-sync.py",
+          "tests/plane-broker.py",
+          "tests/plane-orchestration.py",
+          "tests/plane-views.py",
+          "tests/plane-contract.py",
+          "tests/fixtures/plane_writes.py",
+          "tests/openproject-export.py",
+          "tests/openproject-admin.py",
+          "tests/openproject-structure.py",
+          "tests/openproject-migrate.py"
         ],
         "milestone": [
           "M025"

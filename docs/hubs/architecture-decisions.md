@@ -51,7 +51,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-027 | [OpenProject Community Edition replaces Plane as the operational project-management system](../decisions/ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) | accepted | 2026-12-05 |  |
 | ADR-028 | [Package and image publication credentials live in Phase and are used from the workstation](../decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | proposed | 2026-12-07 |  |
 | ADR-029 | [Git and Forgejo hold the documentation; Wiki.js is its one portal](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | proposed | 2026-12-07 |  |
-| ADR-030 | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | accepted | 2026-12-07 | replaces ADR-022 |
+| ADR-030 | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | proposed | 2026-12-07 | replaces ADR-022 |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".
