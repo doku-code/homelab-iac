@@ -107,8 +107,22 @@ setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements-controller.txt
 	$(VENV)/bin/python -m pip install --isolated --require-hashes --no-deps --only-binary :all: -r requirements-doku.txt
-	$(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"
+	$(MAKE) --no-print-directory third-party-collections
 	$(MAKE) --no-print-directory collections
+
+# The third-party collections come from galaxy.ansible.com at run time, in CI and in every merge gate run (each has a
+# fresh HOME). A reset connection failed a gate on 2026-12-08 (TASK-119): the install is tried up to
+# GALAXY_INSTALL_ATTEMPTS times, GALAXY_RETRY_PAUSE seconds apart; a rerun keeps what an attempt already installed.
+GALAXY_INSTALL_ATTEMPTS ?= 3
+GALAXY_RETRY_PAUSE ?= 15
+.PHONY: third-party-collections
+third-party-collections:
+	@case "$(GALAXY_INSTALL_ATTEMPTS)" in ''|*[!0-9]*|0*) echo "third-party-collections: GALAXY_INSTALL_ATTEMPTS must be a whole number from 1 ('$(GALAXY_INSTALL_ATTEMPTS)')" >&2; exit 2;; esac; \
+	attempt=1; until $(VENV)/bin/ansible-galaxy collection install -r collections/requirements.yml -p "$(THIRD_PARTY_COLLECTIONS_DIR)"; do \
+		if [ "$$attempt" -ge "$(GALAXY_INSTALL_ATTEMPTS)" ]; then echo "third-party-collections: ansible-galaxy failed $$attempt times" >&2; exit 1; fi; \
+		echo "third-party-collections: ansible-galaxy failed (attempt $$attempt of $(GALAXY_INSTALL_ATTEMPTS)); again in $(GALAXY_RETRY_PAUSE) s" >&2; \
+		sleep "$(GALAXY_RETRY_PAUSE)"; attempt=$$((attempt + 1)); \
+	done
 
 # Third-party collections (collections/requirements.yml) stay in the user's default location, named explicitly:
 # ansible.cfg searches ansible/collections first, which would otherwise be ansible-galaxy's default target, and

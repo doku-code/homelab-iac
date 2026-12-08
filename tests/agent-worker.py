@@ -486,7 +486,7 @@ def check_role_check_mode():
               "Write the steps unit's network for the proof", "Prove the gate's network rules are enforced",
               "Start a probe unit named like a gate unit", "Start a scope in the workers' slice"}
     seen = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         for task, guards in walk(yaml.safe_load((ROLE / "tasks" / name).read_text())):
             module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell", "ansible.builtin.script", "ansible.builtin.getent")), None)
             if module is None:
@@ -537,7 +537,7 @@ def check_budget():
                 if module.startswith("ansible.builtin.") and isinstance(args, dict):
                     yield from (args[k] for k in ("path", "dest") if isinstance(args.get(k), str))
     paths = set()
-    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "budget.yml"):
+    for name in ("main.yml", "merge_gate.yml", "merge_gate_tool.yml", "merge_gate_providers.yml", "budget.yml"):
         paths |= {t for t in targets(yaml.safe_load((ROLE / "tasks" / name).read_text())) if "/etc/systemd" in t}
     assert paths == {"/etc/systemd/system/merge-gate-.service.d", "/etc/systemd/system/merge-gate-.service.d/10-budget.conf",
                      "/etc/systemd/system/{{ agent_worker_slice }}"}, paths

@@ -117,6 +117,7 @@ gantt
 | TASK-116 | high | M027 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) |
 | TASK-117 | high | M027 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) |
 | TASK-118 | high | M024 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) |
+| TASK-119 | high | M024 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) |
 | TASK-128 | high | M017 | [Wiki.js 3.5.0 to the current release through Renovate: the lifecycle's first end-to-end proof](../tasks/TASK-128-wiki-js-3-5-0-to-the-current-release-through-renovate-the-li.md) |
 | TASK-130 | high | M017 | [Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](../tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) |
 | TASK-064 | medium | M016 | [Enforced pre-merge validation of homelab-iac merge candidates](../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) |
@@ -149,7 +150,6 @@ gantt
 | TASK-104 | high | M026 | [Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](../tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) |
 | TASK-108 | high | M027 | [Engineering quality contract: ownership of documentation and tasks, SDK maturity lifecycle, recurring assurance](../tasks/TASK-108-engineering-quality-contract-ownership-of-documentation-and.md) |
 | TASK-114 | high | M027 | [Records pass before the OpenProject migration: registry, superseded work, statuses against evidence, dependencies](../tasks/TASK-114-records-pass-before-the-openproject-migration-registry-super.md) |
-| TASK-119 | high | M024 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) |
 | TASK-123 | high | M027 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) |
 | TASK-126 | high | M025 | [Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](../tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) |
 | TASK-127 | high | M023 | [Proxmox Backup Server on the dashboard: the native widget with a read-only identity, and backup monitoring with alerts](../tasks/TASK-127-proxmox-backup-server-on-the-dashboard-the-native-widget-wit.md) |
