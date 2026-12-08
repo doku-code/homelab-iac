@@ -73,58 +73,155 @@ def temporary_files(relative: str, text: str) -> None:
 
 # Processes of the tests (TASK-122): a timeout signals the direct child only (subprocess's timeout= kills it, timeout(1)
 # signals it), and a provider that OpenTofu or Terraform started, or a recipe's tool under make, lives on. In a test
-# (tests/**/*.py, the helper itself aside), tofu, terraform or make started with a timeout= (or under timeout(1)), or
-# by Popen outside a session of its own, goes through tests/fixtures/reaper.py (reaper.run, reaper.popen), which ends
-# the whole run; or the file is listed below with the reason it cannot leave a process behind.
+# (tests/**/*.py, the helper itself aside), tofu, terraform or make named anywhere in a command (an argv element, a
+# shell string, under env, sudo or timeout(1)) and started by the subprocess module (by any name it is imported under)
+# with a timeout= or under timeout(1), by Popen at all, or by os.system or os.popen, goes through
+# tests/fixtures/reaper.py (reaper.run, reaper.popen), which ends the whole run; or the call's function is listed below
+# with the reason it cannot leave a process behind.
+# What the rule does not see (it reads one file's syntax, it runs nothing): an argv built in another module, returned by
+# a function or assembled at run time beyond the literals and the names assigned in the same file; a tool reached
+# through a script or a wrapper whose name is not one of these (a recipe, ./scripts/x.sh, python -m); a subprocess
+# function passed around as a value (getattr, functools.partial); asyncio's and pexpect's process functions; a tool
+# named only inside a file the command reads. Those stay the reviewer's.
 BOUNDED_TOOLS = {"make", "tofu", "terraform"}
 TOOL_RUNS_OTHERWISE = {
-    "tests/garage-backend.py": "live only; its terraform runs use the built-in terraform_data (no provider plugin), "
-                               "and the lock holder runs in a session of its own, killed by its group",
+    ("tests/garage-backend.py", "tf"): "live only; its terraform runs use the built-in terraform_data (no provider "
+                                       "plugin) and never set hold, so the local-exec (count 0) starts nothing: the "
+                                       "timeout's kill leaves nothing behind",
 }
+SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput"}
+OS_CALLS = {"system", "popen"}
+_WORD = re.compile(r"[^\s;|&()<>`'\"=]+")
 
 
-def _tool(node) -> str | None:
-    """The tool an argv literal starts (a string, or a variable named after tofu or terraform), else None."""
-    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
-        return None
-    first = node.elts[0]
-    if isinstance(first, ast.Constant) and isinstance(first.value, str):
-        name = first.value.rsplit("/", 1)[-1]
-        if name == "timeout":
-            later = {e.value.rsplit("/", 1)[-1] for e in node.elts[1:]
-                     if isinstance(e, ast.Constant) and isinstance(e.value, str)}
-            return "timeout(1)" if BOUNDED_TOOLS & later else None
-        return name if name in BOUNDED_TOOLS else None
-    if isinstance(first, ast.Name) and any(t in first.id.lower() for t in ("tofu", "terraform")):
-        return first.id
-    return None
+def _strings(node, assigned, depth=0):
+    """Every string literal in an argv expression, following names assigned in the same file (twice at most)."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+            yield child.value
+        elif isinstance(child, ast.Name) and depth < 2:
+            if any(t in child.id.lower() for t in ("tofu", "terraform")):
+                yield child.id.lower()
+            for value in assigned.get(child.id, ()):
+                yield from _strings(value, assigned, depth + 1)
+
+
+def _tools(node, assigned) -> set[str]:
+    """The bounded tools an argv expression names (a word's last path component), and "timeout(1)" for timeout."""
+    words = {w.rsplit("/", 1)[-1] for text in _strings(node, assigned) for w in _WORD.findall(text)}
+    return (BOUNDED_TOOLS & words) | ({"timeout(1)"} if "timeout" in words else set())
 
 
 def tool_runs(relative: str, text: str) -> None:
-    if not (relative.startswith("tests/") and relative.endswith(".py")) or relative == "tests/fixtures/reaper.py" \
-            or relative in TOOL_RUNS_OTHERWISE:
+    if not (relative.startswith("tests/") and relative.endswith(".py")) or relative == "tests/fixtures/reaper.py":
         return
-    for node in ast.walk(ast.parse(text, relative)):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args
-                and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
-            continue
-        tool = _tool(node.args[0])
-        if tool is None:
-            continue
+    tree = ast.parse(text, relative)
+    modules = {"subprocess": set(), "os": set()}  # the names each module is imported under
+    functions = {}  # a name imported from one of them -> (module, function)
+    assigned: dict[str, list] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in modules:
+                    modules[alias.name].add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module in modules:
+            for alias in node.names:
+                functions[alias.asname or alias.name] = (node.module, alias.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(target, ast.Name):
+                    assigned.setdefault(target.id, []).append(node.value)
+
+    def called(func):
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            for module, names in modules.items():
+                if func.value.id in names:
+                    return module, func.attr
+        if isinstance(func, ast.Name):
+            return functions.get(func.id)
+        return None
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, child.name)
+                continue
+            if isinstance(child, ast.Call):
+                check(child, function)
+            visit(child, function)
+
+    def check(node, function):
+        target = called(node.func)
+        if target is None or (relative, function) in TOOL_RUNS_OTHERWISE:
+            return
+        module, name = target
+        if (module == "subprocess" and name not in SUBPROCESS_CALLS) or (module == "os" and name not in OS_CALLS):
+            return
         keywords = {k.arg: k.value for k in node.keywords}
-        session = keywords.get("start_new_session")
-        own_session = isinstance(session, ast.Constant) and session.value is True
-        if node.func.attr == "Popen":
-            bad, how = not own_session, "in the caller's session"
+        argv = node.args[0] if node.args else keywords.get("args", keywords.get("cmd", keywords.get("command")))
+        if argv is None:
+            return
+        tools = _tools(argv, assigned)
+        if not tools & BOUNDED_TOOLS:
+            return
+        if module == "os":
+            how = f"by os.{name}"
+        elif name == "Popen":
+            how = "by subprocess.Popen (reaper.popen adopts its group; a session of its own alone does not)"
+        elif "timeout(1)" in tools or "timeout" in keywords:
+            how = f"by subprocess.{name} with a timeout"
         else:
-            bad, how = tool == "timeout(1)" or "timeout" in keywords, "with a timeout"
-        assert not bad, (
-            f"{relative}:{node.lineno}: {tool} started by subprocess.{node.func.attr} {how}: a signal or a timeout "
+            return
+        raise AssertionError(
+            f"{relative}:{node.lineno}: {'/'.join(sorted(tools & BOUNDED_TOOLS))} started {how}: a signal or a timeout "
             "reaches the direct child only and leaves its children (a provider) running; use reaper.run or "
-            "reaper.popen (tests/fixtures/reaper.py), or list the file in TOOL_RUNS_OTHERWISE (scripts/check-quality.py)")
+            "reaper.popen (tests/fixtures/reaper.py), or list the call's function in TOOL_RUNS_OTHERWISE "
+            "(scripts/check-quality.py)")
+
+    visit(tree, None)
+
+
+# The rule's own cases (TASK-122 review, minor 8), run before the repository: each REFUSED snippet must be refused,
+# each ACCEPTED one accepted.
+TOOL_RUNS_REFUSED = {
+    "an alias of the module": 'import subprocess as sp\nsp.run(["make", "check"], timeout=5)\n',
+    "a function imported from it": 'from subprocess import run\nrun(["tofu", "validate"], timeout=5)\n',
+    "a shell's command string": 'import subprocess\nsubprocess.run(["bash", "-c", "make check"], timeout=5)\n',
+    "under env": 'import subprocess\nsubprocess.run(["env", "tofu", "plan"], timeout=5)\n',
+    "under /usr/bin/env": 'import subprocess\nsubprocess.run(["/usr/bin/env", "terraform"], timeout=5)\n',
+    "under sudo, by Popen": 'import subprocess\nsubprocess.Popen(["sudo", "make", "x"])\n',
+    "os.system": 'import os\nos.system("make check")\n',
+    "shell=True": 'import subprocess\nsubprocess.run("terraform validate", shell=True, timeout=5)\n',
+    "a bare Popen in its own session": 'import subprocess\nsubprocess.Popen(["make", "x"], start_new_session=True)\n',
+    "an argv in a variable": 'import subprocess\ncmd = ["make", "x"]\nsubprocess.run(cmd, timeout=5)\n',
+    "under timeout(1)": 'import subprocess\nsubprocess.run(["timeout", "10", "tofu", "test"])\n',
+}
+TOOL_RUNS_ACCEPTED = {
+    "the helper's run": 'import reaper\nreaper.run(["make", "x"], timeout=5)\n',
+    "the helper's popen": 'import reaper\nreaper.popen(["tofu", "test"])\n',
+    "no timeout": 'import subprocess\nsubprocess.run(["make", "x"])\n',
+    "another tool": 'import subprocess\nsubprocess.run(["git", "log"], timeout=5)\n',
+    "a word that only contains one": 'import subprocess\nsubprocess.run(["python3", "-c", "print(1)  # makes"], timeout=5)\n',
+}
+
+
+def _rule_cases() -> int:
+    for name, text in TOOL_RUNS_REFUSED.items():
+        try:
+            tool_runs("tests/rule-case.py", text)
+        except AssertionError:
+            continue
+        raise AssertionError(f"scripts/check-quality.py: the rule on tool runs accepts {name}: {text!r}")
+    for name, text in TOOL_RUNS_ACCEPTED.items():
+        try:
+            tool_runs("tests/rule-case.py", text)
+        except AssertionError as error:
+            raise AssertionError(f"scripts/check-quality.py: the rule on tool runs refuses {name}: {error}") from None
+    return len(TOOL_RUNS_REFUSED) + len(TOOL_RUNS_ACCEPTED)
 
 
 def main():
+    _rule_cases()
     paths = subprocess.check_output(
         ["git", "ls-files", "-z"], cwd=ROOT
     ).decode().split("\0")

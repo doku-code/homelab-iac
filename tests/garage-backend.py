@@ -21,6 +21,9 @@ import uuid
 import boto3
 from botocore.config import Config
 
+sys.path.append(str(Path(__file__).resolve().parent / "fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - the lock holder ends with the test, SIGTERM included (TASK-122)
+
 
 HOST = "root@192.168.0.29"
 ENDPOINT = "http://192.168.0.29:3900"
@@ -47,7 +50,8 @@ def main():
     bucket_created = False
     key_attempted = False
     cleanup_errors = []
-    with tempfile.TemporaryDirectory(prefix="garage-backend-") as temporary:
+    reaper.install()  # SIGTERM or SIGHUP to the test ends the scope below, then the test (TASK-122 review)
+    with tempfile.TemporaryDirectory(prefix="garage-backend-") as temporary, reaper.scope(temporary):
         root = Path(temporary)
         try:
             garage("bucket", "create", BUCKET)
@@ -118,12 +122,14 @@ def main():
             def start_holder():
                 marker.unlink(missing_ok=True)
                 release.unlink(missing_ok=True)
-                process = subprocess.Popen(
+                # In a session of its own, its group adopted by the scope: the kill below, the finally on an
+                # error, or the scope's end on SIGTERM (reaper's handler) ends terraform and hold.py.
+                process = reaper.popen(
                     ["terraform", "apply", "-auto-approve", "-input=false",
                      "-var=revision=held", "-var=hold=true",
                      "-replace=terraform_data.lock_holder[0]"],
                     cwd=clients[0], env=env, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, start_new_session=True,
+                    stderr=subprocess.DEVNULL,
                 )
                 return process
 
