@@ -17,26 +17,33 @@ just happened. Standard library only (the image is plain Python); no file is wri
   homelab_renovate_component_update_released_timestamp_seconds{component}    the oldest release among its pending updates
   homelab_renovate_component_approval_released_timestamp_seconds{component}  the same, among those awaiting approval
   homelab_renovate_component_image{component, namespace, repository, version}  the image and tag Git deploys in k3s, where
-                                                                      the pin is that tag (drift against kube-state-metrics)
+                                                                      the pin is that tag in a Deployment, StatefulSet or
+                                                                      DaemonSet (components.json's image kind); value:
+                                                                      the push time, as for the info series
 
 Bounded: one series per component and state, versions only as labels of the info and image series, every label value
 from a closed set or from our own inventory and pins, never from a pull request title or a package description.
 
-It never fails the run: a report it cannot read or a push that is refused is printed and the script exits 0; the
-missing push is what VersionMetricsStale (services/observability/alerts.yml) sees.
+It never fails the run: whatever goes wrong in reading, converting or pushing (any exception) is one JSON log line
+with the exception's type (never its message, which could hold an address) and exit 0; the body is built whole before
+the one POST, so nothing is pushed in part by this script. The missing push is what VersionMetricsStale
+(services/observability/alerts.yml) sees. What still fails the Job is outside the script (cronjob.yaml says what).
+The last line reports the report's size and the process's peak memory, for the container's memory limit.
 
   versions.py [--components PATH] [--report PATH] [--url URL|off] [--print]
 """
 import argparse
 import calendar
 import json
+import os
 import re
+import resource
 import sys
 import time
 import urllib.request
 
 COMPONENTS = "/opt/renovate/components.json"
-REPORT = "/tmp/renovate/report.json"
+REPORT = "/tmp/report/report.json"
 IMPORT_URL = "http://victoria-metrics.monitoring.svc:8428/api/v1/import/prometheus"
 STATES = ("update_available", "pr_open", "needs_approval", "blocked", "security")
 # Renovate 45.14.1's BranchResult (lib/workers/types.ts); anything else is counted as "other".
@@ -50,6 +57,9 @@ BLOCKED = {"error", "needs-pr-approval", "not-scheduled", "pending", "pr-limit-r
 LEVELS = {40: "warn", 50: "error", 60: "fatal"}
 RANK = {"major": 0, "minor": 1, "patch": 2, "digest": 3}
 NOT_REPORTED = "not reported"
+# The kinds whose containers run all the time: only their images are compared with what runs (drift). A CronJob's or
+# Job's completed pods keep their old tag; a Helm values file does not say which object the chart renders it into.
+LONG_RUNNING = ("Deployment", "StatefulSet", "DaemonSet")
 
 
 def label_value(text):
@@ -185,54 +195,70 @@ def series(inventory, report, now):
             stamp = released(updates)
             if stamp is not None:
                 out.append((metric, {"component": name}, stamp))
-        if component.get("image"):
-            image = component["image"]
+        image = component.get("image")
+        if image and image["kind"] in LONG_RUNNING:
             out.append(("homelab_renovate_component_image", {"component": name, "namespace": image["namespace"],
                                                               "repository": image["repository"],
-                                                              "version": version_of(component["desired"])}, 1))
+                                                              "version": version_of(component["desired"])}, now))
     return out
+
+
+def escape(value):
+    """A label value in the text format: backslash, double quote and line feed escaped."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 def text(samples):
     lines = []
     for name, labels, value in samples:
-        inner = ",".join(f'{key}="{value}"' for key, value in sorted(labels.items()))
+        inner = ",".join(f'{key}="{escape(value)}"' for key, value in sorted(labels.items()))
         number = format(value, ".15g")  # a timestamp keeps its seconds
         lines.append(f"{name}{{{inner}}} {number}" if inner else f"{name} {number}")
     return "\n".join(lines) + "\n"
 
 
-def main():
+def push(body, url):
+    """One POST of the whole body; the answer is read to its end, so a cut answer is an error too."""
+    request = urllib.request.Request(url, data=body.encode(), method="POST", headers={"Content-Type": "text/plain"})
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - the configured import API
+        response.read()
+        if not 200 <= response.status < 300:
+            raise OSError(f"HTTP {response.status}")
+
+
+def peak_mib():
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)  # Linux: KiB
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--components", default=COMPONENTS)
     parser.add_argument("--report", default=REPORT)
     parser.add_argument("--url", default=IMPORT_URL, help="the import API, or off to print only")
     parser.add_argument("--print", action="store_true", help="print the series")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    phase, size = "read", None
     try:
+        size = os.path.getsize(args.report)
         with open(args.components, encoding="utf-8") as handle:
             inventory = json.load(handle)
         with open(args.report, encoding="utf-8") as handle:
             report = json.load(handle)
+        phase = "convert"
         samples = series(inventory, report, time.time())
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        print(json.dumps({"msg": "versions: report not converted, nothing pushed", "error": type(error).__name__,
-                          "detail": str(error)[:200]}))
+        body = text(samples)
+        if args.print:
+            sys.stdout.write(body)
+        if args.url != "off":
+            phase = "push"
+            push(body, args.url)
+    except Exception as error:  # noqa: BLE001 - never fail Renovate's run; the type only (a message may hold an address)
+        print(json.dumps({"msg": f"versions: nothing pushed ({phase} failed)" if phase != "push" else "versions: push failed",
+                          "error": type(error).__name__, "report_bytes": size, "peak_mib": peak_mib()}))
         return 0
-    body = text(samples)
-    if args.print:
-        sys.stdout.write(body)
-    if args.url != "off":
-        try:
-            request = urllib.request.Request(args.url, data=body.encode(), method="POST", headers={"Content-Type": "text/plain"})
-            with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - the configured import API
-                if not 200 <= response.status < 300:
-                    raise OSError(f"HTTP {response.status}")
-        except OSError as error:
-            print(json.dumps({"msg": "versions: push refused", "error": str(error)[:200]}))
-            return 0
     print(json.dumps({"msg": "versions: pushed" if args.url != "off" else "versions: converted", "series": len(samples),
-                      "components": sum(1 for name, _, _ in samples if name == "homelab_renovate_component_info")}))
+                      "components": sum(1 for name, _, _ in samples if name == "homelab_renovate_component_info"),
+                      "report_bytes": size, "peak_mib": peak_mib()}))
     return 0
 
 

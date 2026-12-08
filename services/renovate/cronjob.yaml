@@ -1,9 +1,15 @@
 # Renovate (TASK-054): one run every four hours, never two at once, never retried. It opens pull requests in the
 # repositories listed in config.js and never merges (presets of doku-platform/renovate-config). It needs no
 # Kubernetes API, no Docker socket and no persistent volume; the cache lives as long as the pod.
-# Renovate is the init container: it writes its report (config.js, reportType file) and, when it exits 0, the
-# container versions turns the report into a few gauges in VictoriaMetrics (versions.py, TASK-131; no credential).
-# A failed Renovate run fails the pod before versions starts; versions itself never fails the run.
+# Renovate is the init container: it writes its report (config.js, reportType file) into the volume report and,
+# when it exits 0, the container versions turns the report into a few gauges in VictoriaMetrics (versions.py,
+# TASK-131; no credential). versions sees only that volume and the ConfigMap: never Renovate's clones and cache (work).
+# A failed Renovate run fails the pod before versions starts. versions itself exits 0 whatever its script meets (a
+# report it cannot read, a refused or cut push: VersionMetricsStale). What still fails the Job after Renovate succeeded,
+# outside the script: the python image never pulled (the pod waits until activeDeadlineSeconds, shared with Renovate's
+# run), versions killed for memory (OOMKilled), the node lost. VersionMetricsStale does not cover these: the Job is
+# Failed, so RenovateRunStale and the Homepage card report them as Renovate's run; kubectl -n renovate describe pod
+# shows which container failed. Renovate's work (pull requests) is then already done: do not rerun to repair it.
 # The bot token comes from the Secret renovate-token (key RENOVATE_TOKEN), written by make renovate-deploy
 # from the secret store (path /renovate). Run once by hand:
 #   kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renovate-manual-$(date +%s)
@@ -68,12 +74,16 @@ spec:
               volumeMounts:
                 - {name: config, mountPath: /opt/renovate, readOnly: true}
                 - {name: work, mountPath: /tmp/renovate}
+                - {name: report, mountPath: /tmp/report}
           containers:
-            # Reads /tmp/renovate/report.json and /opt/renovate/components.json, pushes to the import API of
+            # Reads /tmp/report/report.json and /opt/renovate/components.json, pushes to the import API of
             # VictoriaMetrics (victoria-metrics.monitoring.svc). Standard library only; writes no file.
             - name: versions
               image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
               command: [python, -B, /opt/renovate/versions.py]
+              # Memory, measured offline (python 3.13): 20 MiB with the 6.5 kB fixture report, 41 MiB with a 5 MB report
+              # (about 4 MiB per MB of report on top of the interpreter); 128Mi holds a report of about 25 MB. The real
+              # use is in the container's last log line (report_bytes, peak_mib): kubectl logs job/<name> -c versions.
               resources:
                 requests:
                   cpu: 10m
@@ -87,7 +97,7 @@ spec:
                   drop: [ALL]
               volumeMounts:
                 - {name: config, mountPath: /opt/renovate, readOnly: true}
-                - {name: work, mountPath: /tmp/renovate, readOnly: true}
+                - {name: report, mountPath: /tmp/report, readOnly: true}
           volumes:
             - name: config
               configMap:
@@ -96,3 +106,7 @@ spec:
             - name: work
               emptyDir:
                 sizeLimit: 4Gi
+            # Renovate's report alone, the only thing versions reads from this run; gone with the pod.
+            - name: report
+              emptyDir:
+                sizeLimit: 64Mi

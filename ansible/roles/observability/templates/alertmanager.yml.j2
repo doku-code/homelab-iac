@@ -29,9 +29,10 @@ inhibit_rules:
   # (HostSilent, KubernetesNodeNotReady, PostgresMemberMissing, the Cilium agents, the pods), and every critical.
   - source_matchers: ['alertname="ProxmoxHostSilent"']
     target_matchers: ['alertname=~"LanDnsNotRedundant|EdgeNotRedundant|CiliumNodeUnreachable|KubernetesControlPlaneDegraded|EtcdMembersMissing"']
-  # Without kube-state-metrics there are no Ready series, and the count reads 0 of 3: the source alert says why.
+  # Without kube-state-metrics there are no Ready series, and the count reads 0 of 3; no series of the Renovate
+  # CronJob either (RenovateUnobserved, TASK-131): the source alert says why.
   - source_matchers: ['alertname="KubernetesMetricsSourceMissing"', 'job="kube-state-metrics"']
-    target_matchers: ['alertname="KubernetesControlPlaneDegraded"']
+    target_matchers: ['alertname=~"KubernetesControlPlaneDegraded|RenovateUnobserved"']
   # The same cause, one level down: a critical alert holds the warning of the same name family on the same host.
   - source_matchers: ['alertname="MemoryAvailableCritical"']
     target_matchers: ['alertname="MemoryAvailableLow"']

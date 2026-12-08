@@ -400,24 +400,29 @@ def versions():
     window = "[12h]"
     info = f"last_over_time(homelab_renovate_component_info{window})"
     current = f"({info} == on(component) group_left max by (component) ({info}))"
-    risk = f"on(component) group_left(risk) (0 * max by (component, risk) ({info}))"
+    # One risk per component even after a risk change: the newest info series' (as `current` selects it).
+    risk = f"on(component) group_left(risk) (0 * max by (component, risk) ({current}))"
 
     def state(name):
         return f'last_over_time(homelab_renovate_component_state{{state="{name}"}}{window})'
 
     image = 'label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?")'
     running = f'label_replace({image}, "running", "$1", "image_spec", "[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?")'
-    expected = f"max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image{window}))"
+    # The newest image series of each component (its value is the push time): the pin before a bump does not linger.
+    images = f"last_over_time(homelab_renovate_component_image{window})"
+    expected = f"max by (component, namespace, repository, version) ({images} == on(component) group_left max by (component) ({images}))"
     drift = (f'{expected} unless on(namespace, repository, version) label_replace({image}, "version", "$1", "image_spec", '
              f'"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?") and on(namespace, repository) {image}')
     released = f"last_over_time(homelab_renovate_component_update_released_timestamp_seconds{window})"
     b.text("How to read this", "Six states, kept apart. **Detected upstream** and **pull request open** come from Renovate's last run "
            "(its report, pushed by the CronJob's last container: no registry is polled for this page). **Merged in Git** is the pin "
            "of `services/renovate/coverage.yaml` at the commit Argo CD synced (`desired`). **Running** is the tag kube-state-metrics "
-           "reports, only where the pin is an image tag in a k3s manifest; elsewhere it reads *not reported*, never the Git value. "
+           "reports, only where the pin is an image tag of a Deployment, StatefulSet or DaemonSet (a CronJob's completed pods keep old "
+           "tags; Renovate itself runs as an init container, not collected); elsewhere it reads *not reported*, never the Git value. "
+           "Drift compares the tag only: a new digest under the same tag is not seen. "
            "**Synced by Argo CD** and **verified** are not reported: Argo CD's metrics are not collected and no verification is "
            "recorded as a metric. *security* is Renovate's vulnerability flag (PyPI only, OSV): Renovate is not vulnerability "
-           "management. Age: since the oldest pending release, not since the pull request.", h=4)
+           "management. Age: since the oldest pending release, not since the pull request.", h=5)
     b.row("Renovate's run")
     b.stat("Last completed run", f"time() - kube_cronjob_status_last_successful_time{{{cron}}}", "s",
            [("green", None), ("yellow", 18000), ("red", 28800)], description="Every four hours; RenovateRunStale after two schedules (8 h).")
@@ -443,7 +448,7 @@ def versions():
     b.joined("Each component", [
         current,
         f"max by (component, running) ({running} * on(namespace, repository) group_left(component) max by (namespace, repository, component) "
-        f"(last_over_time(homelab_renovate_component_image{window})))",
+        f"({expected}))",
         f"max by (component) ({state('update_available')})", f"max by (component) ({state('pr_open')})",
         f"max by (component) ({state('needs_approval')})", f"max by (component) ({state('blocked')})", f"max by (component) ({state('security')})",
         f"max by (component) (time() - {released}) and on(component) (max by (component) ({state('update_available')}) == 1)",

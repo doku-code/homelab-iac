@@ -164,6 +164,7 @@
    ],
    "id": "truenas-exporter-graphite-exporter",
    "image": {
+    "kind": "Deployment",
     "namespace": "monitoring",
     "repository": "quay.io/prometheus/graphite-exporter"
    },
@@ -183,6 +184,7 @@
    ],
    "id": "truenas-exporter-python-mapping-script",
    "image": {
+    "kind": "Deployment",
     "namespace": "monitoring",
     "repository": "docker.io/library/python"
    },
@@ -202,6 +204,7 @@
    ],
    "id": "homepage",
    "image": {
+    "kind": "Deployment",
     "namespace": "homepage",
     "repository": "ghcr.io/gethomepage/homepage"
    },
@@ -221,6 +224,7 @@
    ],
    "id": "homepage-python-sidecars",
    "image": {
+    "kind": "Deployment",
     "namespace": "homepage",
     "repository": "docker.io/library/python"
    },
@@ -256,6 +260,7 @@
    ],
    "id": "netbox-image",
    "image": {
+    "kind": "Helm values",
     "namespace": "netbox",
     "repository": "ghcr.io/netbox-community/netbox"
    },
@@ -275,6 +280,7 @@
    ],
    "id": "netbox-cache-valkey",
    "image": {
+    "kind": "Deployment",
     "namespace": "netbox",
     "repository": "docker.io/valkey/valkey"
    },
@@ -407,6 +413,7 @@
    ],
    "id": "plane-attachment-mirror-python-suspended",
    "image": {
+    "kind": "CronJob",
     "namespace": "plane",
     "repository": "python"
    },
@@ -475,6 +482,7 @@
    ],
    "id": "renovate",
    "image": {
+    "kind": "CronJob",
     "namespace": "renovate",
     "repository": "ghcr.io/renovatebot/renovate"
    },
@@ -494,6 +502,7 @@
    ],
    "id": "renovate-version-metrics-python",
    "image": {
+    "kind": "CronJob",
     "namespace": "renovate",
     "repository": "docker.io/library/python"
    },

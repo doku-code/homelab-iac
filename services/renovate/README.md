@@ -61,17 +61,26 @@ dashboard **Software versions** (`https://grafana.doku-lab.net/d/versions`, writ
 `scripts/grafana-dashboards.py`; the Renovate card of the Homepage opens it) and the alert group `software-lifecycle`
 of [`alerts.yml`](../observability/alerts.yml) (TASK-131). No new service, no new credential, no registry polled:
 
-- Renovate writes its run's report (`reportType: 'file'`, [`config.js`](config.js)) on the pod's `emptyDir`. It is the
-  CronJob's init container now; when it exits 0, the container `versions` (the pinned Python image, standard library
-  only, read-only root, no token, no environment) reads the report and [`components.json`](components.json) and pushes
-  about 600 series to the import API of VictoriaMetrics through the in-cluster name `victoria-metrics.monitoring.svc`
-  (the VM's firewall admits the k3s nodes; the import API takes no credential: were one required, it would be a
-  Secret mounted into that container alone). A report it cannot read or a refused push is one JSON log line and exit
-  0: Renovate's run never fails because of it, `VersionMetricsStale` sees the missing push.
+- Renovate writes its run's report (`reportType: 'file'`, [`config.js`](config.js)) into a small `emptyDir` of its
+  own (`report`, 64Mi). It is the CronJob's init container now; when it exits 0, the container `versions` (the pinned
+  Python image, standard library only, read-only root, no token, no environment, no service-account token) reads the
+  report and [`components.json`](components.json) and pushes about 600 series to the import API of VictoriaMetrics
+  through the in-cluster name `victoria-metrics.monitoring.svc` (the VM's firewall admits the k3s nodes; the import
+  API takes no credential: were one required, it would be a Secret mounted into that container alone). `versions`
+  mounts only the ConfigMap and `report`, never Renovate's base directory (`work`: clones, whose Git configuration
+  may hold the bot token, and the cache). Anything its script meets (a report it cannot read, a refused or cut push,
+  a bug) is one JSON log line with the exception's type and exit 0, nothing pushed in part; `VersionMetricsStale`
+  sees the missing push. What still fails the Job after Renovate succeeded lies outside the script: the Python image
+  never pulled (the pod waits until the Job's one-hour deadline), `versions` killed for memory, the node lost. Those
+  show as `RenovateRunStale` and on the Homepage card as Renovate's run; `kubectl -n renovate describe pod` says
+  which container it was, and Renovate's pull requests are already done (no rerun to repair it). Memory: 20 MiB with
+  the fixture report, 41 MiB with a 5 MB report, measured offline; the limit is 128Mi, and the container's last log
+  line gives the real `report_bytes` and `peak_mib`.
 - [`components.json`](components.json) is generated from [`coverage.yaml`](coverage.yaml) by `make docs-maps` (checked
   by `make docs-maps-check` and `tests/versions.py`): per component an id, its files and dependencies, the pin in Git,
   the chosen class, the application, a risk class (`platform-base` when a dependency is on `renovate.json`'s approval
-  list, else `ordinary`) and, where the pin is the tag of an image written in a k3s manifest, that image.
+  list, else `ordinary`) and, where the pin is the tag of an image written in a k3s manifest, that image with the kind
+  of the object that holds it (`Deployment`, `CronJob`, `Helm values`, …).
 
 | Column or state | Source | Not reported where |
 |---|---|---|
@@ -81,15 +90,16 @@ of [`alerts.yml`](../observability/alerts.yml) (TASK-131). No new service, no ne
 | Security | Renovate's `isVulnerabilityAlert` (OSV, PyPI only with preset v1.2.0) | images and charts: Renovate is not vulnerability management |
 | Age of the pending update | the oldest `releaseTimestamp` among the pending updates (not the pull request's age: the report has none) | no release date (ghcr.io without a github.com token) |
 | Class (coverage, intentionally pinned) | derived from this run's report as the coverage inventory does; the chosen class where Renovate does not read the pin | |
-| Running | kube-state-metrics' `kube_pod_container_info` (its `image_spec`), for the components whose pin is an image tag in a k3s manifest | charts, Helm values, binaries, hosts, TrueNAS: *not reported*, never the Git value |
-| Drift | the running tag against the pin, for those components (`VersionDrift` after a day) | as Running |
+| Running | kube-state-metrics' `kube_pod_container_info` (its `image_spec`), for the components whose pin is an image tag of a Deployment, StatefulSet or DaemonSet (`components.json`: the image's kind) | charts, Helm values, binaries, hosts, TrueNAS; images of CronJobs (completed pods keep an old tag), Renovate itself among them (an init container: `kube_pod_init_container_info` is not collected): *not reported*, never the Git value |
+| Drift | the running tag against the newest pin pushed, for those components (`VersionDrift` after a day). The tag only: a new digest under the same tag (a rebuilt image) is not seen | as Running |
 | Synced by Argo CD, verified | not collected: Argo CD's metrics are not scraped (enabling them is a change of the Argo CD installation, `make argocd-deploy`), and no verification is recorded as a metric | everywhere |
 | Run: last success, failures, suspended | kube-state-metrics' CronJob and Job series | |
 | Run: problems, branches per result | the report (counts per repository, level and result) | |
 
 Cardinality is bounded by the inventory: one info series per component (its versions as labels, the value the push
-time, so the newest series of a component is the current one), one series per component and state, one per image
-component; per repository counts by a closed set of levels and results. No label comes from a pull request title, a
+time, so the newest series of a component is the current one; its risk class is taken from that one too), one series
+per component and state, one per image component (also valued with the push time: after a bump only the newest pin is
+compared, so no false drift lingers for the 12 hours of the window); per repository counts by a closed set of levels and results. No label comes from a pull request title, a
 message or a package description. Each sample is pushed once per run: every query looks back with
 `last_over_time(…[12h])`.
 
@@ -100,8 +110,16 @@ Dependency Dashboard's tick). The three slow ones repeat once a day.
 
 What changes at the next run after the merge (Argo CD syncs the ConfigMap and the CronJob): the pod has an init
 container `renovate` (the same container as before, plus `reportType`), then the container `versions`; `kubectl logs`
-needs `-c renovate`; the Job succeeds or fails as Renovate does; the report stays on the `emptyDir` and goes with the
-pod.
+needs `-c renovate`; the Job succeeds or fails as Renovate does, except for the failures outside `versions`' script
+above; the report stays on the `emptyDir` `report` and goes with the pod.
+
+**Merging a pin change** (a Renovate pull request, or the lead's own branch for it): `components.json` holds the pins,
+so it must be regenerated in the same change: `make docs-maps` (the coverage table of this guide moves with the pin
+too). A ConfigMap with a stale pin makes `VersionDrift` fire falsely a day after the rollout, and CI
+(`tests/versions.py`, `make docs-maps-check`) goes red. The lead's integration repairs it the same way as a stale
+map: the merge gate runs `make docs-maps`, returns the difference as its generated-docs patch, and
+`scripts/lead-integrate.sh` applies it because `components.json` is in docs-maps' `PAGES`, the list the gate reads
+(`scripts/merge-gate-steps.py`, `generated_files`) to decide which files that patch may touch.
 
 ## Pins in Ansible defaults
 

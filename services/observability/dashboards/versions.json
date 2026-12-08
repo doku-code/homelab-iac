@@ -41,14 +41,14 @@
       "type": "text",
       "title": "How to read this",
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 24,
         "x": 0,
         "y": 0
       },
       "options": {
         "mode": "markdown",
-        "content": "Six states, kept apart. **Detected upstream** and **pull request open** come from Renovate's last run (its report, pushed by the CronJob's last container: no registry is polled for this page). **Merged in Git** is the pin of `services/renovate/coverage.yaml` at the commit Argo CD synced (`desired`). **Running** is the tag kube-state-metrics reports, only where the pin is an image tag in a k3s manifest; elsewhere it reads *not reported*, never the Git value. **Synced by Argo CD** and **verified** are not reported: Argo CD's metrics are not collected and no verification is recorded as a metric. *security* is Renovate's vulnerability flag (PyPI only, OSV): Renovate is not vulnerability management. Age: since the oldest pending release, not since the pull request."
+        "content": "Six states, kept apart. **Detected upstream** and **pull request open** come from Renovate's last run (its report, pushed by the CronJob's last container: no registry is polled for this page). **Merged in Git** is the pin of `services/renovate/coverage.yaml` at the commit Argo CD synced (`desired`). **Running** is the tag kube-state-metrics reports, only where the pin is an image tag of a Deployment, StatefulSet or DaemonSet (a CronJob's completed pods keep old tags; Renovate itself runs as an init container, not collected); elsewhere it reads *not reported*, never the Git value. Drift compares the tag only: a new digest under the same tag is not seen. **Synced by Argo CD** and **verified** are not reported: Argo CD's metrics are not collected and no verification is recorded as a metric. *security* is Renovate's vulnerability flag (PyPI only, OSV): Renovate is not vulnerability management. Age: since the oldest pending release, not since the pull request."
       }
     },
     {
@@ -61,7 +61,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 4
+        "y": 5
       }
     },
     {
@@ -76,7 +76,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 5
+        "y": 6
       },
       "description": "Every four hours; RenovateRunStale after two schedules (8 h).",
       "targets": [
@@ -140,7 +140,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 5
+        "y": 6
       },
       "description": "1: suspended; RenovateSuspended after a day.",
       "targets": [
@@ -200,7 +200,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 5
+        "y": 6
       },
       "description": "Failed Jobs still in the history (at most three, a week each).",
       "targets": [
@@ -264,7 +264,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 5
+        "y": 6
       },
       "description": "The last push of the CronJob's container versions (VersionMetricsStale).",
       "targets": [
@@ -328,7 +328,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 5
+        "y": 6
       },
       "description": "Errors Renovate recorded in its report, all repositories (logs -c renovate).",
       "targets": [
@@ -388,7 +388,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 5
+        "y": 6
       },
       "description": "All repositories: updates held for a tick on the Dependency Dashboard.",
       "targets": [
@@ -442,7 +442,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 10
       }
     },
     {
@@ -457,7 +457,7 @@
         "h": 4,
         "w": 12,
         "x": 0,
-        "y": 10
+        "y": 11
       },
       "description": "The class of the coverage inventory, derived from this run's report (services/renovate/README.md).",
       "targets": [
@@ -513,7 +513,7 @@
         "h": 4,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 11
       },
       "description": "",
       "targets": [
@@ -569,13 +569,13 @@
         "h": 4,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 15
       },
       "description": "Since the release of the oldest update Renovate proposes, per risk class (platform-base: renovate.json's approval list). No release date (ghcr.io without a github.com token): not counted.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (risk) ((time() - last_over_time(homelab_renovate_component_update_released_timestamp_seconds[12h])) + on(component) group_left(risk) (0 * max by (component, risk) (last_over_time(homelab_renovate_component_info[12h]))) and on(component) (last_over_time(homelab_renovate_component_state{state=\"update_available\"}[12h]) == 1))",
+          "expr": "max by (risk) ((time() - last_over_time(homelab_renovate_component_update_released_timestamp_seconds[12h])) + on(component) group_left(risk) (0 * max by (component, risk) ((last_over_time(homelab_renovate_component_info[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_info[12h]))))) and on(component) (last_over_time(homelab_renovate_component_state{state=\"update_available\"}[12h]) == 1))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -633,13 +633,13 @@
         "h": 4,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 15
       },
       "description": "Now, among the components whose running tag is reported; VersionDrift after a day.",
       "targets": [
         {
           "refId": "A",
-          "expr": "count(max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h])) unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"version\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") and on(namespace, repository) label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\")) or vector(0)",
+          "expr": "count(max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_image[12h]))) unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"version\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") and on(namespace, repository) label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\")) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -693,7 +693,7 @@
         "h": 20,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 19
       },
       "description": "desired: the pin in Git; latest: the newest version Renovate proposes, else the one it found current; running: the tag a container runs (not reported where nothing reports it). 1 = yes in the state columns.",
       "targets": [
@@ -709,7 +709,7 @@
         },
         {
           "refId": "B",
-          "expr": "max by (component, running) (label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"running\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") * on(namespace, repository) group_left(component) max by (namespace, repository, component) (last_over_time(homelab_renovate_component_image[12h])))",
+          "expr": "max by (component, running) (label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"running\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") * on(namespace, repository) group_left(component) max by (namespace, repository, component) (max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_image[12h])))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -779,7 +779,7 @@
         },
         {
           "refId": "I",
-          "expr": "max by (component) (max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h])) unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"version\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") and on(namespace, repository) label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"))",
+          "expr": "max by (component) (max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_image[12h]))) unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"), \"version\", \"$1\", \"image_spec\", \"[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?\") and on(namespace, repository) label_replace(kube_pod_container_info, \"repository\", \"$1\", \"image_spec\", \"([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?\"))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -901,7 +901,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 39
       }
     },
     {
@@ -916,7 +916,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 39
+        "y": 40
       },
       "description": "",
       "targets": [
@@ -971,7 +971,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 39
+        "y": 40
       },
       "description": "",
       "targets": [

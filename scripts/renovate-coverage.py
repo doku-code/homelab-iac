@@ -232,16 +232,25 @@ def gated():
 
 
 def image_of(row, version):
-    """{namespace, repository} where the pin is the tag of one image written literally in a k3s manifest (`image:
+    """{namespace, repository, kind} where the pin is the tag of one image written literally in a k3s manifest (`image:
     REPOSITORY:TAG[@digest]`), so that the tag a container runs (kube-state-metrics' image_spec) compares with it;
-    else None (a chart version, a Helm value, a binary, a host)."""
+    else None (a chart version, a binary, a host). kind: the manifest's kind of the object that holds the image, or
+    "Helm values" for a values file; versions.py compares only long-running workloads (Deployment, StatefulSet,
+    DaemonSet): a CronJob's completed pods keep their old tag."""
     namespace = row.get("namespace") or (re.fullmatch(r"k3s \(([a-z0-9-]+)\)", row["runs"]) or [None, None])[1]
     tag = version.split("@sha256:", 1)[0]
     if not namespace or not deps_of(row) or not row["file"].startswith("services/") or not tag or tag.startswith("sha256:"):
         return None
     text = (ROOT / row["file"]).read_text(encoding="utf-8")
     found = set(re.findall(r'^\s*(?:-\s*)?image:\s*"?([^\s"@]+):' + re.escape(tag) + r'(?:@sha256:[0-9a-f]{64})?"?\s*(?:#.*)?$', text, re.M))
-    return {"namespace": namespace, "repository": found.pop()} if len(found) == 1 else None
+    if len(found) != 1:
+        return None
+    repository = found.pop()
+    kinds = {doc.get("kind", "Helm values") for doc in yaml.safe_load_all(text)
+             if isinstance(doc, dict) and f"{repository}:{tag}" in json.dumps(doc)}
+    if len(kinds) != 1:
+        return None
+    return {"namespace": namespace, "repository": repository, "kind": kinds.pop()}
 
 
 def components():

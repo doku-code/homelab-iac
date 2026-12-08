@@ -14,10 +14,16 @@ dashboard (scripts/grafana-dashboards.py, versions.json) and the alert group sof
 
 No cluster, no network, no registry.
 """
+import contextlib
+import copy
 import importlib.util
+import io
 import json
 import re
+import socket
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import yaml
@@ -125,7 +131,13 @@ def conversion(data):
     branches = {(l["repository"], l["result"]): v for n, l, v in samples if n == "homelab_renovate_repository_branches"}
     assert branches[("Homelab/homelab-iac", "needs-approval")] == 2 and branches[("Homelab/homelab-iac", "other")] == 1
     assert ("homelab_renovate_component_image", {"component": homepage, "namespace": "homepage", "repository": "ghcr.io/gethomepage/homepage",
-                                                 "version": "v2.8.0"}, 1) in samples
+                                                 "version": "v2.8.0"}, NOW) in samples, "valued with the push time, as the info series"
+    # Only images of long-running workloads are compared: a CronJob's (Renovate itself, the Python of versions, Plane's
+    # mirror) or a Helm values file's image has no image series, so its running cell reads "not reported".
+    kinds = {c["id"]: c["image"]["kind"] for c in data["components"] if c["image"]}
+    imaged = {l["component"] for n, l, _ in samples if n == "homelab_renovate_component_image"}
+    assert imaged == {i for i, k in kinds.items() if k in versions.LONG_RUNNING} and len(imaged) >= 4, (imaged, kinds)
+    assert kinds[renovate] == "CronJob" and renovate not in imaged and kinds[by_id("NetBox (image)")] == "Helm values"
     # A report without the repository of the inventory: the run's series only, no component is guessed.
     other = {"repositories": {"doku-automation/doku-secrets-sdk": report()["repositories"]["doku-automation/doku-secrets-sdk"]}}
     assert not [n for n, _, _ in versions.series(data, other, NOW) if n.startswith("homelab_renovate_component_")]
@@ -174,6 +186,12 @@ def hygiene(data, samples):
         assert free not in text, f"free text in a label: {free}"
     assert versions.label_value("v1@sha256:" + "a" * 64) == "v1@sha256:" + "a" * 12 and versions.label_value('x"y\n') == "x_y_"
     assert versions.version_of("sha256:" + "b" * 64) == "sha256:" + "b" * 12 and versions.version_of("v2@sha256:" + "c" * 64) == "v2"
+    # A value that reaches text() unsanitized (an id, an app or a namespace of components.json) is escaped.
+    assert versions.text([("m", {"app": 'a"b\\c\nd'}, 1)]) == 'm{app="a\\"b\\\\c\\nd"} 1\n'
+    quoted = copy.deepcopy(data)
+    quoted["components"][0]["app"] = 'say "hi"'
+    line = next(l for l in versions.text(versions.series(quoted, report(), NOW)).splitlines() if 'app="say' in l)
+    assert 'app="say \\"hi\\""' in line, line
 
 
 def wiring():
@@ -183,7 +201,8 @@ def wiring():
     pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     (renovate,), (convert,) = pod["initContainers"], pod["containers"]
     mounts = {m["name"]: m["mountPath"] for m in renovate["volumeMounts"]}
-    assert versions.COMPONENTS == f"{mounts['config']}/components.json" and versions.REPORT.startswith(mounts["work"] + "/")
+    assert versions.COMPONENTS == f"{mounts['config']}/components.json" and versions.REPORT == f"{mounts['report']}/report.json"
+    assert {m["name"] for m in convert["volumeMounts"]} == {"config", "report"}, "never Renovate's clones and cache"
     assert convert["command"][-1] == f"{mounts['config']}/versions.py"
     config = (ROOT / "services/renovate/config.js").read_text()
     assert "reportType: 'file'," in config and f"reportPath: '{versions.REPORT}'," in config
@@ -293,6 +312,143 @@ def behaviour(rules, data, board):
     assert len(current) == len(data["components"]), "one current row per component"
 
 
+class Importer:
+    """A local import API on 127.0.0.1 that answers each request with `answer` (raw bytes) and records the bodies."""
+
+    def __init__(self, answer):
+        self.answer, self.bodies = answer, []
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(4)
+        self.url = f"http://127.0.0.1:{self.sock.getsockname()[1]}/api/v1/import/prometheus"
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            with conn:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += conn.recv(65536)
+                head, body = data.split(b"\r\n\r\n", 1)
+                length = int(re.search(rb"(?i)content-length: (\d+)", head).group(1))
+                while len(body) < length:
+                    body += conn.recv(65536)
+                self.bodies.append(body.decode())
+                conn.sendall(self.answer)
+
+    def close(self):
+        self.sock.close()
+
+
+def run_main(args):
+    """versions.main() as the container runs it: (exit code, its JSON lines)."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = versions.main(args)
+    return code, [json.loads(line) for line in out.getvalue().splitlines() if line.startswith("{")]
+
+
+def failures():
+    """versions never fails the Job: a malformed report, a refused push, a cut or garbled answer all exit 0 with one
+    JSON line naming the exception's type (never its message), and no push or exactly one whole push."""
+    components = str(ROOT / "services/renovate/components.json")
+    expected = versions.text(versions.series(inventory(), report(), NOW))
+    with tempfile.TemporaryDirectory() as work:
+        cases = {"repositories null": {"repositories": None},
+                 "branches a string": {"repositories": {"Homelab/homelab-iac": {"branches": "x", "packageFiles": {}}}},
+                 "a dependency a list": {"repositories": {"Homelab/homelab-iac": {"packageFiles": {"regex": [{"packageFile": "Makefile", "deps": [[1]]}]}}}},
+                 "updates a number": {"repositories": {"Homelab/homelab-iac": {"packageFiles": {"regex": [
+                     {"packageFile": "Makefile", "deps": [{"depName": "argo-cd", "updates": 3}]}]}}}},
+                 "a list": [1, 2]}
+        importer = Importer(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+        try:
+            for label, body in cases.items():
+                path = Path(work) / "report.json"
+                path.write_text(json.dumps(body))
+                code, lines = run_main(["--components", components, "--report", str(path), "--url", importer.url])
+                assert code == 0 and len(lines) == 1 and "nothing pushed" in lines[0]["msg"], (label, lines)
+                assert re.fullmatch(r"[A-Za-z]+Error|[A-Za-z]+Exception", lines[0]["error"]), (label, lines)
+            (Path(work) / "cut.json").write_text(SAMPLE.read_text()[:500])
+            code, lines = run_main(["--components", components, "--report", str(Path(work) / "cut.json"), "--url", importer.url])
+            assert code == 0 and lines[0]["error"] == "JSONDecodeError", lines
+            code, lines = run_main(["--components", components, "--report", str(Path(work) / "missing.json"), "--url", importer.url])
+            assert code == 0 and lines[0]["error"] == "FileNotFoundError" and lines[0]["report_bytes"] is None, lines
+            assert importer.bodies == [], "nothing pushed from a report that does not convert"
+            # The sample converts and is pushed whole, once.
+            code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", importer.url])
+            assert code == 0 and lines[0]["msg"] == "versions: pushed" and lines[0]["peak_mib"] > 0, lines
+            assert len(importer.bodies) == 1 and importer.bodies[0].count("\n") == expected.count("\n"), "one whole push"
+        finally:
+            importer.close()
+        # Refused (a closed local port), a cut answer, a garbled status line, a server error: exit 0, the type only.
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        secret_url = f"http://user:synthetic-secret@127.0.0.1:{port}/api/v1/import/prometheus"
+        code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", secret_url])
+        assert code == 0 and lines[0]["msg"] == "versions: push failed" and "synthetic-secret" not in json.dumps(lines), lines
+        for answer, error in ((b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial", "IncompleteRead"),
+                              (b"garbage\r\n\r\n", "BadStatusLine"),
+                              (b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n", "HTTPError")):
+            server = Importer(answer)
+            try:
+                code, lines = run_main(["--components", components, "--report", str(SAMPLE), "--url", server.url])
+            finally:
+                server.close()
+            assert code == 0 and lines == [dict(lines[0], msg="versions: push failed", error=error)], (error, lines)
+            assert len(server.bodies) == 1 and server.bodies[0].count("\n") == expected.count("\n"), "the one push was whole"
+
+
+def bump(rules, data, board):
+    """A deployed bump: homepage v2.8.0, then v2.9.0 merged and pushed within the 12 h window. Only the newest pin
+    counts: no drift once v2.9.0 runs, drift only while the running tag differs from v2.9.0."""
+    start, end = NOW - 2 * DAY, NOW
+    bumped = copy.deepcopy(data)
+    homepage = by_id("Homepage")
+    next(c for c in bumped["components"] if c["id"] == homepage)["desired"] = "v2.9.0@sha256:" + "1" * 64
+    switch = end - 6 * 3600  # the push of the new pin, six hours before the evaluation: both pins in the window
+    runs = range(start, end + 1, 4 * 3600)
+    pushed = at_times(runs, lambda t: versions.series(data if t < switch else bumped, report(), t))
+    table = next(p for p in board["panels"] if p["title"] == "Each component")
+    drift_column = obs.PromQL(table["targets"][-1]["expr"])
+    stat = obs.PromQL(next(p for p in board["panels"] if p["title"] == "Running tag differs from Git")["targets"][0]["expr"])
+
+    def pod(tag, since=start):
+        return gauge("kube_pod_container_info", {"namespace": "homepage", "pod": f"homepage-{tag}", "container": "homepage",
+                                                 "image_spec": f"ghcr.io/gethomepage/homepage:{tag}@sha256:{'0' * 64}"}, 1, since, end)
+
+    # The rollout: the v2.8.0 pod goes ten minutes after the new pin is pushed, the v2.9.0 pod comes.
+    new_running = [(pod("v2.8.0")[0], [(t, 1) for t in range(start, switch + 600, 60)]), pod("v2.9.0", switch + 600)]
+    assert drift_column.evaluate(pushed + new_running, end) == [], "the new tag runs: no drift, the old pin is not compared"
+    assert stat.evaluate(pushed + new_running, end) == [({}, 0.0)]
+    stuck = drift_column.evaluate(pushed + [pod("v2.8.0")], end)
+    assert [l["component"] for l, _ in stuck] == [homepage], "still the old tag after the bump: drift"
+    rule = obs.PromQL(rules["VersionDrift"]["expr"]).evaluate(pushed + [pod("v2.8.0")], end)
+    assert [(l["component"], l["version"]) for l, _ in rule] == [(homepage, "v2.9.0")], "the newest pin only"
+    assert obs.PromQL(rules["VersionDrift"]["expr"]).evaluate(pushed + new_running, end) == []
+
+
+def risk_change(rules, data, board):
+    """A component whose risk class changes between two pushes inside the window: one risk per component (the newest),
+    the rule and the panel evaluate without a many-to-many match."""
+    start, end = NOW - DAY, NOW
+    changed = copy.deepcopy(data)
+    argo = by_id("Argo CD (chart argo-cd; server, repo server, controller, Redis)")
+    next(c for c in changed["components"] if c["id"] == argo)["risk"] = "ordinary"
+    switch = end - 6 * 3600
+    pushed = at_times(range(start, end + 1, 4 * 3600), lambda t: versions.series(data if t < switch else changed, report(), t))
+    risks = {dict(k)["risk"] for k in obs.firing(rules["VersionApprovalPending"], pushed, end)}
+    assert risks == {"ordinary"}, f"argo-cd counts in its new class only: {risks}"
+    panel = next(p for p in board["panels"] if p["title"] == "Oldest pending update, per risk class")
+    ages = obs.PromQL(panel["targets"][0]["expr"]).evaluate(pushed, end)
+    assert {l["risk"] for l, _ in ages} == {"ordinary"}, ages
+
+
 def main():
     data = component_list()
     samples = conversion(data)
@@ -301,9 +457,14 @@ def main():
     wiring()
     rules, board = queries_and_rules(samples)
     behaviour(rules, data, board)
+    failures()
+    bump(rules, data, board)
+    risk_change(rules, data, board)
     print(f"PASS: version metrics of {len(data['components'])} components from a Renovate report ({len(samples)} series, "
-          "bounded, clean labels), classes as the coverage inventory derives them, the CronJob wired, every dashboard and "
-          "alert query on produced series, the software-lifecycle rules fire as meant and never per release")
+          "bounded, clean labels), classes as the coverage inventory derives them, the CronJob wired (the report alone shared), "
+          "every dashboard and alert query on produced series, the software-lifecycle rules fire as meant and never per release; "
+          "versions exits 0 on a malformed report, a refused, cut or garbled push; a deployed bump shows no drift; a risk change "
+          "keeps one risk per component")
 
 
 if __name__ == "__main__":

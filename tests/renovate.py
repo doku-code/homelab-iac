@@ -73,7 +73,7 @@ def cronjob():
     assert not any("TOKEN" in name or "PASSWORD" in name for name in env), "no credential as a plain value"
     mounts = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
     volumes = {v["name"]: v for v in pod["volumes"]}
-    assert set(mounts) == set(volumes) == {"config", "work"}
+    assert set(mounts) == set(volumes) == {"config", "work", "report"}
     assert volumes["config"]["configMap"]["name"] == "renovate-config"
     assert env["RENOVATE_CONFIG_FILE"] == f"{mounts['config']}/config.js"
     assert "emptyDir" in volumes["work"], "the cache lives with the pod; no host path, no Docker socket"
@@ -82,10 +82,15 @@ def cronjob():
     assert versions["name"] == "versions" and versions["command"] == ["python", "-B", f"{mounts['config']}/versions.py"]
     assert re.fullmatch(r"docker\.io/library/python:[0-9.]+-alpine[0-9.]+@sha256:[0-9a-f]{64}", versions["image"])
     assert "env" not in versions and "envFrom" not in versions, "no token, no environment: it reads two files and pushes"
+    assert not set(versions) & {"serviceAccountName", "volumeDevices", "ports"} and pod["automountServiceAccountToken"] is False
     own = versions["securityContext"]
     assert own["allowPrivilegeEscalation"] is False and own["readOnlyRootFilesystem"] is True and own["capabilities"] == {"drop": ["ALL"]}
+    # The report alone is shared (TASK-131 review): Renovate's base directory (clones, cache) never reaches versions.
     assert {m["name"]: (m["mountPath"], m.get("readOnly")) for m in versions["volumeMounts"]} == {
-        "config": (mounts["config"], True), "work": (mounts["work"], True)}, "reads the report, writes nothing"
+        "config": (mounts["config"], True), "report": (mounts["report"], True)}, "reads the report, writes nothing"
+    assert env["RENOVATE_BASE_DIR"].startswith(mounts["work"]) and not mounts["report"].startswith(mounts["work"])
+    assert volumes["report"] == {"name": "report", "emptyDir": {"sizeLimit": "64Mi"}}
+    assert f"reportPath: '{mounts['report']}/report.json'," in (DIR / "config.js").read_text()
     assert versions["resources"]["limits"]["memory"]
     (config,) = [o for o in objects if o["kind"] == "ConfigMap"]
     assert config["metadata"]["name"] == "renovate-config" and set(config["data"]) == {"config.js", "versions.py", "components.json"}
