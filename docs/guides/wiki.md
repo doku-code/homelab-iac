@@ -57,7 +57,8 @@ harness's command with the template's environment to show the token never arrive
   bulk (`docs/knowledge-map.md`, `docs/dashboard.md`). Only files Git tracks: an untracked file or anything under `.local/` is never
   read. Only regular files: a symbolic link (mode 120000, or a link on disk), a submodule, a path through a link or
   out of the repository, a document over 1 MB or not UTF-8 is left out and named in the job's log. This holds for
-  the SDK repositories too, whose content the export does not review.
+  the SDK repositories too, whose content the export does not review. What Wiki.js renders otherwise than Forgejo
+  (Mermaid, tables, pipes in code cells) is written in the wiki's form; see "Verifying the rendered pages".
 - **SDK repositories**: every repository of the [registry](../architecture/dokulab-program.md#registry) whose status
   column has `public` as one of its comma-separated parts and whose version cell names a release tag and its commit
   (`vX.Y.Z (commit <40-character hash>)`): its tracked Markdown at that tag (README, CHANGELOG, module READMEs; not `tests/` or
@@ -174,7 +175,7 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `not-rendered` | the page has no stored render |
 | `render` | the stored render's headings, table cells (their words), code blocks (exact text) or link targets differ from the export: stale, or the Markdown rendered otherwise than meant |
 | `table-as-text`, `fence-as-text`, `frontmatter-as-text` | a table left as pipe text, a fenced block left as backticks, front matter shown as text |
-| `mermaid-not-drawn` | a Mermaid fence left as its source: Wiki.js draws one only inside a `::block-diagram` block, which the export does not write |
+| `mermaid-not-drawn` | a Mermaid fence outside a diagram block, or the block's markers shown as text. The diagram itself is drawn in the reader's browser, so this proves the block form is stored, not the drawing |
 | `unresolved-link` | a link in the render that leads to no page of the wiki |
 
 The defect kinds are those the export can produce; it writes no image and no admonition, and `tests/wiki.py` fails
@@ -191,9 +192,31 @@ without the extension it reports every page `not-rendered`: that is the finding,
 not check styling, the diagrams a block draws, the navigation or search, pages deeper than ten levels in the extra
 check (they are read by path but not listed), or access rights (it reads as the administrator; guests are denied).
 
-Seen by running this repository's export through markdown-it 14 (2026-12-08): with the site setting `multimdTable`,
-two tables separated by one blank line merge into one (3 pages); without it, a `|` inside a code span splits a cell
-(1 page). `verify` reports either as `render` on those pages.
+**After a pull.** The stored source changes at the import; the render lands when the queue has rendered the page,
+one page at a time through one browser (up to 30 s a page before it gives up on it). Until then a page shows its
+previous render (`render`) or, if new, none (`not-rendered`). The render carries no timestamp, so one run cannot tell
+stale from wrong: while the wiki runs jobs, the summary line says so ("renders may still be queued"); a difference
+that is still there once no job runs is wrong.
+
+**First live run (2026-12-08, export of 815cf6bb, 154 pages, 8 s):** every page had a stored render; 13 differed,
+the two kinds the Wiki.js source predicted: ten pages kept their Mermaid fence as code, and on three pages two tables
+merged into one (the site's `multimdTable` setting, on by default, continues a table across a blank line). The export
+now writes those in the wiki's own forms (`for_the_wiki` in `scripts/wiki-export.py`, the exported tree only; the
+repository's Markdown stays GFM for Forgejo):
+
+- a Mermaid fence inside a diagram block: `::block-diagram`, the fence unchanged, `::`;
+- between two tables that only blank lines separate, the line `[//]: # (end of table)`: a reference definition, which
+  ends a table under either table setting and renders as nothing (no HTML needed);
+- a code span holding a `|` in a table row as `<code>…</code>` with its punctuation as character references: one
+  cell holding `|` under either table setting (GFM splits a bare `|` and MultiMarkdown shows an escaped one with its
+  backslash). This needs the setting `allowHTML`, on by default; without it the tags would show and `verify` reports
+  the cell. One page had bare pipes in such a span, which split the cell on Forgejo too: fixed in
+  [the OpenProject guide](openproject.md) (check 3 of the post-deployment table).
+
+The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
+`^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with
+the wiki's pipeline (markdown-it 15.0.3, markdown-it-mdc 0.2.12, markdown-it-multimd-table 4.2.3, the site's
+defaults) gives the old tree's 13 differences and none for the new one, with the setting on or off.
 
 ## Read access and sensitive content
 

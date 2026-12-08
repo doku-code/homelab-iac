@@ -16,6 +16,7 @@ Signs in as the wiki's local administrator: WIKI_ADMIN_PASSWORD (store path /wik
 SSO_WIKI_CLIENT_SECRET (store path /authentik). Nothing secret is printed. Running `configure` again changes
 only what differs.
 """
+import html
 import html.parser
 import http.cookiejar
 import json
@@ -249,7 +250,8 @@ KINDS = {
     "table-as-text": "a table left as pipe text",
     "fence-as-text": "a fenced block left as backticks",
     "frontmatter-as-text": "front matter shown as text",
-    "mermaid-not-drawn": "a Mermaid block left as its source (no diagram block around it)",
+    "mermaid-not-drawn": "a Mermaid fence outside a diagram block, or the block's markers shown as text (the diagram itself is drawn "
+                         "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
 }
 
@@ -273,7 +275,8 @@ def plain(text):
     """Markdown inline text, roughly as the render shows it: link labels, and no raw HTML tag outside a code span. What is
     compared is only its letters and numbers (words), so emphasis, escapes and autolink brackets do not count."""
     parts = re.split(r"(`+[^`]*`+)", MD_LINK.sub(lambda m: m.group(1), text))
-    text = "".join(part if part.startswith("`") else re.sub(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>", "", part) for part in parts)
+    text = "".join(part if part.startswith("`") else html.unescape(re.sub(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>", "", part))
+                   for part in parts)
     return " ".join(text.split())
 
 
@@ -487,7 +490,7 @@ def defects(path, render, pages):
         found.append("fence-as-text")
     if "editor: markdown" in text or (re.search(r"(?m)^\s*title: ", text) and re.search(r"(?m)^\s*published: ", text)):
         found.append("frontmatter-as-text")
-    if not all(render.mermaid):
+    if not all(render.mermaid) or re.search(r"(?m)^\s*::+block-", text):
         found.append("mermaid-not-drawn")
     unresolved = sorted({t for t in (link_target(path, h) for h in render.hrefs) if t is not None and t not in pages})
     if unresolved:
@@ -554,6 +557,11 @@ def verify(wiki, tree):
     pages_differing = len({d[0] for d in differences})
     summary = (f"wiki-verify: export of {commit}: {len(exported_pages)} pages, the wiki lists {len(listed)}; stored source and stored "
                f"render checked (not a browser view): {'no difference' if not differences else f'{pages_differing} page(s) differ, {len(differences)} difference(s)'}")
+    # A render lands after the import, one page at a time (the render queue): while the wiki runs jobs, a `render` or
+    # `not-rendered` difference may be one not yet replaced. Once none runs, what still differs is wrong, not stale.
+    active = int((wiki.call("GET", "/_api/system/info") or {}).get("activeWorkers") or 0)
+    if active and any(kind in ("render", "not-rendered") for _, kind, _ in differences):
+        summary += f"; {active} wiki job(s) running, renders may still be queued: run again when none runs"
     return summary, differences
 
 

@@ -22,6 +22,8 @@ that branch's content:
   matter names are linked under it (a page of the wiki, or the record on Forgejo);
 - links between documents become wiki paths, links to anything else of a repository become links to the file
   on Forgejo;
+- what the wiki renders otherwise than Forgejo is written in its own form (for_the_wiki): a Mermaid fence inside a
+  diagram block, two adjacent tables kept apart, a pipe in a code span of a table cell as an HTML code element;
 - `.wiki-export.json` records what was exported from which commit (the wiki never reads a file whose name
   starts with a dot); the scheduled check windmill/f/wiki/freshness.py compares it with main.
 
@@ -604,6 +606,67 @@ def portal(site, home, members, statuses=None):
     return front_matter("DokuLab documentation", "Portal of the DokuLab documentation, generated from Git", ["index", "home"], {}) + "\n".join(lines) + "\n"
 
 
+# What the wiki's renderer needs that Forgejo does not (Wiki.js 3.5.0, docs/reference/external/wiki-js-3-5-git-storage-
+# navigation-and-metrics.md). Applied to the exported tree only: the repository's Markdown stays the GFM Forgejo renders.
+# - A Mermaid fence is drawn only as the body of a diagram block (frontend/src/renderers/shared.js:323-331, blocks/
+#   block-diagram/component.js): `::block-diagram`, the fence unchanged, then `::` (the block fence frontend/src/helpers/
+#   blocks.js:126-127 and 188-190 write for a block whose template holds no `::`).
+# - Two tables apart only by blank lines are one table to the MultiMarkdown plugin the site setting `multimdTable` turns
+#   on (multibody): a reference definition between them ends the first whatever the setting, and renders as nothing.
+# - A pipe in a code span of a table row splits the cell in GFM unless escaped, and stays escaped (`\|`) with the
+#   MultiMarkdown plugin: written as an HTML code element whose punctuation is character references, it is one cell
+#   holding `|` either way (the site setting `allowHTML`, on by default).
+DIAGRAM_BLOCK = ("::block-diagram", "::")
+TABLE_SEPARATOR = "[//]: # (end of table)"
+WIKI_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+CODE_SPAN = re.compile(r"(?<!\\)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+
+
+def code_element(match):
+    code = match.group(2).replace("\\|", "|")
+    if "|" not in code:
+        return match.group(0)
+    # Every character but letters, digits and spaces as a character reference: inside an HTML element the text is still
+    # Markdown (emphasis, links) and MDC (`{...}` inline props), and a decoded character is never syntax.
+    return "<code>" + "".join(c if c.isalnum() or c == " " else f"&#{ord(c)};" for c in code) + "</code>"
+
+
+def for_the_wiki(text):
+    """A page's Markdown in the forms this wiki renders as meant (see above); fenced code is left as it is."""
+    out, fence, block, last_row, opened = [], None, False, None, 0
+    for line in text.split("\n"):
+        opening = WIKI_FENCE.match(line)
+        if fence:
+            out.append(line)
+            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not opening.group(2).strip():
+                fence = None
+                if block:
+                    out.append(DIAGRAM_BLOCK[1])
+                    block = False
+            continue
+        if opening:
+            fence = opening.group(1)
+            block = opening.group(2).strip().split(" ")[0].split("{")[0] == "mermaid" and not line.startswith(" ")
+            if block:
+                opened = len(out)
+                out.append(DIAGRAM_BLOCK[0])
+            out.append(line)
+            last_row = None
+            continue
+        if TABLE_ROW.match(line):
+            if last_row is not None and last_row < len(out) - 1:
+                out[last_row + 1:] = ["", TABLE_SEPARATOR, ""]
+            out.append(CODE_SPAN.sub(code_element, line))
+            last_row = len(out) - 1
+            continue
+        if line.strip():
+            last_row = None
+        out.append(line)
+    if block:  # a fence left open runs to the end of the page: a closing marker would land inside it, so no block
+        del out[opened]
+    return "\n".join(out)
+
 def check_sensitive(name, text):
     for what, pattern in SENSITIVE:
         if pattern.search(text):
@@ -764,6 +827,7 @@ def build(out, repositories=(), root=ROOT):
         written[f"domains/{slug}.md"] = domain_page(slug, site, items)
     written["domains.md"] = domains_index(members)
     written["README.md"] = portal(site, home, members, registry_status(root))
+    written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
     written[MANIFEST] = json.dumps({

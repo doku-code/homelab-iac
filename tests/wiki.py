@@ -964,8 +964,11 @@ class RenderedWiki(FakeWiki):
         super().__init__()
         self.held = pages  # path -> {"title", "content", "render"}
         self.reads = []
+        self.active = 0  # jobs the wiki runs (the render queue's drain among them)
 
     def send(self, method, path, body=None, expect=(200,)):
+        if method == "GET" and path == "/_api/system/info":
+            return {"pagesTotal": len(self.held), "activeWorkers": self.active}
         if method == "GET" and path.startswith("/_api/sites/site-1/tree?"):
             query = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
             assert query["types"] == "page" and int(query["depth"]) == admin.TREE_DEPTH
@@ -1009,6 +1012,21 @@ VERIFY_CASES = {
     "docs/renamed": ("Text.", ("Old name", "Text.", "<p>Text.</p>"), {"title"}),
     "docs/missing": ("Text.", None, {"missing"}),
     "docs/extra": (None, ("Extra", "Made in the wiki.", "<p>Made in the wiki.</p>"), {"extra"}),
+    # What the export writes now (export.for_the_wiki), as Wiki.js 3.5.0 stores its render: accepted.
+    "docs/diagram": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Diagram", None,
+                     '<block-diagram>\n<pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre></block-diagram>'), set()),
+    "docs/apart": (export.for_the_wiki("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |"), ("Apart", None,
+                   "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>"
+                   "<table><thead><tr><th>B</th></tr></thead><tbody><tr><td>2</td></tr></tbody></table>"), set()),
+    "docs/piped": (export.for_the_wiki("| A | B |\n|---|---|\n| `text\\|json` | `{a|b}` |"), ("Piped", None,
+                   "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>text|json</code></td>"
+                   "<td><code>{a|b}</code></td></tr></tbody></table>"), set()),
+    # The old forms, as the live run of 2026-12-08 found them: refused.
+    "docs/merged": ("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |", ("Merged", None,
+                    "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>B</td></tr>"
+                    "<tr><td>---</td></tr><tr><td>2</td></tr></tbody></table>"), {"render"}),
+    "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
+                      '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
 
 
@@ -1034,7 +1052,8 @@ def verify_command():
     # A table as the export means it: a pipe escaped or in a code span stays in its cell; short rows are padded.
     assert admin.table_cells("| `a|b` | c\\|d | e |") == [" `a|b` ", " c\\|d ", " e "]
     assert admin.markdown_items("| A | B |\n|---|---|\n| 1 |\n\n| C |\n|---|\n| --- |")["cells"] == ["A", "B", "1", "", "C", "---"]
-    held = lambda cases: {p: dict(zip(("title", "content", "render"), w)) for p, (_, w, _) in cases.items() if w}  # noqa: E731
+    held = lambda cases: {p: dict(zip(("title", "content", "render"), (w[0], b if w[1] is None else w[1], w[2])))  # noqa: E731
+                          for p, (b, w, _) in cases.items() if w}
     with mock.patch.object(admin, "TREE_LIMIT", 2), tempfile.TemporaryDirectory(prefix="wiki-verify-test-") as directory:
         clean = {p: VERIFY_CASES[p] for p in ("home", "docs/a")}
         verify_tree(Path(directory) / "clean", clean)
@@ -1052,16 +1071,23 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 7, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 9, "only reads; the tree is paged until a short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "11 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "13 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
         stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
         assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
+
+        assert "may still be queued" not in summary
+        wiki.active = 1
+        assert admin.verify(wiki, Path(directory) / "all")[0].endswith("1 wiki job(s) running, renders may still be queued: run again when none runs")
+        wiki = RenderedWiki(held(clean))
+        wiki.active = 1
+        assert "queued" not in admin.verify(wiki, Path(directory) / "clean")[0], "said only when a render differs"
 
         verify_tree(Path(directory) / "count", clean, count=3)
         assert admin.verify(RenderedWiki(held(clean)), Path(directory) / "count")[1] == [(".wiki-export.json", "manifest", {"manifest": 3, "files": 2})]
@@ -1084,6 +1110,22 @@ def verify_command():
     assert "wiki-admin.py verify" in make and "APPROVED" not in make and "WIKI_ADMIN_PASSWORD" not in make, "a read; the password from the environment"
 
 
+def wiki_forms():
+    """export.for_the_wiki (TASK-111): the forms Wiki.js 3.5.0 renders as meant, and nothing else changed."""
+    form = export.for_the_wiki
+    assert form("a\n\n```mermaid\nflowchart TB\n  a --> b\n```\n\nb") == "a\n\n::block-diagram\n```mermaid\nflowchart TB\n  a --> b\n```\n::\n\nb"
+    assert form("```` mermaid {title=\"x\"}\nx\n```\n````") == "::block-diagram\n```` mermaid {title=\"x\"}\nx\n```\n````\n::", "info string and fence kept"
+    for kept in ("````md\n```mermaid\nx\n```\n````", "  ```mermaid\n  x\n  ```", "```mermaid\nx", "```sh\n| a |\n\n| b |\n```",
+                 "```sh\n| `a|b` |\n```", "| A |\n|---|\n| 1 |\n\ntext\n\n| B |\n|---|\n| 2 |", "| `a` | b \\| c |"):
+        assert form(kept) == kept, kept  # inside a fence, indented (a list's), left open; tables apart; no pipe in code
+    assert form("| A |\n|---|\n| 1 |\n\n| B |\n|---|\n| 2 |") == "| A |\n|---|\n| 1 |\n\n[//]: # (end of table)\n\n| B |\n|---|\n| 2 |"
+    assert form("| A |\n|---|\n| 1 |\n\n\n\n| B |") == "| A |\n|---|\n| 1 |\n\n[//]: # (end of table)\n\n| B |", "blank lines collapse"
+    assert form("| `text\\|json` | ``a|b`` | `x` |") == "| <code>text&#124;json</code> | <code>a&#124;b</code> | `x` |"
+    assert form("| `{a_b|[c]*}` and `|` and `x_y` |") == "| <code>&#123;a&#95;b&#124;&#91;c&#93;&#42;&#125;</code> and <code>&#124;</code> and `x_y` |", \
+        "punctuation as references: inside an HTML element the text is still Markdown and MDC"
+    assert "for_the_wiki" in (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1], "applied to every page of the tree"
+
+
 def export_as_verify_reads(out, files):
     """verify reads an exported tree as the wiki imports it: every page at its path, the title its heading, the source
     without the front matter; and the export writes no construct whose defect verify does not look for."""
@@ -1093,8 +1135,15 @@ def export_as_verify_reads(out, files):
         title, source = admin.expected(raw)
         assert title == yaml.safe_load(raw.split("---\n", 2)[1])["title"] and not source.startswith(("---", "# ")), path
         admin.markdown_items(source)
-        assert not re.search(r"!\[[^\]]*\]\(|^ {0,3}(?:> ?)?\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]|^:::|^::block-", source, re.M), \
+        assert not re.search(r"!\[[^\]]*\]\(|^ {0,3}(?:> ?)?\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]|^:::|^::block-(?!diagram$)", source, re.M), \
             f"{path}: an image, admonition or block: add its defect kind to wiki-admin.py KINDS"
+        lines = source.split("\n")
+        mermaid = [i for i, line in enumerate(lines) if re.match(r"^ {0,3}```+\s*mermaid\b", line)]
+        assert all(i and lines[i - 1] == "::block-diagram" for i in mermaid), f"{path}: a Mermaid fence outside a diagram block"
+        assert lines.count("::block-diagram") == lines.count("::") == len(mermaid), f"{path}: a diagram block without its fence"
+        rows = [i for i, line in enumerate(lines) if admin.PIPE_ROW.match(line)]
+        assert not [i for a, i in zip(rows, rows[1:]) if i - a > 1 and not "".join(lines[a + 1:i]).strip()], f"{path}: two tables only blank lines apart"
+        assert not [line for line in lines if admin.PIPE_ROW.match(line) and any("|" in m.group(2) for m in export.CODE_SPAN.finditer(line))], f"{path}: a pipe in a code span of a cell"
 
 
 def main():
@@ -1108,6 +1157,7 @@ def main():
     registry_and_repositories()
     windmill_freshness()
     configuration()
+    wiki_forms()
     verify_command()
     documentation_maps()
     forgejo_wiki_retired()
@@ -1117,8 +1167,8 @@ def main():
           "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "
           "documents (never a link, an oversized or a binary file) and no credential-shaped text, removals and renames as one commit on top of the last export, never over a newer export, freshness "
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
-          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; verify finds each "
-          "difference of the stored pages and renders from the export and only reads; documentation maps equal to "
+          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; the export in the forms the wiki renders (Mermaid in a diagram "
+          "block, tables kept apart, pipes in code cells); verify finds each difference of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
 
