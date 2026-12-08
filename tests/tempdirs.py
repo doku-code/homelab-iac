@@ -192,7 +192,8 @@ def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str], list[s
     """(exit status, stdout, stderr, processes left 1 s after the child's exit, controls that did not survive) of one
     run of REAPER_CHILD. The reaper must also spare (TASK-122 review, major 3): a process whose working directory is a
     sibling of the run's directory with a longer name (the "/" boundary), one in this test's own process group started
-    before the child (a process the run did not start), and one the child starts with its mark plus "0"."""
+    before the child (a process the run did not start), one started before the child in the run's directory itself
+    (major 2: older than the scope), and one the child starts with its mark plus "0"."""
     run_dir = base / f"reaper-{mode}"
     run_dir.mkdir()
     sibling = run_dir.with_name(run_dir.name + "0")
@@ -202,7 +203,9 @@ def reaper_case(base: Path, mode: str) -> tuple[int, str, str, list[str], list[s
     env.pop("TEST_PROCESS_MARK", None)
     plain = {k: v for k, v in os.environ.items() if k != "TEST_PROCESS_MARK"}
     controls = {"sibling directory": subprocess.Popen(["sleep", "120"], cwd=sibling, env=plain),
-                "own group, started before": subprocess.Popen(["sleep", "120"], cwd=base, env=plain)}
+                "own group, started before": subprocess.Popen(["sleep", "120"], cwd=base, env=plain),
+                # a shell or editor someone opened in the run's directory before the run (major 2)
+                "in the run's directory, started before": subprocess.Popen(["sleep", "120"], cwd=run_dir, env=plain)}
     control_file = base / f"reaper-{mode}.control"
     child = subprocess.Popen([sys.executable, str(base / "reaper_child.py"), mode, str(run_dir), str(control_file)],
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)

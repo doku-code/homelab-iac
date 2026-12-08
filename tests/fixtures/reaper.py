@@ -60,6 +60,26 @@ def _environ_mark(pid: int) -> str | None:
     return None
 
 
+def _stat(pid: int) -> list[str]:
+    """/proc/<pid>/stat's fields from the state on (field 3 at index 0), split after the LAST ")": the command name in
+    parentheses before it may itself contain spaces and parentheses."""
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+
+
+def _starttime(pid: int) -> int | None:
+    """Field 22: when the process started, in clock ticks since boot."""
+    try:
+        return int(_stat(pid)[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def now() -> int:
+    """This moment on the scale of field 22 (CLOCK_BOOTTIME in clock ticks; no /proc/uptime, hidden under
+    ProcSubset=pid). A process that started in the same tick just before counts as started after: at most one tick."""
+    return int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
+
+
 def _paths(pid: int):
     """The working directory and the open files of a process (a removed one keeps its path, with " (deleted)")."""
     with contextlib.suppress(OSError):
@@ -74,18 +94,22 @@ def _below(path: str, roots: list[str]) -> bool:
     return any(path == root or path.startswith(root + "/") or path == root + " (deleted)" for root in roots)
 
 
-def find(mark: str | None = None, roots=(), groups=(), pids=()) -> list[int]:
+def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | None = None) -> list[int]:
     """The processes of this account, this one and its ancestors aside, that carry MARK in the environment they were
     started with (equal to `mark` or below it: "<mark>.<n>"), that are in one of `groups` or `pids`, or that have their
     working directory or an open file below `roots`. A process forked without exec (a pool worker) shows the
-    environment of the program it forked from: it is found by its pid or group, not by the mark."""
+    environment of the program it forked from: it is found by its pid or group, not by the mark.
+    With `since` (now() when the scope opened), the pid, group and directory selectors match only a process that
+    started at or after it (TASK-122 review, major 2): a shell, an editor or another session that was already in the
+    directory or the group is never the run's. The mark needs no such filter: it is made of this run's pid and random
+    bytes when install() runs, so only a process started by the run after that can carry it."""
     roots = [os.path.realpath(r) for r in roots]
     groups, pids = set(groups), set(pids)
     skip, pid = set(), os.getpid()
     while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
         skip.add(pid)
         try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            pid = int(_stat(pid)[1])
         except (OSError, ValueError, IndexError):
             break
     found = []
@@ -93,7 +117,8 @@ def find(mark: str | None = None, roots=(), groups=(), pids=()) -> list[int]:
         if not name.isdigit() or int(name) in skip or not _mine(int(name)):
             continue
         pid = int(name)
-        if pid in pids and not _zombie(pid):
+        recent = since is None or (_starttime(pid) or -1) >= since
+        if pid in pids and recent and not _zombie(pid):
             found.append(pid)
             continue
         value = _environ_mark(pid) if mark else None
@@ -101,21 +126,21 @@ def find(mark: str | None = None, roots=(), groups=(), pids=()) -> list[int]:
             found.append(pid)
             continue
         with contextlib.suppress(OSError):
-            if groups and os.getpgid(pid) in groups:
+            if groups and recent and os.getpgid(pid) in groups:
                 found.append(pid)
                 continue
-        if roots and any(_below(p, roots) for p in _paths(pid)):
+        if roots and recent and any(_below(p, roots) for p in _paths(pid)):
             found.append(pid)
     return found
 
 
-def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE) -> list[int]:
+def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE, since: int | None = None) -> list[int]:
     """TERM to every process find() names, KILL after `grace` seconds to those still there, repeated until none is
     found (a process may start another while it is being stopped). Returns the pids signalled."""
     signalled: list[int] = []
     deadline = time.monotonic() + grace
     for _ in range(50):
-        found = [pid for pid in find(mark, roots, groups, pids) if not _zombie(pid)]
+        found = [pid for pid in find(mark, roots, groups, pids, since) if not _zombie(pid)]
         if not found:
             break
         late = time.monotonic() >= deadline
@@ -179,6 +204,7 @@ def checked_root(root) -> str:
 class Scope:
     def __init__(self, mark: str, roots):
         self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], set(), set()
+        self.since = now()  # what was there before the scope opened is never its
 
     def adopt(self, pid: int) -> None:
         """A process left alive on purpose: its process group when that is not this process's own, and the pid,
@@ -189,7 +215,7 @@ class Scope:
                 self.groups.add(os.getpgid(pid))
 
     def reap(self) -> list[int]:
-        return reap(self.mark, self.roots, self.groups, self.pids)
+        return reap(self.mark, self.roots, self.groups, self.pids, since=self.since)
 
 
 def _children() -> set[int]:
@@ -294,17 +320,18 @@ def run(argv, *, timeout: float | None = None, check: bool = False, input=None, 
         kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
     if input is not None:
         kwargs["stdin"] = subprocess.PIPE
+    since = now()
     proc = subprocess.Popen(argv, env=env, start_new_session=True, **kwargs)
     try:
         stdout, stderr = proc.communicate(input, timeout=timeout)
     except BaseException:
-        reap(mark, groups={proc.pid})
+        reap(mark, groups={proc.pid}, since=since)
         with contextlib.suppress(Exception):
             proc.communicate(timeout=GRACE)
         raise
     finally:
         if proc.poll() is not None:
-            reap(mark, groups={proc.pid}, grace=0.5)  # what the child left in its group or session on success too
+            reap(mark, groups={proc.pid}, grace=0.5, since=since)  # what the child left in its group or session on success too
     result = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
     if check:
         result.check_returncode()
