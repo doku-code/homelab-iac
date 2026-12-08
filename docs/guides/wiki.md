@@ -359,6 +359,21 @@ scripts/secrets.py run /wiki -- make wiki-theme                               # 
 9. The login page: forced dark, charcoal header, grey primary button with a white label, upstream background image.
 10. Profile → Appearance → Light: the page switches to the light palette and stays readable. Set it back to *Site*.
 
+**Code blocks and table heads, as upstream draws them (checked in 3.8.1's `css/_page-contents.scss` and `App.vue`):**
+
+- `codeBlocksTheme` stays empty on purpose. With a name, `App.vue` (`applyCodeBlocksTheme`) injects that
+  highlight.js theme inside `.page-contents`, where it wins over the fallback palette by coming later. With none,
+  nothing is injected and the fallback palette paints the tokens (`.hljs-comment`, `.hljs-keyword`, … in
+  `_page-contents.scss`) from the `--content-code-*` properties the adapter sets from the tokens (`theme.css`:
+  comment and meta `fg-muted`, keyword `series-6`, string `series-3`, number and type `series-2`, title `series-4`,
+  attribute `series-1`, addition `success`). No highlight.js theme is the palette, so any name would replace it. A
+  reader with a colour-vision setting gets `github` whatever the site says (upstream, `App.vue`).
+- A table head's cells are transparent on purpose. `_page-contents.scss` paints the head as one bar on `thead`
+  (`--content-table-head`, a gradient to `--content-table-head-grade`) and sets `thead th { background-color:
+  transparent }` so that the cells do not tint over it, column by column. The adapter sets both to `surface-active`
+  and the head's text to `fg`. So `th` reads `rgba(0, 0, 0, 0)` and `thead` holds the colour; only a row header in the
+  body (HTML, which the export does not write) keeps a `th` wash of its own. `make wiki-browser-check` reads `thead`.
+
 **Not themed, and why:**
 
 - **The administration** (`/_admin`): `App.vue` gives it fixed brand colours (`ADMIN_COLORS`, a blue, a green and
@@ -377,6 +392,11 @@ scripts/secrets.py run /wiki -- make wiki-theme                               # 
   DokuLab mark exists, it goes up through `PUT /_api/sites/{site}/images/{logo|favicon}` in the same tool.
 - **Fixed state colours** (`--q-positive`, `--q-negative`, used by notifications): fixed in `App.vue`, with no
   setting for them.
+- **The top bar's icon buttons** (`components/HeaderNav.vue`, 3.8.1): each button names a Quasar colour in its
+  template: New page `la:plus-circle` `blue-4`, Library `mdi:museum-outline` `positive`, Inbox `mdi:inbox-full`
+  `amber` (its badge `negative`), Administration `la:tools` `pink`; search, appearance and sign-in are `white`. A
+  `color` prop is a Quasar class (`text-blue-4`, …), not a theme setting or a custom property, and those classes are
+  not stable selectors: upstream's choice, as for the administration.
 - **The font**: Geist is not shipped by Wiki.js and is not loaded from elsewhere, so Inter stands in.
 
 ## Read access and sensitive content
