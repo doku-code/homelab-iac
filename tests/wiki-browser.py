@@ -356,7 +356,12 @@ def driven():
         def __exit__(self, *exc):
             return False
 
+        def setsockopt(self, level, option, value):
+            self.reuse = (level, option, value) == (check.socket.SOL_SOCKET, check.socket.SO_REUSEADDR, 1)
+
         def bind(self, address):
+            # A run in a row: the earlier run's closed connections must not read as a taken port.
+            assert getattr(self, "reuse", False), "free() must bind with SO_REUSEADDR"
             Probe.bound.append(address)
             if Probe.taken:
                 raise OSError(98, "Address already in use")
