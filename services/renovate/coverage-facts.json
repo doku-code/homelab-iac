@@ -587,7 +587,8 @@
   ]
  },
  "extraction": {
-  "as_of": "2026-12-08",
+  "as_of": "2026-12-08T03:22Z",
+  "commit": "6f058292136e53b2a5f807104bbe831386ebf399+local changes",
   "deps": [
    {
     "currentValue": "v6.0.0",
@@ -1851,10 +1852,93 @@
     "updates": []
    }
   ],
-  "source": "local dry run of Renovate 45.14.1 (platform local, lookup only, the shared preset v1.1.0 inlined, no token for GitHub, as in the live run)"
+  "fingerprints": {
+   ".forgejo/workflows/harness-docs-validate.yml": "74eb2904f1b93669",
+   ".forgejo/workflows/harness-wiki-publish.yml": "e3139eb82baeadc1",
+   ".forgejo/workflows/publish-ci-base.yml": "a755eb704e399e95",
+   ".forgejo/workflows/validate.yml": "4d2ecda1070d3810",
+   "Makefile": "031828292225862b",
+   "ansible/requirements.yml": "eca588cda0edbd4c",
+   "ansible/roles/adguard_home/defaults/main.yml": "a41dba94aa114350",
+   "ansible/roles/authentik/defaults/main.yml": "50527b2b68b67aad",
+   "ansible/roles/deploy_runner/defaults/main.yml": "0538b320298ff360",
+   "ansible/roles/edge_proxy/defaults/main.yml": "9e8614849234114a",
+   "ansible/roles/forgejo_runner/defaults/main.yml": "9f536292a219341f",
+   "ansible/roles/k3s/defaults/main.yml": "f30f3358593a8700",
+   "ansible/roles/observability/defaults/main.yml": "5df11c9e37c3ea66",
+   "ansible/roles/pbs/defaults/main.yml": "a5b6b7b1b5e654e1",
+   "ansible/roles/phase_console/defaults/main.yml": "47a98f6a86df9b2b",
+   "ansible/roles/vaultwarden/defaults/main.yml": "e4f94b8751ee5d64",
+   "ansible/vars/k3s-stage-a.yml": "f6fda305445098b2",
+   "ansible/vars/media.yml": "2e2ff97fdf2fec05",
+   "collections/requirements.yml": "ea6fd597eb463c13",
+   "gitops/stage-a/bootstrap/gotk-components.yaml": "88414d7a3d4670b7",
+   "requirements-controller.txt": "ced1e33a38e00723",
+   "requirements-doku.txt": "1b1c386e1b1325cf",
+   "services/argocd/apps/headlamp.yaml": "1b6aad7ca4c741f9",
+   "services/argocd/apps/ingress.yaml": "2c1cdd9b915dfdfa",
+   "services/argocd/apps/monitoring.yaml": "a128652e38d87f91",
+   "services/argocd/apps/netbox.yaml": "c3653ab886fad595",
+   "services/argocd/apps/openproject.yaml": "847cd79f96c6601b",
+   "services/argocd/apps/storage.yaml": "13e769ef4af0cdce",
+   "services/argocd/apps/wiki.yaml": "b26a243286e505cf",
+   "services/argocd/apps/windmill.yaml": "f4c187f4ee57b3b2",
+   "services/ci-images/base/Dockerfile": "aa3ea96af8e55b5f",
+   "services/homepage/deployment.yaml": "a801a0e1550565ac",
+   "services/monitoring/compose.yml": "9d2c3b50b9510b4b",
+   "services/netbox/access.yaml": "d06d64fa0ca2cbd3",
+   "services/netbox/values.yaml": "2685f14df8b79de1",
+   "services/observability/truenas.yaml": "b278e79b5537430b",
+   "services/openproject/values.yaml": "e6593438805fa07f",
+   "services/pbs/pbs.yaml": "1c30342119b6ac39",
+   "services/plane/kustomization.yaml": "245fd03753b9e3d9",
+   "services/plane/mirror/cronjob.yaml": "7fbbc089d0dad14b",
+   "services/plane/mirror/verify.yaml": "22b1e0b769a04b1e",
+   "services/plane/values.yaml": "31793b476f86e341",
+   "services/renovate/cronjob.yaml": "b50c84605cea4fba",
+   "services/truenas/apps/qbit-vpn.yaml": "f22f3c3b7160dd40",
+   "services/wiki/values.yaml": "5e16c103f173bd44",
+   "services/windmill/compose.yml": "aa2ba3f1d2bae206",
+   "terraform/modules/headless-vm/main.tf": "330bdba0e21a4fd2",
+   "terraform/modules/media-datastore/main.tf": "461c23eeb9edb695",
+   "terraform/stacks/authentik/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/ci-disposable/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/ci-runner-pool/main.tf": "d441f6e9acd9fcef",
+   "terraform/stacks/ci-runner-pool/versions.tf": "771261edd9af6173",
+   "terraform/stacks/ci-runner/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/deb13-monitoring/versions.tf": "ca311738e53429af",
+   "terraform/stacks/deploy-runner/main.tf": "05fd4e70026c2920",
+   "terraform/stacks/deploy-runner/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/disposable-vm/main.tf": "523ce9aa71936fdd",
+   "terraform/stacks/disposable-vm/versions.tf": "6ff5fd654e66f298",
+   "terraform/stacks/dns/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/edge/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/home-assistant/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/k3s/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/media/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/observability/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/phase/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/postgresql/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/pve-compute-forgejo-runner-migration/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-compute-forgejo-runner/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-core-garage/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-core-tfstate/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-core-windmill/main.tf": "052adbba33176639",
+   "terraform/stacks/pve-lab-controller/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-lab-k3s/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-lab-workstations/versions.tf": "ca311738e53429af",
+   "terraform/stacks/pve-management-control/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/pve-media-storage/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/pve-media/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/pve-tailscale-routers/versions.tf": "ca311738e53429af",
+   "terraform/stacks/storage/versions.tf": "55889850dad0dbff",
+   "terraform/stacks/vaultwarden/versions.tf": "55889850dad0dbff",
+   "tools/agent-harness/pyproject.toml": "bbc1a3451763ae6d"
+  },
+  "source": "local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token)"
  },
  "live": {
-  "as_of": "2026-12-08T01:07Z (every container in k3s)",
+  "as_of": "2026-12-08T01:07Z",
   "images": [
    {
     "namespace": "plane",
@@ -1892,11 +1976,6 @@
     "version": "sha256:084fb554292d"
    },
    {
-    "namespace": "",
-    "repository": "docker.io/library/python",
-    "version": "3.13.18-alpine3.24"
-   },
-   {
     "namespace": "monitoring",
     "repository": "docker.io/library/python",
     "version": "3.13.18-alpine3.24"
@@ -1915,11 +1994,6 @@
     "namespace": "plane",
     "repository": "docker.io/pgsty/silo",
     "version": "RELEASE.2026-09-16T00-00-00Z"
-   },
-   {
-    "namespace": "",
-    "repository": "docker.io/rancher/klipper-lb",
-    "version": "v0.4.17"
    },
    {
     "namespace": "kube-system",
@@ -2017,11 +2091,6 @@
     "version": "sha256:d0b3f5b944ad"
    },
    {
-    "namespace": "",
-    "repository": "quay.io/cilium/hubble-ui",
-    "version": "sha256:049a80a03585"
-   },
-   {
     "namespace": "kube-system",
     "repository": "quay.io/cilium/hubble-ui-backend",
     "version": "sha256:83b3fc763f3d"
@@ -2047,11 +2116,6 @@
     "version": "v1.21.3"
    },
    {
-    "namespace": "",
-    "repository": "quay.io/prometheus-operator/prometheus-config-reloader",
-    "version": "sha256:a1897c67478b"
-   },
-   {
     "namespace": "monitoring",
     "repository": "quay.io/prometheus/graphite-exporter",
     "version": "v0.17.0"
@@ -2062,45 +2126,31 @@
     "version": "v2.20.0"
    },
    {
-    "namespace": "",
-    "repository": "registry.k8s.io/sig-storage/csi-node-driver-registrar",
-    "version": "v2.17.0"
-   },
-   {
     "namespace": "kube-system",
     "repository": "registry.k8s.io/sig-storage/csi-provisioner",
     "version": "v6.3.0"
    },
    {
-    "namespace": "",
-    "repository": "registry.k8s.io/sig-storage/csi-resizer",
-    "version": "v2.2.1"
-   },
-   {
-    "namespace": "",
-    "repository": "registry.k8s.io/sig-storage/csi-snapshotter",
-    "version": "v8.6.0"
-   },
-   {
-    "namespace": "",
-    "repository": "registry.k8s.io/sig-storage/livenessprobe",
-    "version": "v2.19.0"
-   },
-   {
     "namespace": "kube-system",
     "repository": "registry.k8s.io/sig-storage/livenessprobe",
     "version": "v2.19.0"
-   },
-   {
-    "namespace": "",
-    "repository": "registry.k8s.io/sig-storage/nfsplugin",
-    "version": "v4.13.6"
    },
    {
     "namespace": "kube-system",
     "repository": "registry.k8s.io/sig-storage/snapshot-controller",
     "version": "v8.6.0"
    }
+  ],
+  "omitted": [
+   "docker.io/library/python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+   "docker.io/rancher/klipper-lb@sha256:910944bb0bd94f060a82a56ca1ea1c577d3e49b3473a093a47a985f32e92d94a",
+   "quay.io/cilium/hubble-ui@sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0",
+   "quay.io/prometheus-operator/prometheus-config-reloader@sha256:a1897c67478bc23434534e91ad3855280771196b1daf17144db9dbcb655bef71",
+   "registry.k8s.io/sig-storage/csi-node-driver-registrar@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad",
+   "registry.k8s.io/sig-storage/csi-resizer@sha256:ea1d25e23479000c7e8eeb92d827df66258df4e482ca054c5e7ce3fc0f5c41a5",
+   "registry.k8s.io/sig-storage/csi-snapshotter@sha256:42af0929bcd60a43499825c078a60ff0534e08af8fbeb283aa391be40feb9f3e",
+   "registry.k8s.io/sig-storage/livenessprobe@sha256:06da0d5b8908072f2e4522692aee8dc119fba7247a9658497e1153992cd777e9",
+   "registry.k8s.io/sig-storage/nfsplugin@sha256:40663419bac36836b8e4ef6929199e35920e28f6a74a46892e1c125ea5f0ce0b"
   ]
  }
 }

@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """The dependency coverage inventory (TASK-130): the table of services/renovate/README.md is what
 scripts/renovate-coverage.py writes from services/renovate/coverage.yaml and coverage-facts.json (stale output
-fails), and nothing deployed is left out of it silently:
+fails), and nothing deployed is left out of it silently.
 
-- every dependency of the extraction snapshot (what Renovate reads) is answered by an entry;
+Checked against the current tree (a new file or pin fails at once):
 - every Argo CD application has an entry, or is listed as deploying no version of its own;
-- every image running in k3s (the live snapshot) is claimed by an entry;
 - every version or image pin of the Ansible defaults and vars has an entry whose pattern finds that very line;
-- every TrueNAS app and VM, every requirements file and every literal `*_VERSION` of the Makefile has an entry.
+- every TrueNAS app and VM, every requirements file and every literal `*_VERSION` of the Makefile has an entry;
+- every file of the kubernetes, argocd and helm-values managers that names an image or a chart is in the extraction
+  snapshot, or is the file of an entry that says why Renovate does not read it;
+- the extraction snapshot is not older than the tree: every file it vouches for has the same version-bearing lines
+  (scripts/renovate-coverage.py VERSION_LINE) as when it was taken, and no manifest naming an image or chart is new;
+- no row says "pending update" for a version that is already the pin.
 
-Offline: no Renovate run, no cluster; the snapshots are refreshed by the script (see its docstring).
+Checked only against the saved snapshots (true when they were taken; `make renovate-coverage-refresh`):
+- every dependency Renovate extracts is answered by an entry (a new image line in a known manifest fails above, as
+  a changed fingerprint, until the refresh shows what Renovate makes of it);
+- every image running in k3s is claimed by an entry (the lead reads the list from the cluster and hands it over).
+
+Offline: no Renovate run, no cluster.
 """
 import fnmatch
 import importlib.util
@@ -69,6 +78,32 @@ def main():
         assert not any(v.startswith(("/", "!")) or any(c in v for c in "*?{") for v in names), \
             f"a pattern in an update rule: scripts/renovate-coverage.py matches exact names only: {rule}"
 
+    # The extraction snapshot is not older than the tree (content, not wall-clock time), and it knows every manifest
+    # that names an image or a chart.
+    extraction = facts["extraction"]
+    refresh = f"refresh the snapshot: {coverage.REFRESH} (services/renovate/README.md, Coverage inventory)"
+    assert extraction.get("commit") and extraction.get("fingerprints"), f"the extraction snapshot records no tree: {refresh}"
+    files = coverage.tracked_files()
+    manifests = coverage.manifest_files(files)
+    known = extraction["fingerprints"]
+    for path in sorted(set(manifests) | set(known)):
+        assert path in known, f"{path}: names an image or a chart and is newer than the extraction snapshot: {refresh}"
+        assert (ROOT / path).is_file() and coverage.fingerprint(path) == known[path], \
+            f"{path}: a version-bearing line changed after the extraction snapshot ({extraction['commit'][:12]}): {refresh}"
+    extracted_files = {d["file"] for d in extraction["deps"]}
+    for path in manifests:
+        explained = [r for r in answered(rows, path) if r.get("class") in coverage.CHOSEN]
+        assert path in extracted_files or explained, \
+            f"{path}: names an image or a chart that Renovate does not extract, and no entry says why"
+
+    # No row proposes what is already pinned (a snapshot older than the pin shows as such instead).
+    for row in rows:
+        kind, reason = coverage.classify(row, extraction["deps"])
+        pinned = coverage.pin_of(row)[1]
+        proposed = re.findall(r"(\S+) \((?:major|minor|patch|digest)\)", reason.split("proposed: ", 1)[-1]) if "proposed: " in reason else []
+        assert pinned not in proposed, f"{row['component']}: proposes {pinned}, which is the pin"
+    assert all(image["namespace"] for image in facts["live"]["images"]), "a live image without a namespace"
+
     # Everything Renovate extracts has an entry.
     for dep in facts["extraction"]["deps"]:
         assert any(dep["depName"] in coverage.deps_of(r) for r in answered(rows, dep["file"])), \
@@ -114,9 +149,10 @@ def main():
             assert any(r["file"] == "Makefile" and number in lines_of(r) for r in rows) or \
                 (number > 1 and makefile.splitlines()[number - 2].startswith("# renovate:")), f"Makefile:{number}: {line}"
     # Makefile chart pins are extracted (their annotation): each is answered through its application's entry, by name.
-    print(f"PASS: coverage inventory of {len(rows)} components is current; every extracted dependency, Argo CD "
-          f"application, image running in k3s, Ansible pin, TrueNAS app and VM, requirements file and Makefile "
-          f"version has an entry")
+    print(f"PASS: coverage inventory of {len(rows)} components is current; in the tree, every Argo CD application, "
+          f"Ansible pin, TrueNAS app and VM, requirements file, Makefile version and image or chart manifest has an "
+          f"entry, and the extraction snapshot ({extraction['commit'][:12]}) is not older than the tree; in the "
+          f"snapshots, every extracted dependency and image running in k3s has an entry")
 
 
 if __name__ == "__main__":

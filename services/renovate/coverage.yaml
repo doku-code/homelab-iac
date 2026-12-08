@@ -564,6 +564,15 @@ components:
   reason: >-
     both images are pinned by digest alone, without a tag: Renovate cannot tell which release to follow. Not closed:
     adding the tag the digest belongs to is a deployment change on the NAS (scripts/truenas-apps.py), outside this task
+- component: PBS installer assistant (Debian container that prepares the ISO)
+  runs: operator workstation (docker run, scripts/pbs-iso.py)
+  file: services/pbs/pbs.yaml
+  pin: 'image: docker\.io/library/debian:(?P<version>[^@\s]+)@sha256:'
+  class: missing coverage
+  reason: >-
+    tag and digest in a plain YAML file: the kubernetes manager reads only manifests with apiVersion and kind, and
+    the annotated regex form takes a tag without a digest. Not closed: a form with a digest group is a new regex
+    manager for one image used once per PBS installation; found by the manifest check of round 2
 - component: Proxmox Backup Server VM
   runs: TrueNAS VM
   file: services/truenas/vms/pbs.yaml

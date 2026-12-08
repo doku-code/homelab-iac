@@ -77,24 +77,44 @@ checks they are equal).
 A successful run proves nothing about what Renovate does not read. The table below lists every deployed component,
 where its version is pinned, the version that runs, what Renovate extracts, and a class with its reason. It is
 generated, never typed: `make docs-maps` writes it with `scripts/renovate-coverage.py` from
-[`coverage.yaml`](coverage.yaml) (the components) and [`coverage-facts.json`](coverage-facts.json) (three snapshots,
-each refreshed by the script from its source), and `make docs-maps-check` and `tests/renovate-coverage.py` fail when it
-is stale. The test also fails when a component appears without an entry: an Argo CD application, an image running in
-k3s, a pin of the Ansible defaults and vars, a TrueNAS app or VM, a requirements file, or anything Renovate extracts.
+[`coverage.yaml`](coverage.yaml) (the components) and [`coverage-facts.json`](coverage-facts.json) (three snapshots:
+what Renovate extracts, the Dependency Dashboard, the images running in k3s), and `make docs-maps-check` and
+`tests/renovate-coverage.py` fail when it is stale.
 
-Refreshing the snapshots (none needs a credential; the dry run reads only public registries):
+What `tests/renovate-coverage.py` checks **against the current tree** (a new file or pin fails at once): every Argo CD
+application, every version or image pin of the Ansible defaults and vars, every TrueNAS app and VM, every
+requirements file and every literal `*_VERSION` of the Makefile has an entry; every file of the kubernetes, argocd and
+helm-values managers that names an image or a chart is in the extraction snapshot, or is the file of an entry that
+says why Renovate does not read it; and the extraction snapshot is not older than the tree. The snapshot records the
+commit it was taken at and, per file it vouches for, a hash of the lines that can hold a version (an `n.n`, a digest,
+an annotation, an image, chart, tag, repository, version or `uses` key, a `FROM`, a `:=`): when one of those lines
+changes, or a new manifest names an image or chart, the test fails until the snapshot is refreshed. A row whose pin
+moved after the snapshot shows "snapshot older than pin", never a proposal of what is already pinned.
+
+What it checks **only against the saved snapshots** (true when they were taken): that every dependency Renovate
+extracts has an entry, and that every image running in k3s is claimed by an entry. A new image in an existing
+manifest still fails at once, through the fingerprint above; the refresh then shows what Renovate makes of it.
+
+**Who refreshes, when:** the lead, with one target, while handling every Renovate pull request (on its branch, before
+`lead-integrate.sh`, so the gate sees a current snapshot) and after every new service; also whenever the test asks
+for it. It needs Node.js and the public registries, no credential and no cluster: Renovate gets only `PATH` and
+`HOME`, and the image list is read by the lead and handed over as a file (the script never reads the cluster, and CI
+never refreshes).
 
 ```sh
-# the extraction: a local dry run of the Renovate version of cronjob.yaml on a copy of the repository whose
-# renovate.json has the shared preset's content in place of `local>doku-platform/renovate-config` (--platform=local
-# cannot fetch it); report written with --report-type=file
-renovate --platform=local --dry-run=lookup --onboarding=false --report-type=file --report-path=report.json
-.venv/bin/python scripts/renovate-coverage.py --extraction report.json --as-of <date> --source "<how it ran>"
-# the Dependency Dashboard (the issue's body) and the images that run (namespace, image, image ID per container)
-.venv/bin/python scripts/renovate-coverage.py --dashboard dashboard.md --as-of <time>
-.venv/bin/python scripts/renovate-coverage.py --live images.tsv --as-of <time>
-make docs-maps
+make renovate-coverage-refresh \
+  RENOVATE_PRESET=<doku-platform/renovate-config checkout at the tag renovate.json extends>/default.json \
+  [RENOVATE_DASHBOARD=<the Dependency Dashboard issue's body, saved to a file>] \
+  [RENOVATE_LIVE=<namespace<TAB>image<TAB>imageID per container, init containers included>]
+# the image list: the namespace on every line (a nested jsonpath range loses it; a line without one is refused,
+# --live-omit-unnamespaced leaves such lines out and lists them above the table instead), for example:
+kubectl --context doku-lab get pods -A -o go-template='{{range .items}}{{$ns := .metadata.namespace}}{{range .status.containerStatuses}}{{$ns}}{{"\t"}}{{.image}}{{"\t"}}{{.imageID}}{{"\n"}}{{end}}{{range .status.initContainerStatuses}}{{$ns}}{{"\t"}}{{.image}}{{"\t"}}{{.imageID}}{{"\n"}}{{end}}{{end}}' > images.tsv
 ```
+
+The target runs Renovate (the CronJob's version, through `npx`; `RENOVATE_CMD` for another command) lookup-only with
+`--platform=local` on a copy of the tracked files whose `renovate.json` has the preset's content in place of
+`local>doku-platform/renovate-config` (that platform cannot fetch it), records its report as the extraction, then
+runs `make docs-maps` and the test.
 
 Where the local dry run and the dashboard of 2026-12-08 differ ("On the dashboard"): the dashboard lists only
 dependencies it looks up, so every skipped one is absent from it (disabled, `github-token-required`, `invalid-value`),
@@ -103,19 +123,19 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-88 components: automatically tracked 7, tracked with a constraint 3, pending update 33, intentionally pinned 14, not supported by Renovate 4, missing coverage 26, unknown 1. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, the shared preset v1.1.0 inlined, no token for GitHub, as in the live run), 2026-12-08. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T01:07Z (every container in k3s).
+89 components: automatically tracked 7, tracked with a constraint 3, pending update 33, intentionally pinned 14, not supported by Renovate 4, missing coverage 27, unknown 1. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T01:07Z; 9 containers without a namespace in that list are left out (to be read again): `docker.io/library/python`, `docker.io/rancher/klipper-lb`, `quay.io/cilium/hubble-ui`, `quay.io/prometheus-operator/prometheus-c`, `registry.k8s.io/sig-storage/csi-node-dri`, `registry.k8s.io/sig-storage/csi-resizer`, `registry.k8s.io/sig-storage/csi-snapshot`, `registry.k8s.io/sig-storage/livenessprob`, `registry.k8s.io/sig-storage/nfsplugin`.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
 | Argo CD (chart argo-cd; server, repo server, controller, Redis) | k3s (argocd) | [Makefile:2613](../../Makefile#L2613) | `10.18.1` | argocd v3.6.1, redis 8.6.4-alpine | regex / helm | not listed | pending update | installed by `make argocd-deploy`, not by itself: merging moves nothing; the lead runs the target after the merge (operator approval: the control plane); proposed: 10.20.4 (minor) |
 | k3s (binary; with it CoreDNS, Traefik, metrics-server, local-path, ServiceLB) | k3s servers | [ansible/roles/k3s/defaults/main.yml:4](../../ansible/roles/k3s/defaults/main.yml#L4) | `v1.35.8+k3s1` | klipper-lb v0.4.17, local-path-provisioner v0.0.37, mirrored-coredns-coredns 1.14.6, mirrored-library-traefik 3.7.8, mirrored-metrics-server v0.9.0 | regex / github-releases (github-token-required) | not listed | missing coverage | no github.com token in the live run: Renovate skips every GitHub releases lookup (`GITHUB_COM_TOKEN` at `/renovate`, [Token](#token)). the bundled components move with the binary; `k3s_sha256` beside it |
-| Cilium (pod network, Hubble) | k3s (kube-system) | [ansible/roles/k3s/defaults/main.yml:32](../../ansible/roles/k3s/defaults/main.yml#L32) | `1.20.5` | cilium sha256:aa72499f075a, operator-generic sha256:c6e7de6665aa, cilium-envoy sha256:bdef13043eba, hubble-relay sha256:d0b3f5b944ad, hubble-ui sha256:049a80a03585, hubble-ui-backend sha256:83b3fc763f3d | regex / helm | not listed | tracked with a constraint | handed to k3s's Helm controller by the role (`make k3s-cluster-configure`), not by Argo CD: merging moves nothing, the lead runs the role (operator approval: the pod network) |
+| Cilium (pod network, Hubble) | k3s (kube-system) | [ansible/roles/k3s/defaults/main.yml:32](../../ansible/roles/k3s/defaults/main.yml#L32) | `1.20.5` | cilium sha256:aa72499f075a, operator-generic sha256:c6e7de6665aa, cilium-envoy sha256:bdef13043eba, hubble-relay sha256:d0b3f5b944ad, hubble-ui-backend sha256:83b3fc763f3d | regex / helm | not listed | tracked with a constraint | handed to k3s's Helm controller by the role (`make k3s-cluster-configure`), not by Argo CD: merging moves nothing, the lead runs the role (operator approval: the pod network) |
 | kube-vip (the cluster's shared address) | k3s (kube-system) | [ansible/roles/k3s/defaults/main.yml:21](../../ansible/roles/k3s/defaults/main.yml#L21) | `v1.3.2` | kube-vip v1.3.2 | regex / docker | not listed | tracked with a constraint | a static pod written by the role; merging moves nothing, the lead runs the role |
 | cert-manager | k3s (cert-manager) | [services/argocd/apps/ingress.yaml:19](../argocd/apps/ingress.yaml#L19) | `v1.21.3` | cert-manager-controller v1.21.3, cert-manager-cainjector v1.21.3, cert-manager-webhook v1.21.3 | argocd / helm; regex / helm | listed | automatically tracked | images from the chart; the Makefile pin moves in the same branch |
-| csi-driver-nfs (NFS volumes, snapshots) | k3s (kube-system) | [services/argocd/apps/storage.yaml:16](../argocd/apps/storage.yaml#L16) | `4.13.6` | nfsplugin v4.13.6, csi-provisioner v6.3.0, csi-resizer v2.2.1, csi-snapshotter v8.6.0, snapshot-controller v8.6.0, csi-node-driver-registrar v2.17.0, livenessprobe v2.19.0 | argocd / helm; regex / helm | listed | automatically tracked | images from the chart; the Makefile pin moves in the same branch |
+| csi-driver-nfs (NFS volumes, snapshots) | k3s (kube-system) | [services/argocd/apps/storage.yaml:16](../argocd/apps/storage.yaml#L16) | `4.13.6` | csi-provisioner v6.3.0, snapshot-controller v8.6.0, livenessprobe v2.19.0 | argocd / helm; regex / helm | listed | automatically tracked | images from the chart; the Makefile pin moves in the same branch |
 | Headlamp | k3s (headlamp) | [services/argocd/apps/headlamp.yaml:16](../argocd/apps/headlamp.yaml#L16) | `0.46.0` | headlamp v0.46.0 | argocd / helm; regex / helm | listed | automatically tracked | image from the chart; the Makefile pin moves in the same branch |
 | kube-state-metrics | k3s (monitoring) | [services/argocd/apps/monitoring.yaml:20](../argocd/apps/monitoring.yaml#L20) | `9.1.0` | kube-state-metrics v2.20.0 | argocd / helm; regex / helm | listed | pending update | proposed: 9.1.1 (patch) |
-| Alloy (cluster collector) | k3s (monitoring) | [services/argocd/apps/monitoring.yaml:27](../argocd/apps/monitoring.yaml#L27) | `1.16.0` | alloy v1.22.0, prometheus-config-reloader sha256:a1897c67478b | argocd / helm; regex / helm | listed | automatically tracked | images from the chart; the Makefile pin moves in the same branch |
+| Alloy (cluster collector) | k3s (monitoring) | [services/argocd/apps/monitoring.yaml:27](../argocd/apps/monitoring.yaml#L27) | `1.16.0` | alloy v1.22.0 | argocd / helm; regex / helm | listed | automatically tracked | images from the chart; the Makefile pin moves in the same branch |
 | TrueNAS exporter (graphite-exporter) | k3s (monitoring) | [services/observability/truenas.yaml:22](../observability/truenas.yaml#L22) | `v0.17.0` | graphite-exporter v0.17.0 | kubernetes / docker | listed | automatically tracked | no digest yet (pull request 4 pins it) |
 | TrueNAS exporter (Python mapping script) | k3s (monitoring) | [services/observability/truenas.yaml:85](../observability/truenas.yaml#L85) | `3.13.18-alpine3.24` | python 3.13.18-alpine3.24 | kubernetes / docker | listed | pending update | proposed: 3.15.2-alpine3.24 (minor) |
 | Homepage | k3s (homepage) | [services/homepage/deployment.yaml:60](../homepage/deployment.yaml#L60) | `v2.8.0` | homepage v2.8.0 | kubernetes / docker | listed | pending update | proposed: v2.9.1 (minor) |
@@ -180,6 +200,7 @@ graphite exporter without a version).
 | Garage (S3) | TrueNAS app (catalog) | [services/truenas/apps/garage.yaml:22](../truenas/apps/garage.yaml#L22) | `1.3.0` |  | none | — | not supported by Renovate | a TrueNAS catalog app version: no Renovate datasource reads the catalog; scripts/truenas-apps.py plans the upgrade against the schema copy in services/truenas/schemas |
 | Plex | TrueNAS app (catalog) | [services/truenas/apps/plex.yaml:4](../truenas/apps/plex.yaml#L4) | `1.3.25` |  | none | — | not supported by Renovate | a TrueNAS catalog app version, as Garage |
 | qBittorrent behind Gluetun | TrueNAS app (custom) | [services/truenas/apps/qbit-vpn.yaml:22](../truenas/apps/qbit-vpn.yaml#L22) | `sha256:c2ee4191762f` |  | none | — | missing coverage | both images are pinned by digest alone, without a tag: Renovate cannot tell which release to follow. Not closed: adding the tag the digest belongs to is a deployment change on the NAS (scripts/truenas-apps.py), outside this task |
+| PBS installer assistant (Debian container that prepares the ISO) | operator workstation (docker run, scripts/pbs-iso.py) | [services/pbs/pbs.yaml:22](../pbs/pbs.yaml#L22) | `13-slim` |  | none | — | missing coverage | tag and digest in a plain YAML file: the kubernetes manager reads only manifests with apiVersion and kind, and the annotated regex form takes a tag without a digest. Not closed: a form with a digest group is a new regex manager for one image used once per PBS installation; found by the manifest check of round 2 |
 | Proxmox Backup Server VM | TrueNAS VM | [services/truenas/vms/pbs.yaml:5](../truenas/vms/pbs.yaml#L5) | `pbs` |  | none | — | not supported by Renovate | a VM definition with no version; PBS itself is the apt row above |
 | Forgejo, and the theme checked against its variables | TrueNAS app (operator) | [services/forgejo/README.md:42](../forgejo/README.md#L42) | `17.0.1` |  | none | — | unknown | Forgejo is installed and updated in TrueNAS by the operator; its version is not in Git, so nothing says when the theme's 17.0.1 variables (`make theme-check`) go stale |
 | Ansible (controller) | workstation, CI | [requirements-controller.txt:1](../../requirements-controller.txt#L1) | `14.4.0` |  | pip_requirements / pypi | listed | pending update | a major with the collections' support matrix; `make setup-controller` after the merge; proposed: ==14.7.0 (minor), ==15.1.0 (major) |
