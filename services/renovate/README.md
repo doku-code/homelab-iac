@@ -141,7 +141,7 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-90 components: automatically tracked 6, tracked with a constraint 3, pending update 25, intentionally pinned 14, not supported by Renovate 4, missing coverage 28, unknown 1, snapshot older than pin 9. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
+91 components: automatically tracked 6, tracked with a constraint 3, pending update 25, intentionally pinned 14, not supported by Renovate 4, missing coverage 28, unknown 1, snapshot older than pin 10. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
@@ -232,6 +232,7 @@ graphite exporter without a version).
 | Agent harness (vendored) | workstation, CI | [tools/agent-harness/pyproject.toml](../../tools/agent-harness/pyproject.toml) | `>=6.0` |  | poetry / pypi (disabled) | not listed | intentionally pinned | vendored from its upstream repository; its dependencies change there (tools/agent-harness/README.md) |
 | CI base image (node, publish-ci-base.yml) | CI | [services/ci-images/base/Dockerfile](../ci-images/base/Dockerfile) | `22.23.5-bookworm` |  | dockerfile / docker; github-actions / docker | listed | pending update | tag and digest; a major (Node 26) changes every CI job's runtime; proposed: 26.14.0-bookworm (major) |
 | CI base image (Debian packages) | CI | [services/ci-images/base/Dockerfile](../ci-images/base/Dockerfile) | `bookworm` |  | none | — | intentionally pinned | unversioned apt packages of the base image's Debian release; they move with the base image's digest |
+| CI base image (helm) | CI | [services/ci-images/base/Dockerfile](../ci-images/base/Dockerfile) | `4.3.2` |  | none | not listed | snapshot older than pin | helm/helm is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
 | actions/checkout | CI | [.forgejo/workflows/validate.yml](../../.forgejo/workflows/validate.yml) | `v6.0.0` |  | github-actions / forgejo-tags | listed | pending update | proposed: v6.1.0 (minor), v7.0.1 (major) |
 | Flux (Stage A demonstration) | pve-lab Stage A (legacy) | [gitops/stage-a/bootstrap/gotk-components.yaml](../../gitops/stage-a/bootstrap/gotk-components.yaml) | `v2.9.5` |  | flux / github-releases (github-token-required) | not listed | missing coverage | no github.com token in the live run: Renovate skips every GitHub releases lookup (`GITHUB_COM_TOKEN` at `/renovate`, [Token](#token)) |
 | Legacy Compose files (monitoring VM 208, Windmill CT210) | guests that are gone | [services/monitoring/compose.yml](../monitoring/compose.yml) | `v3.14.0` |  | docker-compose / docker (disabled) | listed | intentionally pinned | nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired |

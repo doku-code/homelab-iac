@@ -672,6 +672,16 @@ components:
   pin: 'FROM docker\.io/library/node:\S+-(?P<version>bookworm)'
   class: intentionally pinned
   reason: unversioned apt packages of the base image's Debian release; they move with the base image's digest
+- component: CI base image (helm)
+  runs: CI
+  file: services/ci-images/base/Dockerfile
+  pin: 'ARG HELM_VERSION=(?P<version>\S+)'
+  dep: helm/helm
+  class: missing coverage
+  reason: >-
+    a build argument with its sha256 beside it (TASK-134): no manager reads the Dockerfile's ARG pins, and an update
+    moves the version and the checksum together, then needs a new ci-base version published and its digest put into
+    the runners' configuration; the same holds for the gitleaks ARG pins of this file
 - component: actions/checkout
   runs: CI
   file: .forgejo/workflows/validate.yml

@@ -199,7 +199,7 @@ def static_checks(play, text):
 
 def ci_base_image(publish_workflow):
     """ci-base (audit A2-03): a new version per publication, refused when the registry holds it already; every
-    download in the Dockerfile checked against a committed sha256 (gitleaks equal to validate.yml's), no installer
+    download in the Dockerfile checked against a committed sha256 (gitleaks equal to validate.yml's; helm), no installer
     script, no Infisical CLI (nothing in CI uses it)."""
     assert ":1.0.0" not in publish_workflow and "inputs.version" in publish_workflow, "no fixed tag in the workflow"
     steps = yaml.safe_load(publish_workflow)["jobs"]["publish"]["steps"]
@@ -214,11 +214,26 @@ def ci_base_image(publish_workflow):
     for name in ("GITLEAKS_VERSION", "GITLEAKS_SHA256"):
         pinned = re.search(rf'{name}: "?([0-9a-f.]+)"?', validate).group(1)
         assert re.search(rf"^ARG {name}={re.escape(pinned)}$", dockerfile, re.M), f"Dockerfile {name} differs from validate.yml"
-    commands = [c for c in dockerfile.replace("\\\n", " ").split("&&") if "curl " in c and " -o " in c]
-    assert commands, "the Dockerfile downloads gitleaks"
-    for command in commands:
-        target = command.split(" -o ", 1)[1].split()[0]
-        assert re.search(rf"sha256sum --check --strict", dockerfile) and f'"$GITLEAKS_SHA256" {target}' in dockerfile, command
+    # Every download is checked against a committed sha256 of its own (an ARG <TOOL>_SHA256 of 64 hex digits) with
+    # --strict, in the same RUN and before anything unpacks it: gitleaks (equal to validate.yml's) and helm (TASK-134).
+    downloads = 0
+    for run in re.split(r"^RUN ", dockerfile.replace("\\\n", " "), flags=re.M)[1:]:
+        commands = [c.strip() for c in run.split("&&")]
+        for i, command in enumerate(commands):
+            if not ("curl " in command and " -o " in command):
+                continue
+            downloads += 1
+            target = command.split(" -o ", 1)[1].split()[0]
+            check = next((j for j, c in enumerate(commands) if f" {target}" in c and "sha256sum --check --strict" in c), None)
+            assert check is not None and check > i, f"{command}: not checked with sha256sum --check --strict"
+            name = re.search(r'"\$([A-Z0-9_]+_SHA256)"', commands[check]).group(1)
+            assert re.search(rf"^ARG {name}=[0-9a-f]{{64}}$", dockerfile, re.M), f"{name}: no committed sha256"
+            used = [j for j, c in enumerate(commands) if target in c and re.match(r"(tar|unzip|install|chmod) ", c)]
+            assert all(j > check for j in used), f"{target} is used before its check"
+    assert downloads >= 2 and "get.helm.sh" in dockerfile, "the Dockerfile downloads gitleaks and helm"
+    for name in ("GITLEAKS_VERSION", "HELM_VERSION"):
+        assert re.search(rf"^ARG {name}=\d+\.\d+\.\d+$", dockerfile, re.M), name
+    assert 'test "$(helm version --template \'{{.Version}}\')" = "v$HELM_VERSION"' in dockerfile, "the image asserts its helm"
     assert re.search(r"python3 python3-venv", dockerfile), "the SDK workflows' interpreter is in the image"
     # The digest helper: anonymous, refuses a malformed version before any network access.
     script = (ROOT / "scripts/ci-base-digest.sh").read_text()
