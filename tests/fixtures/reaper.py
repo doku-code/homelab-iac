@@ -22,8 +22,10 @@ systemd unit's fixed environment, a grandchild in a new session); the mark finds
   end through the test's own handler (bounded: see finish() in install()) or, in the gate, the unit's control group;
   a test killed with SIGKILL leaves them.
 - install() must run before the first child is started (reaper.run and reaper.popen call it if it has not), and
-  before the run can be stopped: a TERM that arrives earlier finds no handler. Its order with scratch.install() does
-  not matter: each handler does its own work and then calls the one set before it.
+  before the run can be stopped: a TERM that arrives earlier finds no handler. Call scratch.install() first, then
+  reaper.install() (reaper.run and reaper.popen call it on first use, which is after): the handler set last runs
+  first, so the processes end before the files are removed. The other order also ends both, but a child still running
+  can recreate a file after the removal (tests/tempdirs.py check_install_order runs both).
 - `scope(*directories)`: a context manager; a case that leaves a process alive on purpose (an integration killed
   without its cleanup) adopts it (`adopt(pid)`: its process group, or the pid alone) and the scope takes it at the end.
 - SIGKILL of the test itself leaves its processes: nothing runs then. The mark (and the run's directory, if it still
@@ -283,7 +285,10 @@ def _children() -> set[tuple[int, int]]:
     A child that runs another program is found by its mark or not at all: the owner never ends a process only
     because it started it."""
     me, found = os.getpid(), set()
-    own = Path("/proc/self/cmdline").read_bytes()
+    try:  # in a signal handler: an error here must not escape with TERM and HUP left ignored
+        own = Path("/proc/self/cmdline").read_bytes()
+    except OSError:
+        return found
     for name in os.listdir("/proc"):
         with contextlib.suppress(OSError, ValueError, IndexError):
             if name.isdigit() and int(Path(f"/proc/{name}/stat").read_text().rsplit(")", 1)[1].split()[1]) == me \

@@ -296,25 +296,43 @@ def check_bounded_reap() -> float:
 
 
 def check_install_order(base: Path) -> None:
-    """reaper.install() before scratch.install(): SIGTERM still removes the run's directory (each handler does its own
-    work, then calls the one set before it; TASK-122 review, nit)."""
-    tmp = base / "order"
-    tmp.mkdir()
-    script = ("import sys, tempfile, time; sys.path.append(sys.argv[1]); import reaper, scratch; reaper.install(); "
-              "scratch.install('order'); tempfile.mkdtemp(); print('ready', flush=True); time.sleep(60)")
-    env = {k: v for k, v in os.environ.items() if k not in ("TEST_PROCESS_MARK", "TEST_KEEP_TMP")}
-    child = subprocess.Popen([sys.executable, "-c", script, str(ROOT / "tests/fixtures")], env={**env, "TMPDIR": str(tmp)},
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try:
-        ready(child)
-        child.send_signal(signal.SIGTERM)
-        child.communicate(timeout=30)
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait()
-    left = sorted(p.name for p in tmp.iterdir())
-    assert child.returncode == -signal.SIGTERM and left == [], (child.returncode, left)
+    """Both install orders end the run's processes and remove its directory on SIGTERM (each handler does its own work,
+    then calls the one set before it). The documented order is scratch.install() first: reaper's handler is then the
+    outer one, so the processes end before the files go, and a running child cannot recreate a file after the removal.
+    Each run starts a child that keeps recreating a file in the run's directory (TASK-122 review rounds 1 and 2, nits)."""
+    loop = 'while :; do mkdir -p "$0" && : > "$0/again"; sleep 0.05; done'
+    for name, first, second in (("documented", "scratch.install('order')", "reaper.install()"),
+                                ("reversed", "reaper.install()", "scratch.install('order')")):
+        tmp = base / f"order-{name}"
+        tmp.mkdir()
+        pid_file = base / f"order-{name}.pid"
+        script = ("import subprocess, sys, tempfile, time; sys.path.append(sys.argv[1]); import reaper, scratch; "
+                  f"{first}; {second}; d = tempfile.mkdtemp(); "
+                  f"p = subprocess.Popen(['sh', '-c', {loop!r}, d]); open(sys.argv[2], 'w').write(str(p.pid)); "
+                  "print('ready', flush=True); time.sleep(60)")
+        env = {k: v for k, v in os.environ.items() if k not in ("TEST_PROCESS_MARK", "TEST_KEEP_TMP")}
+        child = subprocess.Popen([sys.executable, "-c", script, str(ROOT / "tests/fixtures"), str(pid_file)],
+                                 env={**env, "TMPDIR": str(tmp)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, start_new_session=True)
+        looper = None
+        try:
+            ready(child)
+            looper = int(pid_file.read_text())
+            child.send_signal(signal.SIGTERM)
+            child.communicate(timeout=30)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            if looper and running(looper):
+                os.kill(looper, signal.SIGKILL)
+                raise AssertionError(f"{name} order: the run's child outlived SIGTERM")
+        left = sorted(p.name for p in tmp.iterdir())
+        assert child.returncode == -signal.SIGTERM, (name, child.returncode)
+        # the reversed order removes the files first: the child may recreate one before it ends; only the documented
+        # order guarantees an empty TMPDIR
+        assert name == "reversed" or left == [], (name, left)
+        shutil.rmtree(tmp)
 
 
 def check_ignored_signal() -> None:
