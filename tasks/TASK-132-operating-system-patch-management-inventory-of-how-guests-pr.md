@@ -21,6 +21,7 @@ verification_commands:
   - .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/report-os-patching.yml
 evidence:
 - '2026-12-08 05:36Z: review round 2: mergeable, and the report may be run against the live hosts (read-only: no become, no cache file, containers not collected). The reviewer''s new finding confirmed by the lead with a two-play sample (ansible-playbook --list-hosts): a limit without localhost skips the controller play, so no report is written; the Make comment and the guide now give the limit as <host>:localhost. Not yet run against a host'
+- '2026-12-08 lead, live from main 0a67f135 (read-only, nothing pushed, no host changed): make netbox-inventory rc=0; make os-patching-report OS_PATCHING_ARGS=''--limit pve-lab:localhost'' rc=0 (report.json and metrics.prom written); make os-patching-report on every host rc=2 in 28 s: 16 hosts collected, 5 unreachable (pbs stopped; pve-core down and its guests dns-01, k3s-server-02, pg-01), 9 not collected by design (edge, vaultwarden, media, home_assistant groups). Observed: unattended-upgrades enabled on every collected Debian VM (upgraded the same day); ten VMs report reboot_required with a newer kernel installed; the four reachable Proxmox nodes have 18 or 19 upgrades pending (3 or 4 security), no automatic updates, last upgrade 11 to 12 days before; mgmt-control-01 63 pending, 0 security. Outputs .local/reviews/os-patching-report-20261208-all.out, .local/os-patching/report.json.'
 program:
   repo: homelab-iac
   stage: planned
