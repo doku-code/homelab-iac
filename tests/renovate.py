@@ -287,6 +287,32 @@ def wiki_image():
     assert "upgrade section" in group["prBodyNotes"][0]
 
 
+def galaxy_requirements():
+    """Every galaxy requirements file reads, line by line, as Renovate's ansible-galaxy manager reads it (45.14.1,
+    lib/modules/manager/ansible-galaxy/util.ts): the first line of an entry takes the rest of the line as its value,
+    so a trailing comment became part of the collection name and the lookup failed (Dependency Dashboard of
+    2026-12-08: `netbox.netbox # dynamic inventory ...`); a later line must end after its value, or it is not read.
+    A comment goes on a line of its own."""
+    new_block = re.compile(r"^\s*-\s*(?:(?P<key>\w+):\s*(?P<value>.*))$")
+    block_line = re.compile(r"^\s*(?:(?P<key>\w+):\s*(?P<value>\S+))\s*$")
+    for relative in ("collections/requirements.yml", "ansible/requirements.yml"):
+        text = (ROOT / relative).read_text()
+        entries, current = [], None
+        for line in text.splitlines():
+            if not line.strip() or line.lstrip().startswith("#") or line in ("---", "collections:"):
+                continue
+            first = new_block.match(line)
+            if first:
+                current = {first["key"]: first["value"].replace('"', "").replace("'", "")}
+                entries.append(current)
+                continue
+            later = block_line.match(line)
+            assert later and current is not None, f"{relative}: Renovate does not read the line {line!r}"
+            current[later["key"]] = later["value"].replace('"', "").replace("'", "")
+        parsed = [{key: str(value) for key, value in entry.items()} for entry in yaml.safe_load(text)["collections"]]
+        assert parsed == entries, f"{relative}: Renovate reads other values than YAML does: {entries}"
+
+
 def main():
     work = cronjob()
     global_config(work)
@@ -294,10 +320,11 @@ def main():
     make_guards()
     repository_config()
     wiki_image()
+    galaxy_requirements()
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
           "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "
-          "the same version, no automerge")
+          "the same version, galaxy requirements read by Renovate as YAML reads them, no automerge")
 
 
 if __name__ == "__main__":
