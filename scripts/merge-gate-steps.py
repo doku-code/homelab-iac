@@ -956,7 +956,8 @@ def generated_files(harness_dir: Path, root: Path) -> tuple[list[str], list[str]
     """(files the trusted harness writes and may create, patterns of the pages docs-maps may rewrite).
 
     Both come from main's trusted code: the harness's own `generated_paths` for main's harness.yaml, and the PAGES of
-    main's scripts/docs-maps.py (a .md file, or every *.md directly in a folder). docs-maps never creates a page.
+    main's scripts/docs-maps.py (a file, such as a .md page or a generated .json, or every *.md directly in a folder).
+    docs-maps never creates a page.
     """
     sys.path.insert(0, str(harness_dir))
     from harness.core.config import load as load_config  # noqa: E402  (the trusted copy, from origin/main)
@@ -966,7 +967,7 @@ def generated_files(harness_dir: Path, root: Path) -> tuple[list[str], list[str]
     tree = ast.parse((root / "scripts/docs-maps.py").read_text())
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(x, "id", "") == "PAGES" for x in node.targets):
-            pages = [p if p.endswith(".md") else p.rstrip("/") + "/*.md" for p in ast.literal_eval(node.value)]
+            pages = [p if Path(p).suffix else p.rstrip("/") + "/*.md" for p in ast.literal_eval(node.value)]
     if not pages:
         raise PlanError("scripts/docs-maps.py at the base defines no PAGES")
     return new, pages

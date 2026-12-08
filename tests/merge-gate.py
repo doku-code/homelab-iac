@@ -360,7 +360,7 @@ def check_real_workflows():
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
                      "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
                      "tests/plane-orchestration.py", "tests/plane-views.py", "tests/shared-clients.py",
-                     "tests/windmill-netbox.py", "tests/sdk-release.py",
+                     "tests/windmill-netbox.py", "tests/sdk-release.py", "tests/versions.py",
                      "docs/guides/engineering-orchestration.md"}, named
     assert {"tests/plane-broker.py", "tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
@@ -944,8 +944,14 @@ def check_parser(tmp: Path):
     # What the gate's patch may touch, from the repository's own harness and docs-maps.
     new, pages = M.generated_files(ROOT / "tools/agent-harness", ROOT)
     assert "docs/knowledge-map.md" in new and "docs/knowledge-map.json" in new and "docs/dashboard.md" in new, new
-    # The Renovate guide holds a generated block too (the coverage inventory, TASK-130).
-    assert pages == ["docs/home.md", "docs/hubs/*.md", "services/renovate/README.md"], pages
+    # The Renovate guide holds a generated block too (the coverage inventory, TASK-130), and the component list of the
+    # version metrics is a whole generated file (TASK-131): a file entry stays itself, a folder is its pages.
+    assert pages == ["docs/home.md", "docs/hubs/*.md", "services/renovate/README.md", "services/renovate/components.json"], pages
+    json_patch = patch_for("services/renovate/components.json", "index 1111111..2222222 100644\n")
+    assert M.check_maps_patch(json_patch, new, pages, {"services/renovate/components.json": "100644"}) == (
+        [], ["services/renovate/components.json"])
+    other_json = patch_for("services/renovate/coverage-facts.json", "index 1111111..2222222 100644\n")
+    assert "not a generated file" in M.check_maps_patch(other_json, new, pages, {"services/renovate/coverage-facts.json": "100644"})[0][0]
     check_maps_patch_rules(new, pages)
 
 

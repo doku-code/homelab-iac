@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-name-resolution-on-guests]
@@ -146,7 +146,7 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
   `KubernetesControlPlaneDegraded`, `PostgresSingleMember` holds `PostgresMemberMissing`, `EtcdNoLeader` holds
   `EtcdLeaderChangesFrequent`.
 - `KubernetesMetricsSourceMissing` for `kube-state-metrics` holds `KubernetesControlPlaneDegraded` (no Ready series
-  reads 0 of 3: the source alert says why).
+  reads 0 of 3: the source alert says why) and `RenovateUnobserved` (no series of the Renovate CronJob, TASK-131).
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.

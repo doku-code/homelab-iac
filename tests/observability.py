@@ -240,7 +240,8 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, quantile_over_time (linear interpolation
+    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, last_over_time, absent_over_time,
+    quantile_over_time (linear interpolation
     between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
     evaluation time, as Prometheus), rate (the increase between the first and last sample of the
     window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
@@ -323,7 +324,8 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "last_over_time", "absent_over_time", "quantile_over_time",
+                     "label_replace", "time", "rate", "predict_linear"):
             self.take()
             self.take("(")
             args = []
@@ -425,6 +427,13 @@ class PromQL:
                 return [({}, self.eval(args[0], series, at))]
             if name == "count_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(len(values))) for labels, values in self.eval(args[0], series, at)]
+            if name == "last_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(values[-1])) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "absent_over_time":
+                if self.eval(args[0], series, at):
+                    return []
+                equal = {l: t for l, op, t in args[0][1] if op == "=" and l != "__name__"}
+                return [(equal, 1.0)]
             if name == "max_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "quantile_over_time":
@@ -1446,7 +1455,7 @@ def charts_and_collectors():
     assert "observability-hosts" in (ROOT / "Makefile").read_text() and "OBSERVABILITY_HOSTS_APPROVED" in (ROOT / "Makefile").read_text()
     # The per-platform dashboards are written by scripts/grafana-dashboards.py: the committed files are what it
     # writes, each is handed to Grafana, and none asks for a PostgreSQL, Kubernetes or container metric we drop.
-    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups"]
+    generated = ["pfsense", "postgresql", "kubernetes", "virtual-machines", "service-health", "backups", "versions"]
     check = subprocess.run([sys.executable, str(ROOT / "scripts/grafana-dashboards.py"), "--check"], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)

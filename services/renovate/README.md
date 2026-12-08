@@ -10,8 +10,9 @@ The repository behaviour (schedule, labels, limits, release age, no automerge) c
 | [`cronjob.yaml`](cronjob.yaml) | One run every four hours, `concurrencyPolicy: Forbid`, no retry, at most one hour, no Kubernetes token, non-root, image pinned by digest, cache on an `emptyDir` |
 | [`config.js`](config.js) | Global configuration: Forgejo endpoint, bot identity, the explicit repository list, onboarding, host rules for Forgejo's PyPI and OCI registries |
 | [`kustomization.yaml`](kustomization.yaml) | What the Argo CD application [`renovate`](../argocd/apps/renovate.yaml) applies |
+| [`versions.py`](versions.py), [`components.json`](components.json) | The version metrics: the CronJob's last container turns Renovate's report into gauges ([Version metrics](#version-metrics)); the component list is written by `make docs-maps` |
 
-Offline check: `make renovate-check` (`tests/renovate.py`).
+Offline check: `make renovate-check` (`tests/renovate.py`); the version metrics: `tests/versions.py`.
 
 ## Token
 
@@ -42,7 +43,8 @@ uses it.
 
 ```sh
 kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renovate-manual-$(date +%s)
-kubectl --context doku-lab -n renovate logs -f job/<name printed above>
+kubectl --context doku-lab -n renovate logs -f job/<name printed above> -c renovate
+kubectl --context doku-lab -n renovate logs job/<name printed above> -c versions    # after Renovate exited 0
 ```
 
 The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
@@ -51,6 +53,73 @@ The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
 active; it does not cover a Job created by hand. Before `create job --from=cronjob/renovate`, check that nothing
 is running (`kubectl --context doku-lab -n renovate get jobs`: no job with 0/1 completions still active), or two
 Renovate runs work on the same branches at once.
+
+## Version metrics
+
+One place per component for what Git deploys, what upstream offers, what is pending and what runs: the Grafana
+dashboard **Software versions** (`https://grafana.doku-lab.net/d/versions`, written by
+`scripts/grafana-dashboards.py`; the Renovate card of the Homepage opens it) and the alert group `software-lifecycle`
+of [`alerts.yml`](../observability/alerts.yml) (TASK-131). No new service, no new credential, no registry polled:
+
+- Renovate writes its run's report (`reportType: 'file'`, [`config.js`](config.js)) into a small `emptyDir` of its
+  own (`report`, 64Mi). It is the CronJob's init container now; when it exits 0, the container `versions` (the pinned
+  Python image, standard library only, read-only root, no token, no environment, no service-account token) reads the
+  report and [`components.json`](components.json) and pushes about 600 series to the import API of VictoriaMetrics
+  through the in-cluster name `victoria-metrics.monitoring.svc` (the VM's firewall admits the k3s nodes; the import
+  API takes no credential: were one required, it would be a Secret mounted into that container alone). `versions`
+  mounts only the ConfigMap and `report`, never Renovate's base directory (`work`: clones, whose Git configuration
+  may hold the bot token, and the cache). Anything its script meets (a report it cannot read, a refused or cut push,
+  a bug) is one JSON log line with the exception's type and exit 0, nothing pushed in part; `VersionMetricsStale`
+  sees the missing push. What still fails the Job after Renovate succeeded lies outside the script: the Python image
+  never pulled (the pod waits until the Job's one-hour deadline), `versions` killed for memory, the node lost. Those
+  show as `RenovateRunStale` and on the Homepage card as Renovate's run; `kubectl -n renovate describe pod` says
+  which container it was, and Renovate's pull requests are already done (no rerun to repair it). Memory: 20 MiB with
+  the fixture report, 41 MiB with a 5 MB report, measured offline; the limit is 128Mi, and the container's last log
+  line gives the real `report_bytes` and `peak_mib`.
+- [`components.json`](components.json) is generated from [`coverage.yaml`](coverage.yaml) by `make docs-maps` (checked
+  by `make docs-maps-check` and `tests/versions.py`): per component an id, its files and dependencies, the pin in Git,
+  the chosen class, the application, a risk class (`platform-base` when a dependency is on `renovate.json`'s approval
+  list, else `ordinary`) and, where the pin is the tag of an image written in a k3s manifest, that image with the kind
+  of the object that holds it (`Deployment`, `CronJob`, `Helm values`, …).
+
+| Column or state | Source | Not reported where |
+|---|---|---|
+| Desired (merged in Git) | the pin `coverage.yaml` locates, at the commit Argo CD synced into the ConfigMap | never |
+| Latest upstream, update available | Renovate's report: the newest update it proposes after `renovate.json`'s rules, else the version it found current | Renovate looks nothing up (chosen classes, `github-token-required`) |
+| Pull request open, awaiting approval, blocked | the report's branches: a pull request number; `needs-approval`; no pull request for another reason (release age, schedule, limits, error) | |
+| Security | Renovate's `isVulnerabilityAlert` (OSV, PyPI only with preset v1.2.0) | images and charts: Renovate is not vulnerability management |
+| Age of the pending update | the oldest `releaseTimestamp` among the pending updates (not the pull request's age: the report has none) | no release date (ghcr.io without a github.com token) |
+| Class (coverage, intentionally pinned) | derived from this run's report as the coverage inventory does; the chosen class where Renovate does not read the pin | |
+| Running | kube-state-metrics' `kube_pod_container_info` (its `image_spec`), for the components whose pin is an image tag of a Deployment, StatefulSet or DaemonSet (`components.json`: the image's kind) | charts, Helm values, binaries, hosts, TrueNAS; images of CronJobs (completed pods keep an old tag), Renovate itself among them (an init container: `kube_pod_init_container_info` is not collected): *not reported*, never the Git value |
+| Drift | the running tag against the newest pin pushed, for those components (`VersionDrift` after a day). The tag only: a new digest under the same tag (a rebuilt image) is not seen | as Running |
+| Synced by Argo CD, verified | not collected: Argo CD's metrics are not scraped (enabling them is a change of the Argo CD installation, `make argocd-deploy`), and no verification is recorded as a metric | everywhere |
+| Run: last success, failures, suspended | kube-state-metrics' CronJob and Job series | |
+| Run: problems, branches per result | the report (counts per repository, level and result) | |
+
+Cardinality is bounded by the inventory: one info series per component (its versions as labels, the value the push
+time, so the newest series of a component is the current one; its risk class is taken from that one too), one series
+per component and state, one per image component (also valued with the push time: after a bump only the newest pin is
+compared, so no false drift lingers for the 12 hours of the window); per repository counts by a closed set of levels and results. No label comes from a pull request title, a
+message or a package description. Each sample is pushed once per run: every query looks back with
+`last_over_time(…[12h])`.
+
+Alerts, few and slow, none per release: `RenovateRunStale` (no completed run for two schedules), `RenovateSuspended`
+(a day), `RenovateUnobserved`, `VersionMetricsStale` (runs complete, the push is missing, for 6 h), `VersionDrift`
+(per component, a day), `VersionApprovalPending` (per risk class, a release older than 14 days still awaiting the
+Dependency Dashboard's tick). The three slow ones repeat once a day.
+
+What changes at the next run after the merge (Argo CD syncs the ConfigMap and the CronJob): the pod has an init
+container `renovate` (the same container as before, plus `reportType`), then the container `versions`; `kubectl logs`
+needs `-c renovate`; the Job succeeds or fails as Renovate does, except for the failures outside `versions`' script
+above; the report stays on the `emptyDir` `report` and goes with the pod.
+
+**Merging a pin change** (a Renovate pull request, or the lead's own branch for it): `components.json` holds the pins,
+so it must be regenerated in the same change: `make docs-maps` (the coverage table of this guide moves with the pin
+too). A ConfigMap with a stale pin makes `VersionDrift` fire falsely a day after the rollout, and CI
+(`tests/versions.py`, `make docs-maps-check`) goes red. The lead's integration repairs it the same way as a stale
+map: the merge gate runs `make docs-maps`, returns the difference as its generated-docs patch, and
+`scripts/lead-integrate.sh` applies it because `components.json` is in docs-maps' `PAGES`, the list the gate reads
+(`scripts/merge-gate-steps.py`, `generated_files`) to decide which files that patch may touch.
 
 ## Pins in Ansible defaults
 
@@ -141,7 +210,7 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-90 components: automatically tracked 6, tracked with a constraint 3, pending update 25, intentionally pinned 14, not supported by Renovate 4, missing coverage 28, unknown 1, snapshot older than pin 9. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
+91 components: automatically tracked 6, tracked with a constraint 3, pending update 23, intentionally pinned 14, not supported by Renovate 4, missing coverage 28, unknown 1, snapshot older than pin 12. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
@@ -173,14 +242,15 @@ graphite exporter without a version).
 | Wiki.js (image) | k3s (wiki) | [services/wiki/values.yaml](../wiki/values.yaml) | `3.8.1` | wiki sha256:3de0495234db | helm-values / docker (disabled); regex / docker | not listed | snapshot older than pin | the extraction saw 3.5.0; refresh it (`make renovate-coverage-refresh`) |
 | Windmill | k3s (windmill) | [services/argocd/apps/windmill.yaml](../argocd/apps/windmill.yaml) | `4.0.324` | windmill 1.876.1 | argocd / helm; regex / helm | listed | pending update | proposed: 4.0.347 (patch) |
 | Renovate | k3s (renovate) | [services/renovate/cronjob.yaml](cronjob.yaml) | `45.14.1` | renovate sha256:31c4c39e7074 | kubernetes / docker | listed | pending update | proposed: 45.20.3 (minor) |
+| Renovate version metrics (Python) | k3s (renovate) | [services/renovate/cronjob.yaml](cronjob.yaml) | `3.13.18-alpine3.24` |  | none | not listed | snapshot older than pin | docker.io/library/python is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
 | Release age of ghcr.io images (status renovate/stability-days) | k3s (renovate) | [services/renovate/cronjob.yaml](cronjob.yaml) | `45.14.1` |  | none | — | missing coverage | Renovate (the version pinned here) found no release date for ghcr.io images without a github.com token, so it left the Wiki.js pull request's status renovate/stability-days pending although the release was more than three days old. The three days of minimumReleaseAge are then not checked by Renovate: the lead verifies the release date on the upstream release list (docs/guides/engineering-orchestration.md, Renovate pull requests). Not closed: the read-only GITHUB_COM_TOKEN of the renovate-token Secret (optional) is what Renovate lacked; that it closes the gap is not verified |
 | Authentik | VM identity (Compose) | [ansible/roles/authentik/defaults/main.yml](../../ansible/roles/authentik/defaults/main.yml) | `2026.8.5` |  | regex / docker | listed | pending update | applied by `make authentik-deploy` (operator approval: authentication); merging moves nothing; proposed: 2026.11.0 (minor) |
 | Phase Console (backend, frontend) | VM phase (Compose) | [ansible/roles/phase_console/defaults/main.yml](../../ansible/roles/phase_console/defaults/main.yml) | `v2.79.0` |  | regex / docker | not listed | pending update | both images share the tag; review the password-policy rewrite in compose.yml.j2 with every version (the role's comment); applied by `make phase-configure`; proposed: v2.82.0 (minor) |
 | Phase Console (Redis) | VM phase (Compose) | [ansible/roles/phase_console/defaults/main.yml](../../ansible/roles/phase_console/defaults/main.yml) | `alpine3.19` |  | none | — | missing coverage | a floating tag (`alpine3.19`: whatever Redis release is newest on that Alpine): no version to propose. Not closed: pinning it needs the release that runs on the VM, which no facts file gives |
-| Vaultwarden | VM vaultwarden (Podman) | [ansible/roles/vaultwarden/defaults/main.yml](../../ansible/roles/vaultwarden/defaults/main.yml) | `1.37.2` |  | regex / docker | not listed | pending update | applied by `make vaultwarden-configure`; merging moves nothing; proposed: 1.37.5 (patch) |
+| Vaultwarden | VM vaultwarden (Podman) | [ansible/roles/vaultwarden/defaults/main.yml](../../ansible/roles/vaultwarden/defaults/main.yml) | `1.37.5` |  | regex / docker | not listed | snapshot older than pin | the extraction saw 1.37.2; refresh it (`make renovate-coverage-refresh`) |
 | Observability VM (VictoriaMetrics) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `v1.157.0` |  | regex / docker | not listed | pending update | applied by `make observability-configure`; merging moves nothing; proposed: v1.158.0 (minor) |
 | Observability VM (vmalert) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `v1.157.0` |  | regex / docker | not listed | pending update | applied by `make observability-configure`; merging moves nothing; proposed: v1.158.0 (minor) |
-| Observability VM (Alertmanager) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `v0.35.0` |  | regex / docker | not listed | pending update | applied by `make observability-configure`; merging moves nothing; proposed: v0.35.1 (patch) |
+| Observability VM (Alertmanager) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `v0.35.1` |  | regex / docker | not listed | snapshot older than pin | the extraction saw v0.35.0; refresh it (`make renovate-coverage-refresh`) |
 | Observability VM (Loki) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `3.6.11` |  | regex / docker | not listed | pending update | applied by `make observability-configure`; merging moves nothing; proposed: 3.7.11 (minor) |
 | Observability VM (Grafana) | VM observability (Compose) | [ansible/roles/observability/defaults/main.yml](../../ansible/roles/observability/defaults/main.yml) | `13.3.1` |  | regex / docker | not listed | pending update | applied by `make observability-configure`; merging moves nothing; proposed: 13.3.2 (patch) |
 | Alloy agent (every guest) | VMs and LXCs (apt) | [ansible/roles/alloy_agent/defaults/main.yml](../../ansible/roles/alloy_agent/defaults/main.yml) | `1.22.0-1` |  | none | — | intentionally pinned | a Debian package from Grafana's apt repository; apt pins move with OS patching (TASK-132), not Renovate |

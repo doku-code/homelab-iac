@@ -823,3 +823,60 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has reported no success in seven days: it never ran, never succeeded, or stopped pushing (make netbox-autosync-install; Windmill f/wiki/freshness)"}
+  # Software lifecycle (TASK-131, services/renovate/README.md "Version metrics"): Renovate's run, from kube-state-metrics'
+  # series of its CronJob, and the gauges its last container pushes after each successful run (homelab_renovate_*,
+  # services/renovate/versions.py; one sample every four hours, so only *_over_time sees them between runs). Nothing
+  # here fires per upstream release: one rule per run state, drift per component only after a day, approval per risk
+  # class. The slow ones repeat once a day (alertmanager.yml.j2).
+  - name: software-lifecycle
+    rules:
+      # Two schedules (every four hours) without a completed run; a suspended CronJob is RenovateSuspended instead.
+      - alert: RenovateRunStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="renovate", cronjob="renovate"} > 28800) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"} == 0)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Renovate last completed a run {{ $value | humanizeDuration }} ago (two schedules are 8 hours): kubectl -n renovate get jobs, then logs -c renovate of the last one"}
+      - alert: RenovateSuspended
+        expr: 'kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"} == 1'
+        for: 1d
+        labels: {severity: warning}
+        annotations: {summary: "The Renovate CronJob has been suspended for over a day: no update is detected and the version dashboard ages (resume it, or record why it stays suspended)"}
+      - alert: RenovateUnobserved
+        expr: 'absent(kube_cronjob_spec_suspend{namespace="renovate", cronjob="renovate"})'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No series of the CronJob renovate/renovate: it is gone or kube-state-metrics does not report it, and the Renovate alerts cannot fire"}
+      # Renovate completed a run, and its push is missing: the container versions could not read the report or
+      # VictoriaMetrics refused it (kubectl -n renovate logs -c versions). For 6h: two runs in a row. A Job that failed,
+      # versions' own failures outside its script included (image never pulled, OOMKilled), is RenovateRunStale.
+      - alert: VersionMetricsStale
+        expr: '(max(kube_cronjob_status_last_successful_time{namespace="renovate", cronjob="renovate"}) - max(last_over_time(homelab_renovate_report_timestamp_seconds[7d])) > 3600) or absent_over_time(homelab_renovate_report_timestamp_seconds[7d])'
+        for: 6h
+        labels: {severity: warning}
+        annotations: {summary: "Renovate completes its runs but the version metrics are not pushed: the version dashboard is stale (kubectl -n renovate logs -c versions of the last job)"}
+      # The image and tag Git deploys (only where the pin is the tag of an image written in a Deployment, StatefulSet or
+      # DaemonSet manifest) runs in no container of its namespace, while the image runs there at another tag, for a day:
+      # Argo CD out of sync, a rollout that did not finish, or a change made by hand. A component that does not run at all
+      # is not drift. Only the newest image series of a component counts (its value is the push time), so the pin
+      # before a bump does not linger. The tag only: a new digest under the same tag is not seen.
+      - alert: VersionDrift
+        expr: >-
+          max by (component, namespace, repository, version) (last_over_time(homelab_renovate_component_image[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_image[12h])))
+          unless on(namespace, repository, version) label_replace(label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?"), "version", "$1", "image_spec", "[^@]+:([^:/@]+)(@sha256:[0-9a-f]+)?")
+          and on(namespace, repository) label_replace(kube_pod_container_info, "repository", "$1", "image_spec", "([^@]+):[^:/@]+(@sha256:[0-9a-f]+)?")
+        for: 1d
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.component }}: Git deploys {{ $labels.repository }}:{{ $labels.version }} in {{ $labels.namespace }}, and for a day no container there runs that tag (Argo CD sync, a stuck rollout, a hand change)"}
+      # One alert per risk class, never per package: platform-base (renovate.json's approval list) or ordinary (then a
+      # major). The age is the update's release date (Renovate records no date for the approval itself): 14 days.
+      # The risk comes from the newest info series of each component, one per component even after a risk change.
+      - alert: VersionApprovalPending
+        expr: >-
+          max by (risk) (
+            (time() - last_over_time(homelab_renovate_component_approval_released_timestamp_seconds[12h]))
+            + on(component) group_left(risk) (0 * max by (component, risk) (last_over_time(homelab_renovate_component_info[12h]) == on(component) group_left max by (component) (last_over_time(homelab_renovate_component_info[12h]))))
+            and on(component) (last_over_time(homelab_renovate_component_state{state="needs_approval"}[12h]) == 1)
+          ) > 1209600
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "An update of class {{ $labels.risk }} released {{ $value | humanizeDuration }} ago still awaits approval on the Dependency Dashboard (version dashboard, Pending)"}
