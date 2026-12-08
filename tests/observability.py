@@ -5,6 +5,7 @@ access rules and that every dashboard and alert query uses a metric that is actu
 Needs `helm` and the chart downloads; no cluster access.
 """
 import configparser
+import importlib.util
 import json
 import os
 import re
@@ -588,6 +589,8 @@ EMPTY_IS_SILENT = {
     "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
                                       "with no member reporting at all there is no expectation, which is "
                                       "PostgreSQLBackupUnobserved's case",
+    "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
+                                "at all is OsPatchReportStale",
 }
 
 
@@ -1164,7 +1167,49 @@ def ci_regressions():
           "a new step, failed runs, one threshold alone and a short regression do not; a quiet weekend keeps it firing")
 
 
+def os_patching():
+    """Operating-system patching (TASK-132): the rules and the dashboard ask only for the series scripts/os-patching.py
+    writes, by labels it gives them; the warnings are repeated once a day on the default receiver. Their behaviour on
+    today's state is tests/os-patching.py's."""
+    spec = importlib.util.spec_from_file_location("os_patching", ROOT / "scripts/os-patching.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    report = {"collected_at": 1, "limit": "", "hosts": {"pg-02": {"os": "Debian 13", "groups": ["postgresql"], "probe": {
+        "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
+        "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
+        "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
+              "not_collected": ["pg-01"], "not_collected_groups": {"pg-01": ["postgresql"]}}
+    allowed = {}
+    for line in module.metrics(report, module.load()).splitlines():
+        name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
+        allowed.setdefault(name, set()).update(re.findall(r'(\w+)="', labels))
+    rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] if g["name"] == "os-patching" for r in g["rules"]]
+    assert sorted(r["alert"] for r in rules) == ["OsPatchHostNotCollected", "OsPatchRebootPendingLong", "OsPatchReportStale",
+                                                 "OsPatchSecurityPendingWithoutAutomaticUpdates"]
+    board = json.loads((OBS / "dashboards/os-patching.json").read_text())
+    queries = [r["expr"] for r in rules] + [t["expr"] for p in board["panels"] for t in p.get("targets", [])]
+    queries.append(board["templating"]["list"][0]["definition"])
+    for expr in queries:
+        for name, matchers in re.findall(r"\b(homelab_os_patch_[a-z_]+)(?:\{([^}]*)\})?", expr):
+            assert name in allowed, f"not written by scripts/os-patching.py: {name}"
+            assert set(re.findall(r"(\w+)\s*=~?", matchers)) <= allowed[name], (name, matchers)
+        for label in re.findall(r"by \(([^)]*)\)", expr):
+            assert {l.strip() for l in label.split(",")} <= set().union(*allowed.values()), expr
+    assert all(r["labels"] == {"severity": "warning"} and r["for"] == "1h" for r in rules)
+    # An instant selector sees 5 minutes: every rule reads the daily series through a window of a day or more.
+    assert all(re.search(r"homelab_os_patch_\w+\{[^}]*\}(?!\[)", r["expr"]) is None for r in rules), "a bare selector"
+    route = yaml.safe_load(render_vm("alertmanager.yml.j2"))["route"]
+    (daily,) = [r for r in route["routes"] if r["matchers"] == ['alertname=~"OsPatch.+"']]
+    assert daily == {"matchers": ['alertname=~"OsPatch.+"'], "receiver": route["receiver"], "repeat_interval": "24h"}, daily
+    # "not collected" is a value mapping of the host table, never a zero in another cell.
+    (table,) = [p for p in board["panels"] if p["type"] == "table"]
+    mapped = json.dumps(table["fieldConfig"]["overrides"])
+    assert '"0": {"text": "not collected"' in mapped and table["fieldConfig"]["defaults"]["noValue"] == ""
+    print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
+
+
 def main():
+    os_patching()
     resolver_probe()
     outage_rules()
     workstation_rules()

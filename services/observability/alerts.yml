@@ -823,3 +823,35 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has reported no success in seven days: it never ran, never succeeded, or stopped pushing (make netbox-autosync-install; Windmill f/wiki/freshness)"}
+  # Operating-system patching (TASK-132, docs/guides/operating-system-patching.md): what the daily report
+  # (os-patching-report.timer on the workstation) pushes once a day, read with *_over_time windows of a day or more
+  # (an instant selector sees only the last 5 minutes). Warnings, repeated once a day (alertmanager.yml.j2); the
+  # per-host rules are one message per alert name (group_by), and the reboot rule is one alert per class.
+  - name: os-patching
+    rules:
+      # No full report pushed for 36 hours, or none in 7 days (never installed: make os-patching-report-install).
+      - alert: OsPatchReportStale
+        expr: 'time() - (max(max_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d])) or vector(0)) > 129600'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No full operating-system patch report in 36 hours: journalctl --user -u os-patching-report on the workstation"}
+      # A host whose class expects a result gave none at three reports in a row, at least two days apart (the report
+      # pushes 0 for it). A host left out by design pushes nothing, and a run with --limit pushes no 0.
+      - alert: OsPatchHostNotCollected
+        expr: 'max_over_time(homelab_os_patch_host_collected{job="os-patching"}[3d]) == 0 and count_over_time(homelab_os_patch_host_collected{job="os-patching"}[3d]) >= 3'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} ({{ $labels.class }}) gave no patch report for three days: down, unreachable over SSH, or its probe failed"}
+      # The probe cannot say when a security update appeared: security upgrades pending at the last report and at a
+      # report a week before (not necessarily the same update), on a host without automatic updates.
+      - alert: OsPatchSecurityPendingWithoutAutomaticUpdates
+        expr: 'max_over_time(homelab_os_patch_security_upgrades_pending{job="os-patching"}[1d]) > 0 and max_over_time(homelab_os_patch_security_upgrades_pending{job="os-patching"}[1d] offset 7d) > 0 and on (instance) max_over_time(homelab_os_patch_unattended_upgrades_enabled{job="os-patching"}[1d]) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} ({{ $labels.class }}): security upgrades pending a week apart and no automatic updates; patch it by its class's procedure"}
+      # One alert per class: the count of its hosts whose reboot has been pending for more than 14 days.
+      - alert: OsPatchRebootPendingLong
+        expr: 'count by (class) (time() - max_over_time(homelab_os_patch_reboot_required_since_timestamp_seconds{job="os-patching"}[1d]) > 1209600)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have needed a reboot for more than 14 days (Grafana dashboard os-patching)"}

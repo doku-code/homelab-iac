@@ -64,6 +64,31 @@ class Board:
                 "mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("text", None)])]}}, "overrides": []},
             "options": {"showHeader": True, "sortBy": [{"displayName": "Value", "desc": descending}]}})
 
+    def joined(self, title, columns, w=24, h=12, description=""):
+        """One row per host: each column (name, expr, unit, value mappings) is an instant query joined on the labels
+        they share; a host without a series in a column shows an empty cell, never a zero."""
+        rename, exclude, overrides = {}, {"Time": True, "job": True, "__name__": True}, []
+        for i, (name, _, unit, mappings, hidden) in enumerate(columns):
+            field = f"Value #{chr(65 + i)}"
+            if hidden:
+                exclude[field] = True
+                continue
+            rename[field] = name
+            properties = [{"id": "unit", "value": unit}]
+            if mappings:
+                properties.append({"id": "mappings", "value": [{"type": "value", "options": {
+                    str(v): {"text": text, "color": color, "index": n} for n, (v, text, color) in enumerate(mappings)}}]})
+                properties.append({"id": "custom.cellOptions", "value": {"type": "color-text"}})
+            overrides.append({"matcher": {"id": "byName", "options": name}, "properties": properties})
+        self.panels.append({
+            "id": len(self.panels) + 1, "type": "table", "title": title, "datasource": DS, "gridPos": self._place(w, h), "description": description,
+            "targets": [{"refId": chr(65 + i), "expr": expr, "datasource": DS, "instant": True, "format": "table"}
+                        for i, (_, expr, _, _, _) in enumerate(columns)],
+            "transformations": [{"id": "merge", "options": {}},
+                                {"id": "organize", "options": {"excludeByName": exclude, "renameByName": rename}}],
+            "fieldConfig": {"defaults": {"custom": {"cellOptions": {"type": "auto"}}, "noValue": ""}, "overrides": overrides},
+            "options": {"showHeader": True, "sortBy": [{"displayName": "instance", "desc": False}]}})
+
     def json(self):
         variables = [{"name": name, "label": label, "type": "query", "datasource": DS, "query": {"query": query, "refId": name}, "definition": query,
                       "refresh": 2, "includeAll": True, "multi": True, "allValue": ".+", "current": {"selected": True, "text": "All", "value": "$__all"}, "sort": 1}
@@ -368,8 +393,61 @@ def ci():
     return b
 
 
+def os_patching():
+    """Operating-system patching (TASK-132): what the daily report pushes (scripts/os-patching.py metrics), one sample
+    per host and measure a day, so every query reads the last value of a window of days. A host whose class expects a
+    report and that gave none has only `host_collected` 0: its other cells stay empty and read "not collected"."""
+    b = Board("os-patching", "Operating-system patching", ["os-patching", "hosts"],
+              [("class", "Class", 'label_values(homelab_os_patch_host_collected{job="os-patching"}, class)')])
+    s = 'job="os-patching",class=~"$class"'
+
+    def last(measure):
+        return f"last_over_time(homelab_os_patch_{measure}{{{s}}}[3d])"
+
+    def age(measure):
+        return f"time() - {last(measure)}"
+
+    b.row("The report")
+    b.stat("Last full report", 'time() - max(last_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d]))', "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)],
+           description="Once a day (os-patching-report.timer on the workstation). Over 36 hours: OsPatchReportStale. Empty: no report in 7 days.")
+    b.stat("Hosts collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="collected"}[7d])')
+    b.stat("Expected, not collected", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"}[7d])',
+           steps=[("green", None), ("yellow", 1)],
+           description="Hosts whose class expects a report and that gave none (down, unreachable, probe failed). Three reports in a row: OsPatchHostNotCollected.")
+    b.stat("Left out by design", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"}[7d])',
+           description="Classes with collected: false in services/os-patching/inventory.yaml (no apt, LXC containers, disposable and desktop guests).")
+    b.stat("Hosts needing a reboot", f"count({last('reboot_required')} == 1) or vector(0)", steps=[("green", None), ("yellow", 1)],
+           description="Among the hosts collected. More than 14 days: OsPatchRebootPendingLong, one alert per class.")
+    b.stat("Hosts with security upgrades pending", f"count({last('security_upgrades_pending')} > 0) or vector(0)", steps=[("green", None), ("yellow", 1)],
+           description="Pending a week apart on a host without automatic updates: OsPatchSecurityPendingWithoutAutomaticUpdates.")
+    b.row("Per host")
+    yes_no = [(1, "yes", "green"), (0, "no", "red")]
+    b.joined("Hosts: the last report of each (empty cells: not collected)", [
+        ("Collected", last("host_collected"), "none", [(1, "yes", "green"), (0, "not collected", "red")], False),
+        ("OS", last("os_info"), "none", [], True),
+        ("Pending", last("upgrades_pending"), "none", [], False),
+        ("Security pending", last("security_upgrades_pending"), "none", [], False),
+        ("Reboot required", last("reboot_required"), "none", [(1, "yes", "orange"), (0, "no", "green")], False),
+        ("Reboot pending for", age("reboot_required_since_timestamp_seconds"), "s", [], False),
+        ("Kernel", last("kernel_info"), "none", [], True),
+        ("Automatic updates", last("unattended_upgrades_enabled"), "none", yes_no, False),
+        ("Last upgrade", age("last_upgrade_timestamp_seconds"), "s", [], False),
+        ("Last collected", age("collected_timestamp_seconds"), "s", [], False),
+    ], h=16, description="OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). "
+                         "A host that answered no report since 3 days has no row; one whose class expects a report and that gave "
+                         "none reads \"not collected\" with every other cell empty. Ages are seconds since the time the host gave.")
+    b.row("Over time")
+    b.graph("Upgrades pending per host", [(f"max_over_time(homelab_os_patch_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Security upgrades pending per host", [(f"max_over_time(homelab_os_patch_security_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Hosts needing a reboot, per class", [(f"count by (class) (max_over_time(homelab_os_patch_reboot_required{{{s}}}[1d]) == 1)", "{{class}}")],
+            w=12, stack=True)
+    b.graph("Hosts collected and not, per report", [('max_over_time(homelab_os_patch_report_hosts{job="os-patching"}[1d])', "{{state}}")], w=12, stack=True)
+    return b
+
+
 BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
-          "backups.json": backups}
+          "backups.json": backups, "os-patching.json": os_patching}
 
 
 def main():
