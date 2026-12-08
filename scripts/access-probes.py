@@ -42,9 +42,10 @@ DOORS = {edge_address(): "edge",
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
 FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored"}
-# What a refusal may be: the protocol's own refusal of an anonymous GET. Never 404: the edge answers it for a route it
-# does not have, so a lost route would pass.
-REFUSALS = (400, 401, 403, 405)
+# What a refusal may be: the protocol's own refusal of an anonymous GET, or 204 where the application takes a GET
+# without a body as an empty write (VictoriaMetrics' /api/v1/write, read live 2026-12-08). Never 404: the edge answers
+# it for a route it does not have, so a lost route would pass; never 200 or a redirect, which a page or a sign-in gives.
+REFUSALS = (204, 400, 401, 403, 405)
 # What tells Authentik's sign-in page from any other page: its flow interface (the element every flow page renders).
 SIGN_IN_MARK = "ak-flow-executor"
 MODULES = {

@@ -44,7 +44,10 @@ adguard_rewrites:
   - {domain: home.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   - {domain: truenas.doku-lab.net, answer: 192.168.0.21, access: page}
   - {domain: cloud.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/status.php]}
-  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-lab}
+  # The Proxmox API path a machine probe asks: the realm list, which answers 200 without a sign-in. Not
+  # /api2/json/version: without a ticket Proxmox answers it 401 after a 3 s delay (read live 2026-12-08), which made
+  # every host's probe slow by design.
+  - {domain: pve-lab.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-lab}
   - {domain: vault.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/alive]}
   - {domain: git.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/version, /v2/]}
   - {domain: pbs.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "being installed (TASK-066): not presented as operational before its checklist is done"}
@@ -55,7 +58,9 @@ adguard_rewrites:
   - {domain: phase.doku-lab.net, answer: 192.168.0.21, access: page}
   - {domain: grafana.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/health]}
   # Where the agents of the managed hosts push (they also pin these two names in /etc/hosts).
-  - {domain: metrics.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /api/v1/write, status: 400}
+  # Read live 2026-12-08: the probe runs on a managed host, so the edge lets it through and VictoriaMetrics answers
+  # a GET of its write path with 204 (an empty write, nothing stored); Loki refuses the GET with 405.
+  - {domain: metrics.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /api/v1/write, status: 204}
   - {domain: logs.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /loki/api/v1/push, status: 405}
   - {domain: headlamp.doku-lab.net, answer: 192.168.0.45, access: page}
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/]}
@@ -64,10 +69,10 @@ adguard_rewrites:
   - {domain: plane.doku-lab.net, answer: 192.168.0.45, access: retired, reason: "decommissioning (TASK-126): OpenProject replaced it; the route stays until then"}
   - {domain: openproject.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/v3/]}
   - {domain: auth.doku-lab.net, answer: 192.168.0.21, access: sign-in, machine: [/-/health/ready/, /application/o/grafana/.well-known/openid-configuration]}
-  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-management}
-  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-core}
-  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-infra}
-  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/version], monitored: pve-compute}
+  - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-management}
+  - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-core}
+  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-infra}
+  - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-compute}
   - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/health]}
   - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/status]}
   - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}
