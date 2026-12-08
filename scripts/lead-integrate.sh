@@ -306,15 +306,20 @@ queue_us=$(( ${EPOCHREALTIME//[.,]/} - queue_start ))
 
 # The validation guests (TASK-118, work package 312): the lead's own file beside the stamps, never the candidate's and
 # never the environment. One line per guest, `host <name> key=value...`, and at most one `default <name>` (the host
-# when --gate-host is not given; without the file or the line: local). Keys: ssh=<account>@<address> (required),
-# identity=<private key file> and known_hosts=<file pinning the guest's host key under <name>> (required; the lead's
-# own, the key 0600 or 0400, neither writable by anyone else), port (22), root (/srv/merge-gate), user and group
-# (claude-gate), tools (/opt/merge-gate-tools), python (/usr/bin/python3), path (/usr/bin:/bin), roots (the stray
-# search's roots, colon-separated: /:/tmp:/var/tmp:/dev/shm:/run), unit_timeout (7500 s: the unit's RuntimeMaxSec=
-# and a margin) and session_timeout (900 s: each SSH session around a unit).
+# when --gate-host is not given; without the file or the line: local). Read only when the host is not `local` by the
+# flag: --gate-host local never depends on it. Keys: ssh=<account>@<address> (required), identity=<private key file>
+# and known_hosts=<file pinning the guest's host key under <name>> (required; the lead's own, the key 0600 or 0400,
+# neither writable by anyone else), memory_max and memory_high (required: the steps unit's MemoryMax= and MemoryHigh=
+# on that host, at most what it has; e.g. 3G and 2560M), port (22), root (/srv/merge-gate), user and group
+# (claude-gate), tools (/opt/merge-gate-tools), python (/usr/bin/python3), path (the unit's PATH: /usr/bin:/bin),
+# session_path (the PATH of the lead's sessions there, set with env -i: /usr/bin:/bin), roots (the stray search's
+# roots, colon-separated: /:/tmp:/var/tmp:/dev/shm:/run), unit_timeout (7500 s: the unit's RuntimeMaxSec= and a
+# margin) and session_timeout (900 s: each SSH session around a unit). One lead per guest: two leads (or two clones)
+# using the same guest would reap each other's units (the guest's lock is held per session, not across the unit).
 hosts_file=$stamps/gate-hosts.conf
-declare -A gh=()
-if [[ -e $hosts_file || -L $hosts_file ]]; then
+gh_default="" gh_hosts=" "
+declare -A gh_set=()
+if [[ $gate_host != local ]] && [[ -e $hosts_file || -L $hosts_file ]]; then
   [[ ! -L $hosts_file ]] || die "$hosts_file is a link"
   hosts_stat=$(stat -c '%U:%a:%F' -- "$hosts_file")
   [[ $hosts_stat =~ ^$lead_user:[0-7][0145][0145]:regular( empty)?\ file$ ]] \
@@ -326,52 +331,50 @@ if [[ -e $hosts_file || -L $hosts_file ]]; then
     case ${words[0]} in
       default)
         [[ ${#words[@]} == 2 && ${words[1]} =~ $host_re ]] || die "$hosts_file: malformed default line"
-        gh[default]=${words[1]} ;;
+        gh_default=${words[1]} ;;
       host)
         [[ ${#words[@]} -ge 3 && ${words[1]} =~ $host_re && ${words[1]} != local && ${words[1]} != default ]] \
           || die "$hosts_file: malformed host line"
-        gh[${words[1]}]=1
+        gh_hosts+="${words[1]} "
         for word in "${words[@]:2}"; do
-          [[ $word =~ ^(ssh|port|identity|known_hosts|root|user|group|tools|python|path|roots|unit_timeout|session_timeout)=([A-Za-z0-9/._:@-]+)$ ]] \
+          [[ $word =~ ^(ssh|port|identity|known_hosts|root|user|group|tools|python|path|session_path|roots|unit_timeout|session_timeout|memory_max|memory_high)=([A-Za-z0-9/._:@-]+)$ ]] \
             || die "$hosts_file: host ${words[1]}: malformed or unknown setting '$(clean <<<"${word%%=*}")'"
-          gh[${words[1]}.${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+          gh_set[${words[1]}/${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
         done ;;
       *) die "$hosts_file: unknown line '$(clean <<<"${words[0]}")' (default <name>, or host <name> key=value...)" ;;
     esac
   done < "$hosts_file"
 fi
-[[ -n $gate_host ]] || gate_host=${gh[default]:-local}
+[[ -n $gate_host ]] || gate_host=${gh_default:-local}
 if [[ $gate_host != local ]]; then
-  [[ -n ${gh[$gate_host]:-} ]] || die "--gate-host $gate_host: no such host in $hosts_file"
-  r_ssh=${gh[$gate_host.ssh]:-} r_port=${gh[$gate_host.port]:-22}
-  r_identity=${gh[$gate_host.identity]:-} r_known=${gh[$gate_host.known_hosts]:-}
-  r_root=${gh[$gate_host.root]:-/srv/merge-gate} r_user=${gh[$gate_host.user]:-claude-gate}
-  r_group=${gh[$gate_host.group]:-claude-gate} r_tools=${gh[$gate_host.tools]:-/opt/merge-gate-tools}
-  r_python=${gh[$gate_host.python]:-/usr/bin/python3} r_path=${gh[$gate_host.path]:-/usr/bin:/bin}
-  r_roots=${gh[$gate_host.roots]:-/:/tmp:/var/tmp:/dev/shm:/run}
-  r_unit_timeout=${gh[$gate_host.unit_timeout]:-7500} r_session_timeout=${gh[$gate_host.session_timeout]:-900}
+  [[ $gh_hosts == *" $gate_host "* ]] || die "--gate-host $gate_host: no such host in $hosts_file"
+  hs() { printf '%s' "${gh_set[$gate_host/$1]:-$2}"; }
+  r_ssh=$(hs ssh) r_port=$(hs port 22) r_identity=$(hs identity) r_known=$(hs known_hosts)
+  r_root=$(hs root /srv/merge-gate) r_user=$(hs user claude-gate) r_group=$(hs group claude-gate)
+  r_tools=$(hs tools /opt/merge-gate-tools) r_python=$(hs python /usr/bin/python3) r_path=$(hs path /usr/bin:/bin)
+  r_session_path=$(hs session_path /usr/bin:/bin) r_roots=$(hs roots /:/tmp:/var/tmp:/dev/shm:/run)
+  r_unit_timeout=$(hs unit_timeout 7500) r_session_timeout=$(hs session_timeout 900)
+  r_memory_max=$(hs memory_max) r_memory_high=$(hs memory_high)
   [[ $r_ssh =~ ^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || die "$hosts_file: host $gate_host needs ssh=<account>@<address>"
   [[ $r_port =~ ^[1-9][0-9]{0,4}$ && $r_unit_timeout =~ ^[1-9][0-9]{0,5}$ && $r_session_timeout =~ ^[1-9][0-9]{0,4}$ ]] \
     || die "$hosts_file: host $gate_host: port, unit_timeout and session_timeout are numbers"
   [[ $r_user =~ ^[a-z_][a-z0-9_-]{0,31}$ && $r_group =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "$hosts_file: host $gate_host: user and group are account names"
-  for value in "$r_root" "$r_python" "$r_identity" "$r_known" ${r_tools/#none/} ${r_path//:/ } ${r_roots//:/ }; do
+  # The memory of the steps unit there: the lead's figures for that host, never the workstation's defaults.
+  mem_bytes() { [[ $1 =~ ^([1-9][0-9]{0,6})([KMG])$ ]] || return 1
+    case ${BASH_REMATCH[2]} in K) echo $(( BASH_REMATCH[1] << 10 )) ;; M) echo $(( BASH_REMATCH[1] << 20 )) ;; G) echo $(( BASH_REMATCH[1] << 30 )) ;; esac; }
+  r_memory_max_b=$(mem_bytes "$r_memory_max") && r_memory_high_b=$(mem_bytes "$r_memory_high") \
+    || die "$hosts_file: host $gate_host needs memory_max=<n>K|M|G and memory_high=<n>K|M|G (the steps unit's limits there, at most what the host has)"
+  (( r_memory_high_b <= r_memory_max_b )) || die "$hosts_file: host $gate_host: memory_high is above memory_max"
+  for value in "$r_root" "$r_python" "$r_identity" "$r_known" ${r_tools/#none/} ${r_path//:/ } ${r_session_path//:/ } ${r_roots//:/ }; do
     [[ $value == / || ( $value =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && $value != *..* && $value != *//* ) ]] \
       || die "$hosts_file: host $gate_host: '$(clean <<<"$value")' is not a plain absolute path (identity and known_hosts are required)"
   done
-  # The key and the pinned host key: the lead's own files, nobody else can change them.
+  # The key and the pinned host key: the lead's own files, nobody else can change them. The pin is copied into the
+  # run's private directory (below) and ssh reads only that copy: a later change of the file does not reach this run.
   [[ ! -L $r_identity && $(stat -c '%U:%a:%F' -- "$r_identity" 2>/dev/null) =~ ^$lead_user:[46]00:regular\ file$ ]] \
     || die "$r_identity (host $gate_host's identity) must be $lead_user's regular file, mode 0600 or 0400"
   [[ ! -L $r_known && $(stat -c '%U:%a:%F' -- "$r_known" 2>/dev/null) =~ ^$lead_user:[0-7][0145][0145]:regular\ file$ ]] \
     || die "$r_known (host $gate_host's pinned host key) must be $lead_user's non-empty regular file, writable by nobody else"
-  r_known_sha=$(sha256sum < "$r_known" | cut -c1-64)
-  # No configuration file (-F /dev/null: no SendEnv, no ProxyCommand, no Match), no agent and no forwarding of any
-  # kind, the host key only from the pinned file (checked under the host's name), a key only from the identity file.
-  ssh_argv=(ssh -F /dev/null -T -x -a -k -p "$r_port" -i "$r_identity"
-    -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes
-    -o "UserKnownHostsFile=$r_known" -o GlobalKnownHostsFile=/dev/null -o "HostKeyAlias=$gate_host" -o CheckHostIP=no
-    -o UpdateHostKeys=no -o VerifyHostKeyDNS=no -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes
-    -o PermitLocalCommand=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 -o ServerAliveInterval=15
-    -o ServerAliveCountMax=4 -o LogLevel=ERROR -- "$r_ssh")
   echo "lead-integrate: the steps units run on $gate_host ($r_ssh, host key pinned in $r_known); the trusted checks run here"
 fi
 # An interrupted run (the lead's script killed, the machine rebooted) never reached its cleanup: what it left of its
@@ -427,6 +430,21 @@ done
 private=$(mktemp -d "$stamps/.private.XXXXXX")
 copies=() current_unit="" current_run="" sampler="" remote_pending=()
 printf 'queue\t%s\n' "$(awk -v us="$queue_us" 'BEGIN { printf "%.1f", us / 1e6 }')" > "$private/lead.tsv"
+if [[ $gate_host != local ]]; then
+  # The pinned host key as this run reads it: a copy in the private directory (0700), checked and hashed there. ssh
+  # reads the file again at every session; the copy is what it reads, so the stamp's sha256 is the key it trusted.
+  install -m 0400 -T -- "$r_known" "$private/known_hosts"
+  [[ -s $private/known_hosts ]] || die "$r_known (host $gate_host's pinned host key) is empty"
+  r_known_sha=$(sha256sum < "$private/known_hosts" | cut -c1-64)
+  # No configuration file (-F /dev/null: no SendEnv, no ProxyCommand, no Match), no agent and no forwarding of any
+  # kind, the host key only from the pinned copy (checked under the host's name), a key only from the identity file.
+  ssh_argv=(ssh -F /dev/null -T -x -a -k -p "$r_port" -i "$r_identity"
+    -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes
+    -o "UserKnownHostsFile=$private/known_hosts" -o GlobalKnownHostsFile=/dev/null -o "HostKeyAlias=$gate_host" -o CheckHostIP=no
+    -o UpdateHostKeys=no -o VerifyHostKeyDNS=no -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes
+    -o PermitLocalCommand=no -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 -o ServerAliveInterval=15
+    -o ServerAliveCountMax=4 -o LogLevel=ERROR -- "$r_ssh")
+fi
 # The run's report (TASK-112): every unit's lead-measured time and exit code in units.tsv, written into
 # $stamps/<sha>.report.json and .md by main's merge-gate-report.py when the integration ends, whatever the result.
 us_now() { local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t)); }
@@ -835,11 +853,15 @@ check_gate_dir() {  # every entry the lead's, group gate, directories 2550, file
   [[ -z $odd ]] || die "$odd in the gate's code copy is not $lead_user:$gate_group 2550/0440 (refusing to run the gate)"
 }
 # A steps unit on the guest (TASK-118, work package 312). Every SSH session runs main's merge-gate-remote.sh as its
-# command line (`bash -c <its text>`), so no file on the guest decides what the lead's account does there.
+# command line (`bash -c <its text>`) in an empty environment (env -i: only PATH, the host's session_path, and
+# LC_ALL=C; no BASH_ENV, nothing the login session set), and the unit's session `sudo -n systemd-run ...` the same
+# way. What the account's login itself runs first (its shell's startup files, ~/.ssh/rc, sshd's ForceCommand) is the
+# guest's configuration: the role gives the account /bin/sh and none of them (docs/guides/engineering-orchestration.md).
+remote_env() { printf '%s' "exec /usr/bin/env -i $(sq "PATH=$r_session_path") LC_ALL=C"; }
 remote_session() {  # remote_session <seconds> <out> <err> <action> key=value...: the helper's session, ssh's status
   local limit=$1 out=$2 err=$3 cmd w
   shift 3
-  cmd="exec bash --noprofile --norc -c $(sq "$remote_helper") merge-gate-remote"
+  cmd="$(remote_env) bash --noprofile --norc -c $(sq "$remote_helper") merge-gate-remote"
   for w; do cmd+=" $(sq "$w")"; done
   timeout -k 10 "$limit" "${ssh_argv[@]}" "$cmd" > "$out" 2> "$err"
 }
@@ -866,7 +888,7 @@ remote_scans() {  # remote_scans <out> <when>: the guest's searches for files of
 }
 remote_prepare() {  # remote_prepare <code dir> <label> <unit> <run dir>: the transfer and the guest's checks; sets
                     # r_dir, r_home, r_systemd, r_tools_check, transfer_s, code_sha, plan_sha
-  local dir=$1 label=$2 unit=$3 run=$4 name stage=$private/remote-stage rc t0 line
+  local dir=$1 label=$2 unit=$3 run=$4 name stage=$private/remote-stage rc t0 line checker_sha
   name=$(basename -- "$dir")
   r_dir=$r_root/$name
   t0=$(us_now)
@@ -885,13 +907,17 @@ remote_prepare() {  # remote_prepare <code dir> <label> <unit> <run dir>: the tr
   [[ -s $private/bundle.$sha ]] || cgit bundle create -q "$private/bundle.$sha" "refs/heads/gate/$sha" \
     || die "could not bundle $sha for $gate_host"
   ln -- "$private/bundle.$sha" "$stage/candidate.bundle"
+  # The tools check there runs main's parser (the one steps() runs here), sent beside the copy and checked by its
+  # sha256: never the copy's merge-gate-steps.py, which for the candidate's unit is the candidate's.
+  install -m 0400 -T -- "$private/merge-gate-steps.py" "$stage/checker.py"
+  checker_sha=$(sha256sum < "$stage/checker.py" | cut -c1-64)
   remote_pending=("name=$name" "unit=$unit" "run=$run")
   echo "lead-integrate: sending the $label gate's code copy ($code_sha) and $sha to $gate_host" | tee -a "$log"
   set +e
-  tar -C "$stage" -cf - manifest code candidate.bundle \
+  tar -C "$stage" -cf - manifest code candidate.bundle checker.py \
     | remote_session "$r_session_timeout" "$private/remote.out" "$private/remote.err" prepare "root=$r_root" "name=$name" \
         "manifest=$code_sha" "sha=$sha" "tree=$tree" "unit=$unit" "run=$run" "user=$r_user" "group=$r_group" \
-        "tools=$r_tools" "python=$r_python" "roots=$r_roots"
+        "tools=$r_tools" "python=$r_python" "roots=$r_roots" "checker=$checker_sha"
   rc=${PIPESTATUS[1]}
   set -e
   rm -rf -- "$stage"
@@ -910,10 +936,17 @@ remote_prepare() {  # remote_prepare <code dir> <label> <unit> <run dir>: the tr
 }
 remote_unit_end() {  # remote_unit_end <label> <unit> <run> <systemd-run's stderr>: after the unit's SSH session
   local label=$1 unit=$2 run=$3 sys=$4 result rc
+  # The manager's verdict when systemd-run printed one (the unit ended there): a kill is reported as a kill, whatever
+  # the session's status (systemd-run --wait may itself exit 255 for a unit ended by a signal or a limit).
+  result=$(LC_ALL=C sed -n 's/^Finished with result: \([a-z-]*\)$/\1/p' "$sys" | tail -n 1)
   # A lost session or the lead's own bound: the guest is cleaned up by cleanup() (abort), or by the next run.
   case $unit_rc in
     124|137) die "the $label steps unit on $gate_host did not end within ${r_unit_timeout}s (timeout, exit $unit_rc): stopped; main unchanged, nothing pushed; worktree kept: $wt" ;;
-    255) die "the SSH session of the $label steps unit on $gate_host ended with 255: the connection failed or was lost (or the unit exited 255; its lines above); main unchanged, nothing pushed; worktree kept: $wt" ;;
+    255) [[ -z $result || $result == exit-code || $result == success ]] \
+           || die "the $label steps unit on $gate_host was killed (systemd: result $result, exit $unit_rc); main unchanged, nothing pushed; worktree kept: $wt"
+         [[ $result != exit-code ]] \
+           || die "the $label merge gate on $gate_host failed (the unit exited 255; its lines above); main unchanged, nothing pushed; worktree kept: $wt"
+         die "the SSH session of the $label steps unit on $gate_host ended with 255: the connection failed or was lost (its lines above); main unchanged, nothing pushed; worktree kept: $wt" ;;
   esac
   set +e
   remote_session "$r_session_timeout" "$private/remote.out" "$private/remote.err" finish "root=$r_root" \
@@ -927,7 +960,6 @@ remote_unit_end() {  # remote_unit_end <label> <unit> <run> <systemd-run's stder
   # The patch a remote unit printed is output of candidate code on a machine the lead does not watch: never applied.
   [[ $unit_rc != 3 ]] \
     || die "the $label gate on $gate_host reported stale generated docs (MAPS-STALE): a remote unit's patch is never applied; regenerate them here (re-run with --gate-host local, which applies the patch of a local unit); main unchanged, nothing pushed; worktree kept: $wt"
-  result=$(LC_ALL=C sed -n 's/^Finished with result: \([a-z-]*\)$/\1/p' "$sys" | tail -n 1)
   [[ $unit_rc == 0 || -z $result || $result == exit-code ]] \
     || die "the $label steps unit on $gate_host was killed (systemd: result $result, exit $unit_rc); main unchanged, nothing pushed; worktree kept: $wt"
 }
@@ -1053,7 +1085,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   # guest's paths and accounts (x_dir: the code copy as the unit sees it; the same directory here).
   local remote=0 x_dir=$dir u_user=$gate_user u_group=$gate_group u_root=$gate_root u_tools=$gate_tools u_path=$gate_path
   local u_python=$gate_python u_pid_props=("${pid_props[@]}") u_host=local transfer_s="" code_sha="" plan_sha=""
-  local u_tools_check=""
+  local u_tools_check="" u_memory_max=$memory_max u_memory_high=$memory_high
   [[ $mode == steps && $gate_host != local ]] && remote=1
   unit_out=$private/$label.$mode.$sha.out
   unit=merge-gate-${sha:0:12}-$label-$mode-$$-$attempt
@@ -1063,7 +1095,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   run=$r_root/runs/run.${sha:0:12}.${mode:0:1}${label:0:1}.$(date +%H%M%S).$$
   remote_prepare "$dir" "$label" "$unit" "$run"
   x_dir=$r_dir u_user=$r_user u_group=$r_group u_root=$r_root u_tools=$r_tools u_path=$r_path u_python=$r_python
-  u_host=$gate_host u_tools_check=$r_tools_check
+  u_host=$gate_host u_tools_check=$r_tools_check u_memory_max=$r_memory_max u_memory_high=$r_memory_high
   if [[ -n $r_home ]]; then home_props=(-p BindPaths="$run/home:$r_home")
   else echo "lead-integrate: NOTE the home of $r_user on $gate_host is not an existing plain directory: nothing is mounted over it" | tee -a "$log"; fi
   # PrivatePIDs= as here: the guest's service manager decides, read there by the helper.
@@ -1163,7 +1195,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
       || die "accounts with $gate_group as their primary group: $(clean <<<"$others"); refusing to run steps without RestrictSUIDSGID="
   fi
   local mem_props=()
-  [[ $mode == steps ]] && mem_props=(-p MemoryHigh="$memory_high")
+  [[ $mode == steps ]] && mem_props=(-p MemoryHigh="$u_memory_high")
   # Without --quiet systemd-run prints, after the unit has ended, the manager's summary of it on its own stderr, with
   # "Memory peak:" (systemd 256 and later). The unit's stderr is redirected into its stdout first (the bash -c below,
   # before the gate's script runs), so no process of the unit holds that stderr: the summary is the manager's alone.
@@ -1173,7 +1205,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     -p SystemCallFilter="~$keyring_calls" -p SystemCallErrorNumber=EPERM
     -p ProtectSystem=strict -p ProtectHome=yes -p ProtectProc=invisible -p ProcSubset=pid "${u_pid_props[@]}"
     "${net_props[@]}" -p ReadWritePaths="$run" "${home_props[@]}"
-    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$memory_max" "${mem_props[@]}" -p OOMPolicy=stop
+    -p KillMode=control-group -p RuntimeMaxSec="$runtime_max" -p MemoryMax="$u_memory_max" "${mem_props[@]}" -p OOMPolicy=stop
     -p TasksMax="$tasks_max"
     -p UMask=0077 -p WorkingDirectory="$run"
     -p Environment=PATH="$u_path" -p Environment=HOME="$run/home" -p Environment=LANG=C.UTF-8
@@ -1206,7 +1238,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
   if [[ $remote == 1 ]]; then
     # The guest's helper recorded the unit in its own record (prepare). The command line one word per argument, each
     # single-quoted for the guest's login shell.
-    remote_cmd="exec sudo -n"
+    remote_cmd="$(remote_env) sudo -n"
     for w in "${gate_argv[@]}"; do remote_cmd+=" $(sq "$w")"; done
   else
   current_unit=$unit
@@ -1448,6 +1480,7 @@ stamp=$stamps/$sha.ok
   printf 'host=%s\n' "$gate_host"
   [[ $gate_host == local ]] \
     || printf 'host_ssh=%s known_hosts_sha256=%s helper_sha256=%s\n' "$r_ssh" "$r_known_sha" "$remote_helper_sha"
+  [[ $gate_host == local ]] || printf 'host_memory=MemoryMax=%s MemoryHigh=%s (the steps units there)\n' "$r_memory_max" "$r_memory_high"
   [[ $gate_host == local || $r_tools != none ]] || printf 'tools=unverified (%s: tools=none)\n' "$gate_host"
   for label in main candidate; do [[ -z ${unit_codes[$label]:-} ]] || printf '%s\n' "${unit_codes[$label]}"; done
 } > "$stamp.tmp"

@@ -5,19 +5,27 @@
 #
 # It runs on the guest as the one unprivileged account the lead reaches over SSH (never as root, never as the gate
 # account). It is never installed there: the lead sends main's copy of this file as the command of each SSH session
-# (`bash -c <this file's text> merge-gate-remote <action> key=value...`), so what runs is what the lead read from main,
-# and no file on the guest decides it. Nothing of the candidate runs here: the candidate's code runs only in the steps
-# units, as the gate account, which the lead starts with its own `sudo -n systemd-run` session.
+# (`env -i PATH=<session_path> LC_ALL=C bash --noprofile --norc -c <this file's text> merge-gate-remote <action>
+# key=value...`), so what runs is what the lead read from main. What the account's login runs before that command
+# (its shell's startup files, ~/.ssh/rc, a ForceCommand) is the guest's configuration: the role leaves none.
+# Nothing of the candidate runs in these sessions: the candidate's code runs only in the steps units, as the gate
+# account, which the lead starts with its own `sudo -n systemd-run` session. The tools check runs main's parser,
+# sent beside the code copy as checker.py and checked against the lead's sha256, never the copy's
+# merge-gate-steps.py (which, for the candidate's unit, is the candidate's).
+#
+# One lead per guest: the gate root's lock is held for each session, not across the unit, and a prepare reaps
+# whatever the record names; a second lead using the same guest would stop the first one's unit.
 #
 #   prepare root=<gate root> name=<code.XXXXXX> manifest=<sha256> sha=<commit> tree=<tree> unit=<name> run=<run dir>
 #           user=<gate account> group=<gate group> tools=<dir|none> python=<interpreter> roots=<stray roots, colon-separated>
-#       Standard input: the lead's tar stream (manifest, code/, candidate.bundle), unpacked first into a fresh
+#           checker=<sha256 of main's parser>
+#       Standard input: the lead's tar stream (manifest, code/, candidate.bundle, checker.py), unpacked first into a fresh
 #       <root>/.incoming.XXXXXX. Under the gate root's lock: stops a unit an interrupted run left (only one recorded in
 #       <root>/.units and of the form the lead names them) and removes what it left (run directories, code copies,
 #       incoming transfers, the candidates repository). Then checks the transfer against the lead's figures (exit 98 on
 #       any difference): the manifest's sha256, every file of the code copy against the manifest and no other entry,
-#       the commit and tree fetched from the bundle. Then: the code copy moved into place read-only (2550/0440), the
-#       tools check (--check-tools, main's parser from the copy), the gate account idle (no process, no file outside
+#       the commit and tree fetched from the bundle, checker.py against checker=. Then: the code copy moved into place
+#       read-only (2550/0440), the tools check (--check-tools, main's parser: checker.py), the gate account idle (no process, no file outside
 #       <root>/runs: the full search), the steps unit's set-id conditions (/dev/shm nosuid, the gate group's members),
 #       the run directory (the gate account's, 0700), the unit's name recorded. Its last line is
 #       `merge-gate-remote: READY key=value...` with the facts the lead uses.
@@ -134,14 +142,14 @@ idle() {  # idle <user> <roots>: nothing runs as the gate account and it owns no
 
 case $action in
 prepare)
-  need name manifest sha tree unit run user group tools python roots
+  need name manifest sha tree unit run user group tools python roots checker
   # The transfer first: nothing else reads standard input.
   stage=$(umask 077; mktemp -d "$root/.incoming.XXXXXX") || die 99 "cannot create an incoming directory in $root"
   tar -x -f - -C "$stage" --no-same-owner --no-same-permissions || die 98 "the transfer could not be unpacked"
   name=${arg[name]} user=${arg[user]} group=${arg[group]} run=${arg[run]} unit=${arg[unit]}
   [[ $name =~ ^code\.[A-Za-z0-9]{6}$ ]] || die 99 "name= is not a code copy's name"
-  [[ ${arg[manifest]} =~ ^[0-9a-f]{64}$ && ${arg[sha]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && ${arg[tree]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
-    || die 99 "manifest=, sha= or tree= is malformed"
+  [[ ${arg[manifest]} =~ ^[0-9a-f]{64}$ && ${arg[checker]} =~ ^[0-9a-f]{64}$ && ${arg[sha]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && ${arg[tree]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+    || die 99 "manifest=, checker=, sha= or tree= is malformed"
   [[ $run =~ $run_re ]] || die 99 "run= is not a run directory below $root/runs"
   [[ $unit =~ $unit_re ]] || die 99 "unit= is not a steps unit's name"
   [[ ${arg[tools]} == none ]] || plain "${arg[tools]}" || die 99 "tools= is not a plain absolute path"
@@ -169,6 +177,11 @@ prepare)
   (cd "$stage/code" && sha256sum --check --strict --quiet ../manifest) >/dev/null 2>&1 \
     || die 98 "a file of the code copy differs from the manifest"
   [[ -f $stage/candidate.bundle && ! -L $stage/candidate.bundle ]] || die 98 "the transfer has no bundle"
+  # Main's parser for the tools check: out of the stage into this session's own directory, then checked there.
+  [[ -f $stage/checker.py && ! -L $stage/checker.py ]] || die 98 "the transfer has no checker.py (main's parser)"
+  install -m 0400 -T -- "$stage/checker.py" "$scratch/checker.py"
+  [[ $(sha256sum < "$scratch/checker.py" | cut -d' ' -f1) == "${arg[checker]}" ]] \
+    || die 98 "checker.py differs from main's parser as the lead sent it (sha256)"
   (umask 027; git init -q --bare --shared=0640 "$root/candidates.git")
   chmod 2750 -- "$root/candidates.git"
   cg() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$root/candidates.git" -c core.hooksPath=/dev/null "$@"; }
@@ -190,11 +203,11 @@ prepare)
               -o \( ! -type d ! -type f \) \) -print -quit)
   [[ -z $odd ]] || die 90 "$odd in the code copy is not $me:$group 2550/0440"
 
-  # The tools on this host, checked by main's parser from the copy (the unit checks them again itself). The result
-  # names the digest of the parser's listing (the pinned versions it verified).
+  # The tools on this host, checked by main's parser (checker.py, verified above; never the copy's parser). The unit
+  # checks them again itself. The result names the digest of the parser's listing (the pinned versions it verified).
   if [[ ${arg[tools]} == none ]]; then tools_check="unverified(none)"
   else
-    out=$("${arg[python]}" -I -B "$dir/merge-gate-steps.py" --check-tools "${arg[tools]}" 2>&1) \
+    out=$("${arg[python]}" -I -B "$scratch/checker.py" --check-tools "${arg[tools]}" 2>&1) \
       || { printf '%s\n' "$out" | tail -n 20 >&2; die 90 "the tools in ${arg[tools]} do not match the pins of main's parser"; }
     tools_check="verified:$(printf '%s\n' "$out" | sha256sum | cut -c1-16)"
     printf '%s\n' "$out" | sed 's/^/merge-gate-remote: /'
