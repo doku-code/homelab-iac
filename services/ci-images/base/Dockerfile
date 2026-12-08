@@ -12,9 +12,9 @@ ARG HELM_VERSION=4.3.2
 ARG HELM_SHA256=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
 
 # Debian packages come from the base's signed archive. python3 and python3-venv: the SDK workflows' interpreter
-# (Debian 12: 3.11), so no job installs one at run time.
+# (Debian 12: 3.11), so no job installs one at run time. age: for the tests that encrypt and decrypt a recovery bundle.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash git git-lfs curl ca-certificates jq openssh-client gnupg tar python3 python3-venv && \
+    bash git git-lfs curl ca-certificates jq openssh-client gnupg tar python3 python3-venv age && \
     rm -rf /var/lib/apt/lists/*
 
 RUN test "$(dpkg --print-architecture)" = amd64 && \
@@ -30,6 +30,6 @@ RUN curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" -o
     chmod 0755 /usr/local/bin/helm && rm /tmp/helm.tar.gz
 
 RUN bash --version && git --version && git-lfs --version && curl --version && \
-    jq --version && ssh -V && node --version && python3 --version && python3 -m venv --help >/dev/null && \
+    jq --version && ssh -V && node --version && python3 --version && python3 -m venv --help >/dev/null && age --version && \
     test "$(gitleaks version)" = "$GITLEAKS_VERSION" && \
     test "$(helm version --template '{{.Version}}')" = "v$HELM_VERSION"
