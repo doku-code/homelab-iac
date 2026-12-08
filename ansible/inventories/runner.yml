@@ -1,5 +1,6 @@
 # Retired CT300 runner inventory: intentionally has no hosts.
-# CT300 / 192.168.0.30 now belongs to PostgreSQL (pve-core-tfstate).
-# Active runner CT301 remains in runner-migration.yml; do not target tfstate.
+# CT300 / 192.168.0.30 was the tfstate container (legacy root pve-core-tfstate), removed before 2026-11-24.
+# Neither runner container remains: CT301's runner-migration.yml lists no host either (TASK-132), and validation
+# runs on ci-runner-01 (terraform/stacks/ci-runner).
 all:
   hosts: {}
