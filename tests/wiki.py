@@ -776,12 +776,27 @@ class FakeWiki(admin.Wiki):
         self.security = {"trustProxy": False, "disallowIframe": True}
         self.metrics = {"isEnabled": False, "path": "/metrics", "allowAnonymousLocal": True, "allowAnonymousPrivate": False,
                         "allowAnonymousExternal": False, "includeRuntime": True, "includeWiki": True}
+        # The theme a new site gets (backend/models/sites.ts createSite, 3.5.0 and 3.8.1), and the keys the Site
+        # schema of each version returns: a key it does not know is stored by the merge but never read back.
+        self.version = "3.5.0"
+        self.theme = {"dark": False, "codeBlocksTheme": "github-dark", "colorPrimary": "#1976D2", "colorSecondary": "#02C39A",
+                      "colorAccent": "#FF9800", "colorHeader": "#000000", "colorSidebar": "#1976D2", "injectCSS": "",
+                      "injectHead": "", "injectBody": "", "contentWidth": "full", "sidebarPosition": "left", "tocPosition": "right",
+                      "invertPositionsForRtl": True, "showPrintBtn": True, "showPageProgress": True, "pageTransitions": True,
+                      "baseFont": "roboto", "contentFont": "roboto"}
+        self.theme_schema = {"3.5.0": set(self.theme), "3.8.1": set(self.theme) | {"underlineLinks"}}
 
     def send(self, method, path, body=None, expect=(200,)):
         if method != "GET":
             self.writes.append((method, path, body))
         if path == "/_api/sites/site-1" and method == "GET":
-            return dict(self.site_settings)
+            return {**self.site_settings, "theme": {k: v for k, v in self.theme.items() if k in self.theme_schema[self.version]}}
+        if path == "/_api/sites/site-1/theme" and method == "PUT":
+            # Validated against Site#/properties/theme, then merged onto what is stored (api/sites.ts, models/sites.ts).
+            assert isinstance(body, dict) and body and all(k in self.theme_schema["3.8.1"] for k in body), body
+            assert all(re.fullmatch(r"#(?:[a-fA-F0-9]{3,4}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})", v) for k, v in body.items() if k.startswith("color"))
+            self.theme.update(body)
+            return {"ok": True, "message": "Site theme updated successfully."}
         if path == "/_api/sites/site-1" and method == "PUT":
             self.site_settings.update(body)
             return {"ok": True}
@@ -821,7 +836,7 @@ class FakeWiki(admin.Wiki):
             self.pages = 82
             return {"message": "Imported 82 page(s) and 0 asset(s)."}
         if path == "/_api/system/info":
-            return {"pagesTotal": self.pages}
+            return {"pagesTotal": self.pages, "currentVersion": self.version}
         raise AssertionError(f"unexpected call {method} {path}")
 
 
@@ -852,6 +867,54 @@ def configuration():
     assert 'test "$(WIKI_CONFIGURE_APPROVED)" = yes' in recipe("wiki-configure") and 'test "$(WIKI_PUBLISH_APPROVED)" = yes' in recipe("wiki-publish")
     text = (ROOT / "scripts/wiki-admin.py").read_text()
     assert "print(secret" not in text and "print(password" not in text
+
+
+def theme_configuration():
+    """TASK-129: the site's theme from the shared tokens and the adapter, planned without writing, applied as a partial
+    update, read back, idempotent; a setting is sent only to a version that has it."""
+    tokens = json.loads((ROOT / "services/_shared/theme/tokens.json").read_text())["color"]
+    for version in ("3.5.0", "3.8.1"):
+        wiki = FakeWiki()
+        wiki.version = version
+        wanted = admin.theme(admin.version_of(version))
+        assert {k: wanted[k] for k in admin.THEME_COLORS} == {k: tokens[t] for k, t in admin.THEME_COLORS.items()}, "colours by token name"
+        assert wanted["injectCSS"] == (ROOT / "services/wiki/theme.css").read_text() and wanted["dark"] is True
+        assert wanted["codeBlocksTheme"] == "" and {wanted["baseFont"], wanted["contentFont"]} == {"inter"}
+        assert ("underlineLinks" in wanted) == (version == "3.8.1")
+        # The plan only reads (as `theme` without --apply: the client refuses anything but a GET).
+        wiki.read_only = True
+        plan = admin.configure_theme(wiki, apply=False)
+        assert plan.startswith("theme: would update ") and "injectCSS (" in plan and wiki.writes == [], plan
+        assert ("not on 3.5.0: underlineLinks" in plan) == (version == "3.5.0"), plan
+        wiki.read_only = False
+        before = dict(wiki.theme)
+        assert admin.configure_theme(wiki).startswith("theme: updated ")
+        ((method, path, body),) = wiki.writes
+        assert (method, path) == ("PUT", "/_api/sites/site-1/theme") and set(body) <= set(wanted), "only the theme's own route"
+        assert all(wiki.theme[k] == before[k] for k in ("contentWidth", "sidebarPosition", "tocPosition", "injectHead", "injectBody")), \
+            "what the theme does not set is left as it was"
+        wiki.writes.clear()
+        assert admin.configure_theme(wiki).startswith("theme: unchanged") and wiki.writes == [], "a second run writes nothing"
+        # Changed by hand in the administration: only that setting is written back.
+        wiki.theme["colorPrimary"] = "#1976d2"
+        assert admin.configure_theme(wiki) == f"theme: updated colorPrimary, read back{'; not on 3.5.0: underlineLinks' if version == '3.5.0' else ''}"
+        assert wiki.writes[-1][2] == {"colorPrimary": tokens["fg-disabled"]}
+    # A wiki that keeps something else than it was sent is a failure, not a silent rewrite on every run.
+    wiki = FakeWiki()
+    wiki.theme_schema["3.5.0"].discard("baseFont")
+    try:
+        admin.configure_theme(wiki)
+    except admin.Stop as stop:
+        assert "did not keep baseFont" in str(stop)
+    else:
+        raise AssertionError("a setting the wiki does not read back must fail")
+    # An unknown version gets no version-bound setting; configure applies the theme before the pull.
+    assert "underlineLinks" not in admin.theme(admin.version_of("unknown")) and admin.version_of("v3.8.1-rc.1") == (3, 8, 1)
+    text = (ROOT / "scripts/wiki-admin.py").read_text()
+    assert "configure_theme, pull):" in text
+    assert admin.main(["theme", "--force"]) == 2 and admin.main(["status", "--apply"]) == 2
+    assert 'test "$(WIKI_THEME_APPROVED)" = yes' in recipe("wiki-theme-apply") and "wiki-admin.py theme --apply" in recipe("wiki-theme-apply")
+    assert "wiki-admin.py theme" in recipe("wiki-theme") and "--apply" not in recipe("wiki-theme")
 
 
 def documentation_maps():
@@ -1157,6 +1220,7 @@ def main():
     registry_and_repositories()
     windmill_freshness()
     configuration()
+    theme_configuration()
     wiki_forms()
     verify_command()
     documentation_maps()
@@ -1167,7 +1231,8 @@ def main():
           "page and working links, portal and domain pages exactly for the domains with documents, only tracked and non-private "
           "documents (never a link, an oversized or a binary file) and no credential-shaped text, removals and renames as one commit on top of the last export, never over a newer export, freshness "
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
-          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept; the export in the forms the wiki renders (Mermaid in a diagram "
+          "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept, the theme from the shared "
+          "tokens planned, applied and read back; the export in the forms the wiki renders (Mermaid in a diagram "
           "block, tables kept apart, pipes in code cells); verify finds each difference of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
