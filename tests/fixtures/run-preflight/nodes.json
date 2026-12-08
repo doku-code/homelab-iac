@@ -1,0 +1,51 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {"resourceVersion": ""},
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {"name": "k3s-server-01", "labels": {"kubernetes.io/hostname": "k3s-server-01", "node-role.kubernetes.io/control-plane": "true"}},
+      "spec": {"podCIDR": "10.42.0.0/24", "providerID": "k3s://k3s-server-01"},
+      "status": {
+        "allocatable": {"cpu": "6", "ephemeral-storage": "60955407636", "memory": "8121700Ki", "pods": "110"},
+        "capacity": {"cpu": "6", "ephemeral-storage": "62660356Ki", "memory": "8121700Ki", "pods": "110"},
+        "conditions": [
+          {"type": "MemoryPressure", "status": "False", "reason": "KubeletHasSufficientMemory"},
+          {"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure"},
+          {"type": "PIDPressure", "status": "False", "reason": "KubeletHasSufficientPID"},
+          {"type": "Ready", "status": "True", "reason": "KubeletReady"}
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {"name": "k3s-server-02", "labels": {"kubernetes.io/hostname": "k3s-server-02", "node-role.kubernetes.io/control-plane": "true"}},
+      "spec": {"podCIDR": "10.42.1.0/24", "providerID": "k3s://k3s-server-02"},
+      "status": {
+        "allocatable": {"cpu": "4", "ephemeral-storage": "60955407636", "memory": "12215740Ki", "pods": "110"},
+        "capacity": {"cpu": "4", "ephemeral-storage": "62660356Ki", "memory": "12215740Ki", "pods": "110"},
+        "conditions": [
+          {"type": "MemoryPressure", "status": "False", "reason": "KubeletHasSufficientMemory"},
+          {"type": "Ready", "status": "True", "reason": "KubeletReady"}
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Node",
+      "metadata": {"name": "k3s-server-03", "labels": {"kubernetes.io/hostname": "k3s-server-03", "node-role.kubernetes.io/control-plane": "true"}},
+      "spec": {"podCIDR": "10.42.2.0/24", "providerID": "k3s://k3s-server-03"},
+      "status": {
+        "allocatable": {"cpu": "4", "ephemeral-storage": "60955407636", "memory": "8121700Ki", "pods": "110"},
+        "capacity": {"cpu": "4", "ephemeral-storage": "62660356Ki", "memory": "8121700Ki", "pods": "110"},
+        "conditions": [
+          {"type": "MemoryPressure", "status": "False", "reason": "KubeletHasSufficientMemory"},
+          {"type": "Ready", "status": "True", "reason": "KubeletReady"}
+        ]
+      }
+    }
+  ]
+}

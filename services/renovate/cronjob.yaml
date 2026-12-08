@@ -18,9 +18,12 @@
 # scheduler counts it. A run that fits nowhere stays Pending until activeDeadlineSeconds (RenovateRunStale).
 # The limit equals the request: a run that grows past it is killed alone (OOMKilled, the Job fails and
 # RenovateRunStale reports it) instead of taking the node's last memory; the killed run had reached 1.2 GB.
-# Run once by hand (a full run with the same needs: read the nodes' free memory first, never on a degraded cluster):
-#   kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renovate-manual-$(date +%s)
-#   kubectl --context doku-lab -n renovate logs -f job/<name> -c renovate   (then -c versions)
+# Run once by hand (a full run with the same needs): make renovate-run (TASK-130). It runs the preflight with this
+# pod's memory request and required anti-affinity (read from this file), refuses on a capacity alert, an unsilenced
+# critical one, a node not Ready, or no schedulable node with room that the anti-affinity allows, then checks that no
+# run is active, and only then creates the Job from this CronJob. Never create the Job with kubectl by hand: there
+# is no override.
+#   kubectl --context doku-lab -n renovate logs -f job/<name printed> -c renovate   (then -c versions)
 apiVersion: batch/v1
 kind: CronJob
 metadata:

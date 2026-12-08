@@ -42,17 +42,24 @@ uses it.
 ## Running it once by hand
 
 ```sh
-kubectl --context doku-lab -n renovate create job --from=cronjob/renovate renovate-manual-$(date +%s)
+make renovate-run
 kubectl --context doku-lab -n renovate logs -f job/<name printed above> -c renovate
 kubectl --context doku-lab -n renovate logs job/<name printed above> -c versions    # after Renovate exited 0
 ```
 
-The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
+`make renovate-run` (TASK-130) looks before the run: [`scripts/run-preflight.py`](../../scripts/run-preflight.py)
+with the pod's memory request and its required anti-affinity read from [`cronjob.yaml`](cronjob.yaml) (1536Mi
+today, never beside OpenProject's web pod). A run needs more than a gigabyte on one node; on 2026-12-08 a Job created
+by hand while a k3s server was down and critical alerts were firing could not be placed well and failed. The target
+refuses, and creates nothing, on a capacity alert (silenced or not: a silence hides the message, not the condition),
+any other critical alert that no one silenced, a node not Ready, or no schedulable node with room that the
+anti-affinity allows; then it refuses while another Renovate run is active (`concurrencyPolicy: Forbid` covers only
+the CronJob's own scheduled runs, not a Job created by hand: two runs would work on the same branches at once). A Job
+the CronJob created a moment earlier may not show as active yet: the window is seconds, and a second run would only
+duplicate the work. There is no override: a refused run waits, or the operator decides. What the preflight reads:
+[a memory-heavy run by hand](../../docs/guides/engineering-orchestration.md#a-memory-heavy-run-by-hand).
 
-`concurrencyPolicy: Forbid` only stops the CronJob from starting a scheduled run while one of its own runs is
-active; it does not cover a Job created by hand. Before `create job --from=cronjob/renovate`, check that nothing
-is running (`kubectl --context doku-lab -n renovate get jobs`: no job with 0/1 completions still active), or two
-Renovate runs work on the same branches at once.
+The logs are JSON (`LOG_FORMAT=json`), collected like every other pod's.
 
 ## Version metrics
 

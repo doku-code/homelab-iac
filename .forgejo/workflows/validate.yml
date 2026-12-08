@@ -459,6 +459,9 @@ jobs:
       - name: Test the version metrics, their dashboard and the software-lifecycle alerts offline
         run: .venv/bin/python tests/versions.py
 
+      - name: Test the preflight before a memory-heavy manual run, and make renovate-run refusing, offline
+        run: .venv/bin/python tests/run-preflight.py
+
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 

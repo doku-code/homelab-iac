@@ -311,7 +311,10 @@ def make_targets():
             env = {**base, **SYNTHETIC, "PATH": f"{tmp}:{base['PATH']}", "FAKE_KUBECTL_LOG": str(log), "FAKE_KUBECTL_ARGV": str(argv),
                    "OPENPROJECT_SECRETS_APPROVED": "yes", **allowed, **extra}
             env = {k: v for k, v in env.items() if v is not None}
-            result = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env,
+            # The capacity preflight (scripts/run-preflight.py, TASK-130; tests/run-preflight.py) reads Alertmanager and
+            # VictoriaMetrics: replaced here, so that nothing leaves this machine.
+            result = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target, "RUN_PREFLIGHT=echo preflight: ok, stubbed"],
+                                capture_output=True, text=True, env=env,
                                 stdin=subprocess.DEVNULL, timeout=60)
             applied = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             lines = argv.read_text() if argv.exists() else ""
@@ -352,6 +355,7 @@ def make_targets():
         assert result.returncode == 0, result.stderr
         assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/openproject.yaml" and len(applied) == 6, "namespace, four Secrets, the application"
         assert '"wait"' in lines and "application/openproject" in lines
+        assert "preflight: ok, stubbed --values services/openproject/values.yaml --key resources.requests.memory" in result.stdout, "the preflight first"
 
 
 def render_live():
