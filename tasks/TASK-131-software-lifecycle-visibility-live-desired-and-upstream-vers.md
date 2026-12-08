@@ -3,20 +3,48 @@ id: TASK-131
 title: "Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts"
 summary: "No place shows deployed version against Git against upstream: bounded-cardinality metrics from the service inventory and Renovate's own report, a Grafana dashboard that keeps the six states apart, alerts for failed or suspended Renovate and persistent drift"
 type: task
-status: planned
+status: in-progress
 priority: medium
 milestone: M017
 created: 2026-12-08
 updated: 2026-12-08
 tags: []
 depends_on: []
-related: []
+related:
+- TASK-130
+- TASK-054
+- TASK-020
 related_decisions: []
-related_implementations: []
-related_tests: []
+related_implementations:
+- services/renovate/versions.py
+- services/renovate/components.json
+- services/renovate/cronjob.yaml
+- services/renovate/config.js
+- services/renovate/kustomization.yaml
+- services/renovate/coverage.yaml
+- scripts/renovate-coverage.py
+- scripts/docs-maps.py
+- scripts/grafana-dashboards.py
+- services/observability/dashboards/versions.json
+- services/observability/alerts.yml
+- services/observability/kube-state-metrics.yaml
+- ansible/roles/observability/templates/alertmanager.yml.j2
+- services/homepage/config/services.yaml
+related_tests:
+- tests/versions.py
+- tests/renovate.py
+- tests/renovate-coverage.py
+- tests/observability.py
+- tests/homepage-k3s.py
 tests_justification: ""
-verification_commands: []
-evidence: []
+verification_commands:
+- .venv/bin/python tests/versions.py
+- .venv/bin/python tests/renovate.py
+- .venv/bin/python tests/renovate-coverage.py
+- .venv/bin/python tests/observability.py
+- .venv/bin/python scripts/docs-maps.py --check
+evidence:
+- '2026-12-08 offline, worker clone: tests/versions.py, tests/renovate.py, tests/renovate-coverage.py, tests/observability.py (charts rendered), tests/homepage-k3s.py, tests/homepage.py, tests/service-integration.py PASS; docs-maps --check and grafana-dashboards.py --check clean. Not deployed, nothing read live.'
 program:
   repo: homelab-iac
   stage: planned
@@ -48,23 +76,54 @@ Rules:
 
 ## Goal
 
+One place that shows, per deployed component, the version Git deploys, the newest upstream version Renovate found, what
+is pending (pull request open, awaiting approval, blocked), security-flagged updates, the age of the oldest pending
+update, the coverage class and, where something reports it, the running version and its drift from Git; plus
+Renovate's own run (last success, failures, suspension, problems). Six states kept apart (detected upstream, pull
+request open, merged in Git, synced by Argo CD, running, verified); a state nothing reports reads "not reported".
+Alerts few and slow, none per upstream release. No new service, no new credential, no registry polled by us.
 
 
 ## Context
 
 Relevant documents, prior decisions and existing implementations to reuse:
 
--
+- [TASK-130](TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md): the coverage inventory
+  (`services/renovate/coverage.yaml`, `scripts/renovate-coverage.py`), whose classes and pins this reuses.
+- [TASK-054](TASK-054-renovate-on-k3s-scheduled-cronjob-shared-presets-explicit-on.md): the Renovate CronJob.
+- [TASK-020](TASK-020-lean-observability-prometheus-loki-grafana-and-alloy.md): collectors, allow-lists, vmalert.
+- Renovate 45.14.1's report (`lib/instrumentation/reporting.ts`, `types.ts`; branch summary in
+  `workers/repository/finalize/repository-statistics.ts`): per repository `packageFiles` (deps with `updates`, each
+  with `releaseTimestamp`, `isVulnerabilityAlert`) and `branches` (`prNo`, `result` of `BranchResult`, `upgrades`).
+
+Design: [services/renovate/README.md, Version metrics](../services/renovate/README.md#version-metrics).
 
 ## Acceptance criteria
 
-- [ ]
+- [x] Upstream and pending come from Renovate's own report, converted by the CronJob's last container
+  (`services/renovate/versions.py`) and pushed to VictoriaMetrics without a credential; no new long-running service.
+- [x] Desired from the pins of `coverage.yaml` (`components.json`, written and checked by `make docs-maps`).
+- [x] Running from kube-state-metrics' `kube_pod_container_info` (added to the allow-list) for components whose pin is
+  an image tag in a k3s manifest; every other component reads "not reported", never the Git value.
+- [x] Bounded cardinality (one series per component and state; versions only on info series; no free-text label),
+  tested on a sample report.
+- [x] Dashboard `versions` (generated, existing style): per-component table, run state, counts per class and state,
+  oldest pending update per risk class; linked from the Renovate Homepage card.
+- [x] Alerts `software-lifecycle`: stale run, suspended, unobserved, metrics stale, drift (a day), approval pending
+  per risk class (14 days); none per release; slow ones repeat daily.
+- [ ] Deployed and read live by the lead (Argo CD sync of renovate and monitoring, `make observability-configure`,
+  one Renovate run, the dashboard and series observed).
 
 ## Verification
 
 Commands that prove the criteria (also listed in `verification_commands`):
 
 ```
+.venv/bin/python tests/versions.py
+.venv/bin/python tests/renovate.py
+.venv/bin/python tests/renovate-coverage.py
+.venv/bin/python tests/observability.py
+.venv/bin/python scripts/docs-maps.py --check
 ```
 
 ## Tests
@@ -73,13 +132,31 @@ Tests added or updated for this change (paths also listed in `related_tests`):
 
 | Test file | Covers | Command | Result |
 |-----------|--------|---------|--------|
-| | | | not run |
+| tests/versions.py | conversion of a sample report, class consistency with renovate-coverage.py, cardinality and labels, CronJob wiring, dashboard and alert queries on produced series, alert behaviour on synthetic series | `.venv/bin/python tests/versions.py` | PASS 2026-12-08 |
+| tests/renovate.py | CronJob shape: Renovate as init container, versions container read-only, no token, ConfigMap files | `.venv/bin/python tests/renovate.py` | PASS 2026-12-08 |
+| tests/observability.py | allow-lists cover every dashboard and alert query (versions.json among the generated boards); offline PromQL gains last_over_time, absent_over_time | `.venv/bin/python tests/observability.py` | PASS 2026-12-08 |
+| tests/renovate-coverage.py | the new inventory row (the converter's Python image) | `.venv/bin/python tests/renovate-coverage.py` | PASS 2026-12-08 |
 
 ## Evidence
 
 | Check | Result | Reference (commit / output / doc) | Date |
 |-------|--------|-----------------------------------|------|
-| | not verified | | |
+| Offline tests (versions, renovate, renovate-coverage, observability, homepage-k3s, homepage, service-integration) | PASS | worker clone, branch of TASK-131 | 2026-12-08 |
+| vmalert dry run of alerts.yml | not verified (no Docker access as claude-worker; the role's copy task runs it before replacing the rules) | ansible/roles/observability/tasks/main.yml | 2026-12-08 |
+| Renovate writes the report in a real platform run, versions pushes, series in VictoriaMetrics | not verified (no live access) | | |
+| Dashboard renders in Grafana (joined table, "not reported" cells) | not verified | | |
+
+Open items:
+
+- Synced by Argo CD: Argo CD's metrics are not scraped; enabling `controller.metrics` is an Argo CD installation change
+  (`make argocd-deploy`, operator approval), then a scrape in `cluster.alloy` and `argocd_app_info` on the dashboard.
+- Verified: nothing records a verification as a metric; until something does, the state is "not reported".
+- Running outside k3s (VMs, LXCs, TrueNAS, binaries) and for chart-deployed images: not reported. Candidates already
+  collected: `garage_build_info`, `cilium_version`; a per-component mapping is not written.
+- Security: Renovate's flag covers PyPI (OSV) only; images and charts have none.
+- Age: from the release date; Renovate's report has no date for a pull request or an approval request.
+- The info series carries the risk class: a component whose risk changes has two series for up to 12 h, and the
+  `group_left(risk)` of VersionApprovalPending and the risk panel would fail to match for that time.
 
 ## Completion summary
 
