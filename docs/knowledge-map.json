@@ -20854,7 +20854,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md",
       "tags": [
         "ci",
@@ -20872,6 +20872,7 @@
         "Merge gate without public registries at run time: provider and module mirror on the workstation",
         "Goal",
         "Context",
+        "Findings and design (2026-12-08, worker)",
         "Acceptance criteria",
         "Verification",
         "Tests",
@@ -20883,6 +20884,19 @@
           "TASK-079",
           "TASK-118",
           "TASK-112"
+        ],
+        "related_implementations": [
+          "scripts/merge-gate-steps.py",
+          "scripts/merge-gate.sh",
+          "ansible/roles/agent_worker/tasks/merge_gate_providers.yml",
+          "ansible/roles/agent_worker/tasks/merge_gate.yml",
+          "ansible/roles/agent_worker/defaults/main.yml",
+          "Makefile"
+        ],
+        "related_tests": [
+          "tests/merge-gate.py",
+          "tests/agent-worker.py",
+          "tests/collection-adoption.py"
         ],
         "milestone": [
           "M024"
