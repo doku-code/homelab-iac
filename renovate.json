@@ -160,6 +160,14 @@
       "enabled": false
     },
     {
+      "description": "Compose files of deleted guests (services/monitoring: VM 208; services/windmill: CT210, deleted 2026-11-21, Windmill runs in k3s): nothing runs them, so no update is proposed (docs/architecture/data-services.md); compose-config still validates them until they are retired",
+      "matchFileNames": [
+        "services/monitoring/compose.yml",
+        "services/windmill/compose.yml"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Infisical is being replaced by Phase (ADR-004): no updates for its SDK and collection",
       "matchPackageNames": [
         "/^infisical/"

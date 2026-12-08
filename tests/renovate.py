@@ -215,6 +215,13 @@ def repository_config():
     names = re.compile(infisical["matchPackageNames"][0].strip("/"))
     assert names.search("infisicalsdk") and names.search("infisical.vault") and not names.search("ansible.posix")
     assert rules.index(legacy_rule) > rules.index(registry), "the legacy rule wins over the registry rule"
+    # Compose files of deleted guests (TASK-130): no update for what nothing deploys; a Compose file a target or a role
+    # does deploy is never in the rule.
+    (gone,) = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
+    deployers = (ROOT / "Makefile").read_text() + "".join(p.read_text() for p in sorted(ROOT.glob("ansible/**/*.yml")))
+    undeployed = sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("services/*/compose.yml")
+                        if p.relative_to(ROOT).as_posix() not in deployers)
+    assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
 
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
     (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]
