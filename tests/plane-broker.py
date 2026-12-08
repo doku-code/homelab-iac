@@ -904,6 +904,27 @@ def test_worker_commands():
     log.write_text("")
     result = w.run("plane-task.py", "--root", str(clone), "inbox", env=env)
     assert result.returncode == 0 and log.read_text() == "" and json.loads(result.stdout)["worker"] == "w1"
+    # TASK-097: after the cutover (writes: disabled) every worker command but `inbox` refuses, naming the cutover,
+    # before the mirror is read or the spool written: the worker's assignment is the brief, its report the lead's.
+    disabled = w.tmp / "disabled.yaml"
+    disabled.write_text(yaml.safe_dump({**yaml.safe_load(w.projects.read_text()), "writes": "disabled"}))
+    outboxes = sorted(p.relative_to(w.spool) for p in w.spool.rglob("*"))
+    for args in (["mine"], ["backlog", "--project", "IAC"], ["show", "IAC-3"], ["comments", "TASK-901"],
+                 ["report", "progress", "--text", "half way"], ["report", "create", "--title", "x"],
+                 ["report", "propose-dependency", "IAC-3"], ["report", "ack", "m1"]):
+        log.write_text("")
+        result = w.run("plane-task.py", "--root", str(clone), *args, env={**env, "PLANE_PROJECTS_CONFIG": str(disabled)})
+        assert result.returncode == 3 and f"REFUSED {args[0]}: " in result.stderr, (args, result.returncode, result.stderr)
+        assert "cutover to OpenProject (TASK-097, ADR-030)" in result.stderr and "the lead's brief" in result.stderr
+        assert log.read_text() == "", (args, "the SDK's worker CLI is never called")
+    assert sorted(p.relative_to(w.spool) for p in w.spool.rglob("*")) == outboxes, "nothing written to the spool"
+    result = w.run("plane-task.py", "--root", str(clone), "inbox", env={**env, "PLANE_PROJECTS_CONFIG": str(disabled)})
+    assert result.returncode == 0 and json.loads(result.stdout)["worker"] == "w1", "inbox still reads the lead's mirror"
+    # A configuration that cannot be read refuses too (fail closed).
+    broken = w.tmp / "broken.yaml"
+    broken.write_text("writes: sideways\n")
+    result = w.run("plane-task.py", "--root", str(clone), "mine", env={**env, "PLANE_PROJECTS_CONFIG": str(broken)})
+    assert result.returncode == 3 and "REFUSED mine: " in result.stderr and log.read_text() == "", result.stderr
     (clone / ".plane/slug").write_text("../w2\n")
     result = w.run("plane-task.py", "--root", str(clone), "mine", env=env)
     assert result.returncode == 2 and "is not a worker slug" in result.stderr
@@ -1036,6 +1057,20 @@ def test_agent_worker_prepare():
         relay_at(tmp / "nowhere", os.getuid())
         refused("w6", "nowhere")
         relay_at(relay, os.getuid())
+        # TASK-097: after the cutover (writes: disabled) prepare creates no Plane interface and needs no relay: no
+        # .plane/slug in the clone, no spool directory; a broken relay is not checked.
+        disabled = tmp / "disabled.yaml"
+        disabled.write_text(yaml.safe_dump({**plane_writes.enabled(), "writes": "disabled"}))
+        os.chmod(relay, 0o775)
+        result = subprocess.run(["bash", str(script), "prepare", "w7", str(source)], capture_output=True, text=True,
+                                env={**env, "PLANE_PROJECTS_CONFIG": str(disabled)})
+        os.chmod(relay, 0o755)
+        assert result.returncode == 0, result.stderr
+        assert (area / "w7/.git").is_dir() and not (area / "w7/.plane").exists() and not (spool / "w7").exists()
+        assert ".plane/" not in (area / "w7/.git/info/exclude").read_text().splitlines()
+        result = subprocess.run(["bash", str(script), "prepare", "w8", str(source)], capture_output=True, text=True,
+                                env={**env, "PLANE_PROJECTS_CONFIG": str(tmp / "missing.yaml")})
+        assert result.returncode == 2 and "cannot be read" in result.stderr and not (area / "w8").exists(), result.stderr
         result = worker("remove", "w1")
         assert result.returncode == 0 and not (area / "w1").exists()
         assert (spool / "w1/outbox.jsonl").read_text() == '{"v": 1}\n', "remove keeps the spool"
