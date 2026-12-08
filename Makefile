@@ -2884,7 +2884,8 @@ OPENPROJECT_ADMIN = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python sc
 OPENPROJECT_ADMIN_FLAGS = $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
   $(foreach c,$(OPENPROJECT_ADMIN_CORRECT),--correct $(c)) $(if $(OPENPROJECT_DEBUG_DIR),--debug-dir $(OPENPROJECT_DEBUG_DIR))
 
-.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply
+.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply \
+  openproject-admin-scratch-archive-plan openproject-admin-scratch-archive-apply
 
 openproject-admin-check:
 	$(VENV)/bin/python tests/openproject-admin.py
@@ -2904,6 +2905,17 @@ openproject-admin-demo-plan:
 openproject-admin-demo-apply:
 	@test "$(OPENPROJECT_DEMO_REMOVAL_APPROVED)" = yes || (echo "Deleting the demonstration projects needs OPENPROJECT_DEMO_REMOVAL_APPROVED=yes (look at openproject-admin-demo-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_DEMO_REMOVAL_APPROVED=$(OPENPROJECT_DEMO_REMOVAL_APPROVED) $(OPENPROJECT_ADMIN) demo-apply
+
+# The scratch hierarchy out of the lead's queries before the cutover (TASK-097, docs/guides/openproject-cutover-runbook.md
+# "Before the freeze"): archived, reversible, nothing deleted; OPENPROJECT_PREFIX=scratch- required.
+openproject-admin-scratch-archive-plan:
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "Only a scratch hierarchy is archived: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) scratch-archive-plan --prefix $(OPENPROJECT_PREFIX)
+
+openproject-admin-scratch-archive-apply:
+	@test "$(OPENPROJECT_SCRATCH_ARCHIVE_APPROVED)" = yes || (echo "Archiving the scratch hierarchy needs OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=yes (look at openproject-admin-scratch-archive-plan first)" >&2; exit 1)
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "Only a scratch hierarchy is archived: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=$(OPENPROJECT_SCRATCH_ARCHIVE_APPROVED) $(OPENPROJECT_ADMIN) scratch-archive-apply --prefix $(OPENPROJECT_PREFIX)
 
 # The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
