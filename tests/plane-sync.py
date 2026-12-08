@@ -792,6 +792,13 @@ def test_cutover_switch():
     assert (refusal == plane_projects.CUTOVER) if values[0] == "disabled" else refusal is None, (values, refusal)
     assert plane_projects.problems({**plane_projects.load(committed_path), "writes": "off"}), "only enabled or disabled"
     assert plane_projects.writes_refusal() is None, "this process reads the enabled copy (tests/fixtures/plane_writes.py)"
+    # Review round 2, finding 1: the runbook's step 7 message to a session kept across the cutover carries the worker
+    # rules' block verbatim (its clone predates the flip: the message retires the Plane worker commands).
+    rules = (ROOT / "docs/guides/agent-worker-rules.md").read_text()
+    block = rules.split("```text\n", 1)[1].split("\n```\n", 1)[0]
+    runbook = (ROOT / "docs/guides/openproject-cutover-runbook.md").read_text()
+    step7 = runbook.split("### 7. ", 1)[1].split("### 8. ", 1)[0]
+    assert block in step7 and "The Plane worker commands are retired" in step7, "runbook step 7: the worker rules verbatim"
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         log, secrets = fake_secrets(tmp)
