@@ -1021,6 +1021,43 @@ inside one: "dubious ownership"; the exact path on the command line allows both,
 result moves from `/srv/agent-work/.lead.git` to `/srv/agent-review/` (lead-owned, group `agent-work`, 2750): workers
 read it, only the lead writes it.
 
+**The gate's provider mirror** (TASK-119, `tasks/merge_gate_providers.yml`). The steps' `tofu` and `terraform`
+inits install providers only from `/opt/merge-gate-tools/providers` (root-owned, 0755/0644; the registry's own zips
+in the packed layout `<host>/<namespace>/<type>/terraform-provider-<type>_<version>_linux_amd64.zip`), never from a
+registry. What sets it: `scripts/merge-gate.sh` (main's copy, in the lead-owned read-only code directory) exports
+`TF_CLI_CONFIG_FILE=/opt/merge-gate-tools/providers.tfrc` when `MERGE_GATE_TOOLS` is set, after
+`merge-gate-steps.py --check-providers` has found every provider version the candidate's lock files name in the
+mirror with one of that lock file's `zh:` hashes (otherwise the gate stops before any step, naming
+`make agent-worker-configure`). That file has a `filesystem_mirror` and no `direct` block, and an explicit
+`provider_installation` turns off the implied in-tree `terraform.d/plugins` directories; the variable takes
+precedence over a `~/.terraformrc` in the run's home and over whatever the lead's environment holds (the units get a
+fixed environment anyway). A candidate cannot change what the mirror serves (root-owned, and read-only in the unit
+under `ProtectSystem=strict`) or what another run reads. It can, in its own steps, set another `TF_CLI_CONFIG_FILE`
+in a Make recipe or pass `-plugin-dir`: that affects only its own run, the diff shows it, and every init stays
+`-lockfile=readonly`, so what it installs must still match its own lock file, as before. The lock files need no
+change: both kinds already hold the linux_amd64 zip's `zh:` (its SHA-256, which a packed mirror is checked against)
+and its `h1:` (one match suffices); a tampered zip fails the init ("doesn't match any of the checksums previously
+recorded in the dependency lock file"). The versions are not listed anywhere: the role derives them when applied
+(`merge-gate-steps.py --provider-locks` over `agent_gate_provider_lock_roots`, by default the checkout the role runs
+from; only `registry.opentofu.org` and `registry.terraform.io`), asks the registry's download API for each zip,
+requires its published SHA-256 to be one of the lock files' `zh:` hashes, downloads it checked against that sum (no
+signature, as for the tools), removes every zip no lock file names and writes `providers.tfrc`.
+
+A provider bump (Renovate changes lock files): the gate refuses the candidate until the mirror has the new version.
+Check out the candidate's branch in a worktree of the lead's checkout, apply the role with both trees, integrate,
+then apply from main alone (which removes the old version):
+
+```bash
+make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
+  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_lock_roots\": [\"$PWD\", \"<the candidate worktree>\"]}'"
+```
+
+What the steps still download at run time, and why: pip from PyPI in `make setup-controller` (the controller
+requirements are not hash-pinned, so a local wheelhouse would first need hashes); the third-party Ansible collections
+from galaxy.ansible.com (`collections/requirements.yml`; retried up to three times by `make third-party-collections`
+since a reset connection failed a gate on 2026-12-08; serving them from the tools directory is the proposal in
+TASK-119); `doku.infra` and the `doku-tofu-modules` tag from `git.doku-lab.net` (on site, checksum- and tag-pinned).
+
 Apply the role on the workstation, check mode first, then for real, then probe:
 
 ```bash
