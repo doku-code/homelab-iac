@@ -10,13 +10,13 @@ tags:
 - kubernetes
 - etcd
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9974b8ebffc4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9974b8ebffc492c6256338fc8bdb8559ef526fe8/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [71315b14c6b5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/71315b14c6b57189eb62664b839e82f73c505db6/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests)
 
@@ -151,7 +151,7 @@ cause that is already alerting; held alerts stay visible in Alertmanager and are
   `KubernetesControlPlaneDegraded`, `PostgresSingleMember` holds `PostgresMemberMissing`, `EtcdNoLeader` holds
   `EtcdLeaderChangesFrequent`.
 - `KubernetesMetricsSourceMissing` for `kube-state-metrics` holds `KubernetesControlPlaneDegraded` (no Ready series
-  reads 0 of 3: the source alert says why).
+  reads 0 of 3: the source alert says why) and `RenovateUnobserved` (no series of the Renovate CronJob, TASK-131).
 - `KubernetesApiDown` holds `KubernetesApiServerNotAnswering`; `KubernetesNodeNotReady` holds `CiliumAgentDown` of
   the same `node`; `PodRestarting` holds `PodContainerRestarted` of the same pod; `OpenProjectWorkerUnavailable`
   holds `WorkloadReplicasUnavailable` of the same Deployment.
