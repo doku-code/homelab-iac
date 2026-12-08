@@ -7,7 +7,7 @@ status: planned
 priority: high
 milestone: M025
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - openproject
 - plane
@@ -22,8 +22,31 @@ related:
 related_decisions:
 - ADR-027
 - ADR-022
-related_implementations: []
-related_tests: []
+related_implementations:
+- services/plane/projects.yaml
+- scripts/plane_projects.py
+- scripts/plane-sync.py
+- scripts/plane-task.py
+- scripts/plane_broker.py
+- scripts/plane-board.py
+- scripts/plane_web.py
+- scripts/agent-worker.sh
+- windmill/f/plane/reconcile.py
+- scripts/openproject-export.py
+- scripts/openproject-admin.py
+- scripts/openproject_cycle.py
+- docs/guides/openproject-cutover-runbook.md
+related_tests:
+- tests/plane-sync.py
+- tests/plane-broker.py
+- tests/plane-orchestration.py
+- tests/plane-views.py
+- tests/plane-contract.py
+- tests/fixtures/plane_writes.py
+- tests/openproject-export.py
+- tests/openproject-admin.py
+- tests/openproject-structure.py
+- tests/openproject-migrate.py
 tests_justification: ''
 verification_commands: []
 evidence:

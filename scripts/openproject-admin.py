@@ -14,11 +14,14 @@ Every page and field relied on: docs/reference/external/openproject-18-admin-for
                 passwords and tokens, boards); reads back after every write and stops at the first object not as sent
   demo-plan     the seeded demonstration projects (demo-project, your-scrum-project): what demo-apply would delete
   demo-apply    deletes those two, by exact identifier, once every DokuLab project of structure.yaml exists
+  scratch-archive-plan   (--prefix required) the scratch hierarchy's projects: what scratch-archive-apply would archive
+  scratch-archive-apply  archives them (API v3 `active: false`), subprojects before their parent; reversible
+                (Administration -> Projects, filter Active off, Unarchive); deletes nothing (TASK-097)
   probe-token   (internal, run under `scripts/secrets.py run <path>`) exit 10 when the token in the named variable
                 answers users/me as the named login, 11 when the variable is unset, 12 otherwise; prints nothing
 
 structure.yaml is the only source of statuses, types, roles, permissions, transitions, custom fields, boards and
-accounts. Nothing is deleted or renamed but the two demonstration projects and the administrator's own membership in a
+accounts. Nothing is archived but the scratch hierarchy's projects (scratch-archive-apply). Nothing is deleted or renamed but the two demonstration projects and the administrator's own membership in a
 DokuLab project (checklist H3). A DokuLab object that exists with other settings is a DIFFERENT line; `--correct
 <class>` corrects that class (see CORRECTABLE). Secrets (the password, session cookies, CSRF tokens, generated
 passwords, API tokens) are never printed, written to a file or part of an error.
@@ -49,7 +52,8 @@ TOKEN_NAME = "homelab-iac"            # the name of every API token this tool mi
 DEMO_PROJECTS = ("demo-project", "your-scrum-project")
 # The approvals, checked by the tool itself as scripts/garage-buckets.py and scripts/pbs-proxmox.py do (the Make
 # targets check them too and pass them through the store's run).
-APPROVALS = {"apply": "OPENPROJECT_ADMIN_APPROVED", "demo-apply": "OPENPROJECT_DEMO_REMOVAL_APPROVED"}
+APPROVALS = {"apply": "OPENPROJECT_ADMIN_APPROVED", "demo-apply": "OPENPROJECT_DEMO_REMOVAL_APPROVED",
+             "scratch-archive-apply": "OPENPROJECT_SCRATCH_ARCHIVE_APPROVED"}
 # Where each account's API token lives (the guide's table; the tools that read them: openproject_api.py).
 ADMIN_TOKEN = ("/openproject", "OPENPROJECT_ADMIN_TOKEN")
 ACCOUNT_TOKENS = {
@@ -1258,11 +1262,56 @@ class Admin:
                 self.r.ok("project", ident, "absent")
 
 
+    def scratch_archive(self):
+        """The scratch hierarchy out of every non-administrator's work package queries without deleting anything
+        (TASK-097): an archived project's work packages are outside every permission scope but the administrator's
+        (18.0.1 app/models/projects/scopes/allowed_to.rb joins projects.active = true; the reference document). The
+        projects are the configuration's, prefixed; a subproject that is not one of them stops everything (archiving
+        a parent archives its active subprojects). Subprojects first, the parent last; each read back."""
+        self.start()
+        listed = {value: collection(self.s, "projects", "projects", [{"active": {"operator": "=", "values": [value]}}])
+                  for value in ("t", "f")}
+        projects = list({str(p.get("id")): p for value in ("t", "f") for p in listed[value]}.values())
+        archived = {str(p.get("id")) for p in listed["f"]}
+        scratch = [oc.project_spec(k, self.config)["identifier"] for k in oc.project_keys(self.config)]
+        present = {str(p.get("identifier")): p for p in projects}
+        ids = {str(present[i]["id"]) for i in scratch if i in present}
+        strangers = []
+        for p in projects:
+            parent = str((((p.get("_links") or {}).get("parent") or {}).get("href")) or "").rstrip("/").rsplit("/", 1)[-1]
+            if parent in ids and str(p.get("id")) not in ids:
+                strangers.append(str(p.get("identifier")))
+        if strangers:
+            self.r.problem("project", self.config["projects"]["parent"]["identifier"],
+                           f"has subprojects outside the scratch hierarchy ({', '.join(sorted(strangers))}), which "
+                           "archiving would archive too: nothing archived")
+            return
+        parent = scratch[0]
+        for ident in [*scratch[1:], parent]:
+            project = present.get(ident)
+            if project is None:
+                self.r.ok("project", ident, "absent")
+                continue
+            if str(project["id"]) in archived:
+                self.r.ok("project", ident, "archived")
+                continue
+            self.r.change("project", ident, "archive (scratch hierarchy; reversible, nothing deleted)")
+            if self.apply:
+                self.s.api(f"project {ident}: archive", "PATCH", f"projects/{project['id']}",
+                           json.dumps({"active": False}).encode())
+                again = {str(p.get("id")) for p in collection(
+                    self.s, f"project {ident} (read back)", "projects", [{"active": {"operator": "=", "values": ["f"]}}])}
+                if str(project["id"]) not in again:
+                    raise Stop(f"project {ident}: archived but not listed as archived on reading back")
+                self.r.ok("project", ident, "archived (read back)")
+
+
 def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("plan", "apply", "demo-plan", "demo-apply", "probe-token"))
+    parser.add_argument("command", choices=("plan", "apply", "demo-plan", "demo-apply", "scratch-archive-plan",
+                                            "scratch-archive-apply", "probe-token"))
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
     parser.add_argument("--prefix", help="a scratch hierarchy for the per-project part (guide \"Scratch run\")")
     parser.add_argument("--correct", action="append", default=[], choices=sorted(CORRECTABLE),
@@ -1284,11 +1333,15 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
     approval = APPROVALS.get(args.command)
     if approval and environ.get(approval) != "yes":
         print(f"refused: {args.command} needs {approval}=yes in its environment (look at "
-              f"{'demo-plan' if args.command == 'demo-apply' else 'plan'} first)", file=err)
+              f"{args.command.replace('-apply', '-plan')} first)", file=err)
         return 1
     if args.command.startswith("demo") and args.prefix:
         print("error: the demonstration projects are the instance's: demo-plan and demo-apply run without --prefix",
               file=err)
+        return 1
+    if args.command.startswith("scratch-archive") and not args.prefix:
+        print("error: scratch-archive-plan and scratch-archive-apply need --prefix (the scratch hierarchy, e.g. scratch-); "
+              "the real hierarchy is never archived by this tool", file=err)
         return 1
     password = environ.get(PASSWORD_ENV) or ""
     if not password:
@@ -1299,12 +1352,14 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
         session = web.Session(base, transport=transport, debug_dir=debug)
-        admin = Admin(session, config, report, apply=args.command in ("apply", "demo-apply"), correct=set(args.correct),
+        admin = Admin(session, config, report, apply=args.command in ("apply", "demo-apply", "scratch-archive-apply"), correct=set(args.correct),
                       store=store or Store(session.base), login=environ.get(LOGIN_ENV) or "admin", password=password,
                       session_factory=lambda: web.Session(base, transport=transport, debug_dir=debug))
         password = ""
         if args.command.startswith("demo"):
             admin.demo()
+        elif args.command.startswith("scratch-archive"):
+            admin.scratch_archive()
         else:
             admin.run()
     except (web.WebError, Refused, Stop, oc.ConfigError) as error:
@@ -1315,7 +1370,7 @@ def main(argv=None, *, transport=None, store=None, environ=None, out=None, err=N
         return 1
     finally:
         password = ""
-    applying = args.command in ("apply", "demo-apply")
+    applying = args.command in ("apply", "demo-apply", "scratch-archive-apply")
     summary = (f"{report.changes} change(s){' made' if applying else ''}, {report.waits} waiting, "
                f"{report.problems} problem(s)")
     print(f"{args.command}: {summary if report.code() else 'nothing to do'}", file=out)

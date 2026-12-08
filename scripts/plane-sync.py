@@ -553,6 +553,20 @@ def schedule_refusal() -> str | None:
     return f"Windmill's answer for {SCHEDULE_PATH} has no enabled flag: cannot tell{force}"
 
 
+def disabled(what: str, apply: bool) -> int | None:
+    """The cutover switch (services/plane/projects.yaml `writes: disabled`, TASK-097): a plan says the synchronization is
+    disabled and exits 0; an apply is refused (exit 1). Neither reads Plane, the lock or the secret store's key."""
+    refusal = plane_projects.writes_refusal()
+    if not refusal:
+        return None
+    if apply:
+        print(f"plane-sync: REFUSED {what} --apply: {refusal}; nothing sent to Plane", file=sys.stderr)
+        return 1
+    print(json.dumps({"mode": "disabled", "what": what, "reason": refusal}))
+    print(f"plane-sync: {what} disabled: {refusal}; nothing read, nothing written", file=sys.stderr)
+    return 0
+
+
 def errors_out(errors: list[str], what: str) -> int:
     for error in errors:
         print(f"ERROR {error}", file=sys.stderr)
@@ -858,6 +872,9 @@ def main_reconcile(argv: list[str]) -> int:
     import plane_api
 
     args = arguments("plane-sync.py reconcile", "Plan or apply the reconciliation.").parse_args(argv)
+    off = disabled("reconcile", args.apply)
+    if off is not None:
+        return off
     ready = prepare(args, "reconcile")
     if isinstance(ready, int):
         return ready
@@ -1144,6 +1161,9 @@ def main_migrate(argv: list[str]) -> int:
     ap.add_argument("--allow-relation-loss", action="append", default=[], metavar="TASK",
                     help="retire this task's old copy although some of its relations could not be copied (listed)")
     args = ap.parse_args(argv)
+    off = disabled("migrate", args.apply)
+    if off is not None:
+        return off
     if args.apply:
         refusal = migrate_refusal()
         if refusal:

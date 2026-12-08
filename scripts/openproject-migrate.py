@@ -240,8 +240,9 @@ def load_export(path: Path | None) -> dict | None:
 
 
 SYNC_EMPTY = ("operations", "drift", "conflicts", "failed")
-# The ownership plane-sync must have run under: git while ADR-022 (Plane owns the work state) is only proposed. If it
-# is accepted before the migration, plane-sync's clean run is `plane` and this changes with it.
+# The ownership plane-sync must have run under: git. ADR-022 (Plane owns the work state) was never accepted and is
+# superseded by ADR-030 (OpenProject owns it after the cutover), so plane-sync runs under git until the cutover's step 8
+# turns its writes off; after that it writes no report and every later plan here is refused.
 SYNC_OWNERSHIP = "git"
 
 

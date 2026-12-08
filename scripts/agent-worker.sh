@@ -24,7 +24,8 @@
 # publishes inbox, rejected and status 0640) and <clone>/.plane/slug (git-ignored), from which the worker's commands
 # learn the slug. The relay lives outside the work area and only the agent_worker role creates it: the relay root
 # root's 0755 with lead-uid (the lead's uid), the spool root and the mirror the lead's, 2750 in the work group.
-# prepare refuses any other layout before it clones anything.
+# prepare refuses any other layout before it clones anything. With services/plane/projects.yaml `writes: disabled`
+# (the cutover to OpenProject, TASK-097) prepare creates no Plane interface and checks no relay.
 #
 # Every command run as the worker runs in a scope of the slice dokulab-workers.slice (TASK-118: the workstation's
 # execution budget, its CPU quota, weights and memory from the agent_worker role): `sudo -n systemd-run --scope
@@ -160,6 +161,15 @@ rows = [r for r in json.load(sys.stdin) if r.get("name") == name]
 print(rows[-1]["sessionId"] if rows else "")' "$1"
 }
 
+# plane_writes: enabled or disabled, the cutover switch (TASK-097, ADR-030) of services/plane/projects.yaml (the file
+# PLANE_PROJECTS_CONFIG names in the offline tests). After the cutover a worker gets no Plane interface: its assignment
+# is the lead's brief, its report goes to the lead (docs/guides/agent-worker-rules.md).
+plane_writes() {
+  local config=${PLANE_PROJECTS_CONFIG:-$REPO/services/plane/projects.yaml}
+  [[ -f $config && -r $config ]] || die "$config cannot be read"
+  if grep -qE '^writes:[[:space:]]*disabled[[:space:]]*$' "$config"; then echo disabled; else echo enabled; fi
+}
+
 # plane_event <event> <TASK> [args]: report an orchestration event to Plane; never fails the caller.
 plane_event() {
   local py=${PLANE_TASK_PYTHON:-$REPO/.venv/bin/python} rc=0
@@ -190,14 +200,16 @@ case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"
+    plane=$(plane_writes)
     # The relay as the agent_worker role makes it, or nothing: the root root's 0755 with lead-uid naming this account;
     # the spool root and the mirror the lead's, 2750 in the work group; no link anywhere (the broker refuses them too).
-    [[ ! -L $RELAY && -d $RELAY && $(stat -c '%u %a' "$RELAY") == "$RELAY_OWNER 755" ]] \
+    [[ $plane == disabled ]] || [[ ! -L $RELAY && -d $RELAY && $(stat -c '%u %a' "$RELAY") == "$RELAY_OWNER 755" ]] \
       || die "$RELAY must be root's directory with mode 0755, not a link (apply the agent_worker role)"
-    [[ ! -L $RELAY/lead-uid && -f $RELAY/lead-uid && $(stat -c '%u %a' "$RELAY/lead-uid") == "$RELAY_OWNER 644" \
+    [[ $plane == disabled ]] || [[ ! -L $RELAY/lead-uid && -f $RELAY/lead-uid && $(stat -c '%u %a' "$RELAY/lead-uid") == "$RELAY_OWNER 644" \
        && $(cat "$RELAY/lead-uid") == "$(id -u)" ]] \
       || die "$RELAY/lead-uid must be root's, mode 0644, naming this account's uid $(id -u) (apply the agent_worker role)"
     for root in "$SPOOL" "$MIRROR"; do
+      [[ $plane == disabled ]] && break
       [[ ! -L $root && -d $root && -O $root && $(stat -c '%a %G' "$root") == "2750 $GROUP" ]] \
         || die "$root must be the lead's directory, group $GROUP, mode 2750, not a link (apply the agent_worker role)"
     done
@@ -211,12 +223,15 @@ case "$cmd" in
             lead_git -C "$dir" checkout --quiet -b "task/$slug" "$base"
             lead_git -C "$dir" remote remove origin
             lead_git -C "$dir" config core.sharedRepository group
-            # The Plane worker interface: the slug for the worker's commands, git-ignored in the clone.
-            mkdir "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
-            printf '.plane/\n' >> "$dir/.git/info/exclude"
+            # The Plane worker interface: the slug for the worker's commands, git-ignored in the clone (none after
+            # the cutover).
+            if [[ $plane == enabled ]]; then
+              mkdir "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
+              printf '.plane/\n' >> "$dir/.git/info/exclude"
+            fi
             lead_git -C "$dir" rev-parse --short HEAD)
     # The spool (the worker's outbox, the broker's inbox) outlives the clone.
-    [[ -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
+    [[ $plane == disabled || -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
     # Share the clone: the contents while the top is still 0700 (no other account can enter it, so nothing changes
     # under the walk; links are never followed), then the top directory itself, last.
     find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +

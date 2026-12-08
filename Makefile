@@ -1051,6 +1051,8 @@ disposable-vm-list:
 # scripts/plane-board.py reads the board against the worker sessions; scripts/plane-task.py sends the
 # orchestration events. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the environment only.
 # Local runs are serialised by a lock and refused while the Windmill schedule is enabled.
+# The cutover switch is `writes:` in services/plane/projects.yaml, not a Make variable (the broker's timer and the
+# Windmill script run without Make): disabled, the plans say so and every writer below refuses (TASK-097).
 # Guide: docs/guides/plane.md "Program tasks in Plane".
 # ─────────────────────────────────────────────
 PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
@@ -2912,7 +2914,8 @@ OPENPROJECT_ADMIN = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python sc
 OPENPROJECT_ADMIN_FLAGS = $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX)) \
   $(foreach c,$(OPENPROJECT_ADMIN_CORRECT),--correct $(c)) $(if $(OPENPROJECT_DEBUG_DIR),--debug-dir $(OPENPROJECT_DEBUG_DIR))
 
-.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply
+.PHONY: openproject-admin-check openproject-admin-plan openproject-admin-apply openproject-admin-demo-plan openproject-admin-demo-apply \
+  openproject-admin-scratch-archive-plan openproject-admin-scratch-archive-apply
 
 openproject-admin-check:
 	$(VENV)/bin/python tests/openproject-admin.py
@@ -2932,6 +2935,17 @@ openproject-admin-demo-plan:
 openproject-admin-demo-apply:
 	@test "$(OPENPROJECT_DEMO_REMOVAL_APPROVED)" = yes || (echo "Deleting the demonstration projects needs OPENPROJECT_DEMO_REMOVAL_APPROVED=yes (look at openproject-admin-demo-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_DEMO_REMOVAL_APPROVED=$(OPENPROJECT_DEMO_REMOVAL_APPROVED) $(OPENPROJECT_ADMIN) demo-apply
+
+# The scratch hierarchy out of the lead's queries before the cutover (TASK-097, docs/guides/openproject-cutover-runbook.md
+# "Before the freeze"): archived, reversible, nothing deleted; OPENPROJECT_PREFIX=scratch- required.
+openproject-admin-scratch-archive-plan:
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "Only a scratch hierarchy is archived: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject -- $(OPENPROJECT_ADMIN) scratch-archive-plan --prefix $(OPENPROJECT_PREFIX)
+
+openproject-admin-scratch-archive-apply:
+	@test "$(OPENPROJECT_SCRATCH_ARCHIVE_APPROVED)" = yes || (echo "Archiving the scratch hierarchy needs OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=yes (look at openproject-admin-scratch-archive-plan first)" >&2; exit 1)
+	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "Only a scratch hierarchy is archived: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
+	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=$(OPENPROJECT_SCRATCH_ARCHIVE_APPROVED) $(OPENPROJECT_ADMIN) scratch-archive-apply --prefix $(OPENPROJECT_PREFIX)
 
 # The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
 # .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
@@ -3029,6 +3043,21 @@ openproject-migrate-apply:
 
 openproject-migrate-verify:
 	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(OPENPROJECT_MIGRATE_SOURCES)
+
+# The durable export of the work packages (TASK-097; it replaces make plane-export from the cutover), read-only:
+# the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'
+# digests, to .local/openproject-export/openproject-export-<UTC>.json and .md. As the lead (OPENPROJECT_LEAD_TOKEN at
+# /openproject-lead), or OPENPROJECT_EXPORT_ROLE=reader (OPENPROJECT_READER_TOKEN at /openproject-checks); never the
+# administrator's token (refused). A run that cannot read a collection whole writes nothing (exit 1).
+OPENPROJECT_EXPORT_ROLE ?= lead
+OPENPROJECT_EXPORT_STORE = $(if $(filter reader,$(OPENPROJECT_EXPORT_ROLE)),/openproject-checks,/openproject-lead)
+.PHONY: openproject-export openproject-export-check
+openproject-export-check:
+	$(VENV)/bin/python tests/openproject-export.py
+
+openproject-export:
+	@[[ "$(OPENPROJECT_EXPORT_ROLE)" =~ ^(lead|reader)$$ ]] || { echo "OPENPROJECT_EXPORT_ROLE is lead or reader" >&2; exit 1; }
+	$(DOKU_SECRETS) run $(OPENPROJECT_EXPORT_STORE) -- env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-export.py --as $(OPENPROJECT_EXPORT_ROLE)$(OPENPROJECT_CYCLE_PREFIX)
 
 # ─────────────────────────────────────────────
 # Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce

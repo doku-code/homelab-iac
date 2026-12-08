@@ -14,7 +14,7 @@ spec:
   sources:
     - repoURL: ghcr.io/requarks/charts
       chart: wiki
-      targetRevision: 3.5.0
+      targetRevision: 3.8.1
       helm:
         releaseName: wiki
         valueFiles:

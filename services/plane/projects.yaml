@@ -12,6 +12,11 @@
 # A project's name is its repository's name with spaces for hyphens: Plane 1.5.1 refuses a project name or identifier
 # that holds any of & + , : ; $ ^ } { * = ? @ # | ' < > . ( ) % ! - (Project.FORBIDDEN_IDENTIFIER_CHARS_PATTERN, read in the
 # installed image on 2026-12-05). The repository itself is named under `repositories` below.
+# The cutover switch (TASK-097, ADR-030): enabled until the cutover; the cutover commit changes only this line to
+# `writes: disabled`. Then plane-sync plans print that the synchronization is disabled, and every writer (plane-sync
+# apply and migrate, the broker and its timer, the orchestration events, plane_web views and pages) refuses before
+# contacting Plane. Reads, the board without its broker run, and make plane-export keep working.
+writes: enabled
 program: HOMEL
 projects:
   HOMEL:

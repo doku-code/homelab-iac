@@ -63,6 +63,10 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 OPEN = ("planned", "in-progress", "blocked")
 
 
+class Disabled(RuntimeError):
+    """services/plane/projects.yaml says `writes: disabled` (the cutover to OpenProject, TASK-097)."""
+
+
 class Busy(RuntimeError):
     """Another Plane writer holds the lock."""
 
@@ -660,6 +664,9 @@ def run(root: Path, tasks: list[dict], rows: list[dict], *, state: Path, connect
     - `aborted`: the SDK stopped on a 401, 403 or 404 off the item (exit 1, nothing rejected).
     A dry run builds and reports the policy, writes nothing. Raises Busy when another writer holds the lock."""
     config = config or plane_projects.load()
+    refusal = plane_projects.writes_refusal(config)
+    if refusal:
+        raise Disabled(refusal)
     relay, ledger = relay_root(), ledger_dir(state)
     sessions = sessions_of(rows)
     current, warnings = assignments(tasks, sessions, config)

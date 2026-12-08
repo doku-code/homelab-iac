@@ -32,6 +32,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import plane_projects  # noqa: E402
 import plane_views  # noqa: E402
 import plane_web  # noqa: E402
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 
 
 def load(name: str, path: Path):

@@ -34,6 +34,9 @@ WORKSPACE = "homelab-iac"
 # tests/ (this file's directory, first on the path) has a secrets.py of its own: off the path, like any test helper.
 sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != ROOT / "tests"]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 
 
 def skip(reason: str) -> None:
@@ -457,7 +460,7 @@ def test_broker():
             tasks = ps.program_board.load(root)
             rows = [{"name": "w1", "status": "busy", "sessionId": "sid-w1"}]
             # Trusted authors pinned by user id: the fake server's key user is the operator and the automation.
-            config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+            config = plane_writes.enabled()
             config["trusted_authors"] = {"operator": server.store.me["id"], "automation": server.store.me["id"]}
             (tmp / "projects.yaml").write_text(yaml.safe_dump(config))
             env = {"PLANE_SYNC_DIR": str(state), "PLANE_PROJECTS_CONFIG": str(tmp / "projects.yaml")}
@@ -658,7 +661,7 @@ def test_placeholders():
     import plane_projects
     from doku_plane.worker import Worker
 
-    committed = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    committed = plane_writes.enabled()
     unset = {**committed, "trusted_authors": {role: "UNSET-contract" for role in committed["trusted_authors"]}}
     # The committed file with one role left unset (as it was before the automation account's enrolment): the
     # operator's id is not a member of this server and the placeholder trusts nobody.

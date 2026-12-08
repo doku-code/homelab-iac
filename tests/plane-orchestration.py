@@ -35,6 +35,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
+import plane_writes  # noqa: E402 - the worlds write whichever value the cutover commit leaves (TASK-097)
+plane_writes.install()
 FAKE_SDK = ROOT / "tests/fixtures/fake-doku-plane"
 FIXTURE = ROOT / "tests/fixtures/plane-sync"
 PLACEHOLDER = "PLACEHOLDER-PLANE-KEY-0123456789"
@@ -79,7 +81,7 @@ class World:
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "PYTHONPATH": f"{ROOT / 'tests/fixtures/relay-override'}:{FAKE_SDK}",
                     "FAKE_PLANE_STORE": str(self.store), "PLANE_API_KEY": PLACEHOLDER, "PLANE_SYNC_LOCAL": "1", "PLANE_SYNC_DIR": str(self.state),
                     "PLANE_SYNC_HARNESS": "true", "TEST_PLANE_RELAY_ROOT": str(tmp / "relay"),
-                    "PLANE_BROKER_METRICS_URL": "off"}
+                    "PLANE_BROKER_METRICS_URL": "off", **plane_writes.env()}
 
     def run(self, script, *args, env=None):
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], capture_output=True, text=True,
@@ -895,7 +897,7 @@ def migration_world():
             store["items"][key].update(project="HOMEL", sequence_id=n)
         store["seq"] = {"HOMEL": len(store["items"])}
     w.edit(legacy)
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     config["trusted_authors"]["automation"] = AUTOMATION
     w.config = w.tmp / "projects.yaml"
     w.config.write_text(yaml.safe_dump(config))
@@ -1253,7 +1255,7 @@ def test_project_conflict():
         store["projects"]["IAC"]["name"] = "Infrastructure"
         store["foreign_projects"] = ["TOFU", "RENO", "IAC"]
     w.edit(people)
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     (w.tmp / "projects.yaml").write_text(yaml.safe_dump({**config, "adopt": ["RENO", "IAC"]}))
     w.env["PLANE_PROJECTS_CONFIG"] = str(w.tmp / "projects.yaml")
     members = copy.deepcopy(w.plane()["project_members"])
@@ -1425,7 +1427,7 @@ def test_cycle():
     assert json.loads((w.state / "cycle.json").read_text())["at"] == cycle["started_at"] <= board["read_at"], \
         "the next cycle starts from this one's start: a change made while it read the boards is not lost"
     # The automation account is a trusted author, but its own comments are never an operator decision.
-    config = yaml.safe_load((ROOT / "services/plane/projects.yaml").read_text())
+    config = plane_writes.enabled()
     config["trusted_authors"]["automation"] = AUTOMATION
     (w.tmp / "projects.yaml").write_text(yaml.safe_dump(config))
     w.edit(lambda s: s["items"]["TASK-904"]["comments"].append({"id": "c-auto", "actor": AUTOMATION, "key": None,
@@ -1468,7 +1470,7 @@ def test_agent_worker():
             path.chmod(0o755)
         brief = tmp / "brief.md"
         brief.write_text("brief\n")
-        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1",
+        env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": directory, "AGENT_WORKER_REEXEC": "1", **plane_writes.env(),
                "AGENT_WORKER_ROOT": str(area), "PLANE_TASK_PYTHON": str(recorder), "DOKU_SECRETS": "fake-secrets --config x"}
 
         def worker(*args, **extra):
@@ -1545,6 +1547,8 @@ def test_windmill():
                 assert reconcile.archive_commit(Path(other)) == expected, comment
         assert reconcile.archive_commit(Path(directory)) is None
 
+        main_config = {"path": plane_writes.path()}   # main's services/plane/projects.yaml
+
         def fetch(target):  # main of the repository: here, the fixture backlog with the real scripts
             root = target / "src" / "homelab-iac"
             with tarfile.open(target / "main.tar.gz", "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sha}) as tar:
@@ -1552,7 +1556,7 @@ def test_windmill():
             shutil.copytree(FIXTURE, root)
             shutil.copytree(ROOT / "scripts", root / "scripts")
             (root / "services/plane").mkdir(parents=True)
-            shutil.copy(ROOT / "services/plane/projects.yaml", root / "services/plane/projects.yaml")
+            shutil.copy(main_config["path"], root / "services/plane/projects.yaml")
             return root
 
         def install(root, lib):  # the pinned SDK: here, the fake (the script gives plane-sync a clean environment)
@@ -1569,6 +1573,21 @@ def test_windmill():
                 mock.patch("builtins.print", lambda *a, **_: printed.append(" ".join(map(str, a)))):
             outcome = reconcile.main()
             assert outcome["mode"] == "dry-run" and not json.loads(store.read_text())["items"]
+            # TASK-097: main says writes: disabled: the dry run ends with one line, no missing report; an apply fails.
+            disabled = Path(directory) / "disabled.yaml"
+            disabled.write_text(yaml.safe_dump({**plane_writes.enabled(), "writes": "disabled"}))
+            main_config["path"] = disabled
+            printed.clear()
+            assert reconcile.main() == {"mode": "disabled"}
+            assert printed[-1] == json.dumps({"plane_reconcile": {"mode": "disabled", "ownership": "git"}}), printed
+            try:
+                reconcile.main(dry_run=False)
+            except RuntimeError as error:
+                assert "plane-sync reconcile failed (exit 1)" in str(error) and any("REFUSED reconcile --apply" in line for line in printed)
+            else:
+                raise AssertionError("an apply with writes: disabled fails the job")
+            assert not json.loads(store.read_text())["items"], "nothing reached Plane"
+            main_config["path"] = plane_writes.path()
             saved_state["value"] = {"description_refused": {"TASK-904": "sha256:0000000000000000/0000000000000000"}}
             outcome = reconcile.main(dry_run=False)
             assert outcome["mode"] == "apply" and outcome["ownership"] == "git" and len(json.loads(store.read_text())["items"]) == 11
