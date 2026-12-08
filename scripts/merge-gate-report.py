@@ -298,7 +298,11 @@ def against_median(report: dict, passes: list[dict]) -> dict | None:
         return None
     history: dict = {}
     for data in passes:
-        for key, seconds in main_steps(data).items():
+        try:  # one malformed report in the window must not keep this run's report from being written
+            steps = main_steps(data)
+        except (KeyError, TypeError, AttributeError):
+            continue
+        for key, seconds in steps.items():
             history.setdefault(key, []).append(seconds)
     rows, warnings = [], []
     for key, seconds in main_steps(report).items():
@@ -307,7 +311,7 @@ def against_median(report: dict, passes: list[dict]) -> dict | None:
             continue
         middle = len(values) // 2
         median = values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
-        if seconds >= MEDIAN_FACTOR * median and seconds - median > MEDIAN_SECONDS:
+        if median > 0 and seconds >= MEDIAN_FACTOR * median and seconds - median > MEDIAN_SECONDS:
             rows.append({"workflow": key[0], "name": key[1], "seconds": seconds, "median": round(median, 1),
                          "runs": len(values)})
             warnings.append(f"step '{key[0]}: {key[1]}' took {seconds:.0f}s, {seconds / median:.1f} times its median "
@@ -320,7 +324,7 @@ def throughput_line(report: dict) -> str:
     """The gate's throughput, apart from its CPU containment (resources_line): what got done per minute of wall time."""
     timing = (main_unit(report) or {}).get("timing") or {}
     wall, summed = timing.get("wall_seconds"), timing.get("summed_seconds")
-    steps = report["totals"]["steps_ok"]
+    steps = len(main_steps(report))  # of the main steps unit, as the wall time is: the totals count every unit
     if not isinstance(wall, (int, float)) or wall <= 0:
         return "not reported"
     line = f"{steps} steps ok in {wall:.0f}s of the main steps unit, {steps / wall * 60:.1f} steps per minute"

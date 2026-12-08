@@ -2411,6 +2411,17 @@ def check_report_median(R, directory: Path, hand: dict):
     assert R.recent_passes(directory, "0" * 40, count=2) == passes[-2:], "the newest, never the same commit"
     assert R.throughput_line(current) == "3 steps ok in 100s of the main steps unit, 1.8 steps per minute, 250s summed: " \
         "2.5 steps at once on average"
+    # A median of zero (step times are kept to 0.1 s) gives no verdict and no division; a malformed report in the window
+    # is passed over, so this run's report is still written; the throughput counts the main unit's steps, as its wall
+    # time does (a run with both gates has twice the steps in its totals).
+    zero = [report(f"{i:040x}", 1, {"instant": 0.0}) for i in range(3)]
+    assert R.against_median(report("e" * 40, 3000, {"instant": 40.0}), zero)["slower"] == []
+    broken = json.loads(json.dumps(passes[0]))
+    broken["units"][0]["steps"] = [{"name": "long"}]
+    assert R.against_median(current, [broken] + passes)["warnings"] == median["warnings"]
+    both = json.loads(json.dumps(current))
+    both["totals"]["steps_ok"] = 6
+    assert R.throughput_line(both).startswith("3 steps ok in 100s"), R.throughput_line(both)
     # The whole report, written as lead-integrate.sh has it written: a hand run's report with these steps.
     full = json.loads(json.dumps(hand))
     full["sha"] = current["sha"]
