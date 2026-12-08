@@ -1030,8 +1030,8 @@ def inline_texts(text):
             block.append((number, start + indent, len(raw)))
             continue
         rest = line[indent:]
-        if depth != depth_before:  # a blockquote's start or end interrupts the paragraph, before any other block test
-            close()
+        if depth > depth_before:  # a blockquote's start interrupts the paragraph, before any other block test; a line
+            close()               # after a blockquote without its marker continues the quote's paragraph (lazy)
         if HTML_COMMENT_BLOCK.match(rest):
             close()
             if "-->" not in rest[4:]:

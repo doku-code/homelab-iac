@@ -1307,6 +1307,8 @@ def bracket_rule():
         "an ordered list not starting at 1 does not interrupt a paragraph": ("text\n2. [ ] y", "text\n2. \\[ \\] y"),
         "a title followed by text: no definition": ("[r]: /docs/a \"t\" junk\n\n[r] here", "\\[r\\]: /docs/a \"t\" junk\n\n\\[r\\] here"),
         "a definition-like line inside a paragraph":("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A line after a blockquote without its marker continues the quote's paragraph: it defines nothing.
+        "a definition-like line continuing a blockquote": ("> quote\n[r]: /docs/a\n\n[r] here", "> quote\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
         # A chain of undefined references: escaping the last makes the one before it a span, and so on, in one pass.
         "a chain of twelve": ("a" + "".join(f"[{i}]" for i in range(12)), "a" + "".join(f"\\[{i}\\]" for i in range(12))),
         # A `]` inside a code span closes the span rule's pair; no backslash goes inside code: the `[` alone is escaped.
