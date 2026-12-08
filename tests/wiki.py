@@ -1042,11 +1042,12 @@ def markdown_configuration():
                 raise admin.Stop(f"{method} {path}: HTTP 400 Bad Request")
             return original_send(method, path, body, expect)
         refusing.send = refuse
+        held = set(backups.iterdir())  # the copy of this call is the one file it adds: two copies can share an mtime
         try:
             admin.configure_markdown(refusing)
             raise AssertionError("a refused update must fail")
         except admin.Stop as stop:
-            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            (newest,) = set(backups.iterdir()) - held
             assert "the update was refused" in str(stop) and "HTTP 400" in str(stop) and str(newest) in str(stop), stop
 
         def server(wiki, keep):
@@ -1071,11 +1072,12 @@ def markdown_configuration():
             k: v for k, v in before["markdown"]["config"].items() if k not in admin.MARKDOWN}
         # One that drops a key fails the read-back, names the key, and says where the editors before are.
         wiki = server(FakeWiki(), lambda site: site["editors"]["markdown"]["config"].pop("quotes"))
+        held = set(backups.iterdir())
         try:
             admin.configure_markdown(wiki)
             raise AssertionError("a key the wiki did not keep must fail the read-back")
         except admin.Stop as stop:
-            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            (newest,) = set(backups.iterdir()) - held
             assert "first at editors.markdown.config.quotes" in str(stop) and f"markdown --restore {newest} --apply" in str(stop), stop
         # And one that drops another editor than Markdown's fails as well: the whole object is compared.
         wiki = server(FakeWiki(), lambda site: site["editors"].pop("asciidoc"))
