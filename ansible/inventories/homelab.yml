@@ -7,15 +7,15 @@ all:
           ansible_user: debian
           ansible_python_interpreter: /usr/bin/python3
 
-    # OLD environment only (audit-linux.yml and deploy-node-exporter.yml target `proxmox`).
-    # The new cluster (192.168.0.10/.11/.12/.16, docs/inventory/new-cluster.md) is deliberately
-    # NOT in this legacy group; `pve-lab` here is the OLD host at 192.168.0.14, never the new .16.
+    # OLD environment only (audit-linux.yml and deploy-node-exporter.yml target `proxmox`): intentionally has no
+    # hosts (TASK-132). It listed `pve-lab` at 192.168.0.14, the old host, which joined doku-lab as pve-compute on
+    # 2026-11-24: through this file (the default inventory of ansible.cfg) configure-workstation-host.yml
+    # (`hosts: pve-lab`, make workstations-check and workstations-verify without an approval variable) ran as root
+    # against pve-compute, and start-k3s-lab.yml delegated to it. The Proxmox nodes are in proxmox-hosts.yml (pve-lab
+    # there is 192.168.0.16); start-k3s-lab.yml now refuses, its node being in no `proxmox` group.
     proxmox:
       vars:
         ansible_user: root
         ansible_python_interpreter: /usr/bin/python3
         ansible_ssh_private_key_file: ~/.ssh/id_ed25519
-
-      hosts:
-        pve-lab:
-          ansible_host: 192.168.0.14
+      hosts: {}

@@ -1,0 +1,350 @@
+# Operating-system patching, per class of host (TASK-132). Renovate updates what the repository pins (charts, images,
+# packages a role installs at a version); it does not patch operating systems, and no artificial Renovate dependency
+# stands in for that. This file records how each class of host is patched today, as found in the repository on
+# 2026-12-08 and not read from any host: `verified: false` marks what is an image's or appliance's default, assumed
+# until ansible/playbooks/report-os-patching.yml has read it.
+#
+# Read by scripts/os-patching.py (the table of docs/guides/operating-system-patching.md, the metrics' `class` label)
+# and tests/os-patching.py: every host and group of the Ansible inventories, the OpenTofu roots' groups
+# (services/netbox/inventory.yaml iac_roots), NetBox's devices, VMs and guests, and every group a playbook targets
+# belongs to exactly one class, or is listed under `stale` (an entry that names no running machine) or `subgroups`.
+#
+#   members      group: an Ansible group (a static inventory's, ansible/inventories/netbox.yml's, an OpenTofu root's
+#                ansible_inventory output, or a tag group of guests.proxmox.yml); host: a host of a static inventory,
+#                or a NetBox device or VM; guests: a `vmids` range of services/netbox/inventory.yaml `guests`.
+#   mechanism    unattended-upgrades | appliance-updater | windows-update | rebuild | "none, manual"
+#   source       what sets the mechanism: a role, an image's default, the appliance; "nothing" when nothing does.
+#   verified     true when the mechanism was read on a host (with the date in `evidence`), false when assumed.
+#   collected    true when report-os-patching.yml reads the class (apt-based, reachable over SSH with the user
+#                the inventory gives); false with `not_collected_because`, its groups left out of the play.
+#   window       the maintenance window; "none defined" is the truth today, `proposal` what the guide proposes.
+
+classes:
+  - id: proxmox-ve
+    title: Proxmox VE nodes
+    os: Proxmox VE 9 (Debian 13 base)
+    members:
+      - {group: proxmox_hosts}
+    mechanism: none, manual
+    source: nothing; no role configures the hosts' packages (ansible/inventories/proxmox-hosts.yml is for the monitoring agent only)
+    verified: false
+    owner: operator
+    restarts: >-
+      apt full-upgrade restarts the Proxmox services it updates (pveproxy, pvedaemon, pve-cluster, corosync); a new
+      proxmox-kernel needs a reboot of the node, and its guests stop or move first (local disks: online migration with
+      local disks). Five nodes: one down keeps quorum.
+    window: none defined
+    proposal: one node at a time, monthly and after a security advisory for the kernel or QEMU; guests moved first
+    pending_reboot: running kernel (uname -r, already in VictoriaMetrics as node_uname_info) against the newest installed kernel image; /run/reboot-required is not reliable on Proxmox
+    last_patch: last `upgrade` line of /var/log/dpkg.log (apt history in /var/log/apt/history.log)
+    collected: true
+    not_managed:
+      - which repository a node uses (no-subscription or enterprise) is not recorded in Git
+      - firmware (BIOS, NVMe, the ConnectX-4 card) and CPU microcode packages
+      - major upgrades (pve8to9-style), a separate procedure
+    evidence: "docs/handoff.md: pve-management runs kernel 7.0.14-28, the other nodes -29, a reboot pending (recorded before 2026-12-08)"
+
+  - id: proxmox-backup-server
+    title: Proxmox Backup Server
+    os: Proxmox Backup Server 4 (Debian 13 base), a VM on TrueNAS
+    members:
+      - {group: pbs_servers}
+      - {host: pbs}
+    mechanism: none, manual
+    source: role pbs sets the pbs-no-subscription repository and disables the enterprise one; it upgrades nothing
+    verified: false
+    owner: operator
+    restarts: apt full-upgrade within 4.x (role pbs refuses another major version) restarts the PBS services; a kernel needs a VM reboot, during which no backup runs
+    window: none defined
+    proposal: outside the backup jobs' schedule (services/pbs/backup-jobs.yaml), then the restore test of the PBS guide
+    pending_reboot: running against newest installed kernel
+    last_patch: last `upgrade` line of /var/log/dpkg.log
+    collected: true
+    not_managed:
+      - the VM is stopped since its backup disk failed (November 2026); it receives nothing while off
+    evidence: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md, "Upgrade"
+
+  - id: k3s-servers
+    title: k3s servers
+    os: Debian 13 (cloud image), VMs
+    members:
+      - {group: k3s_cluster}
+    mechanism: unattended-upgrades
+    source: the Debian cloud image's default, if it ships and enables it; no role configures it (doku.infra headless_baseline only refreshes the apt cache)
+    verified: false
+    owner: image default; operator for reboots
+    restarts: >-
+      unattended-upgrades never reboots by default (Automatic-Reboot false); package scripts restart their own services.
+      k3s itself is not an apt package: its version is the k3s role's and Renovate's. A reboot is one server at a time,
+      drained, etcd quorum kept (three servers).
+    window: none defined
+    proposal: one server at a time after `kubectl drain`, never two in a day; the shared address moves with kube-vip
+    pending_reboot: /run/reboot-required and its age; running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp (last successful unattended-upgrades run); dpkg.log
+    collected: true
+    not_managed:
+      - origins (security only, or updates too) are whatever the image sets; not in Git
+      - no reboot is ever scheduled; kernels accumulate until someone reboots
+
+  - id: postgresql-members
+    title: PostgreSQL members (Patroni)
+    os: Debian 13 (cloud image), VMs; PostgreSQL from the PostgreSQL project's repository
+    members:
+      - {group: postgresql}
+    mechanism: unattended-upgrades
+    source: the Debian cloud image's default, if it ships and enables it; no role configures it
+    verified: false
+    owner: image default; operator for restarts
+    restarts: >-
+      PostgreSQL binaries are not held: a minor update installed under Patroni keeps the old binary running until the
+      member restarts, and nothing reports that. Restart standbys first, the primary by switchover, as
+      ansible/playbooks/restart-postgresql-pending.yml does for configuration.
+    window: none defined
+    proposal: the rolling procedure of restart-postgresql-pending.yml (standbys, then switchover), monthly
+    pending_reboot: /run/reboot-required; running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
+    collected: true
+    not_managed:
+      - whether unattended-upgrades' origins include the PostgreSQL repository (by default they do not)
+      - a PostgreSQL minor version waiting for a restart
+
+  - id: debian-service-vms
+    title: Debian service VMs outside k3s
+    os: Debian 13 (cloud image), VMs
+    members:
+      - {group: deploy_runner}
+      - {group: ci_runner}
+      - {group: storage}
+      - {group: dns}
+      - {group: phase}
+      - {group: authentik}
+      - {group: observability}
+    mechanism: unattended-upgrades
+    source: the Debian cloud image's default, if it ships and enables it; no role configures it
+    verified: false
+    owner: image default; operator for reboots
+    restarts: >-
+      Service by service: dns is a keepalived pair (one at a time); storage serves NFS to k3s volumes (their pods stall
+      during its reboot); observability goes blind while it reboots; authentik and phase take sign-in and secrets
+      with them; a ci_runner reboot fails the running jobs.
+    window: none defined
+    proposal: weekly for the pairs (one member a day), monthly for the single VMs, announced for storage and observability
+    pending_reboot: /run/reboot-required; running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
+    collected: true
+    not_managed:
+      - origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version
+
+  - id: debian-service-containers
+    title: Debian service containers (LXC)
+    os: Debian 13 (Proxmox debian-13-standard template), containers
+    members:
+      - {group: edge}
+      - {group: vaultwarden}
+      - {group: media}
+      - {group: tailscale_routers}
+      - {guests: "306-307"}
+    mechanism: none, manual
+    source: nothing; the Proxmox template is not known to ship unattended-upgrades and no role installs it
+    verified: false
+    owner: operator
+    restarts: >-
+      The kernel is the Proxmox node's: a container never needs a reboot for a kernel, only a restart (pct reboot)
+      for its own libraries. edge and the Tailscale routers are pairs (one at a time); media holds Jellyfin at the
+      role's version (dpkg hold).
+    window: none defined
+    proposal: weekly, one member of each pair a day
+    pending_reboot: /run/reboot-required (set by some packages); the kernel check does not apply
+    last_patch: dpkg.log
+    collected: false
+    not_collected_because: >-
+      their roots reach them as root (the edge, media and vaultwarden roots' inventory outputs), while netbox.yml gives
+      every VM and container the image's user (debian), and no inventory of the report lists the Tailscale routers;
+      the report adds no access path of its own. Read by hand on the container, or once netbox.yml sets the containers'
+      user
+    not_managed:
+      - security updates, entirely, until a mechanism is chosen
+      - the Tailscale routers are defined by no applied root (the legacy root describes where they used to be)
+
+  - id: admin-workstation
+    title: Operator workstation
+    os: Ubuntu Desktop 26.04, VM
+    members:
+      - {group: mgmt_control}
+    mechanism: unattended-upgrades
+    source: Ubuntu's default (security origin); role admin_workstation does not change it
+    verified: false
+    owner: operator
+    restarts: >-
+      No automatic reboot. The lead, the workers, the merge gate and the runners' timers run here: a reboot stops every
+      session; reboot between sessions, never during a gate run.
+    window: none defined
+    proposal: when no session is active, at least monthly
+    pending_reboot: /run/reboot-required (Ubuntu sets it); running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
+    collected: true
+    not_managed:
+      - snaps refresh on their own schedule (snapd), outside apt and this report
+
+  - id: disposable-vms
+    title: Disposable and recovery VMs
+    os: Debian 13 (cloud image), short-lived
+    members:
+      - {group: disposable}
+      - {group: recovery_controller}
+    mechanism: rebuild
+    source: a lease or a drill creates the VM from the dated image in its root and destroys it after
+    verified: false
+    owner: the workflow (TASK-058); operator for the image date
+    restarts: none; the VM is destroyed at the end of the lease
+    window: not applicable
+    proposal: move the pinned image date forward (the roots refuse an undated image)
+    pending_reboot: not applicable
+    last_patch: the image date in the root's variables
+    collected: false
+    not_collected_because: destroyed after their lease; their image date is their patch level
+    not_managed:
+      - a lease of up to 7 days runs with the image's packages plus whatever unattended-upgrades applies
+
+  - id: home-assistant-os
+    title: Home Assistant OS
+    os: Home Assistant OS, VM
+    members:
+      - {group: home_assistant}
+    mechanism: appliance-updater
+    source: the Supervisor offers OS, Core and app updates in the web interface; the operator applies them
+    verified: false
+    owner: operator
+    restarts: an OS update reboots the VM; a Core update restarts Core (once hung the VM's kernel, see the Home Assistant guide)
+    window: none defined
+    proposal: after a backup, when nobody depends on the lights
+    pending_reboot: the web interface (Settings, Updates); no SSH, not collected
+    last_patch: the web interface's update history
+    collected: false
+    not_collected_because: no SSH and no apt; the Supervisor's web interface
+    not_managed:
+      - nothing in the repository reads the version or pending updates (the API token is an operator step)
+
+  - id: truenas
+    title: TrueNAS
+    os: TrueNAS 25.10
+    members:
+      - {host: truenas}
+    mechanism: appliance-updater
+    source: TrueNAS's own update train, applied by the operator from the web interface
+    verified: false
+    owner: operator
+    restarts: >-
+      An update reboots the NAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage and the PBS VM stop with it. The largest
+      blast radius of any host.
+    window: none defined
+    proposal: announced, after a configuration backup, with Forgejo's dependants (CI, Argo CD) idle
+    pending_reboot: the web interface; the TrueNAS exporter reports truenas_info{version} only
+    last_patch: the web interface's update history; truenas_info's version change in VictoriaMetrics
+    collected: false
+    not_collected_because: an appliance outside the Ansible inventories; its web interface
+    not_managed:
+      - an available TrueNAS update is not exported (apps' upgrades are, as truenas_app_upgrade_available)
+
+  - id: pfsense
+    title: pfSense
+    os: pfSense
+    members:
+      - {host: pfsense}
+    mechanism: appliance-updater
+    source: pfSense's own updater, applied by the operator; automation never signs in to pfSense
+    verified: false
+    owner: operator
+    restarts: an update reboots the gateway; LAN routing, DHCP and the way out stop for its duration
+    window: none defined
+    proposal: announced, with console access at hand
+    pending_reboot: the web interface's dashboard
+    last_patch: the web interface
+    collected: false
+    not_collected_because: automation never signs in to pfSense
+    not_managed:
+      - nothing in the repository reads pfSense's version or pending updates
+
+  - id: network-firmware
+    title: Switch and access point
+    os: QNAP QSS; TP-Link Omada firmware
+    members:
+      - {host: switch}
+      - {host: access-point}
+    mechanism: none, manual
+    source: nothing; the vendor's web interface, by the operator
+    verified: false
+    owner: operator
+    restarts: a firmware update reboots the device; the switch carries every Proxmox host, so the whole site stops
+    window: none defined
+    proposal: with the cluster idle; the switch never with a node in maintenance
+    pending_reboot: the device's web interface
+    last_patch: the device's web interface
+    collected: false
+    not_collected_because: no Ansible access; the devices' web interfaces
+    not_managed:
+      - firmware versions are not read by anything (the switch's SNMP view has no firmware field in snmp.yml)
+
+  - id: windows-guests
+    title: Windows guests
+    os: Windows 11, VMs kept off
+    members:
+      - {group: windows}
+      - {guests: "500-599"}
+      - {guests: "700-799"}
+    mechanism: windows-update
+    source: Windows' own defaults; role doku.infra guest_base sets the host name only
+    verified: false
+    owner: operator
+    restarts: Windows Update reboots on its own schedule while a VM runs; the VMs are kept off and receive nothing
+    window: none defined
+    proposal: patch before a VM is used again (it will be months behind)
+    pending_reboot: Windows Update in the guest; not collected
+    last_patch: Windows Update history in the guest
+    collected: false
+    not_collected_because: no apt; Windows Update in the guest, and the VMs are kept off
+    not_managed:
+      - every update while the VMs are off
+
+  - id: linux-desktop-guests
+    title: Linux desktop guests
+    os: Ubuntu 26.04 and Fedora 44 desktops, VMs
+    members:
+      - {group: linux}
+    mechanism: none, manual
+    source: nothing in the repository; whatever the distribution's installer left (Ubuntu may apply security updates, Fedora does not by default)
+    verified: false
+    owner: operator
+    restarts: the operator's
+    window: none defined
+    proposal: before use, like the Windows guests
+    pending_reboot: in the guest
+    last_patch: in the guest
+    collected: false
+    not_collected_because: kept off and only in the Proxmox tag inventory, which the report does not use
+    not_managed:
+      - which of these VMs still exist is not recorded since the move to doku-lab
+
+# Groups the plays reach that are part of a class's group (computed at run time by group_by).
+subgroups:
+  pg_leader: postgresql
+  pg_standby: postgresql
+  guests: [windows, linux]
+
+# Inventory entries that name no running machine (docs/handoff.md, services/netbox/inventory.yaml `retired`). They
+# are not patched; they are a hazard when their address now belongs to another machine (open list of the guide).
+stale:
+  - {file: ansible/inventories/homelab.yml, host: deb13-monitoring, reason: "VM208, deleted 2026-11-21"}
+  - {host: pve-lab, reason: "homelab.yml listed the old host at 192.168.0.14, now pve-compute, until TASK-132 emptied its proxmox group; the name pve-lab names 192.168.0.16 in proxmox-hosts.yml"}
+  - {file: ansible/inventories/homelab.yml, group: monitoring, reason: "legacy group of deb13-monitoring"}
+  - {file: ansible/inventories/homelab.yml, group: proxmox, reason: "legacy group of the old host (audit-linux.yml, deploy-node-exporter.yml), no host since TASK-132"}
+  - {host: garage, reason: "Garage CT209 at 192.168.0.29, removed before 2026-11-24; Garage runs on TrueNAS; garage.yml lists no host since TASK-132"}
+  - {host: tfstate, reason: "tfstate CT300 at 192.168.0.30, removed before 2026-11-24; tfstate.yml lists no host since TASK-132"}
+  - {host: forgejo-runner-bootstrap, reason: "CT300 through pve-infra, retired; runner-bootstrap.yml lists no host since TASK-132"}
+  - {host: forgejo-runner-migration, reason: "CT301 on the old host, emptied on 2026-11-24; 192.168.0.31 is mgmt-vault-01 (CT309) since, so runner-migration.yml holds no host (TASK-132)"}
+  - {group: garage_nodes, reason: "group of the stale garage entry"}
+  - {group: tfstate_nodes, reason: "group of the stale tfstate entry"}
+  - {group: forgejo_runner_bootstrap, reason: "group of the stale CT300 entry"}
+  - {group: forgejo_runner_migration, reason: "group of the stale CT301 entry"}
+  - {group: windmill, reason: "CT210, deleted 2026-11-21; Windmill runs on k3s"}
+  - {group: k3s_lab, reason: "Stage A k3s VMs 303-305, deleted 2026-11-21 (legacy root pve-lab-k3s)"}

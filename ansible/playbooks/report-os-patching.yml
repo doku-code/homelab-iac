@@ -1,0 +1,74 @@
+---
+# Operating-system patch state per host, read-only (TASK-132; docs/guides/operating-system-patching.md). Run only
+# through `make os-patching-report`. On each apt-based host it runs files/os-patching-probe.py, which simulates
+# apt (no lock, no `apt-get update`, no package cache file) and reads files' existence and times: nothing is
+# installed, written or restarted on a host. No become: every read works as the login user (apt-get -s, dpkg.log and
+# /var/lib/apt/periodic are world-readable, /boot and /run too); Ansible's own module files under the login user's
+# ~/.ansible/tmp are its only trace, removed after each task. The probe runs in --check too (check_mode: false on a
+# read-only command). On the controller it writes .local/os-patching/report.json (0600); scripts/os-patching.py turns
+# that into bounded metrics.
+# Left out by the pattern, each the `collected: false` of its class in services/os-patching/inventory.yaml: hosts
+# without apt (Home Assistant OS, the Windows guests), the disposable VMs, the Linux desktop guests, and the LXC
+# containers, which their roots reach as root while netbox.yml gives every VM and container the image's user (no new
+# access path is added here). Every host of the inventory that gave no result is listed under `not_collected`.
+- name: Read the patch state of the apt-based hosts
+  hosts: "all:!home_assistant:!windows:!linux:!disposable:!recovery_controller:!edge:!vaultwarden:!media:!tailscale_routers"
+  gather_facts: false
+  tasks:
+    - name: Read the minimal facts (distribution, package manager)
+      ansible.builtin.setup:
+        gather_subset: ["!all", "!min", distribution, pkg_mgr]
+
+    # The interpreter the inventory names for the host, as Ansible's own modules use it.
+    - name: Run the read-only probe
+      ansible.builtin.command:
+        argv:
+          - "{{ '/usr/bin/python3' if (ansible_python_interpreter | default('auto')).startswith('auto') else ansible_python_interpreter }}"
+          - -I
+          - -c
+          - "{{ lookup('ansible.builtin.file', 'files/os-patching-probe.py') }}"
+      register: os_patching_probe
+      changed_when: false
+      check_mode: false
+      when: ansible_facts.pkg_mgr == 'apt'
+
+- name: Write the report on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # tests/os-patching.py writes to a temporary directory instead.
+    os_patching_dir: "{{ os_patching_report_dir | default(playbook_dir ~ '/../../.local/os-patching') }}"
+  tasks:
+    - name: Collect each probed host's result
+      ansible.builtin.set_fact:
+        os_patching_hosts: >-
+          {{ os_patching_hosts | default({})
+             | combine({item: {'os': hostvars[item].ansible_facts.get('distribution', '') ~ ' '
+                                      ~ hostvars[item].ansible_facts.get('distribution_version', ''),
+                               'groups': hostvars[item].group_names | sort,
+                               'probe': hostvars[item].os_patching_probe.stdout | from_json}}) }}
+      loop: "{{ groups['all'] | difference(['localhost']) }}"
+      when:
+        - hostvars[item].os_patching_probe is defined
+        - hostvars[item].os_patching_probe.stdout is defined
+        - hostvars[item].os_patching_probe.rc | default(1) == 0
+
+    - name: Create the report directory
+      ansible.builtin.file:
+        path: "{{ os_patching_dir }}"
+        state: directory
+        mode: "0700"
+      check_mode: false
+
+    - name: Write the report
+      ansible.builtin.copy:
+        dest: "{{ os_patching_dir }}/report.json"
+        mode: "0600"
+        content: >-
+          {{ {'collected_at': now().timestamp() | int,
+              'hosts': os_patching_hosts | default({}),
+              'not_collected': groups['all'] | difference(['localhost'])
+                               | difference((os_patching_hosts | default({})).keys() | list) | sort}
+             | to_nice_json }}
+      check_mode: false

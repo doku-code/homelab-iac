@@ -1905,6 +1905,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
+        },
+        {
           "from": "M013",
           "field": "related_decisions"
         },
@@ -2362,6 +2366,10 @@
         },
         {
           "from": "GUIDE-name-resolution-on-guests",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operating-system-patching",
           "field": "related"
         },
         {
@@ -6806,6 +6814,82 @@
       ]
     },
     {
+      "id": "GUIDE-operating-system-patching",
+      "title": "Operating-system patching: how each class of host is patched, read and restarted",
+      "summary": "Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only report, its metrics, proposed alerts and what is not managed",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "unattended-upgrades",
+        "reboot-required",
+        "kernel",
+        "maintenance-window",
+        "patch-management",
+        "apt"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/os-patching/inventory.yaml",
+        "ansible/playbooks/report-os-patching.yml",
+        "ansible/playbooks/files/os-patching-probe.py",
+        "scripts/os-patching.py",
+        "tests/os-patching.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/operating-system-patching.md",
+      "tags": [
+        "guide",
+        "patching",
+        "operations",
+        "observability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Operating-system patching: how each class of host is patched, read and restarted",
+        "What is true today (2026-12-08, read from the repository, not from hosts)",
+        "Classes",
+        "Reading the state: the read-only report",
+        "Read-only; the NetBox inventory reaches every VM Git defines, proxmox-hosts.yml the five nodes, pbs.yml the PBS VM.",
+        "One host first: the limit names localhost too, because the play that writes the report runs on the controller.",
+        "Same as the first, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):",
+        "Metrics",
+        "Proposed alerts (not applied)",
+        "Open list: unmanaged or inconsistent, with the smallest correction",
+        "Not verified"
+      ],
+      "relations": {
+        "related": [
+          "TASK-132",
+          "TASK-131",
+          "TASK-130",
+          "GUIDE-proxmox-hosts",
+          "ADR-016",
+          "ADR-020"
+        ],
+        "source_paths": [
+          "services/os-patching/inventory.yaml",
+          "ansible/playbooks/report-os-patching.yml",
+          "ansible/playbooks/files/os-patching-probe.py",
+          "scripts/os-patching.py",
+          "tests/os-patching.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "TASK-132",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-plane",
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
@@ -7696,6 +7780,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
+        },
         {
           "from": "INV-new-proxmox-cluster-inventory",
           "field": "related"
@@ -21925,7 +22013,16 @@
           "M017"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
+        },
+        {
+          "from": "TASK-132",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-131",
@@ -21963,7 +22060,16 @@
           "M017"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
+        },
+        {
+          "from": "TASK-132",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-132",
@@ -21977,9 +22083,14 @@
       "last_verified": null,
       "review_after": null,
       "type": "task",
-      "status": "planned",
+      "status": "in-progress",
       "path": "tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md",
-      "tags": [],
+      "tags": [
+        "patching",
+        "operations",
+        "observability",
+        "inventory"
+      ],
       "component": null,
       "technology": null,
       "priority": "medium",
@@ -21997,11 +22108,36 @@
         "Completion summary"
       ],
       "relations": {
+        "related": [
+          "GUIDE-operating-system-patching",
+          "TASK-131",
+          "TASK-130"
+        ],
+        "related_implementations": [
+          "services/os-patching/inventory.yaml",
+          "ansible/playbooks/report-os-patching.yml",
+          "ansible/playbooks/files/os-patching-probe.py",
+          "scripts/os-patching.py",
+          "ansible/inventories/runner-migration.yml",
+          "ansible/inventories/homelab.yml",
+          "ansible/inventories/runner-bootstrap.yml",
+          "ansible/inventories/garage.yml",
+          "ansible/inventories/tfstate.yml"
+        ],
+        "related_tests": [
+          "tests/os-patching.py",
+          "tests/stage-a.py"
+        ],
         "milestone": [
           "M027"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-operating-system-patching",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-133",
@@ -22194,6 +22330,7 @@
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
+      "GUIDE-operating-system-patching",
       "GUIDE-plane",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -22821,6 +22958,7 @@
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
+      "GUIDE-operating-system-patching",
       "GUIDE-plane",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
@@ -22909,7 +23047,8 @@
       "TASK-003",
       "TASK-023",
       "TASK-030",
-      "TASK-099"
+      "TASK-099",
+      "TASK-132"
     ],
     "investigation": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
@@ -23085,6 +23224,7 @@
       "ADR-026",
       "GUIDE-alerts",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-operating-system-patching",
       "GUIDE-tracing-a-failed-request",
       "M026",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
@@ -23095,7 +23235,8 @@
       "TASK-091",
       "TASK-103",
       "TASK-112",
-      "TASK-120"
+      "TASK-120",
+      "TASK-132"
     ],
     "openproject": [
       "ADR-027",
@@ -23133,7 +23274,9 @@
       "TASK-122"
     ],
     "operations": [
-      "GUIDE-map-operations"
+      "GUIDE-map-operations",
+      "GUIDE-operating-system-patching",
+      "TASK-132"
     ],
     "orchestration": [
       "ADR-021",
@@ -23165,6 +23308,10 @@
     ],
     "packaging": [
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
+    ],
+    "patching": [
+      "GUIDE-operating-system-patching",
+      "TASK-132"
     ],
     "patroni": [
       "ADR-013",
