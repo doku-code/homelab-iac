@@ -205,6 +205,9 @@ class Scope:
     def __init__(self, mark: str, roots):
         self.mark, self.roots, self.groups, self.pids = mark, [checked_root(r) for r in roots], set(), set()
         self.since = now()  # what was there before the scope opened is never its
+        # Only the process that opened it ends it (TASK-122 review, minor 4): a process forked inside the scope inherits
+        # it, and its exit or its signal handler must not end the parent's processes.
+        self.owner = os.getpid()
 
     def adopt(self, pid: int) -> None:
         """A process left alive on purpose: its process group when that is not this process's own, and the pid,
@@ -215,6 +218,8 @@ class Scope:
                 self.groups.add(os.getpgid(pid))
 
     def reap(self) -> list[int]:
+        if os.getpid() != self.owner:
+            return []
         return reap(self.mark, self.roots, self.groups, self.pids, since=self.since)
 
 

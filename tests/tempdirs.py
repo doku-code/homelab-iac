@@ -113,6 +113,15 @@ if mode == "timeout":  # run() ends what carries its mark at once; the scope the
         except subprocess.TimeoutExpired:
             print("timed out", len(reaper.find(os.environ[reaper.MARK])), flush=True)
     sys.exit(0)
+if mode == "forkexit":  # a bare fork that unwinds through the parent's scope must not end the parent's processes
+    with reaper.scope(run_dir):
+        start()
+        kid = os.fork()
+        if kid == 0:
+            sys.exit(0)
+        os.waitpid(kid, 0)
+        print("marked after the fork's exit:", len(reaper.find(os.environ[reaper.MARK])), flush=True)
+    sys.exit(0)
 if mode == "pool":
     with concurrent.futures.ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("fork")) as pool:
         pool.submit(worker, 0).result()
@@ -297,12 +306,14 @@ def main():
         refusals = check_scope_refusals(base)
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
-                               ("pool", -signal.SIGTERM)):
+                               ("pool", -signal.SIGTERM), ("forkexit", 0)):
             code, output, errors, left, dead = reaper_case(base, mode)
             assert code == expected and left == [], (mode, code, left, output, errors[-2000:])
             assert dead == [], f"{mode}: the reaper ended processes it must spare: {dead}"
             assert mode != "timeout" or output.strip() == "timed out 0", output
             assert mode != "fail" or "a failed check" in errors, errors[-2000:]
+            # minor 4: only the process that opened a scope ends it (the marked grandchild and its sleep still run)
+            assert mode != "forkexit" or output.strip() not in ("", "marked after the fork's exit: 0"), output
 
         real = base / "plane-objects"
         real.mkdir()
