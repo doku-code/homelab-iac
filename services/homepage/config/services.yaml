@@ -2,11 +2,13 @@
 # to; services/homepage/metrics/sources.json says what each widget reads. Personal links are not in Git: the
 # Secret homepage-personal adds its own groups at the end of this file when the pod starts.
 - Services:
+    # Two resolvers share 192.168.0.20 (keepalived): the name opens the one that holds it (AdGuard Home has no TLS of
+    # its own, hence http); its status line asks each resolver, so a lost standby shows.
     - AdGuard DNS:
         id: adguard-service
         icon: adguard-home.png
-        href: http://192.168.0.20
-        description: Local DNS · ad blocking · dns-01
+        href: http://adguard.doku-lab.net
+        description: Local DNS · ad blocking · two resolvers
     - Authentik:
         id: authentik-service
         icon: authentik.png
@@ -28,12 +30,13 @@
         href: https://git.doku-lab.net
         description: Git hosting · CI
     # The CI runners have no interface of their own (ADR-025): the card opens the Actions page of homelab-iac,
-    # its status line says how many runner VMs the observability VM scrapes (metrics/sources.json, kind "hosts").
+    # its status line says how many runner VMs the observability VM scrapes (metrics/sources.json, kind "hosts":
+    # the runners that exist; the pool runner joins the list when TASK-078 deploys it).
     - CI runners:
         id: ci-runners-service
         icon: forgejo.png
         href: https://git.doku-lab.net/Homelab/homelab-iac/actions
-        description: Pool ci-runner-02 · trusted ci-runner-01
+        description: Forgejo Actions · runner VMs · opens the job list
     - Windmill:
         id: windmill-service
         icon: windmill.png
@@ -44,7 +47,8 @@
         icon: headlamp.png
         href: https://headlamp.doku-lab.net
         description: Kubernetes console
-    # Hubble's status line checks the web interface (hubble-ui) only, not the relay behind it.
+    # Hubble's status line: the web interface and the relay it reads are both ready (kube-state-metrics); the
+    # interface alone shows no flow without the relay.
     - Hubble:
         id: hubble-service
         icon: cilium.png
@@ -54,7 +58,7 @@
         id: argocd-service
         icon: argo-cd.png
         href: https://argocd.doku-lab.net
-        description: GitOps · keeps every k3s service in sync with Git
+        description: GitOps · k3s applications from Git
     # OpenProject (TASK-092), the engineering management platform: its status line asks the health check (/health_checks/default:
     # the application and its database) through Traefik, as a browser on the LAN would.
     - OpenProject:
@@ -113,7 +117,7 @@
         id: homeassistant-service
         icon: home-assistant.png
         href: https://homeassistant.doku-lab.net
-        description: Home automation · lights · Apple Home
+        description: Home automation · lights · Matter
     # The two cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
     - Jellyfin:
         id: jellyfin-service
@@ -129,7 +133,7 @@
 - Infrastructure:
     - Router:
         id: router-service
-        icon: pfsense.svg
+        icon: pfsense.png
         href: https://pfsense.doku-lab.net
         description: Gateway · DHCP · internet
     - Switch:
@@ -148,44 +152,46 @@
         href: https://grafana.doku-lab.net/d/postgresql
         description: Shared database · Patroni · three members
     # Garage's S3 API (s3.doku-lab.net) has no page: until its administration interface and the object browser are
-    # routed (TASK-101) the card opens the guide. Its status line is Garage's own health endpoint.
+    # routed (TASK-101) the card opens its guide in the wiki. Its status line is Garage's own health endpoint.
     - Garage:
         id: garage-service
         icon: garage.png
-        href: https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md
-        description: Shared S3 · TrueNAS · API only · opens its guide
+        href: https://wiki.doku-lab.net/docs/guides/garage
+        description: Shared S3 · TrueNAS app · guide and buckets
     # The operator's workstation (TASK-120): no web interface of its own; the card opens its row of the machines'
     # dashboard (CPU and memory pressure, swap, load per CPU) and its status line says whether its agent reports.
     - Workstation:
         id: workstation-service
-        icon: mdi-desktop-tower-monitor
+        icon: ubuntu-linux.png
         href: https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01
-        description: mgmt-control-01 · lead, workers, merge gate
+        description: Operator workstation · lead, workers, merge gate
+    # The Proxmox nodes: each description is the node's hardware as NetBox records it (services/netbox/inventory.yaml),
+    # which a live migration does not make wrong; the node widget under it shows the guests that run there now.
     - PVE Management:
         id: pve-management-service
         icon: proxmox.png
         href: https://pve-management.doku-lab.net
-        description: Workstation · control plane of the lab
+        description: Intel Core i5-10500T · 32 GB RAM · 256 GB NVMe
     - PVE Core:
         id: pve-core-service
         icon: proxmox.png
         href: https://pve-core.doku-lab.net
-        description: k3s · storage · PostgreSQL · runner
+        description: Intel Core i7-11700 · 32 GB RAM · 25 Gb SFP28
     - PVE Infra:
         id: pve-infra-service
         icon: proxmox.png
         href: https://pve-infra.doku-lab.net
-        description: DNS · PostgreSQL
+        description: Intel Celeron N5095A · 8 GB RAM · 256 GB SATA SSD
     - PVE Lab:
         id: pve-lab-service
         icon: proxmox.png
         href: https://pve-lab.doku-lab.net
-        description: k3s · PostgreSQL
+        description: AMD Ryzen 7 6800H · 28 GB usable RAM · 512 GB NVMe
     - PVE Compute:
         id: pve-compute-service
         icon: proxmox.png
         href: https://pve-compute.doku-lab.net
-        description: Ryzen 9 9950X3D · joined doku-lab on 2026-11-24
+        description: AMD Ryzen 9 9950X3D · 32 threads · 2 TB NVMe
     - TrueNAS:
         id: truenas-service
         icon: truenas.png
@@ -198,10 +204,11 @@
         description: Guest backups · VM on TrueNAS · being installed
 
 - Remote desktop:
+    # The header card of the group: it opens the cluster's Proxmox interface, where the machines are started.
     - Remote Desktop:
         id: remote-desktop-service
         icon: mdi-remote-desktop
-        href: "#"
+        href: https://pve-compute.doku-lab.net
         description: RDP launchers · VM state from Proxmox
     - Win11 Dev:
         id: win11-dev-service

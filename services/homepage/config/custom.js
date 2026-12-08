@@ -365,11 +365,12 @@
     return check.late ? text + " · late" : text;
   }
 
-  /* headless machines: how many agents report (kind "hosts" in sources.json) */
+  /* headless machines: how many agents report (kind "hosts" in sources.json); also the members of one service
+     (kinds "urls" and "deployments": how many answer, how many are ready) */
   function hostsLabel(check) {
     if (!check) return "No data";
     if (check.error) return check.error;
-    var text = check.reporting + " of " + check.total + " reporting";
+    var text = check.reporting + " of " + check.total + " " + (check.verb || "reporting");
     if (check.missing && check.missing.length) return text + " · " + check.missing.join(", ") + " silent";
     return check.load !== undefined ? text + " · load " + check.load : text;
   }
@@ -391,12 +392,23 @@
     return httpLabel(check);
   }
 
-  function renderHealth(services) {
+  /* A status line is only as true as its age: when the checks stopped (the collector stalled, or the page cannot
+     reach /api/snapshot any more) every line says so instead of keeping its last colour. */
+  var STALE_SECONDS = 120;
+  var lastSnapshot = 0;
+
+  function staleSince(meta) {
+    var updated = meta && meta.updated_at && meta.updated_at.services;
+    if (!updated || !meta.now) return null;
+    return meta.now - updated > STALE_SECONDS ? meta.now - updated : null;
+  }
+
+  function renderHealth(services, stale) {
     Object.keys(HEALTH_CARDS).forEach(function (id) {
       var card = findCard(id);
       if (!card) return;
       var key = HEALTH_CARDS[id];
-      var check = services[key];
+      var check = stale ? null : services[key];
       var box = slot(card, "service-health");
       var online = !!(check && check.online && !check.maintenance && !check.needs_db_upgrade);
       box.className = "nith-service-health";
@@ -405,7 +417,7 @@
         box.appendChild(el("span", "nith-service-dot"));
         box.appendChild(el("span", "nith-service-text"));
       }
-      box.querySelector(".nith-service-text").textContent = healthLabel(key, check);
+      box.querySelector(".nith-service-text").textContent = stale ? "No fresh data · checked " + ago(stale) : healthLabel(key, check);
     });
   }
 
@@ -652,7 +664,7 @@
     });
     renderK3s(data.k3s);
     renderPostgres(data.postgres);
-    renderHealth(data.services || {});
+    renderHealth(data.services || {}, staleSince(data.meta));
     renderTruenas(data.truenas);
     renderQbit(data.qbit);
     renderPlayer("jellyfin-service", "Jellyfin", "Jellyfin API key", data.jellyfin);
@@ -667,8 +679,15 @@
         if (!response.ok) throw new Error("HTTP " + response.status);
         return response.json();
       })
-      .then(renderSnapshot)
-      .catch(function () { /* the next refresh tries again; the cards keep what they last showed */ })
+      .then(function (data) {
+        lastSnapshot = Date.now();
+        renderSnapshot(data);
+      })
+      .catch(function () {
+        /* the next refresh tries again; past STALE_SECONDS without a snapshot the status lines stop claiming a state
+           (an expired sign-in answers the login page here, which is not JSON) */
+        if (lastSnapshot && Date.now() - lastSnapshot > STALE_SECONDS * 1000) renderHealth({}, (Date.now() - lastSnapshot) / 1000);
+      })
       .finally(function () { clearTimeout(timer); });
   }
 
