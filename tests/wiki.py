@@ -995,15 +995,59 @@ def markdown_configuration():
         assert admin.restore_markdown(wiki, saved).startswith(f"markdown: put back the editors of {saved}, read back")
         assert wiki.site_settings["editors"] == before and len(list(backups.iterdir())) == 2
         assert admin.restore_markdown(wiki, saved) == f"markdown: the site's editors already are those of {saved}"
-        other = backups / "other.json"
+        other = backups / "wiki-editors-other.json"
         other.write_text(json.dumps({"site": "site-2", "editors": before}))
-        for bad, says in ((other, "holds the editors of site 'site-2'"), (backups / "none.json", "is not a copy of the site's editors")):
+        elsewhere = Path(backups_dir.name + "-x") / saved.name  # a sibling folder whose name starts like the copies folder
+        elsewhere.parent.mkdir()
+        elsewhere.write_text(saved.read_text())
+        link = backups / "wiki-editors-link.json"
+        link.symlink_to(saved)
+        renamed = backups / "editors.json"
+        renamed.write_text(saved.read_text())
+        not_ours = "is not one of the copies in"
+        wiki.writes.clear()
+        for bad, says in ((other, "holds the editors of site 'site-2'"), (backups / "wiki-editors-none.json", "is not a copy of the site's editors"),
+                          (elsewhere, not_ours), (link, not_ours), (renamed, not_ours), (backups / ".." / backups.name / renamed.name, not_ours)):
             try:
                 admin.restore_markdown(wiki, bad)
                 raise AssertionError(f"{bad} must be refused")
             except admin.Stop as stop:
-                assert says in str(stop), stop
-        other.unlink()
+                assert says in str(stop), (bad, stop)
+        assert wiki.writes == [], "a refused file sends nothing"
+        for made in (other, link, renamed, elsewhere):
+            made.unlink()
+        elsewhere.parent.rmdir()
+        # A site whose editors are absent, or hold no markdown.config: stop, nothing sent, no copy written.
+        copies = sorted(backups.iterdir())
+        for shape in (None, {}, {"asciidoc": {"config": {}}}, {"markdown": {"isActive": True}}, {"markdown": {"config": {}}},
+                      {"markdown": {"config": "x"}}):
+            bare = FakeWiki()
+            if shape is None:
+                del bare.site_settings["editors"]
+            else:
+                bare.site_settings["editors"] = shape
+            for apply in (False, True):
+                try:
+                    admin.configure_markdown(bare, apply=apply)
+                    raise AssertionError(f"editors {shape!r} must stop")
+                except admin.Stop as stop:
+                    assert "no editors.markdown.config" in str(stop) and "nothing sent" in str(stop), stop
+            assert bare.writes == [] and sorted(backups.iterdir()) == copies, shape
+        # A PUT the wiki refuses: the error names the copy written before it.
+        refusing = FakeWiki()
+        original_send = refusing.send
+
+        def refuse(method, path, body=None, expect=(200,)):
+            if method == "PUT" and path == "/_api/sites/site-1":
+                raise admin.Stop(f"{method} {path}: HTTP 400 Bad Request")
+            return original_send(method, path, body, expect)
+        refusing.send = refuse
+        try:
+            admin.configure_markdown(refusing)
+            raise AssertionError("a refused update must fail")
+        except admin.Stop as stop:
+            newest = max(backups.iterdir(), key=lambda f: f.stat().st_mtime_ns)
+            assert "the update was refused" in str(stop) and "HTTP 400" in str(stop) and str(newest) in str(stop), stop
 
         def server(wiki, keep):
             """A wiki whose PUT /_api/sites/{id} replaces each top-level key it is given (no merge), then `keep` edits it."""
@@ -1073,6 +1117,19 @@ def markdown_configuration():
         wiki.queued.clear()
         assert admin.rerender(wiki, every=True).startswith("rerender: 5 page(s) of the wiki queued")
         assert wiki.queued == ["id-docs", "id-docs/a", "id-docs/b", "id-docs/c", "id-home"]
+        # The page read back is the one asked for (as verify checks): another path is not queued, counted as absent.
+        wiki.queued.clear()
+        straight = wiki.send
+
+        def misdirect(method, path, body=None, expect=(200,)):
+            answer = straight(method, path, body, expect)
+            if method == "GET" and isinstance(answer, dict) and answer.get("path") == "docs/b":
+                answer = {**answer, "path": "docs/elsewhere"}
+            return answer
+        wiki.send = misdirect
+        assert admin.rerender(wiki, tree=tree).startswith("rerender: 3 page(s) of the export (2 not in the wiki")
+        assert "id-docs/b" not in wiki.queued and len(wiki.queued) == 3
+        wiki.send = straight
         for status, message, says in ((503, "Rendering needs the Puppeteer extension", "Rerender All Pages"),
                                       (429, "Too Many Requests", "rate limit"), (401, "Unauthorized", "session was refused")):
             wiki.queued.clear()
@@ -1341,6 +1398,15 @@ VERIFY_CASES = {
     # per kind of container.
     "docs/cancelbreak": ("Para\nwrapped.\n\n- a\\\n  - b", ("Cancelbreak", None,
                          "<p>Para<br>\nwrapped.</p><ul><li>a\\<ul><li>b</li></ul></li></ul>"), {"soft-break"}),
+    # A list item inside a blockquote asks for its break as a list item: nothing to report.
+    "docs/quotebreak": ("> - a  \n>   b", ("Quotebreak", None, "<blockquote><ul><li>a<br>\nb</li></ul></blockquote>"), set()),
+    # A <br> in a table row without outer pipes is the table's, not a paragraph's: it cannot hide one.
+    "docs/pipelessbreak": ("A | B\n--- | ---\na<br>b | c\n\nPara\nwrapped.", ("Pipelessbreak", None,
+                           "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>a<br>b</td><td>c</td></tr></tbody></table>"
+                           "<p>Para<br>\nwrapped.</p>"), {"render", "soft-break"}),  # render: verify reads piped tables only
+    # `* * *`, `- - -` and `___` are rules, not list items: the paragraphs after them ask for their breaks as paragraphs.
+    "docs/rulebreak": ("* * *\nOne  \ntwo.\n\n- - -\nThree  \nfour.\n\n___\nFive  \nsix.", ("Rulebreak", None,
+                       "<hr><p>One<br>\ntwo.</p><hr><p>Three<br>\nfour.</p><hr><p>Five<br>\nsix.</p>"), set()),
     "docs/rawblock": (export.for_the_wiki("```mermaid\nflowchart TB\n```"), ("Rawblock", None,
                       '<p>::block-diagram</p><pre class="codeblock-mermaid"><code>flowchart TB\n</code></pre><p>::</p>'), {"mermaid-not-drawn"}),
 }
@@ -1388,12 +1454,12 @@ def verify_command():
         assert found == {p: kinds for p, (_, _, kinds) in VERIFY_CASES.items() if kinds}, found
         assert set(admin.KINDS) - {"manifest"} == {k for _, _, kinds in VERIFY_CASES.values() for k in kinds}, "every kind has its case"
         assert dict((p, d) for p, k, d in differences if k == "unresolved-link") == {"docs/links": ["gone"]}
-        assert wiki.writes == [] and wiki.reads.count("tree") == 16, "only reads; the tree is paged until a short answer"
+        assert wiki.writes == [] and wiki.reads.count("tree") == 18, "only reads; the tree is paged until a short answer"
         assert wiki.reads.count("folders") == 2, "the folders too: 2 folders in pages of 2, then the short answer"
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "22 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "23 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}

@@ -249,7 +249,10 @@ def put_editors(wiki, editors, what):
     """The whole `editors` object, saved first, then sent and read back: correct whether the server merges the update
     onto what it holds (Wiki.js 3.8.1 models/sites.ts updateSite: lodash mergeWith, read in the source) or replaces it."""
     saved = save_editors(wiki, site_editors(wiki))
-    wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": editors})
+    try:
+        wiki.call("PUT", f"/_api/sites/{wiki.site}", {"editors": editors})
+    except Stop as stop:
+        raise Stop(f"{what}: the update was refused ({stop}); what the wiki held before is in {saved}") from None
     differing = first_change(site_editors(wiki), editors)
     if differing:
         raise Stop(f"{what}: the wiki holds other editors than sent, first at {differing} (read back after the update); "
@@ -262,8 +265,14 @@ def configure_markdown(wiki, apply=True):
     editors.markdown.config that differ, sends the whole object back (after a copy of the old one to .local/) and
     requires to read back exactly what it sent. A stored render keeps the options it was made with: `rerender`."""
     held = site_editors(wiki)
+    config = ((held.get("markdown") if isinstance(held, dict) else None) or {}).get("config")
+    if not held or not isinstance(config, dict) or not config:
+        # Not filled in: a site without them is not the one this was written against, and sending a nearly empty
+        # object could replace what the server holds. Nothing is sent and no copy is written.
+        raise Stop("markdown: the site answers no editors.markdown.config (the wiki's version or its answer is not the "
+                   "expected one): nothing sent")
     wanted = json.loads(json.dumps(held))
-    config = wanted.setdefault("markdown", {}).setdefault("config", {})
+    config = wanted["markdown"]["config"]
     change = differs(config, MARKDOWN)
     if not change:
         return f"markdown: unchanged ({len(MARKDOWN)} options)"
@@ -277,7 +286,12 @@ def configure_markdown(wiki, apply=True):
 
 
 def restore_markdown(wiki, file, apply=True):
-    """Puts back the `editors` a Markdown update saved (its file under .local/), whole, read back like the update."""
+    """Puts back the `editors` a Markdown update saved (its file under .local/), whole, read back like the update. Only a
+    copy of ours is taken: a file named wiki-editors-*.json directly in the copies folder, not a link."""
+    given = Path(file)
+    if (given.is_symlink() or not re.fullmatch(r"wiki-editors-[0-9A-Za-z-]+\.json", given.name)
+            or given.resolve().parent != BACKUPS.resolve()):
+        raise Stop(f"markdown: {file} is not one of the copies in {BACKUPS} (wiki-editors-*.json, not a link)")
     try:
         saved = json.loads(Path(file).read_text())
         editors = saved["editors"]
@@ -321,7 +335,8 @@ def rerender(wiki, apply=True, tree=None, every=False):
         ids, absent = [], 0
         for path in sorted(exported_pages):
             page = page_of(wiki, path)
-            if isinstance(page, dict) and page.get("id"):
+            # The path read back guards against queuing another page, as verify does.
+            if isinstance(page, dict) and page.get("id") and str(page.get("path", path)).strip("/") in (path, "" if path == "home" else path):
                 ids.append(page["id"])
             else:
                 absent += 1
@@ -748,6 +763,22 @@ HARD_BREAK = re.compile(r"(?: {2,}|\\)$")
 
 
 LIST_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d{1,9}[.)])(?:\s+|$)")
+QUOTE = re.compile(r"^ {0,3}(?:>[ ]?)+")
+THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+DELIMITER_ROW = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+
+
+def table_lines(bodies):
+    """The lines of GFM tables (header, delimiter row, rows up to a blank line), with or without outer pipes."""
+    found = set()
+    for number, body in enumerate(bodies):
+        if number and "|" in body and DELIMITER_ROW.match(body) and "|" in bodies[number - 1]:
+            found.update((number - 1, number))
+            after = number + 1
+            while after < len(bodies) and bodies[after].strip():
+                found.add(after)
+                after += 1
+    return found
 
 
 def hard_breaks(source):
@@ -756,6 +787,8 @@ def hard_breaks(source):
     spaces or a backslash with text on the next line, and each <br> tag. What a render may show as <br> whatever the
     lineBreaks option; any other <br> is a plain newline rendered as a break."""
     count, fence, lines = {"li": 0, "p": 0}, None, source.split("\n")
+    bodies = [QUOTE.sub("", line) for line in lines]  # what is inside a blockquote is read as its own text
+    tables = table_lines(bodies)
     in_list, indented_code, previous_blank = False, False, True
     for number, line in enumerate(lines):
         opening = FENCE.match(line)
@@ -766,9 +799,13 @@ def hard_breaks(source):
         if opening:
             fence = opening.group(1)
             continue
-        blank = not line.strip()
-        indent = len(line) - len(line.lstrip(" "))
-        item = LIST_ITEM.match(line)
+        body = bodies[number]
+        blank = not body.strip()
+        indent = len(body) - len(body.lstrip(" "))
+        if THEMATIC.match(body):  # `* * *`, `- - -`, `___`: a rule, not a list item; it ends a list
+            in_list, previous_blank, indented_code = False, True, False
+            continue
+        item = LIST_ITEM.match(body)
         if item:
             in_list = True
         elif in_list and previous_blank and not blank and indent < 2:
@@ -779,12 +816,12 @@ def hard_breaks(source):
         elif not blank:
             indented_code = False
         previous_blank = blank
-        if indented_code or blank or PIPE_ROW.match(line):
+        if indented_code or blank or number in tables or PIPE_ROW.match(body):
             continue
         kind = "li" if in_list else "p"
-        text = re.sub(r"(`+)[^`]*?\1", "", line)
+        text = re.sub(r"(`+)[^`]*?\1", "", body)
         count[kind] += len(re.findall(r"<br\s*/?>", text, re.I))
-        if HARD_BREAK.search(line) and number + 1 < len(lines) and lines[number + 1].strip():
+        if HARD_BREAK.search(body) and number + 1 < len(lines) and bodies[number + 1].strip():
             count[kind] += 1
     return count
 

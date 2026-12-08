@@ -307,7 +307,9 @@ onto what it holds (what 3.8.1's `models/sites.ts` does, read in the source, not
 editors and options (asciidoc, `isActive`, `multimdTable`, `quotes`, …) go back as they were. To put a copy back:
 `make wiki-markdown-restore WIKI_MARKDOWN_BACKUP=.local/wiki-editors-<time>.json` (a plan), then the same with
 `WIKI_MARKDOWN_APPROVED=yes` (`wiki-admin.py markdown --restore <file> --apply`; it saves the current editors first and
-reads back the same way).
+reads back the same way). It takes only such a copy: a file named `wiki-editors-*.json` directly in `.local/`, not a
+link. A site that answers no `editors.markdown.config` (another version, or an answer not the expected one) stops the
+update before anything is sent or saved; a PUT the wiki refuses names the copy saved just before it.
 
 What each option does, read in Wiki.js 3.8.1's `frontend/src/renderers/markdown.js` and its modules, and the value set:
 
