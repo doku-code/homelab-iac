@@ -603,7 +603,8 @@ groups:
       # verified. The verify job runs daily at 06:00 (role pbs, pbs_verify): a backup made just after it waits almost a
       # day, so only a day and two hours of 0 is a failure: a failed verification (0 from its backup at 01:30 until the
       # next one verifies at 06:00 the day after, 28.5 h: fires at 03:30, clears at 06:00 when that one is ok) or a
-      # verify job that does not run.
+      # verify job that does not run. The 26 h start again after a gap in the series longer than the lookback (PBS or
+      # its exporter down: PBSDown's case); a vmalert restart keeps them (state restored through remoteRead).
       - alert: PBSBackupNotVerified
         expr: 'pbs_snapshot_vm_last_verify{job="pbs"} == 0'
         for: 26h

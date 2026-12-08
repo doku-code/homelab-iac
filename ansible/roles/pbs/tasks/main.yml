@@ -1,6 +1,8 @@
 ---
 # Proxmox Backup Server (TASK-066): repository, datastore disk, datastore and jobs, identities and namespaces, sign-in
-# and the exporter (its metrics are how failures and fill level reach Alertmanager). Run as root over SSH by `make pbs-configure`; never touches root@pam.
+# and the exporter (its metrics are how the server's state, fill level and each guest's last backup and verification
+# reach Alertmanager; no job result: services/observability/alerts.yml, group backups). Run as root over SSH by
+# `make pbs-configure`; never touches root@pam.
 
 - name: Read the installed Proxmox Backup Server version
   ansible.builtin.command: dpkg-query -W -f=${Version} proxmox-backup-server

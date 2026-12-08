@@ -2473,6 +2473,11 @@ def alerts():
     rules_text = (ROOT / "services/observability/alerts.yml").read_text()
     assert all(m in rules_text for q in queries for m in re.findall(r"\bpgbackrest_[a-z_]+", q))
     assert not any("job_last_run" in q for q in queries), "no panel for what no metric records"
+    # A stat that is green at 0 shows "No data" for a missing series, never a green 0 made up by vector(0).
+    for panel in board["panels"]:
+        steps = panel.get("fieldConfig", {}).get("defaults", {}).get("thresholds", {}).get("steps", [])
+        if panel["type"] == "stat" and steps and steps[0]["color"] == "green" and any(s["color"] == "red" for s in steps):
+            assert "vector(0)" not in panel["targets"][0]["expr"], panel["title"]
     assert "> 0.8" in backup_rules["PBSDatastoreAbove80"]["expr"] and "> 0.9" in backup_rules["PBSDatastoreAbove90"]["expr"]
     assert backup_rules["PBSDatastoreAbove90"]["labels"]["severity"] == "critical"
     # The weekly k3s job (its own namespace) is not late after a day; the restore test's namespace is never late. The

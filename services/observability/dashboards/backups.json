@@ -174,11 +174,11 @@
         "x": 8,
         "y": 1
       },
-      "description": "Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h.",
+      "description": "Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).",
       "targets": [
         {
           "refId": "A",
-          "expr": "count(pbs_snapshot_vm_last_verify{job=\"pbs\"} == 0) or vector(0)",
+          "expr": "count(pbs_snapshot_vm_last_verify{job=\"pbs\"} == 0) or 0 * count(pbs_snapshot_vm_last_verify{job=\"pbs\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -854,11 +854,11 @@
         "x": 12,
         "y": 24
       },
-      "description": "",
+      "description": "No data: no series from the members.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(pgbackrest_backup_error_count) or vector(0)",
+          "expr": "max(pgbackrest_backup_error_count)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -914,11 +914,11 @@
         "x": 18,
         "y": 24
       },
-      "description": "",
+      "description": "No data: no series from the members.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(pgbackrest_archive_repository_behind_segments) or vector(0)",
+          "expr": "max(pgbackrest_archive_repository_behind_segments)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

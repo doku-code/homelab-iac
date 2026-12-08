@@ -241,8 +241,9 @@ def backups():
     b.stat("Answering its exporter", f"max(pbs_up{{{pbs}}}) or vector(0)", steps=GOOD_BAD,
            description="0: the server, its API or the exporter does not answer (PBSDown after 10 minutes).")
     b.stat("Datastore in use", f"100 * pbs_used{{{pbs}}} / pbs_size{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)], legend="{{datastore}}")
-    b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or vector(0)", steps=BAD_GOOD,
-           description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h.")
+    # A missing series is "No data", never a green 0: 0 only when the series exist and none is 0.
+    b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or 0 * count(pbs_snapshot_vm_last_verify{{{pbs}}})", steps=BAD_GOOD,
+           description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).")
     b.stat("Oldest newest backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
            [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).")
     b.stat("CPU", f"100 * pbs_host_cpu_usage{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 95)])
@@ -260,8 +261,8 @@ def backups():
     b.stat("Last full or incremental backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s",
            [("green", None), ("yellow", 93600), ("red", 129600)], w=6)
     b.stat("Repository readable", "max(pgbackrest_info_success) or vector(0)", steps=GOOD_BAD, w=6)
-    b.stat("Checksum errors in the last backup", "max(pgbackrest_backup_error_count) or vector(0)", steps=BAD_GOOD, w=6)
-    b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments) or vector(0)", steps=BAD_GOOD, w=6)
+    b.stat("Checksum errors in the last backup", "max(pgbackrest_backup_error_count)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
+    b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
     return b
 
 
