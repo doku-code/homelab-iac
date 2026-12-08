@@ -127,8 +127,10 @@ the workstation was off), after the hosts' own `apt-daily-upgrade` (06:00 plus u
 read-only NetBox token from the secret store when it runs (`scripts/secrets.py run /netbox`); no credential is in the
 unit or in Git. It runs `make os-patching-report OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`
 and clears what make could otherwise take from the user manager's environment (`UnsetEnvironment`: the inventory,
-the output directory, the import address, make's flags), so the command is exact. With `OS_PATCHING_PARTIAL_OK=yes`
-the exit code means:
+the output directory, the import address, make's flags), so make's command is exact; Ansible's configuration file
+and its become switch are cleared too. Other `ANSIBLE_*` and `PYTHON*` variables of the user manager's environment and
+the keys stored under `/netbox` still reach `ansible-playbook`: only the same user can set them. With
+`OS_PATCHING_PARTIAL_OK=yes` the exit code means:
 
 | `ansible-playbook` | report written | push | unit |
 |---|---|---|---|
@@ -150,6 +152,8 @@ Three ways a broken run could otherwise look healthy, each a failure now:
 - **NetBox answered with no host** while the Proxmox nodes and PBS (the static sources) answered. The floor is one
   collected host of a class NetBox supplies (every class but proxmox-ve and proxmox-backup-server): it catches an
   empty answer without failing a day on which most VMs are down, which `OsPatchHostNotCollected` reports per host.
+  It does not catch a partial answer: a VM that NetBox stops returning leaves the report without a zero and without
+  an alert, and its row leaves the dashboard after a week (the inventory's own check is `make netbox-inventory`).
 
 Below the floor, `scripts/os-patching.py metrics` exits 3 after writing the series of the hosts that answered, without
 the run's series (so `OsPatchReportStale` counts it as no report) and without marking any host missing.
@@ -206,8 +210,9 @@ Four warnings in `services/observability/alerts.yml` (group `os-patching`), on t
 day (their route in `alertmanager.yml.j2`, as the CI regression warnings; warning is the lowest severity there is).
 Alerts of one name go out as one message. A host's current value is the last sample of 60 hours: a day without a
 report puts 48 hours between two, the timer adds up to 15 minutes, and a margin; the week-old value is the same window
-7 days earlier. So neither the timer's delay nor a missed day makes a rule resolve and fire again. Each rule has
-`for: 1h`.
+7 days earlier. So neither the timer's delay nor one missed day makes a rule resolve and fire again; after two or
+more missed days in a row (72 hours without a report) the per-host rules resolve and fire again at the next report,
+on top of `OsPatchReportStale`. Each rule has `for: 1h`.
 
 | Alert | Fires when | Today's state, unchanged (`tests/os-patching.py`) |
 |---|---|---|

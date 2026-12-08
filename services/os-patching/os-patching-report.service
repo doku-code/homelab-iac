@@ -11,10 +11,12 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=@REPOSITORY@
 Environment=PATH=@PATH@
-# The command is exact: what make would take from the user manager's environment is cleared here (the inventory,
+# make's command is exact: what make would take from the user manager's environment is cleared here (the inventory,
 # the output directory, the import address, make's own flags), and the variables the command line names override
-# everything else. ANSIBLE and VENV are fixed with := in the Makefile.
-UnsetEnvironment=OS_PATCHING_ARGS OS_PATCHING_INVENTORY OS_PATCHING_DIR OS_PATCHING_METRICS_URL OS_PATCHING_TIMER_APPROVED MAKEFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES
+# everything else. ANSIBLE and VENV are fixed with := in the Makefile. Ansible's configuration file and its become
+# switch are cleared too; other ANSIBLE_* and PYTHON* variables of the user manager, and the keys of the store path,
+# still reach ansible-playbook: only this user can set them.
+UnsetEnvironment=OS_PATCHING_ARGS OS_PATCHING_INVENTORY OS_PATCHING_DIR OS_PATCHING_METRICS_URL OS_PATCHING_TIMER_APPROVED MAKEFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES ANSIBLE_CONFIG ANSIBLE_BECOME
 # A partial report (a host failed or did not answer) is a success: OS_PATCHING_PARTIAL_OK=yes. The unit fails when no
 # report was written, when an inventory source could not be parsed, when no host (or none from NetBox) was collected,
 # when the push failed, or on any other ansible-playbook exit code (Makefile, os-patching-report).

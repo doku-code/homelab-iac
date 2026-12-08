@@ -325,7 +325,8 @@ def test_timer_units():
         "ExecStart": "/bin/bash -c 'scripts/secrets.py run /netbox -- make --no-print-directory os-patching-report "
                      "OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes'",
         "UnsetEnvironment": "OS_PATCHING_ARGS OS_PATCHING_INVENTORY OS_PATCHING_DIR OS_PATCHING_METRICS_URL "
-                            "OS_PATCHING_TIMER_APPROVED MAKEFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES",
+                            "OS_PATCHING_TIMER_APPROVED MAKEFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES "
+                            "ANSIBLE_CONFIG ANSIBLE_BECOME",
         "TimeoutStartSec": "20min"}
     # Exact: every variable the recipe reads is on the command line, cleared, or fixed with := (an environment value
     # never overrides a := assignment); make's own flags, which can carry assignments, are cleared.
@@ -337,6 +338,7 @@ def test_timer_units():
         fixed = re.search(rf"^{name} :=", makefile, re.M)
         assert name in pinned | cleared or fixed, f"{name}: the user manager's environment could set it"
     assert {"MAKEFLAGS", "MAKEOVERRIDES"} <= cleared and "OS_PATCHING_METRICS_URL" in cleared
+    assert {"ANSIBLE_CONFIG", "ANSIBLE_BECOME"} <= cleared, "another configuration file or become would change what the run does"
     assert {k: pattern["Service"][k] for k in ("Type", "WorkingDirectory", "Environment")} == {
         k: service["Service"][k] for k in ("Type", "WorkingDirectory", "Environment")}
     # Its freshness is its own push: job-success-metric.py would feed AutomationJobStale, which wants 30 minutes.
