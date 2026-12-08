@@ -284,7 +284,7 @@ def ci():
     b.graph("Process peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_pids_peak[1d])", "{{job}} processes")],
             "short", w=8, description="pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).")
     b.graph("Memory peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_memory_peak_bytes[1d])", "{{job}}")], "bytes", w=8,
-            description="The service manager's memory peak of the unit (MemoryHigh 6G and MemoryMax 8G for the steps unit).")
+            description="The service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).")
     b.graph("The bound in force: CPUs granted, concurrent steps, workers per step", [
         ("last_over_time(homelab_ci_gate_unit_cpus[1d])", "{{job}} CPUs"), ("last_over_time(homelab_ci_gate_unit_jobs[1d])", "{{job}} jobs"),
         ("last_over_time(homelab_ci_gate_unit_test_jobs[1d])", "{{job}} TEST_JOBS")], "short", w=8,

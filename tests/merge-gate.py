@@ -3192,7 +3192,10 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
             "-p", "PrivateTmp=yes", "-p", "PrivateDevices=yes", "-p", "NoNewPrivileges=yes",
             # Only the checks unit refuses set-id bits: the steps build the relay's setgid directories.
             *(["-p", "RestrictSUIDSGID=yes"] if mode == "checks" else []),
-            "-p", "RemoveIPC=yes", "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
+            "-p", "RemoveIPC=yes",
+            # The account's user and persistent keyrings outlive the units: neither unit reaches them (TASK-124).
+            "-p", "SystemCallFilter=~add_key keyctl request_key", "-p", "SystemCallErrorNumber=EPERM",
+            "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
             "-p", "ProtectProc=invisible", "-p", "ProcSubset=pid", *([] if no_pid_namespace else ["-p", "PrivatePIDs=yes"]),
             *[a for path in M.GATE_NETWORK["inaccessible"] for a in ("-p", f"InaccessiblePaths={path}")],
             *(["-p", "PrivateNetwork=yes", "-p", "RestrictAddressFamilies=AF_UNIX"] if mode == "checks" else
@@ -3203,9 +3206,11 @@ def expected_unit_argv(env, run_dir, code_dir, base, sha, mode, home, no_pid_nam
                "-p", f"BindReadOnlyPaths={code_dir}/net/hosts:/etc/hosts",
                "-p", f"Environment={M.NO_LOOPBACK_ENV}=1"]),
             "-p", f"ReadWritePaths={run_dir}", *home_bind,
-            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=8G",
+            "-p", "KillMode=control-group", "-p", "RuntimeMaxSec=2h", "-p", "MemoryMax=5G",
             # The steps unit is throttled before its cap: the machine is shared (TASK-112 review round 1).
-            *(["-p", "MemoryHigh=6G"] if mode == "steps" else []), "-p", "TasksMax=4096",
+            *(["-p", "MemoryHigh=4G"] if mode == "steps" else []),
+            # An OOM kill stops the whole unit (it fails), whatever the manager's DefaultOOMPolicy= (TASK-124 review).
+            "-p", "OOMPolicy=stop", "-p", "TasksMax=4096",
             "-p", "UMask=0077", "-p", f"WorkingDirectory={run_dir}",
             "-p", f"Environment=PATH={env['MERGE_GATE_PATH']}", "-p", f"Environment=HOME={run_dir}/home",
             "-p", "Environment=LANG=C.UTF-8",
@@ -3777,6 +3782,8 @@ def check_integration(tmp: Path):
     assert "lead-integrate: 5 test case(s) skipped themselves in the gate and did not run there" in out, out
     assert "  skipped_case=9 | SKIPPED: the chart rendering (main)" in out, out
     assert f"network_limit={M.EDGE_LIMIT}" in stamp and f"lead-integrate: NOTE {M.EDGE_LIMIT}" in out, out
+    # The keyring filter both units ran with (TASK-124): the argv is compared above, the stamp names it.
+    assert "syscall_deny=add_key keyctl request_key (EPERM, both units)" in stamp, stamp
     # With a gate change, the candidate's gate's skipped cases are recorded too, under their own key. Its executor
     # changes (a parser comment), so that its steps unit runs (TASK-118 part 2).
     worker_branch(lead, env, "task/skipcase-gate", {".githooks/skip-note": "x\n",

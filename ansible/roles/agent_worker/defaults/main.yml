@@ -87,4 +87,8 @@ agent_worker_slice: dokulab-workers.slice
 agent_worker_slice_cpu_quota: 400   # percent of one CPU: 4 of 12 for all workers together
 agent_worker_slice_cpu_weight: 50
 agent_worker_slice_io_weight: 50
-agent_worker_slice_memory_high: 6G  # reclaimed above it (slowed, not killed); no MemoryMax yet: see the guide's arithmetic
+# Reclaimed above it (slowed, never killed). Deliberately no MemoryMax (the slice says MemoryMax=infinity and the proof
+# reads it back): past a slice's MemoryMax the kernel kills the process with the highest OOM score in the whole slice,
+# often a session itself, and with this machine's DefaultOOMPolicy=stop the manager then stops that command's whole
+# scope (a session with its uncommitted work), whichever worker caused the pressure. See the guide's arithmetic.
+agent_worker_slice_memory_high: 6G

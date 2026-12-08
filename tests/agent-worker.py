@@ -266,13 +266,15 @@ def check_budget_proofs():
             rc, out = run_proof(probe, tmp, unit, files, nice)
             assert failed(probe, values, "agent_budget_gate_probe", rc, out), (files, nice, out)
         assert failed(probe, values, "agent_budget_gate_probe", 1, "500000 100000\n30\n10\n"), "a failed unit"
-        # The scope: its cgroup, then its slice's cpu.max and memory.high (the parent directory's).
+        # The scope: its cgroup, then its slice's cpu.max, memory.high and memory.max (the parent directory's).
         workers = "/dokulab.slice/dokulab-workers.slice"
-        good = {f"{workers}/cpu.max": "400000 100000", f"{workers}/memory.high": "6442450944"}
+        good = {f"{workers}/cpu.max": "400000 100000", f"{workers}/memory.high": "6442450944", f"{workers}/memory.max": "max"}
         rc, out = run_proof(scope, tmp, f"{workers}/run-r0123.scope", good)
-        assert (rc, out) == (0, f"{workers}/run-r0123.scope\n400000 100000\n6442450944\n"), (rc, out)
+        assert (rc, out) == (0, f"{workers}/run-r0123.scope\n400000 100000\n6442450944\nmax\n"), (rc, out)
         assert not failed(scope, values, "agent_budget_slice_probe", rc, out)
         for own, files in ((f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/memory.high": "max"})),
+                           # a hard limit on the slice (by hand or another file): it could stop a session's scope
+                           (f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/memory.max": "6442450944"})),
                            (f"{workers}/run-r0123.scope", dict(good, **{f"{workers}/cpu.max": "max 100000"})),
                            ("/system.slice/run-r0123.scope", {"/system.slice/cpu.max": "400000 100000",
                                                               "/system.slice/memory.high": "6442450944"}),
@@ -281,7 +283,7 @@ def check_budget_proofs():
                              "/dokulabXslice/dokulab-workersXslice/memory.high": "6442450944"})):
             rc, out = run_proof(scope, tmp, own, files)
             assert failed(scope, values, "agent_budget_slice_probe", rc, out), (own, files, out)
-        assert failed(scope, values, "agent_budget_slice_probe", 1, f"{workers}/run-r1.scope\n400000 100000\n6442450944\n")
+        assert failed(scope, values, "agent_budget_slice_probe", 1, f"{workers}/run-r1.scope\n400000 100000\n6442450944\nmax\n")
 
 
 def check_fetch():
@@ -544,7 +546,8 @@ def check_budget():
     slice_unit = by_name["Install the workers' slice"]["ansible.builtin.copy"]
     assert slice_unit["dest"] == "/etc/systemd/system/{{ agent_worker_slice }}"
     for line in ("[Slice]", "CPUQuota={{ agent_worker_slice_cpu_quota }}%", "CPUWeight={{ agent_worker_slice_cpu_weight }}",
-                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}"):
+                 "IOWeight={{ agent_worker_slice_io_weight }}", "MemoryHigh={{ agent_worker_slice_memory_high }}",
+                 "MemoryMax=infinity"):
         assert line in slice_unit["content"].splitlines(), line
     # The reload before the proofs, when either file changed (a task, not a handler: handlers run after the proofs).
     names = [t["name"] for t in tasks]
