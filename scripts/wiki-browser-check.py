@@ -223,6 +223,9 @@ def clean_environment(environ=None):
 
 def free(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        # Without this the closed connections of a run that ended less than a minute ago (TIME_WAIT) refuse the bind,
+        # and a second run in a row was told the port is taken; a listener still refuses it.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:
