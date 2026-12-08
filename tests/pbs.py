@@ -2464,6 +2464,11 @@ def alerts():
             assert re.fullmatch(keep, metric), f"{rule['alert']}: {metric} is dropped by the PBS allow-list"
         assert 'job="pbs"' in rule["expr"], rule["alert"]
     alert_replays(backup_rules)
+    # The live comparison (checklist step 7) on a sample: unlisted names fail, absent data-dependent ones do not.
+    sample = "# HELP pbs_up x\npbs_up 1\npbs_used{datastore=\"main\"} 5\n"
+    for text, code in ((sample, 0), (sample + "pbs_job_last_run_success{id=\"x\"} 1\n", 1), ("", 1)):
+        ran = subprocess.run([sys.executable, str(ROOT / "tests/pbs.py"), "--exporter-metrics"], input=text, capture_output=True, text=True)
+        assert ran.returncode == code, (text, ran)
     # The backups dashboard (TASK-127) asks only for what the exporter has and the allow-list keeps, and for the
     # pgBackRest series the PostgreSQL backup rules already use (tests/postgresql-backup.py covers those).
     board = json.loads((ROOT / "services/observability/dashboards/backups.json").read_text())
@@ -2521,7 +2526,21 @@ def alerts():
         assert not re.search(pattern, line), line
 
 
+def exporter_metrics(text):
+    """Checklist step 7: the exporter's own /metrics (standard input) against EXPORTER_METRICS; exit 1 on a difference."""
+    seen = set(re.findall(r"^(pbs_[a-z0-9_]+)", text, re.M))
+    if not seen:
+        sys.exit("no pbs_ metric on standard input: is the exporter running?")
+    missing, extra = sorted(EXPORTER_METRICS - seen), sorted(seen - EXPORTER_METRICS)
+    print(f"pbs-exporter {EXPORTER_VERSION}: {len(seen)} metric names; listed but not seen: {missing or 'none'}; "
+          f"seen but not listed: {extra or 'none'}")
+    # Series that need data (a backup, a subscription) may be absent at first: only an unlisted name is a failure.
+    sys.exit(1 if extra else 0)
+
+
 def main():
+    if "--exporter-metrics" in sys.argv:
+        exporter_metrics(sys.stdin.read())
     settings()
     answer_file()
     datastore_disk()
