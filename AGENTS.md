@@ -45,14 +45,17 @@ New code goes into the target layout (`modules/`, `stacks/`, `services/<service>
 ### Service integration contract
 
 A new service is not operationally complete until it has the integrations that apply to it: Homepage card (name,
-icon, description, group, working URL, health indicator), DNS, TLS and route, authentication as ADR-017 above,
+icon, description, group, working URL, health indicator), DNS, TLS and route, accessibility evidence (each name's
+`access` in `ansible/vars/dns.yml` — page, sign-in, refusal, its machine paths — checked by `tests/access.py`, and
+after deployment its probes seen as declared on the accessibility dashboard), authentication as ADR-017 above,
 credentials in Phase, data services (ADR-023: the shared PostgreSQL, Garage, a central cache or broker; bundled
 ones disabled or listed in `services/data-services-exceptions.yaml`, checked by `tests/data-services.py`), NetBox
 registration, monitoring and alerting, backup and recovery requirement, documentation (guide plus architecture or
 catalog entry), dependency maintenance (Renovate). A headless service gets an
 operational card linked to an existing page, with its workload's state. An integration without a test may remain an
 open item of the service's task; the Homepage card never does (`tests/service-integration.py` fails for a routed
-name or headless service without one). Checklist: [adding a service](docs/guides/adding-a-service.md).
+name or headless service without one), nor does the access declaration (`tests/access.py` fails for a routed name
+without one). Checklist: [adding a service](docs/guides/adding-a-service.md).
 
 ## Safety
 
@@ -156,7 +159,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `(d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/) continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done)` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching versions; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching versions access; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 

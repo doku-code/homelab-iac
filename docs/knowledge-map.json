@@ -4785,6 +4785,8 @@
       "applies_to": [],
       "source_paths": [
         "tests/service-integration.py",
+        "tests/access.py",
+        "ansible/vars/dns.yml",
         "tests/data-services.py",
         "services/data-services-exceptions.yaml",
         "services/homepage/config/services.yaml",
@@ -4816,6 +4818,7 @@
       "relations": {
         "related": [
           "TASK-062",
+          "TASK-104",
           "ADR-023",
           "ARCH-data-services",
           "ADR-011",
@@ -4826,6 +4829,8 @@
         ],
         "source_paths": [
           "tests/service-integration.py",
+          "tests/access.py",
+          "ansible/vars/dns.yml",
           "tests/data-services.py",
           "services/data-services-exceptions.yaml",
           "services/homepage/config/services.yaml",
@@ -20650,6 +20655,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-adding-a-service",
+          "field": "related"
+        },
         {
           "from": "GUIDE-alerts",
           "field": "related"
