@@ -7,7 +7,7 @@ status: in-progress
 priority: high
 milestone: M024
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags:
 - observability
 - workstation
@@ -40,6 +40,7 @@ verification_commands:
 - .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml ansible/playbooks/configure-observability-agents.yml
 evidence:
 - 'offline: tests/workstation-agent.py and tests/observability.py pass (2026-12-07); live deployment not run (lead)'
+- '2026-12-07/08: worker/task-120-workstation-agent f755e034 after the privacy review (opus, .local/reviews/120-workstation-agent-review.md): BLOCKER found and fixed: lines user space writes to /dev/kmsg arrive with the kernel transport (lead''s count on the workstation: 1631 systemd entries in 30 days, 580 ''Started … - <description>''): kept only with facility 0 and identifier kernel; Alloy''s own lines at warn|error only, level pinned; FUSE and /home, /media, /srv/agent-work mounts excluded; alloy in systemd-journal only; no history on first start (max_age 1m). tests/workstation-agent.py PASS (the other 8 hosts byte-identical), also under the gate units'' /proc view. NOT applied live: make observability-workstation and the reviewer''s first reads (docs/guides/alerts.md) are pending.'
 program:
   repo: homelab-iac
   stage: review

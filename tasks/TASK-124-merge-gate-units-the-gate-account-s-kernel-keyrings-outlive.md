@@ -7,7 +7,7 @@ status: planned
 priority: medium
 milestone: M024
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 tags: []
 depends_on: []
 related:
@@ -18,7 +18,8 @@ related_implementations: []
 related_tests: []
 tests_justification: ""
 verification_commands: []
-evidence: []
+evidence:
+- '2026-12-07/08: worker/task-124-keyrings 1bebdce6: both gate units and the role''s sandbox proof refuse add_key, keyctl and request_key with EPERM (SystemCallFilter deny-list), OOMPolicy=stop pinned, stamp line syscall_deny=; tests/merge-gate.py rc 0 (335 s), tests/agent-worker.py ok. LIVE 2026-12-07 23:42Z (lead): a transient unit as claude-gate with the sandbox properties and the filter starts (no 237/KEYRING), keyctl(GET_KEYRING_ID) and add_key return EPERM; the same unit without the filter returns a keyring id. Independent security review (opus high, .local/reviews/124-keyrings-memory-review.md): nothing blocks; every other route to the shared keyrings closed (all local ABIs filtered, ProcSubset=pid, NoNewPrivileges, KeyringMode=private); no gate step uses these calls by reading. NOT yet verified: a full gate under the new properties (the rehearsal in a throwaway clone by the guide''s ''Accepting a change to the units'' properties'', then the first real integration with the new script on main).'
 program:
   repo: homelab-iac
   stage: planned

@@ -88,14 +88,14 @@ Git is the history; milestones and tasks record why and with what evidence. Prog
 | TASK-115 | [k3s capacity for the loss of one node (N-1): assessment, VM memory, requests and reserved memory](../../tasks/TASK-115-k3s-capacity-for-the-loss-of-one-node-n-1-assessment-vm-memo.md) | in-progress | M027 | 2026-12-07 |
 | TASK-116 | [Alerts for what the pve-core outage showed: OOM, etcd leader, control plane, stuck pods, N-1 capacity](../../tasks/TASK-116-alerts-for-what-the-pve-core-outage-showed-oom-etcd-leader-c.md) | in-progress | M027 | 2026-12-07 |
 | TASK-117 | [doku-netbox: observed, not observed, confirmed absent; homelab-iac consumes the release](../../tasks/TASK-117-doku-netbox-observed-not-observed-confirmed-absent-homelab-i.md) | in-progress | M027 | 2026-12-07 |
-| TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-07 |
+| TASK-118 | [Merge-gate execution budget on the workstation, redundant validation and remote validation capacity](../../tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md) | in-progress | M024 | 2026-12-08 |
 | TASK-119 | [Merge gate without public registries at run time: provider and module mirror on the workstation](../../tasks/TASK-119-merge-gate-without-public-registries-at-run-time-provider-an.md) | planned | M024 | 2026-12-07 |
-| TASK-120 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | in-progress | M024 | 2026-12-07 |
+| TASK-120 | [Metrics and logs of the workstation mgmt-control-01: Alloy without an operator's desktop content](../../tasks/TASK-120-metrics-and-logs-of-the-workstation-mgmt-control-01-alloy-wi.md) | in-progress | M024 | 2026-12-08 |
 | TASK-121 | [Cleanup of the lead's integration worktrees and candidate branches, with a dry run](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md) | in-progress | M016 | 2026-12-07 |
 | TASK-122 | [Orphan terraform-provider processes after interrupted validation and test runs](../../tasks/TASK-122-orphan-terraform-provider-processes-after-interrupted-valida.md) | planned | M024 | 2026-12-07 |
-| TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-07 |
-| TASK-124 | [Merge gate units: the gate account's kernel keyrings outlive its units](../../tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md) | planned | M024 | 2026-12-07 |
-| TASK-125 | [Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured](../../tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md) | planned | M027 | 2026-12-07 |
+| TASK-123 | [netbox-equivalence: the golden file no longer reproduces, the test runs nowhere](../../tasks/TASK-123-netbox-equivalence-the-golden-file-no-longer-reproduces-the.md) | planned | M027 | 2026-12-08 |
+| TASK-124 | [Merge gate units: the gate account's kernel keyrings outlive its units](../../tasks/TASK-124-merge-gate-units-the-gate-account-s-kernel-keyrings-outlive.md) | planned | M024 | 2026-12-08 |
+| TASK-125 | [Disk alerts: a threshold that warns before a workstation fills, and tmpfs /tmp measured](../../tasks/TASK-125-disk-alerts-a-threshold-that-warns-before-a-workstation-fill.md) | planned | M027 | 2026-12-08 |
 <!-- map:tasks:end -->
 
 ## Milestones
