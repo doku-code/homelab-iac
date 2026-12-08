@@ -414,6 +414,25 @@ def check_deployments(check, base):
     return members_state(check, "deployments", {name: name in ready for name in names}, "ready")
 
 
+def probes_state(check, passed):
+    """kind "probes" (TASK-104): the access probes of the observability VM, each name and machine path as a person or
+    a machine meets it (declared in ansible/vars/dns.yml). passed: probe -> whether it passed its declared module.
+    Same shape as hosts_state ("52 of 54 as declared · git, git-v2 not as declared")."""
+    names = sorted(passed)
+    failing = [name for name in names if not passed[name]]
+    return {"label": check["label"], "kind": "hosts", "verb": "as declared", "online": not failing and len(names) > 0,
+            "reporting": len(names) - len(failing), "total": len(names), "missing": failing}
+
+
+def check_probes(check, base):
+    try:
+        passed = {r["metric"]["job"].removeprefix("integrations/blackbox/access-"): float(r["value"][1]) == 1
+                  for r in prom(base, 'last_over_time(probe_success{check="http"}[5m])') if "job" in r["metric"]}
+    except Exception as error:  # noqa: BLE001
+        return {"label": check["label"], "kind": "hosts", "online": False, "error": f"Prometheus: {error_name(error)}"}
+    return probes_state(check, passed)
+
+
 # ── HTTP checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def check_service(check):
@@ -463,6 +482,8 @@ def collect_services(state, sources):
             results[key] = check_urls(check)
         elif kind == "deployments":
             results[key] = check_deployments(check, sources["prometheus"])
+        elif kind == "probes":
+            results[key] = check_probes(check, sources["prometheus"])
         else:
             results[key] = check_service(check)
 

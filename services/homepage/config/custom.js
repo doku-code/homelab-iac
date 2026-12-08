@@ -36,6 +36,7 @@
     "renovate-service": "renovate",
     "ci-runners-service": "runners",
     "workstation-service": "workstation",
+    "accessibility-service": "access",
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",
