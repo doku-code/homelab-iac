@@ -2821,6 +2821,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-openproject-cutover-runbook",
           "field": "related"
         },
@@ -3608,10 +3612,6 @@
         {
           "from": "ADR-022",
           "field": "superseded_by"
-        },
-        {
-          "from": "GUIDE-engineering-orchestration",
-          "field": "related"
         },
         {
           "from": "GUIDE-openproject-cutover-runbook",
@@ -5276,7 +5276,6 @@
         "scripts/plane_broker.py",
         "scripts/openproject_ready.py",
         "scripts/openproject_cycle.py",
-        "scripts/openproject-export.py",
         "scripts/lead-integrate.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
@@ -5323,13 +5322,11 @@
           "TASK-048",
           "TASK-056",
           "TASK-064",
-          "TASK-097",
           "GUIDE-handoff",
           "GUIDE-plane",
           "GUIDE-agent-worker-rules",
-          "GUIDE-openproject-cutover-runbook",
           "ADR-021",
-          "ADR-030",
+          "ADR-022",
           "ARCH-dokulab-program"
         ],
         "source_paths": [
@@ -5344,7 +5341,6 @@
           "scripts/plane_broker.py",
           "scripts/openproject_ready.py",
           "scripts/openproject_cycle.py",
-          "scripts/openproject-export.py",
           "scripts/lead-integrate.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
@@ -6595,12 +6591,7 @@
           "scripts/openproject-migrate.py"
         ]
       },
-      "backrefs": [
-        {
-          "from": "GUIDE-engineering-orchestration",
-          "field": "related"
-        }
-      ]
+      "backrefs": []
     },
     {
       "id": "GUIDE-openproject-migration",
@@ -19647,10 +19638,6 @@
         {
           "from": "ADR-030",
           "field": "related_tasks"
-        },
-        {
-          "from": "GUIDE-engineering-orchestration",
-          "field": "related"
         },
         {
           "from": "GUIDE-openproject-cutover-runbook",

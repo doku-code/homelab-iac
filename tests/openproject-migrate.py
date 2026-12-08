@@ -1477,8 +1477,10 @@ def test_plane_sync_precondition():
     # round 4 item 3: the expected ownership is one named constant, and the guide ties it to ADR-022
     assert mig.SYNC_OWNERSHIP == "git" and "`SYNC_OWNERSHIP` in `scripts/openproject-migrate.py`" in guide
     adr = next((ROOT / "docs/decisions").glob("ADR-022-*.md")).read_text()
-    assert re.search(r"^status: proposed$", adr, re.M), "ADR-022 changed: review SYNC_OWNERSHIP and this test"
-    assert "ADR-022 is only proposed; if it is accepted before the migration, that constant changes" in guide.replace("\n", " ")
+    # never accepted: proposed, then superseded by ADR-030 (TASK-097); plane-sync stays under git until the cutover
+    assert re.search(r"^status: (proposed|superseded)$", adr, re.M) and "status: accepted" not in adr \
+        and re.search(r"^superseded_by: \[ADR-030\]$", adr, re.M), "ADR-022 changed: review SYNC_OWNERSHIP and this test"
+    assert "ADR-022 was never accepted (superseded by ADR-030)" in guide
     assert "The host and workspace are recorded in that statement but not compared, because the export\ndoes not carry them." in guide
     w.sync_report.write_text(json.dumps({**sync_report(), "mode": "apply"}))
     assert "not a plane-sync dry-run report" in w.run("plan")[1]
