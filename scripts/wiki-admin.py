@@ -313,11 +313,16 @@ KINDS = {
                  "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
                  "copy of it elsewhere hides a loss, and Markdown inside the braces is not compared (reported though shown); "
                  "the line is the export file's",
-    "brackets-lost": "a bare pair of square brackets of the stored source is in the render's text without its brackets "
-                     "(markdown-it-mdc's inline span takes `[text]`; the export escapes such pairs, so this is a page "
-                     "exported before it or an escape that failed). Approximate: reported only when the render's text "
-                     "holds the pair's text but not `[text]` as often as the source holds the pair, so Markdown inside the "
-                     "brackets hides a loss, and so does a copy of `[text]` elsewhere; the line is the export file's",
+    "brackets-lost": "a bare pair of square brackets in the stored source, whose text the render holds without its "
+                     "brackets (markdown-it-mdc's inline span takes `[text]`; the export escapes such pairs, so this is a "
+                     "page exported before it). It sees only pairs bare in the stored source, never an escaped one (see "
+                     "escape-not-shown). Approximate: reported only when the render's text holds the pair's text but not "
+                     "`[text]` as often as the source holds the pair, so Markdown inside the brackets hides a loss, and so "
+                     "does a copy of `[text]` elsewhere; the line is the export file's",
+    "escape-not-shown": "an escaped pair `\\[text\\]` of the stored source (as the export writes it) whose text the render "
+                        "holds without the brackets: the escape did not render as brackets. Approximate as brackets-lost: "
+                        "reported only when the render's text holds the pair's text but not `[text]` as often as the "
+                        "source holds the pair; the line is the export file's",
 }
 
 
@@ -619,6 +624,19 @@ def lost_brackets(source, render, offset=0):
     return lost
 
 
+def unshown_escapes(source, render, offset=0):
+    """The escaped pairs `\\[…\\]` of the stored source (the export's escaped_brackets) whose text the render's text holds
+    without the brackets, each with its line in the export's file; bounded as lost_brackets."""
+    shown = " ".join(html.unescape(render.text()).split())
+    lost, wanted_so_far = [], {}
+    for number, pair in exporter().escaped_brackets(source):
+        wanted, inner = " ".join(pair.split()), " ".join(pair[1:-1].split())
+        wanted_so_far[wanted] = wanted_so_far.get(wanted, 0) + 1
+        if shown.count(wanted) < wanted_so_far[wanted] and inner and inner in shown:
+            lost.append({"line": number + offset, "text": pair})
+    return lost
+
+
 def source_offset(raw, source):
     """The number of lines of an export file before the source the wiki stores (front matter and leading heading)."""
     at = raw.find(source)
@@ -658,6 +676,9 @@ def compare(path, raw, page, pages):
     lost = lost_brackets(source, render, source_offset(raw, source))
     if lost:
         out.append(("brackets-lost", lost))
+    lost = unshown_escapes(source, render, source_offset(raw, source))
+    if lost:
+        out.append(("escape-not-shown", lost))
     for defect in defects(path, render, pages):
         out.append(defect if isinstance(defect, tuple) else (defect, None))
     return out

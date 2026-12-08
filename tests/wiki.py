@@ -1112,6 +1112,9 @@ VERIFY_CASES = {
                          "<p>A claim <span>verified: source</span> here.</p>"), {"brackets-lost"}),
     "docs/bracketkept": (export.for_the_wiki("A claim [verified: source] here, [x](/docs/a) a link."), ("Bracketkept", None,
                          '<p>A claim [verified: source] here, <a href="/docs/a">x</a> a link.</p>'), set()),
+    # The export's escaped pair, rendered without its brackets (an escape that failed): reported as such.
+    "docs/escapelost": (export.for_the_wiki("A claim [verified: source] here."), ("Escapelost", None,
+                        "<p>A claim <span>verified: source</span> here.</p>"), {"escape-not-shown"}),
     # A rendered table whose cell holds code spans apart by escaped pipes (the Renovate report reference): no pipe row.
     "docs/pipecell": ("| A | B |\n|---|---|\n| `logging` \\| `file` \\| `s3` | x |", ("Pipecell", None,
                       "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><code>logging</code> | "
@@ -1166,7 +1169,7 @@ def verify_command():
         with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(admin, "VERIFY_REPORT", Path(directory) / ".local/v.json"):
             assert admin.run_verify(wiki, ["--tree", str(Path(directory) / "all"), "--json"]) == 1
         lines = out.getvalue().splitlines()
-        assert lines[0] == summary and "16 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
+        assert lines[0] == summary and "17 page(s) differ" in lines[0] and lines[1] == "docs/missing\tmissing", lines[:2]
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
@@ -1185,6 +1188,15 @@ def verify_command():
         assert admin.lost_brackets("a [b] and [b] c, [*d*]", render) == [{"line": 1, "text": "[b]"}], "counted; Markdown inside hides"
         assert admin.lost_brackets("a \\[b\\] c", admin.Render("<p>a [b] c</p>")) == []
         assert "Markdown inside the brackets hides a loss" in admin.KINDS["brackets-lost"]
+        assert "never an escaped one" in admin.KINDS["brackets-lost"] and "escape" not in admin.KINDS["brackets-lost"].split("(")[0]
+        # The verifier's rule on the line that only looks like a definition (wiki-js-3-5 reference, line 77): both lost.
+        source = "- item text\n" + LINE_77 + "\n\nLater [unverified] here."
+        render = admin.Render("<ul><li>item text <span>unverified</span>: check it under Administration → Navigation.</li></ul>"
+                              "<p>Later <span>unverified</span> here.</p>")
+        assert admin.lost_brackets(source, render) == [{"line": 2, "text": "[unverified]"}, {"line": 4, "text": "[unverified]"}]
+        escaped = export.for_the_wiki("a [b] c and [b] d")
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and [b] d</p>")) == []
+        assert admin.unshown_escapes(escaped, admin.Render("<p>a [b] c and <span>b</span> d</p>"), 3) == [{"line": 4, "text": "[b]"}]
         stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
         assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
 
@@ -1252,6 +1264,11 @@ def wiki_forms():
             assert "an image, admonition or block" in str(refused), refused
 
 
+# docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics.md line 77 (export of a78a0e75): a list
+# item's continuation that only looks like a reference definition.
+LINE_77 = "  [unverified]: check it under Administration → Navigation."
+
+
 def bracket_rule():
     """A bare pair of square brackets (markdown-it-mdc's inline span takes it from the wiki's render, Wiki.js 3.8.1 lets
     footnotes, task markers and defined shortcut references go): the export writes it escaped, and nothing else."""
@@ -1275,6 +1292,17 @@ def bracket_rule():
         "over two lines": ("a [b\nc] d", "a \\[b\nc\\] d"),
         "after a task marker": ("- [x] done [z]", "- [x] done \\[z\\]"),
         "after an HTML code element": ("<code>&#91;x&#93;</code> [after]", "<code>&#91;x&#93;</code> \\[after\\]"),
+        # A definition only where markdown-it reads one: not inside an open paragraph, nothing after the destination.
+        "a continuation that looks like a definition": ("- item text\n" + LINE_77 + "\n\nLater [unverified] here.",
+                                                        "- item text\n  \\[unverified\\]: check it under Administration → "
+                                                        "Navigation.\n\nLater \\[unverified\\] here."),
+        "text after the destination": ("[r]: /docs/a trailing text\n\n[r] here", "\\[r\\]: /docs/a trailing text\n\n\\[r\\] here"),
+        "a definition-like line inside a paragraph": ("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        # A chain of undefined references: escaping the last makes the one before it a span, and so on, in one pass.
+        "a chain of twelve": ("a" + "".join(f"[{i}]" for i in range(12)), "a" + "".join(f"\\[{i}\\]" for i in range(12))),
+        # A `]` inside a code span closes the span rule's pair; no backslash goes inside code: the `[` alone is escaped.
+        "a closing bracket inside code": ("[a `x]` b]", "\\[a `x]` b]"),
+        "an inline footnote's text": ("a note^[inline [n]] here", "a note^[inline \\[n\\]] here"),
     }
     kept = {
         "inline link": "[link](/docs/a) and [b](</c d> \"t\")",
@@ -1297,6 +1325,17 @@ def bracket_rule():
         "escaped already": "already \\[escaped] and \\[both\\]",
         "diagram block": "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::",
         "table code element": "| <code>&#91;c&#93;</code> |",
+        "nested task item at four spaces": "1. Parent\n    - [ ] child\n    - [x] done",
+        "definition indented under a list item": "- item\n\n    [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition as an item's first content": "- [r]: /docs/a\n\nUse [r] and [t][r].",
+        "definition with its destination on the next line": "[r]:\n/docs/a\n\n[r] here",
+        "a chain ending in a link": "a" + "".join(f"[{i}]" for i in range(12)) + "(/docs/a)",
+        "inline footnote": "a note^[the note] here",
+        "bare URL with brackets": "see https://example.org/?a[0]=1 and www.example.org/b[1]",
+        "processing instruction": "<?php [x] ?>",
+        "declaration": "<!DOCTYPE html [x]>",
+        "CDATA": "<![CDATA[ [x]\n]]>",
+        "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
     }
     for name, (text, written) in converted.items():
         assert form(text) == written, (name, form(text))
@@ -1308,6 +1347,14 @@ def bracket_rule():
     assert form("```mermaid\nflowchart TB\n  a[x] --> b\n```\n\n[y]") == "::block-diagram\n```mermaid\nflowchart TB\n  a[x] --> b\n```\n::\n\n\\[y\\]"
     assert export.bare_brackets("x\n\na [b] c [d\ne] f") == [(3, "[b]"), (3, "[d\ne]")]
     assert export.bare_brackets("an unclosed [ bracket") == [(1, "[ bracket")]
+    assert export.bare_brackets("- item text\n" + LINE_77) == [(2, "[unverified]")], "the verifier's rule sees it too"
+    # The page title: Wiki.js's import takes the leading heading's raw text (storageFiles.ts takeLeadingH1); a later
+    # heading is a section and is escaped.
+    assert form("# T [x]\n\n## S [y]") == "# T [x]\n\n## S \\[y\\]"
+    assert export.escaped_brackets(form("a [b] and `\\[c\\]`, [d [e]]")) == [(1, "[b]"), (1, "[d [e]]"), (1, "[e]")]
+    # Nothing in this step stops the export: a chain of any length takes one pass, no pass limit to reach.
+    long_chain = "a" + "".join(f"[{i}]" for i in range(200))
+    assert export.bare_brackets(form(long_chain)) == []
     # The page as the wiki receives it: written escaped in the export, the source in Git unchanged.
     with tempfile.TemporaryDirectory(prefix="wiki-bracket-test-") as directory:
         root = fixture(directory)

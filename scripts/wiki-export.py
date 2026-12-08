@@ -875,10 +875,17 @@ def check_braces(written, origins=None, warnings=None, own=None):
 # has a definition on the page are left to their own rules. markdown-it 15.0.3's `escape` rule runs before it, so a
 # backslash-escaped `\[` is plain text (read in the source; unverified live). The export therefore writes `\[` and `\]`
 # for every pair the span rule would take, outside code, and leaves links, references, footnotes, images, task lists,
-# definitions, HTML and front matter as they are; the Markdown in Git stays as Forgejo and editors read it.
+# definitions, bare URLs, HTML, front matter and the page's leading heading as they are (Wiki.js's import takes that
+# heading's raw text as the title, backend/helpers/storageFiles.ts takeLeadingH1, so a backslash there would show); the
+# Markdown in Git stays as Forgejo and editors read it.
 # docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md has the sources.
-DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]:")
-ABBREVIATION = re.compile(r"^ {0,3}\*\[[^\]]+\]:")
+# A reference definition, as markdown-it's `reference` block rule accepts one on a line: the label, a destination, and
+# nothing after it but a title (or a destination alone on the next line).
+DEFINITION = re.compile(r"^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*(?:<[^<>\n]*>|[^\s<][^\s]*)?(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
+DEFINITION_LABEL_ONLY = re.compile(r"^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*$")
+DESTINATION_LINE = re.compile(r"^[ \t]*(?:<[^<>\n]*>|[^\s<][^\s]*)(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
+FOOTNOTE_DEFINITION = re.compile(r"^\[\^[^\]]+\]:")
+ABBREVIATION = re.compile(r"^\*\[[^\]]+\]:")
 HTML_BLOCK_NAMES = ("address article aside base basefont blockquote body caption center col colgroup dd details dialog dir "
                     "div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html "
                     "iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary "
@@ -886,10 +893,14 @@ HTML_BLOCK_NAMES = ("address article aside base basefont blockquote body caption
 HTML_BLOCK = re.compile(r"^ {0,3}</?(" + "|".join(HTML_BLOCK_NAMES) + r")(?:\s|/?>|$)", re.I)  # CommonMark type 6
 HTML_TAG_LINE = re.compile(r"^ {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>\s*$")                # type 7
 HTML_RAW_BLOCK = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?:\s|>|$)", re.I)               # type 1
-LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
+HTML_OTHER_BLOCKS = ((re.compile(r"^ {0,3}<\?"), "?>"), (re.compile(r"^ {0,3}<![A-Za-z]"), ">"),  # types 3, 4, 5
+                     (re.compile(r"^ {0,3}<!\[CDATA\["), "]]>"))
+LIST_ITEM = re.compile(r"^([-*+]|\d{1,9}[.)])( +|$)")
 TASK_MARKER = re.compile(r"\[[ xX]\] ")
 HEADING_MARK = re.compile(r"^ {0,3}#{1,6}(?: +|$)")
+LEADING_H1 = re.compile(r"^#[ \t]+")
 INLINE_DESTINATION = re.compile(r"\]\((?:<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
+BARE_URL = re.compile(r"(?:https?|ftp)://[^\s<>]*|www\.[^\s<>]*")
 
 
 def reference_label(label):
@@ -901,7 +912,7 @@ def reference_label(label):
 def table_cells_at(line, start):
     """[(begin, end)] of the cells of a table row (positions in line): split at each `|` neither escaped nor in a code
     span, the outer pipes dropped."""
-    cells, at, ticks, begin = [], line.index("|", start) + 1, 0, None
+    cells, at, ticks = [], line.index("|", start) + 1, 0
     begin = at
     while at < len(line):
         char = line[at]
@@ -925,22 +936,45 @@ def table_cells_at(line, start):
 def inline_texts(text):
     """The page's inline texts as the renderer splits them, for the bracket rule: (the reference labels defined on the
     page, [[(line index, begin, end)]]). A paragraph or list item runs over its lines, a heading is one line, each table
-    cell is its own. Not inline text: front matter, fenced and indented code, HTML blocks and comments, reference and
-    abbreviation definitions (a footnote's definition is: its text is)."""
+    cell is its own. Not inline text: front matter, the leading heading (the page's title), fenced and indented code,
+    HTML blocks and comments, reference and abbreviation definitions (a footnote's definition is: its text is). A
+    definition is one only where markdown-it reads one: not inside an open paragraph, and with nothing after its
+    destination but a title; under a list item it may be indented to the item's text, or be the item's first content."""
     lines = text.split("\n")
     first = 0
     if lines and lines[0] == "---":
         first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    if first < len(lines) and LEADING_H1.match(lines[first].strip()):
+        first += 1  # the title (storageFiles.ts takeLeadingH1 takes its text as written)
     labels, blocks, block = set(), [], []
     fence, comment, html, code, depth_before, blank_before, item_indent = None, None, None, False, 0, True, None
+    skip_next = False
 
     def close():
         if block:
             blocks.append(list(block))
             block.clear()
 
+    def definition_at(rest, number):
+        """The label when rest (the line from where a block may start) is a reference definition, else None."""
+        nonlocal skip_next
+        if block:  # a definition cannot interrupt a paragraph
+            return None
+        found = DEFINITION.match(rest)
+        if not found:
+            found = DEFINITION_LABEL_ONLY.match(rest)
+            if not (found and number + 1 < len(lines) and DESTINATION_LINE.match(quoted(lines[number + 1])[1])):
+                return None
+            skip_next = True
+        return None if found.group(1).startswith("^") else found.group(1)
+
     for number in range(first, len(lines)):
         raw = lines[number]
+        if skip_next:
+            skip_next = False
+            continue
         depth, line = quoted(raw)
         start = len(raw) - len(line)
         if fence and depth < fence[1]:
@@ -957,11 +991,11 @@ def inline_texts(text):
             else:
                 comment = None if "-->" in line else comment
                 continue
-        if html:  # an HTML block: raw text to its end (a blank line, or the closing tag of <pre>, <script>, ...)
+        if html:  # an HTML block: raw text to its end (a blank line, or its end marker)
             if html == "blank" and not line.strip():
                 html = None
             else:
-                if html != "blank" and f"</{html}" in line.lower():
+                if html != "blank" and html in line.lower():
                     html = None
                 continue
         blank = not line.strip()
@@ -977,53 +1011,68 @@ def inline_texts(text):
             close()
             blank_before = True
             continue
-        if item_indent is not None and blank_before and indent < item_indent and not LIST_ITEM.match(line):
+        if item_indent is not None and blank_before and indent < item_indent and not (indent < floor + 4 and LIST_ITEM.match(line[indent:])):
             item_indent = None  # a block less indented than the item's text after a blank line ends the list
-        if HTML_COMMENT_BLOCK.match(line):
+            floor = 0
+        if indent >= floor + 4:  # not a block start: a paragraph's continuation
+            block.append((number, start + indent, len(raw)))
+            continue
+        rest = line[indent:]
+        if HTML_COMMENT_BLOCK.match(rest):
             close()
-            if "-->" not in line[line.index("<!--") + 4:]:
+            if "-->" not in rest[4:]:
                 comment = (depth, indent)
             blank_before = False
             continue
-        opening = fence_opening(line)
+        opening = fence_opening(rest)
         if opening:
             close()
             fence = (opening.group(1), depth)
             continue
-        raw_block = HTML_RAW_BLOCK.match(line)
-        if raw_block or HTML_BLOCK.match(line) or (HTML_TAG_LINE.match(line) and not block):
+        raw_block = HTML_RAW_BLOCK.match(rest)
+        other = next((end for pattern, end in HTML_OTHER_BLOCKS if pattern.match(rest)), None)
+        if raw_block or other or HTML_BLOCK.match(rest) or (HTML_TAG_LINE.match(rest) and not block):
             close()
-            if not (raw_block and f"</{raw_block.group(1).lower()}" in line.lower()[raw_block.end():]):
-                html = raw_block.group(1).lower() if raw_block else "blank"
+            end = f"</{raw_block.group(1).lower()}" if raw_block else other
+            if end is None:
+                html = "blank"
+            elif end not in rest.lower()[2:]:
+                html = end
             blank_before = False
             continue
-        definition = DEFINITION.match(line)
-        if (definition and not definition.group(1).startswith("^")) or ABBREVIATION.match(line):
+        label = definition_at(rest, number)
+        if label is not None or ABBREVIATION.match(rest):
             close()
-            if definition:
-                labels.add(reference_label(definition.group(1)))
+            if label is not None:
+                labels.add(reference_label(label))
             blank_before = False
             continue
         if depth != depth_before:
             close()
         depth_before, blank_before = depth, False
-        item, heading = LIST_ITEM.match(line), HEADING_MARK.match(line)
+        item, heading = LIST_ITEM.match(rest), HEADING_MARK.match(rest)
         if TABLE_ROW.match(line):
             close()
             blocks.extend([[(number, start + begin, start + end)] for begin, end in table_cells_at(line, 0)])
             continue
         if heading:
             close()
-            blocks.append([(number, start + heading.end(), len(raw))])
+            blocks.append([(number, start + indent + heading.end(), len(raw))])
             continue
         if item:
             close()
-            item_indent = item.end() if item.group(2) else len(item.group(1)) + 1
-            block.append((number, start + item.end(), len(raw)))
+            content = indent + item.end() if item.group(2) else indent + len(item.group(1)) + 1
+            item_indent = content
+            label = definition_at(line[content:], number)
+            if label is not None:  # a definition as the item's first content
+                labels.add(reference_label(label))
+                continue
+            block.append((number, start + indent + item.end(), len(raw)))
             continue
-        if definition:  # a footnote's definition: its text is inline text
+        footnote = FOOTNOTE_DEFINITION.match(rest)
+        if footnote:  # a footnote's definition: its text is inline text
             close()
-            block.append((number, start + definition.end(), len(raw)))
+            block.append((number, start + indent + footnote.end(), len(raw)))
             continue
         block.append((number, start + indent, len(raw)))
     close()
@@ -1032,9 +1081,10 @@ def inline_texts(text):
 
 def bracket_pairs(s, labels):
     """[(open, close or None)] for the brackets of one inline text s that the span rule takes (see above); None: no
-    `]` matches, and the span runs to the end of the text."""
-    masked = HTML_TAG.sub(lambda m: " " * len(m.group(0)), inline_code_and_comments(s))
-    pairs = []
+    `]` matches, and the span runs to the end of the text. One pass: a chain of references with undefined labels,
+    `[a][b]…[z]`, is followed to its end, whose fate decides the whole chain's."""
+    masked = BARE_URL.sub(lambda m: " " * len(m.group(0)),
+                          HTML_TAG.sub(lambda m: " " * len(m.group(0)), inline_code_and_comments(s)))
 
     def match(start):  # MDC's own scan: depth counted, a backslash skips the next character
         at, depth = start + 1, 0
@@ -1051,51 +1101,81 @@ def bracket_pairs(s, labels):
             at += 1
         return None
 
+    def opener(at):
+        """Whether the `[` at `at` is one the span rule (or a link) is offered: unescaped, outside code, HTML and bare
+        URLs, not a footnote (`[^`, `^[`), not a task marker."""
+        if at >= len(s) or s[at] != "[" or masked[at] != "[":
+            return False
+        escaped = len(s[:at]) - len(s[:at].rstrip("\\"))
+        if escaped % 2 or s.startswith("[^", at) or (at and s[at - 1] == "^"):
+            return False
+        # (the inline text is trimmed, as markdown-it trims it: `[x]` alone in a cell is no task marker)
+        return not (not s[:at].strip() and TASK_MARKER.match(s.strip()))
+
+    def fate(at):
+        """What the renderer makes of the `[` at `at`: ("link", end) a link (inline, or a defined reference) and where
+        scanning goes on, ("text", None) plain text, ("bare", close) a span (close None: unclosed). A pair followed by
+        another `[` whose reference is undefined is plain text while that `[` stays one; the export escapes the next
+        pair when it is bare, so a chain `[a][b]…[z]` takes its fate from its end, followed here to it in one pass."""
+        first, chained = at, False
+        while True:
+            close = match(at)
+            if close is None:
+                kind, where = "bare", None
+                break
+            label, after = s[at + 1:close], s[close + 1:close + 2]
+            if after == "(":
+                destination = INLINE_DESTINATION.match(s, close)
+                kind, where = "link", destination.end() if destination else close + 1
+                break
+            if after == "[":
+                second = match(close + 1)
+                if second is not None and reference_label(s[close + 2:second] or label) in labels:
+                    kind, where = "link", second + 1
+                    break
+                if not opener(close + 1):  # what follows stays a `[`: this one is plain text
+                    kind, where = "text", None
+                    break
+                chained, at = True, close + 1
+                continue
+            kind, where = ("link", close + 1) if label.strip() and reference_label(label) in labels else ("bare", close)
+            break
+        if not chained:
+            return kind, where
+        return ("bare", match(first)) if kind == "bare" else ("text", None)
+
+    pairs = []
+
     def scan(at, end):
         while at < end:
             if s[at] == "\\":
                 at += 2
                 continue
-            if s[at] != "[" or masked[at] != "[":
+            if not opener(at):
                 at += 1
                 continue
-            # (the inline text is trimmed, as markdown-it trims it: `[x]` alone in a cell is no task marker)
-            if s.startswith("[^", at) or (not s[:at].strip() and TASK_MARKER.match(s.strip())):
-                at += 1
-                continue
+            kind, where = fate(at)
             close = match(at)
-            if close is None:
+            if kind == "link":
+                scan(at + 1, close)
+                at = where
+            elif kind == "text":
+                at += 1
+            elif where is None:  # unclosed: the span runs to the end, only this bracket is lost
                 pairs.append((at, None))
                 at += 1
-                continue
-            label, after = s[at + 1:close], s[close + 1:close + 2]
-            if after == "(":  # an inline link or image: its label is inline text, its destination is not
-                scan(at + 1, close)
-                destination = INLINE_DESTINATION.match(s, close)
-                at = destination.end() if destination else close + 1
-                continue
-            if after == "[":  # a full or collapsed reference: a link when its label is defined, else plain text
-                second = match(close + 1)
-                if second is not None and reference_label(s[close + 2:second] or label) in labels:
-                    scan(at + 1, close)
-                    at = second + 1
-                else:
-                    at += 1
-                continue
-            if label.strip() and reference_label(label) in labels:  # a shortcut reference link (Wiki.js's guard)
+            else:
+                pairs.append((at, close))
                 scan(at + 1, close)
                 at = close + 1
-                continue
-            pairs.append((at, close))
-            scan(at + 1, close)
-            at = close + 1
 
     scan(0, len(s))
-    return sorted(pairs)
+    return sorted(pairs), masked
 
 
 def _bracket_blocks(text):
-    """(lines, [(inline text, [(offset in it, line index, begin)], pairs)]) for the pages' inline texts with pairs."""
+    """(lines, [(inline text, [(offset in it, line index, begin)], pairs, masked)]) for the page's inline texts with
+    pairs."""
     lines = text.split("\n")
     labels, blocks = inline_texts(text)
     out = []
@@ -1104,9 +1184,9 @@ def _bracket_blocks(text):
         for number, begin, end in block:
             starts.append((len(s), number, begin))
             s += lines[number][begin:end] + "\n"
-        pairs = bracket_pairs(s, labels)
+        pairs, masked = bracket_pairs(s, labels)
         if pairs:
-            out.append((s, starts, pairs))
+            out.append((s, starts, pairs, masked))
     return lines, out
 
 
@@ -1114,7 +1194,7 @@ def bare_brackets(text):
     """[(line number, the pair as written)] for every bracket pair of this page that the span rule takes (see above):
     the export escapes them, wiki-admin.py verify looks for each in the stored render."""
     found = []
-    for s, starts, pairs in _bracket_blocks(text)[1]:
+    for s, starts, pairs, _ in _bracket_blocks(text)[1]:
         for opening, closing in pairs:
             number = max(n for offset, n, _ in starts if offset <= opening)
             end = closing + 1 if closing is not None else s.index("\n", opening)
@@ -1122,21 +1202,45 @@ def bare_brackets(text):
     return found
 
 
+def escaped_brackets(text):
+    """[(line number, the pair as the render should show it)] for every escaped pair `\\[…\\]` in this page's inline
+    texts (what escape_brackets writes): wiki-admin.py verify checks that the render shows each with its brackets."""
+    lines = text.split("\n")
+    found = []
+    for block in inline_texts(text)[1]:
+        s, starts = "", []
+        for number, begin, end in block:
+            starts.append((len(s), number, begin))
+            s += lines[number][begin:end] + "\n"
+        masked = inline_code_and_comments(s)
+        opened = []
+        at = 0
+        while at < len(s):
+            if s[at] == "\\" and at + 1 < len(s) and masked[at] == "\\":
+                if s[at + 1] == "[":
+                    opened.append(at)
+                elif s[at + 1] == "]" and opened:
+                    begin = opened.pop()
+                    number = max(n for offset, n, _ in starts if offset <= begin)
+                    shown = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", s[begin:at + 2])
+                    found.append((number + 1, shown))
+                at += 2
+                continue
+            at += 1
+    return sorted(found)
+
+
 def escape_brackets(text):
-    """text with a backslash before each bracket the span rule would take (see above); nothing else changed. Repeated
-    until no pair is left bare: escaping `[b]` in `[a][b]` makes `[a]`, plain text before, a span of its own."""
-    for _ in range(8):
-        lines, blocks = _bracket_blocks(text)
-        if not blocks:
-            return text
-        for s, starts, pairs in reversed(blocks):  # right to left: an insertion never moves a later one
-            marks = sorted({at for pair in pairs for at in pair if at is not None}, reverse=True)
-            for at in marks:
-                offset, number, begin = max(entry for entry in starts if entry[0] <= at)
-                column = begin + at - offset
-                lines[number] = lines[number][:column] + "\\" + lines[number][column:]
-        text = "\n".join(lines)
-    raise ValueError(f"square brackets still bare after 8 passes of escaping: {bare_brackets(text)[:3]}")
+    """text with a backslash before each bracket the span rule would take (see above), in one pass; nothing else
+    changed, and never a backslash inside code (a `]` inside a code span leaves the pair's `[` escaped alone)."""
+    lines, blocks = _bracket_blocks(text)
+    for s, starts, pairs, masked in reversed(blocks):  # right to left: an insertion never moves a later one
+        marks = sorted({at for pair in pairs for at in pair if at is not None and masked[at] == s[at]}, reverse=True)
+        for at in marks:
+            offset, number, begin = max(entry for entry in starts if entry[0] <= at)
+            column = begin + at - offset
+            lines[number] = lines[number][:column] + "\\" + lines[number][column:]
+    return "\n".join(lines)
 
 
 def check_sensitive(name, text):
