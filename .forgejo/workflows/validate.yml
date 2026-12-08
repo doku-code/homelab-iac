@@ -428,6 +428,9 @@ jobs:
       - name: Test the service integration contract (every routed name has its Homepage card) offline
         run: .venv/bin/python tests/service-integration.py
 
+      - name: Test the accessibility declaration, its probes, alerts and overview, and their consistency offline
+        run: .venv/bin/python tests/access.py
+
       # ADR-023: no bundled database, cache, broker or object store unless central or a listed exception.
       - name: Test the data-service policy (bundled data services are central or listed exceptions) offline
         run: .venv/bin/python tests/data-services.py

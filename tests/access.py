@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""Accessibility (TASK-104): every user-facing name declares what a person or a machine meets there, in one place
+(the `access` fields of ansible/vars/dns.yml), and everything else is derived from it and checked against it.
+
+- The declaration: every name DNS answers has one (page, sign-in, refusal, retired, not-operational), with its path
+  and machine paths; a name without one fails here.
+- Consistency: the service catalog (docs-maps' applications and blueprints), the Homepage cards and checks, the DNS
+  answers, the routes (services/**, the charts, the edge pair) and Authentik's lists (AUTHENTIK_CLIENTS,
+  AUTHENTIK_FORWARD_AUTH, the blueprints) agree with it; a synthetic gap of each kind is found (self-test).
+- The probes: infrastructure.alloy's generated block is what scripts/access-probes.py writes; each probed name has its
+  HTTP and DNS probe with bounded labels, no credential, the certificate verified; retired names have none.
+- The modules, on synthetic answers (a model of the blackbox exporter's HTTP and DNS checks, no socket): an expected
+  sign-in redirect passes, the same answer under a deliberately wrong expectation fails, and so do a loop, a sign-in
+  in front of a machine path and a DNS answer that changed.
+- The rules, on synthetic series (the offline PromQL of tests/observability.py): quiet when every name is as
+  declared, one alert for a wrong answer, one alert per cause when the edge, the cluster's ingress, the LAN's DNS or
+  Authentik's sign-in is down (Alertmanager's inhibition), one certificate alert per front door, the daily repeat.
+- The board and the Homepage card ask only for these series; the card's status line on canned data.
+Offline: standard library and PyYAML; no network, no listener, no cluster.
+"""
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+OBS = ROOT / "services/observability"
+HOMEPAGE = ROOT / "services/homepage"
+DOMAIN = ".doku-lab.net"
+
+
+def load(name, path):
+    sys.dont_write_bytecode = True  # no __pycache__ beside the files of a ConfigMap
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+probes = load("access_probes", ROOT / "scripts/access-probes.py")
+integration = load("service_integration", ROOT / "tests/service-integration.py")
+maps = load("docs_maps", ROOT / "scripts/docs-maps.py")
+obs = load("observability_checks", ROOT / "tests/observability.py")
+
+
+# ── The declaration ────────────────────────────────────────────────────────────────────────────────────────
+
+def declaration(names):
+    rewrites = yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]
+    assert [n["host"] for n in names] == [r["domain"] for r in rewrites], "one declaration per DNS answer, in its order"
+    assert len({n["host"] for n in names}) == len(names)
+    for n in names:
+        host, access = n["host"], n["access"]
+        if access in probes.NOT_PROBED:
+            assert n["reason"] and not n["machine"] and n["path"] == "/", f"{host}: {access} needs a reason, and nothing to probe"
+        else:
+            assert not n["reason"], f"{host}: a reason only for a name that is not probed"
+        for path in [n["path"], *n["machine"]]:
+            assert path.startswith("/") and not re.search(r"[?#\s]", path), f"{host}: {path!r} (a path, no query: no label from a query)"
+        assert len(set(n["machine"])) == len(n["machine"]) and n["path"] not in n["machine"], host
+        # Plain HTTP only where the name is not behind a front door (AdGuard's own address, Home Assistant's direct name).
+        assert n["scheme"] == "https" or (n["scheme"] == "http" and n["door"] == "direct"), f"{host}: plain HTTP behind a front door"
+        assert n["door"] != "direct" or n["answer"] not in probes.DOORS, host
+    # The operator's binding cases: Plane retired (not presented, removed with its line), PBS not presented as operational.
+    by_host = {n["host"]: n for n in names}
+    assert by_host["plane" + DOMAIN]["access"] == "retired"
+    assert by_host["pbs" + DOMAIN]["access"] == "not-operational"
+    # Machine endpoints are never behind a sign-in: the write paths, S3, and the APIs a machine uses.
+    for name in ("metrics", "logs", "s3"):
+        assert by_host[name + DOMAIN]["access"] == "refusal", name
+    assert "/v2/" in by_host["git" + DOMAIN]["machine"] and "/api/v1/version" in by_host["git" + DOMAIN]["machine"], "Git API and registry"
+    return by_host
+
+
+# ── Consistency: catalog, Homepage, DNS, routes, Authentik ────────────────────────────────────────────────
+
+def collect():
+    """Everything the declaration is compared with, read from the repository."""
+    blueprints = {}
+    for path in sorted((ROOT / "services/authentik/blueprints").glob("homelab-*.yaml")):
+        text = path.read_text()
+        launch = re.findall(r"meta_launch_url: https://([a-z0-9.-]+)", text)
+        blueprints[path.stem[len("homelab-"):]] = {"hosts": launch, "forward": "mode: forward_single" in text}
+    cards = integration.cards()
+    sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())
+    return {
+        "routed": integration.routed_hosts(),
+        "edge": {s["name"] + DOMAIN for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]},
+        "cards": {cid: (urlsplit(c.get("href", "")).hostname, c.get("description", "")) for cid, c in cards.items()},
+        "checks": {key: [urlsplit(u).hostname for u in ([c["url"]] if "url" in c else list(c.get("urls", {}).values()))]
+                   for key, c in sources["services"].items()},
+        "catalog": {app["name"]: app["sites"] for app in maps.applications()},
+        "blueprints": blueprints,
+        "clients": {n.lower() for n in maps.make_list("AUTHENTIK_CLIENTS")},
+        "forward": {n.lower() for n in maps.make_list("AUTHENTIK_FORWARD_AUTH")},
+        "exempt": set(integration.EXEMPT),
+        "canonical": re.findall(r"regex: \^https://([a-z0-9\\.-]+)/\(\.\*\)\n\s+replacement: https://([a-z0-9.-]+)/",
+                                (HOMEPAGE / "access.yaml").read_text()),
+    }
+
+
+def consistency(by_host, data):
+    """The declaration against the repository's other lists; returns the failures (none when they agree)."""
+    failures = []
+    probed = {h for h, n in by_host.items() if n["access"] in probes.PROBED}
+    for host, source in sorted(data["routed"].items()):
+        if host not in by_host:
+            failures.append(f"{host} ({source}): routed but not declared in ansible/vars/dns.yml (access: page, sign-in, refusal, ...)")
+    for host, n in sorted(by_host.items()):
+        if n["door"] == "edge" and host not in data["edge"]:
+            failures.append(f"{host}: DNS sends it to the edge pair, which has no site for it")
+        if n["door"] == "cluster" and host not in data["routed"]:
+            failures.append(f"{host}: DNS sends it to the cluster, where no route serves it")
+    for host in sorted(data["edge"] - set(by_host)):
+        failures.append(f"{host}: an edge site without a declared name")
+    # Homepage: a card opens a declared name; never a retired one; a not-operational one says so on its card.
+    for card_id, (host, description) in sorted(data["cards"].items()):
+        if host is None or not (host.endswith(DOMAIN) or host.endswith(".home.arpa")):
+            continue
+        n = by_host.get(host)
+        if n is None:
+            failures.append(f"{card_id}: opens {host}, which no declaration covers")
+        elif n["access"] == "retired":
+            failures.append(f"{card_id}: presents the retired name {host} as a service")
+        elif n["access"] == "not-operational" and not re.search(r"being installed|not running", description):
+            failures.append(f"{card_id}: presents {host} as operational; its declaration says not-operational ({n['reason']})")
+    for key, hosts in sorted(data["checks"].items()):
+        for host in hosts:
+            if host in by_host and by_host[host]["access"] == "retired":
+                failures.append(f"metrics/sources.json {key}: checks the retired name {host}")
+    for host, n in sorted(by_host.items()):
+        if n["access"] == "retired" and host not in data["exempt"]:
+            failures.append(f"{host}: retired but still expected to have a Homepage card (tests/service-integration.py EXEMPT)")
+    # The service catalog: every site of an application is a declared name.
+    for app, sites in sorted(data["catalog"].items()):
+        for site in sites:
+            if site not in by_host:
+                failures.append(f"catalog {app}: site {site} has no declaration")
+    # Authentik: forward authentication means a sign-in redirect; an OpenID Connect client keeps its own page; the
+    # lists of the Makefile and the blueprints agree; a machine endpoint is never behind forward authentication.
+    forward_hosts = {h for b in data["blueprints"].values() if b["forward"] for h in b["hosts"]}
+    for name, blueprint in sorted(data["blueprints"].items()):
+        if blueprint["forward"] != (name in data["forward"]):
+            failures.append(f"homelab-{name}.yaml: forward authentication is {blueprint['forward']}, AUTHENTIK_FORWARD_AUTH says otherwise")
+        for host in blueprint["hosts"]:
+            n = by_host.get(host)
+            if n is None:
+                failures.append(f"homelab-{name}.yaml: launches {host}, which has no declaration")
+            elif blueprint["forward"] and n["access"] != "sign-in":
+                failures.append(f"{host}: behind forward authentication (homelab-{name}.yaml) but declared {n['access']}")
+            elif name in data["clients"] and n["access"] not in ("page",) + probes.NOT_PROBED:
+                failures.append(f"{host}: an OpenID Connect client (homelab-{name}.yaml) keeps its own page, declared {n['access']}")
+    for name in sorted((data["forward"] | data["clients"]) - set(data["blueprints"])):
+        failures.append(f"{name}: in the Makefile's Authentik lists without its blueprint")
+    aliases = {old: new for old, new in data["canonical"]}
+    for host, n in sorted(by_host.items()):
+        if n["access"] == "sign-in" and host not in forward_hosts and host != "auth" + DOMAIN:
+            target = aliases.get(host.replace(".", "\\."))
+            if target not in forward_hosts:
+                failures.append(f"{host}: declared sign-in, but no forward authentication (or redirect to one) sends it there")
+        if (n["access"] == "refusal" or n["machine"]) and host in forward_hosts:
+            failures.append(f"{host}: machine paths behind forward authentication: machines would be sent to a sign-in")
+    if not probed:
+        failures.append("nothing is probed")
+    return failures
+
+
+def consistency_self_test(by_host, data):
+    """Each kind of gap is found on synthetic data derived from the real one."""
+    assert consistency(by_host, data) == [], consistency(by_host, data)
+
+    def without(host):
+        return {h: n for h, n in by_host.items() if h != host}
+
+    assert any("not declared" in f for f in consistency(without("hubble" + DOMAIN), data)), "a routed name without a declaration"
+    wrong = {**by_host, "hubble" + DOMAIN: dict(by_host["hubble" + DOMAIN], access="page")}
+    assert any("forward authentication" in f for f in consistency(wrong, data)), "a forward-auth name declared page"
+    machine = {**by_host, "s3" + DOMAIN: dict(by_host["s3" + DOMAIN], access="sign-in")}
+    assert any("s3.doku-lab.net: declared sign-in" in f for f in consistency(machine, data)), "a machine endpoint declared sign-in"
+    shown = dict(data, cards={**data["cards"], "plane-service": ("plane" + DOMAIN, "Projects")})
+    assert any("retired" in f for f in consistency(by_host, shown)), "a card for the retired name"
+    operational = dict(data, cards={**data["cards"], "pbs-service": ("pbs" + DOMAIN, "Guest backups")})
+    assert any("as operational" in f for f in consistency(by_host, operational)), "PBS presented as operational"
+    catalog = dict(data, catalog={**data["catalog"], "new": ["new" + DOMAIN]})
+    assert any("catalog new" in f for f in consistency(by_host, catalog))
+    cluster = {**by_host, "lost" + DOMAIN: dict(by_host["netbox" + DOMAIN], host="lost" + DOMAIN)}
+    assert any("no route serves it" in f for f in consistency(cluster, data))
+    lists = dict(data, forward=data["forward"] - {"hubble"})
+    assert any("AUTHENTIK_FORWARD_AUTH" in f for f in consistency(by_host, lists))
+
+
+# ── The probes infrastructure.alloy runs ──────────────────────────────────────────────────────────────────
+
+def alloy_block(text, component):
+    body = text.split(f'prometheus.exporter.blackbox "{component}" {{')[1].split("\n}\n")[0]
+    config = yaml.safe_load(re.search(r'config = "([^"\n]+)"', body).group(1))["modules"]
+    targets = []
+    for chunk in re.findall(r"\ttarget \{\n(.*?)\n\t\}", body, re.S):
+        fields = dict(re.findall(r'(\w+)\s+= "([^"]*)"', chunk.split("labels")[0]))
+        fields["labels"] = dict(re.findall(r'(\w+) = "([^"]*)"', chunk.split("labels", 1)[1]))
+        targets.append(fields)
+    return config, targets
+
+
+def probe_config(names, by_host):
+    check = subprocess.run([sys.executable, str(ROOT / "scripts/access-probes.py"), "--check"], capture_output=True, text=True)
+    assert check.returncode == 0, check.stderr
+    text = (OBS / "infrastructure.alloy").read_text()
+    assert text.count(probes.BEGIN) == text.count(probes.END) == 1
+    modules, http = alloy_block(text, "access")
+    dns_modules, dns = alloy_block(text, "access_dns")
+    assert set(modules) == {"page", "sign_in", "refusal", "machine"} and modules == json.loads(json.dumps(probes.MODULES))
+    # No credential, no header, no password in any module: no probe signs in or produces a failed sign-in.
+    config = json.dumps([modules, dns_modules]).lower()
+    for word in ("password", "basic_auth", "bearer", "authorization", "headers", "cookie", "insecure_skip_verify", "body:", "method"):
+        assert word not in config, word
+    assert modules["page"]["http"]["fail_if_body_matches_regexp"] == [probes.SIGN_IN_MARK]
+    assert modules["sign_in"]["http"]["fail_if_body_not_matches_regexp"] == [probes.SIGN_IN_MARK]
+    for name in ("refusal", "machine"):
+        codes = modules[name]["http"]["valid_status_codes"]
+        assert modules[name]["http"]["follow_redirects"] is False and not [c for c in codes if 300 <= c < 400], name
+    # One target per probed name, one per machine path, one DNS probe per probed name; nothing for the others.
+    expected_http = {(f"https://{n['host']}{n['path']}" if n["scheme"] == "https" else n["url"], n["access"].replace("-", "_")) for n in names
+                     if n["access"] in probes.PROBED}
+    expected_http |= {(f"{n['scheme']}://{n['host']}{p}", "machine") for n in names if n["access"] in probes.PROBED for p in n["machine"]}
+    assert {(t["address"], t["module"]) for t in http} == expected_http
+    assert len({t["name"] for t in http}) == len(http) and len({t["name"] for t in dns}) == len(dns)
+    for t in http + dns:
+        labels = t["labels"]
+        assert set(labels) == {"host", "access", "door", "check", "path"}, labels
+        n = by_host[labels["host"]]
+        assert n["access"] in probes.PROBED and labels["door"] == n["door"], labels
+        assert labels["access"] in ("machine", n["access"]) and "?" not in labels["path"]
+    for t in dns:
+        n = by_host[t["labels"]["host"]]
+        assert t["address"] == probes.LAN_DNS and t["labels"]["check"] == "dns"
+        module = dns_modules[t["module"]]["dns"]
+        assert module["query_name"] == n["host"] and module["query_type"] == "A"
+    assert {t["labels"]["host"] for t in dns} == {n["host"] for n in names if n["access"] in probes.PROBED}
+    for n in names:
+        if n["access"] in probes.NOT_PROBED:
+            assert f'"{n["host"]}' not in text.split(probes.BEGIN)[1], f"{n['host']} is {n['access']}: never probed"
+    # Bounded: a handful of series per declared path, never per request or per redirect target.
+    assert len(http) <= 4 * len(names) and len(dns) <= len(names)
+    keep = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', text, re.S).group(1)
+    for metric in ("probe_success", "probe_http_status_code", "probe_ssl_earliest_cert_expiry", "probe_http_redirects",
+                   "probe_duration_seconds", "probe_failed_due_to_regex"):
+        assert re.fullmatch(keep, metric), metric
+    assert not re.fullmatch(keep, "probe_http_duration_seconds") and not re.fullmatch(keep, "probe_http_content_length")
+    scrape = text.split('prometheus.scrape "probe_access" {')[1].split("}")[0]
+    assert "blackbox.access.targets" in scrape and 'scrape_interval = "60s"' in scrape
+    return modules, dns_modules, http, dns
+
+
+# ── The modules on synthetic answers (a model of the exporter: no socket) ───────────────────────────────
+
+def blackbox_http(module, answers, url):
+    """What the blackbox exporter's HTTP prober concludes. answers: url -> (status, location, body); a url without an
+    answer is a connection or TLS failure. Redirects are followed up to 10 when the module says so; past that, or
+    without following, the last answer is judged (a 3xx then fails a module that wants 2xx)."""
+    http, redirects = module["http"], 0
+    while True:
+        if url not in answers:
+            return False
+        status, location, body = answers[url]
+        if 300 <= status < 400 and location and http.get("follow_redirects", True) and redirects < 10:
+            redirects += 1
+            url = urljoin(url, location)
+            continue
+        break
+    if status not in (http.get("valid_status_codes") or range(200, 300)):
+        return False
+    if any(re.search(regex, body) for regex in http.get("fail_if_body_matches_regexp", [])):
+        return False
+    return all(re.search(regex, body) for regex in http.get("fail_if_body_not_matches_regexp", []))
+
+
+def blackbox_dns(module, records):
+    """The DNS prober's answer check on the answer records (as the exporter prints them)."""
+    rules = module["dns"]["validate_answer_rrs"]
+    regex = [r.replace("[[:space:]]", r"\s") for r in rules["fail_if_none_matches_regexp"]]
+    every = [r.replace("[[:space:]]", r"\s") for r in rules["fail_if_not_matches_regexp"]]
+    return any(re.search(r, rr) for r in regex for rr in records) and all(re.search(r, rr) for r in every for rr in records)
+
+
+def sign_in_chain(host):
+    """What Traefik's forward authentication and Authentik answer someone who is not signed in."""
+    start = f"https://{host}/outpost.goauthentik.io/start?rd=https://{host}/"
+    authorize = "https://auth.doku-lab.net/application/o/authorize/?client_id=synthetic&redirect_uri=x"
+    flow = "https://auth.doku-lab.net/if/flow/default-authentication-flow/?next=x"
+    return {f"https://{host}/": (302, start, ""), start: (302, authorize, ""),
+            authorize: (302, "/flows/-/default/authentication/?next=x", ""),
+            "https://auth.doku-lab.net/flows/-/default/authentication/?next=x": (302, flow, ""),
+            flow: (200, None, '<html><body><ak-flow-executor flowSlug="default-authentication-flow"></ak-flow-executor></body></html>')}
+
+
+def module_behaviour(modules, dns_modules, dns, by_host):
+    hubble, grafana = "hubble" + DOMAIN, "grafana" + DOMAIN
+    chain = sign_in_chain(hubble)
+    # Quiet on the expected sign-in redirect; the same answer under a deliberately wrong expectation (page) fails.
+    assert by_host[hubble]["access"] == "sign-in" and blackbox_http(modules["sign_in"], chain, f"https://{hubble}/")
+    assert not blackbox_http(modules["page"], chain, f"https://{hubble}/"), "a page that ends on the sign-in is not the page"
+    # A sign-in name that suddenly serves the application to anyone (forward authentication lost): fails.
+    open_app = {f"https://{hubble}/": (200, None, "<html>Hubble UI</html>")}
+    assert not blackbox_http(modules["sign_in"], open_app, f"https://{hubble}/")
+    # A page with its own login (OpenID Connect client): / redirects within the application, then the page.
+    own = {f"https://{grafana}/": (302, "/login", ""), f"https://{grafana}/login": (200, None, "<html>Sign in with Authentik</html>")}
+    assert blackbox_http(modules["page"], own, f"https://{grafana}/") and not blackbox_http(modules["sign_in"], own, f"https://{grafana}/")
+    # A loop fails both, and so does no answer (connection or certificate).
+    loop = {f"https://{grafana}/": (302, f"https://{grafana}/", "")}
+    assert not blackbox_http(modules["page"], loop, f"https://{grafana}/") and not blackbox_http(modules["sign_in"], loop, f"https://{grafana}/")
+    assert not blackbox_http(modules["page"], {}, f"https://{grafana}/")
+    # Machine paths: the application's 200 or 401 passes; a redirect (to a sign-in above all) fails.
+    api = f"https://git{DOMAIN}/v2/"
+    assert blackbox_http(modules["machine"], {api: (401, None, '{"errors":[]}')}, api)
+    assert not blackbox_http(modules["machine"], {api: (302, f"https://git{DOMAIN}/outpost.goauthentik.io/start", "")}, api)
+    # Refusal: the write path's 404 or S3's 403 passes; a 200, or a redirect to a sign-in, fails.
+    s3 = f"https://s3{DOMAIN}/"
+    assert blackbox_http(modules["refusal"], {s3: (403, None, "<Error><Code>AccessDenied</Code></Error>")}, s3)
+    assert not blackbox_http(modules["refusal"], {s3: (200, None, "")}, s3)
+    assert not blackbox_http(modules["refusal"], {s3: (302, "https://auth.doku-lab.net/", "")}, s3)
+    # DNS: exactly the declared answer.
+    target = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
+    module = dns_modules[target["module"]]
+    assert blackbox_dns(module, ["git.doku-lab.net.\t60\tIN\tA\t192.168.0.21"])
+    assert not blackbox_dns(module, ["git.doku-lab.net.\t300\tIN\tA\t104.21.80.1"]), "a public answer"
+    assert not blackbox_dns(module, ["git.doku-lab.net.\t60\tIN\tA\t192.168.0.45"]), "the other front door"
+    assert not blackbox_dns(module, ["git.doku-lab.net.\t60\tIN\tA\t192.168.0.21", "git.doku-lab.net.\t60\tIN\tA\t192.168.0.211"]), "a second answer"
+    assert not blackbox_dns(module, [])
+
+
+# ── The rules on synthetic series ─────────────────────────────────────────────────────────────────────────
+
+START, END = 1_796_700_000, 1_796_700_000 + 3 * 3600
+
+
+def probe_series(http, dns, failing=(), dns_failing=(), status=200, slow=(), certificate_days=60):
+    """The series of every access probe over three hours: those of `failing` jobs fail from the first hour with the
+    given status; `slow` jobs take 4 s; certificates end in certificate_days."""
+    series = []
+    for t in http + dns:
+        labels = {"job": f"integrations/blackbox/{t['name']}", "instance": f"prometheus.exporter.blackbox.{'access' if t in http else 'access_dns'}",
+                  **t["labels"]}
+        down = t["name"] in failing or t["name"] in dns_failing
+
+        def ok(at, down=down):
+            return 0.0 if down and at >= START + 3600 else 1.0
+        series.append(obs.series_of(START, END, {"__name__": "probe_success", **labels}, ok, step=60))
+        if t in http:
+            series.append(obs.series_of(START, END, {"__name__": "probe_http_status_code", **labels},
+                                        lambda at, down=down: float(status) if down and at >= START + 3600 else 200.0, step=60))
+            series.append(obs.series_of(START, END, {"__name__": "probe_duration_seconds", **labels}, 4.0 if t["name"] in slow else 0.3, step=60))
+            if labels["host"].endswith(DOMAIN) and labels["door"] != "direct":
+                series.append(obs.series_of(START, END, {"__name__": "probe_ssl_earliest_cert_expiry", **labels}, END + certificate_days * 86400.0, step=60))
+    return series
+
+
+def door(name, up):
+    job = {"edge": "edge-shared-address", "cluster": "cluster-ingress", "dns": "dns-shared-address"}[name]
+    return obs.series_of(START, END, {"__name__": "probe_success", "job": f"integrations/blackbox/{job}", "instance": "prometheus.exporter.blackbox.net"},
+                         lambda at: 1.0 if up or at < START + 3600 else 0.0, step=60)
+
+
+def alerts(rules, series):
+    """The alerts firing at END, as Alertmanager receives them (labels with alertname and severity)."""
+    found = []
+    for rule in rules:
+        for key in obs.firing(rule, series, END) or ():
+            found.append({**dict(key), "alertname": rule["alert"], **rule["labels"]})
+    return found
+
+
+def delivered(found, inhibit):
+    held = obs.inhibited(found, inhibit)
+    return [a for a in found if a not in held]
+
+
+def rules_behaviour(http, dns, by_host):
+    groups = yaml.safe_load((OBS / "alerts.yml").read_text())["groups"]
+    rules = [r for g in groups if g["name"] in ("accessibility", "probes") for r in g["rules"]]
+    by_name = {r["alert"]: r for r in rules}
+    access = [r for g in groups if g["name"] == "accessibility" for r in g["rules"]]
+    assert {r["alert"] for r in access} == {"AccessNotAsDeclared", "AuthentikSignInUnavailable", "AccessCertificateExpiring",
+                                            "AccessDnsAnswerChanged", "AccessSlow"}
+    alerting = yaml.safe_load(obs.render_vm("alertmanager.yml.j2"))
+    inhibit = alerting["inhibit_rules"]
+    daily = next(r for r in alerting["route"]["routes"] if "AccessSlow" in r["matchers"][0])
+    assert daily["repeat_interval"] == "24h" and set(re.search(r'"([^"]+)"', daily["matchers"][0]).group(1).split("|")) == {
+        "AccessCertificateExpiring", "AccessDnsAnswerChanged", "AccessSlow"}, "warnings that last: once a day"
+    assert by_name["AccessNotAsDeclared"]["labels"]["severity"] == "warning" and by_name["ClusterIngressDown"]["labels"]["severity"] == "critical"
+    healthy = [door("edge", True), door("cluster", True), door("dns", True)]
+
+    def names_of(found, alertname):
+        return sorted(a.get("host", a.get("door", "")) + a.get("path", "") for a in found if a["alertname"] == alertname)
+
+    # Every name as declared (sign-in names redirecting to the sign-in included): nothing fires.
+    assert alerts(rules, probe_series(http, dns) + healthy) == []
+    # A deliberately wrong answer on one name: one alert, for it alone, with the status it gave.
+    wiki = next(t for t in http if t["labels"]["host"] == "wiki" + DOMAIN and t["labels"]["access"] == "page")
+    found = alerts(rules, probe_series(http, dns, failing={wiki["name"]}, status=200) + healthy)
+    assert names_of(found, "AccessNotAsDeclared") == ["wiki.doku-lab.net/"] and len(found) == 1, found
+    value = obs.PromQL(by_name["AccessNotAsDeclared"]["expr"]).evaluate(probe_series(http, dns, failing={wiki["name"]}) + healthy, END)
+    assert [v for _, v in value] == [200.0], "the alert's value is the status the name answered"
+    # The edge down: every name behind it fails (no answer), Authentik's sign-in with them; delivered: EdgeDown alone.
+    edge = {t["name"] for t in http + dns if t["labels"]["door"] == "edge" and t["labels"]["check"] == "http"}
+    found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    assert len(names_of(found, "AccessNotAsDeclared")) == len(edge) > 20 and names_of(found, "AuthentikSignInUnavailable"), found
+    assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"], [a["alertname"] for a in delivered(found, inhibit)]
+    # The cluster's ingress down: ClusterIngressDown alone.
+    cluster = {t["name"] for t in http if t["labels"]["door"] == "cluster"}
+    found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True)])
+    assert len(found) > 10 and [a["alertname"] for a in delivered(found, inhibit)] == ["ClusterIngressDown"]
+    # The LAN's DNS down: nothing resolves; LanDnsDown alone.
+    everything = {t["name"] for t in http}
+    found = alerts(rules, probe_series(http, dns, failing=everything, dns_failing={t["name"] for t in dns}, status=0)
+                   + [door("edge", True), door("cluster", True), door("dns", False)])
+    assert [a["alertname"] for a in delivered(found, inhibit)] == ["LanDnsDown"]
+    # Authentik's sign-in gone: every sign-in name fails with it; delivered: AuthentikSignInUnavailable (and nothing per name).
+    sign_in = {t["name"] for t in http if t["labels"]["access"] == "sign-in"}
+    found = alerts(rules, probe_series(http, dns, failing=sign_in, status=502) + healthy)
+    assert len(names_of(found, "AccessNotAsDeclared")) == len(sign_in) >= 4
+    assert [a["alertname"] for a in delivered(found, inhibit)] == ["AuthentikSignInUnavailable"]
+    # One DNS answer changed: one warning, for that name.
+    git = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
+    found = alerts(rules, probe_series(http, dns, dns_failing={git["name"]}) + healthy)
+    assert names_of(found, "AccessDnsAnswerChanged") == ["git.doku-lab.net"] and len(found) == 1
+    # Certificates ending in 10 days: one alert per front door, not one per name; the edge's is EdgeCertificateExpiring's.
+    found = alerts(rules, probe_series(http, dns, certificate_days=10) + healthy)
+    assert names_of(found, "AccessCertificateExpiring") == ["cluster", "edge"], found
+    edge_certificate = {"alertname": "EdgeCertificateExpiring", "severity": "warning", "instance": "infra-edge-01"}
+    assert [a.get("door") for a in delivered(found + [edge_certificate], inhibit) if a["alertname"] == "AccessCertificateExpiring"] == ["cluster"]
+    # Slow but as declared: one warning; a probe that fails is AccessNotAsDeclared's, not also slow.
+    grafana = next(t for t in http if t["labels"]["host"] == "grafana" + DOMAIN and t["labels"]["access"] == "page")
+    found = alerts(rules, probe_series(http, dns, slow={grafana["name"], wiki["name"]}, failing={wiki["name"]}) + healthy)
+    assert names_of(found, "AccessSlow") == ["grafana.doku-lab.net/"] and names_of(found, "AccessNotAsDeclared") == ["wiki.doku-lab.net/"]
+    # Retired and not-operational names have no series at all: nothing can fire for them.
+    assert not [t for t in http + dns if by_host[t["labels"]["host"]]["access"] in probes.NOT_PROBED]
+
+
+# ── The board and the Homepage card ───────────────────────────────────────────────────────────────────────
+
+def board_and_card(by_host):
+    board = json.loads((OBS / "dashboards/accessibility.json").read_text())
+    assert board["uid"] == "accessibility" and board["title"].startswith("Accessibility")
+    text = next(p for p in board["panels"] if p["type"] == "text")["options"]["content"]
+    for host, n in by_host.items():
+        if n["access"] in probes.NOT_PROBED:
+            assert f"`{host}` ({n['access']}" in text, f"{host}: listed as not probed on the board"
+    for panel in board["panels"]:
+        for target in panel.get("targets", []):
+            obs.PromQL(target["expr"])  # every query parses
+            for metric in re.findall(r"\bprobe_[a-z_]+", target["expr"]):
+                assert metric in ("probe_success", "probe_http_status_code", "probe_http_redirects", "probe_duration_seconds",
+                                  "probe_ssl_earliest_cert_expiry"), metric
+    # Linked from Homepage: the Accessibility card opens the board; its status line counts the probes as declared.
+    cards = integration.cards()
+    card = cards["accessibility-service"]
+    assert card["href"] == "https://grafana.doku-lab.net/d/accessibility"
+    health, _ = integration.card_tables()
+    sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
+    assert health["accessibility-service"] == "access" and sources["access"] == {"label": "Accessibility", "kind": "probes"}
+    server = load("homelab_metrics_access", HOMEPAGE / "metrics/server.py")
+    state = server.probes_state(sources["access"], {"git": True, "git-v2": False, "home": True})
+    assert state == {"label": "Accessibility", "kind": "hosts", "verb": "as declared", "online": False, "reporting": 2, "total": 3,
+                     "missing": ["git-v2"]}
+    assert server.probes_state(sources["access"], {})["online"] is False, "no series is not a healthy platform"
+    server.prom = lambda base, query: [{"metric": {"job": "integrations/blackbox/access-home"}, "value": [0, "1"]}] if 'check="http"' in query else []
+    assert server.check_probes(sources["access"], "http://synthetic")["online"] is True
+    assert "probes" in (HOMEPAGE / "metrics/server.py").read_text().split("def collect_services")[1]
+
+
+def main():
+    names = probes.declarations()
+    by_host = declaration(names)
+    consistency_self_test(by_host, collect())
+    modules, dns_modules, http, dns = probe_config(names, by_host)
+    module_behaviour(modules, dns_modules, dns, by_host)
+    rules_behaviour(http, dns, by_host)
+    board_and_card(by_host)
+    counts = {a: sum(1 for n in names if n["access"] == a) for a in probes.PROBED + probes.NOT_PROBED}
+    print(f"PASS: {len(names)} names declared ({', '.join(f'{v} {k}' for k, v in counts.items())}); catalog, Homepage, DNS, routes "
+          f"and Authentik agree; {len(http)} HTTP and {len(dns)} DNS probes derived, no credential, certificates verified; an expected "
+          "sign-in passes and a wrong expectation fails; quiet when as declared, one alert per cause (edge, ingress, DNS, Authentik), "
+          "one certificate alert per front door; the board and the Homepage card")
+
+
+if __name__ == "__main__":
+    main()
