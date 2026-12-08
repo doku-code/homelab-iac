@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9df85fd6eb28](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9df85fd6eb28f4b76db8b6ec7c95021590326452/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [37fcf28fad9e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/37fcf28fad9ec348676fe5eae058c24129ac8cb8/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -185,7 +185,9 @@ status and this identifier.
   From the specification (notifications.yml, notification.yml, notification_read.yml, my_preferences.yml):
   - the filters are `id`, `project`, `readIAN`, `reason`, `resourceId` and `resourceType`; sorting is by `id`,
     `reason` or `readIAN`;
-  - `POST /notifications/{id}/read_ian` answers 204;
+  - `POST /notifications/{id}/read_ian` answers 204. Observed live on 18.0.1 (2026-12-08): without
+    `Content-Type: application/json` it answers 406 and changes nothing; with an empty JSON object as its body it
+    answers 204, so the cycle sends `{}`;
   - another user's notification answers 404;
   - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
   - `PATCH /my_preferences` takes the properties to change.
