@@ -39,7 +39,7 @@ flipped (TASK-097's evidence).
 - The scratch hierarchy leaves the lead's queries, **archived, not deleted**: the saved queries the cycle reads are
   global, and they would list scratch work packages. OpenProject 18.0.1 keeps an archived project's work packages out
   of every query of a non-administrator account (the permission scopes join active projects only; archiving changes
-  nothing else, and unarchiving gives the projects back: [reference](../reference/external/openproject-18-admin-forms.md#archiving-a-project-scratch-archive-planapply-task-097)).
+  nothing else, and unarchiving each project gives it back: [reference](../reference/external/openproject-18-admin-forms.md#archiving-a-project-scratch-archive-planapply-task-097)).
   The administrator's operation, through the administration tool, planned before applied:
 
   ```sh
