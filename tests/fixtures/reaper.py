@@ -17,6 +17,12 @@ systemd unit's fixed environment, a grandchild in a new session); the mark finds
 - `run(argv, timeout=..., **kw)`: subprocess.run in a session of its own; on timeout the whole run (its group and
   whatever carries its own mark) is ended before TimeoutExpired is raised, which is what `timeout=` alone never does.
 - `popen(argv, **kw)`: subprocess.Popen in a session of its own, its group adopted by the current scope.
+- What a session of its own costs: a signal to the test's process group (merge-gate.sh stopping a step with
+  `kill -TERM -- -pgid`, then KILL after its 10 s grace; `timeout(1)`; Ctrl-C) no longer reaches these children. They
+  end through the test's own handler (bounded: see finish() in install()) or, in the gate, the unit's control group;
+  a test killed with SIGKILL leaves them.
+- install() must run before the first child is started (reaper.run and reaper.popen call it if it has not), and
+  before the run can be stopped: a TERM that arrives earlier finds no handler.
 - `scope(*directories)`: a context manager; a case that leaves a process alive on purpose (an integration killed
   without its cleanup) adopts it (`adopt(pid)`: its process group, or the pid alone) and the scope takes it at the end.
 - SIGKILL of the test itself leaves its processes: nothing runs then. The mark (and the run's directory, if it still
@@ -30,12 +36,14 @@ import itertools
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 MARK = "TEST_PROCESS_MARK"
-GRACE = 2.0
+GRACE = 2.0  # TERM, then KILL after this
+KILL_WAIT = 1.0  # after the first KILL, how long reap() goes on before it reports what is left
 _run: str | None = None
 _owner: int | None = None
 _counter = itertools.count(1)
@@ -106,7 +114,7 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     bytes when install() runs, so only a process started by the run after that can carry it."""
     roots = [os.path.realpath(r) for r in roots]
     groups, pids = set(groups), dict(pids)
-    skip, pid = set(), os.getpid()
+    skip, pid = {1}, os.getpid()  # pid 1: in a PID namespace (PrivatePIDs=) the unit's own first process, same uid
     while pid > 1:  # never this process or its parents (a pool worker's parent carries the run's mark)
         skip.add(pid)
         try:
@@ -135,14 +143,19 @@ def find(mark: str | None = None, roots=(), groups=(), pids=(), since: int | Non
     return found
 
 
-def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE, since: int | None = None) -> list[int]:
+def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = GRACE, since: int | None = None,
+         strict: bool = False) -> list[int]:
     """TERM to every process find() names, KILL after `grace` seconds to those still there, repeated until none is
-    found (a process may start another while it is being stopped). Returns the pids signalled."""
+    found (a process may start another while it is being stopped), for at most grace + KILL_WAIT seconds (scans
+    aside). Returns the pids signalled. A process still there at the end is reported: RuntimeError when `strict` (a
+    scope's end in a test), else one line on stderr (at exit, in a signal handler)."""
     signalled: list[int] = []
-    deadline = time.monotonic() + grace
-    for _ in range(50):
+    started = time.monotonic()
+    deadline, end = started + grace, started + grace + KILL_WAIT
+    found: list[int] = []
+    while True:
         found = [pid for pid in find(mark, roots, groups, pids, since) if not _zombie(pid)]
-        if not found:
+        if not found or time.monotonic() >= end:
             break
         late = time.monotonic() >= deadline
         for pid in found:
@@ -152,7 +165,13 @@ def reap(mark: str | None = None, roots=(), groups=(), pids=(), grace: float = G
                     os.kill(pid, signal.SIGKILL if late else signal.SIGTERM)
             if pid not in signalled:
                 signalled.append(pid)
-        _settle(found, 1.0 if late else 0.2)
+        _settle(found, max(0.0, min(0.2 if not late else 1.0, end - time.monotonic())))
+    if found:
+        message = (f"reaper: {len(found)} process(es) still alive after TERM and KILL "
+                   f"({time.monotonic() - started:.1f} s): {' '.join(map(str, found))}")
+        if strict:
+            raise RuntimeError(message)
+        print(message, file=sys.stderr)
     return signalled
 
 
@@ -220,10 +239,10 @@ class Scope:
             if os.getpgid(pid) != os.getpgid(0):
                 self.groups.add(os.getpgid(pid))
 
-    def reap(self) -> list[int]:
+    def reap(self, strict: bool = False) -> list[int]:
         if os.getpid() != self.owner:
             return []
-        return reap(self.mark, self.roots, self.groups, self.pids, since=self.since)
+        return reap(self.mark, self.roots, self.groups, self.pids, since=self.since, strict=strict)
 
 
 def _children() -> set[tuple[int, int]]:
@@ -257,7 +276,10 @@ def install() -> str:
         for open_scope in reversed(_scopes):
             open_scope.reap()
         # Stopped by a signal: also the forked workers (a process pool), which carry no mark of their own; each ends
-        # its own open scopes in this handler, which it inherited, and dies; KILL after GRACE if one does not.
+        # its own open scopes in this handler, which it inherited, and dies; KILL after 2 * GRACE if one does not.
+        # Worst case on TERM: GRACE + KILL_WAIT per scope open in this process (none in a pool's owner, one at most in
+        # tests/merge-gate.py's serial run), then 2 * GRACE + KILL_WAIT: 3 + 5 = 8 s, below the 10 s that
+        # merge-gate.sh's step stop (MERGE_GATE_STOP_GRACE) waits before KILL (tests/tempdirs.py checks the sum).
         reap(_run, pids=_children() if children else (), grace=2 * GRACE if children else GRACE)
 
     atexit.register(finish)
@@ -265,7 +287,9 @@ def install() -> str:
         previous = signal.getsignal(number)
 
         def stopped(signum, frame, previous=previous):
-            signal.signal(signum, signal.SIG_IGN)  # once: a repeated signal does not restart the cleanup
+            # once: a repeated TERM, or a HUP after a TERM, does not restart (or nest) the cleanup
+            for other in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(other, signal.SIG_IGN)
             if os.getpid() == _owner:
                 finish(children=True)
             else:  # a forked worker: its own open scopes, then as the owner would have
@@ -293,7 +317,7 @@ def scope(*directories):
         yield current
     finally:
         try:
-            current.reap()
+            current.reap(strict=sys.exc_info()[0] is None)  # a survivor fails a passing test; never masks an error
         finally:
             _scopes.remove(current)
             if previous is None:

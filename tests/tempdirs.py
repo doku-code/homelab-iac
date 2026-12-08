@@ -221,6 +221,36 @@ def check_empty_environment() -> None:
     assert out.returncode == 0 and names == ["TEST_PROCESS_MARK"], (out.returncode, names, out.stderr[-1000:])
 
 
+def check_bounded_reap() -> float:
+    """A process that outlives TERM and KILL (here: the signals are not sent) never holds the reaper past its bound,
+    grace + KILL_WAIT, and is reported: an error in a test (a scope's end), one line on stderr otherwise (TASK-122
+    review, minor 6 and nit). The owner's worst case on TERM must stay below merge-gate.sh's stop grace (10 s)."""
+    import io
+    import reaper
+    from unittest import mock
+    sleeper = subprocess.Popen(["sleep", "120"])
+    try:
+        with mock.patch.object(reaper, "find", lambda *a, **k: [sleeper.pid]), \
+                mock.patch.object(reaper.os, "kill", lambda *a: None):
+            started = time.monotonic()
+            try:
+                reaper.reap("bounded-test", grace=0.3, strict=True)
+                raise AssertionError("a survivor was not reported")
+            except RuntimeError as error:
+                assert f"{sleeper.pid}" in str(error) and "still alive" in str(error), error
+            seconds = time.monotonic() - started
+            assert seconds < 0.3 + reaper.KILL_WAIT + 1.0, seconds
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                reaper.reap("bounded-test", grace=0.3)
+            assert stderr.getvalue().count("\n") == 1 and "still alive" in stderr.getvalue(), stderr.getvalue()
+        assert reaper.GRACE + reaper.KILL_WAIT + 2 * reaper.GRACE + reaper.KILL_WAIT < 10, "the owner's bound"
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+    return seconds
+
+
 def running(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
@@ -337,6 +367,7 @@ def main():
         refusals = check_scope_refusals(base)
         check_pid_identity(base)
         check_empty_environment()
+        check_bounded_reap()
         (base / "reaper_child.py").write_text(REAPER_CHILD.format(fixtures=str(ROOT / "tests/fixtures")))
         for mode, expected in (("ok", 0), ("fail", 1), ("timeout", 0), ("term", -signal.SIGTERM),
                                ("pool", -signal.SIGTERM), ("forkexit", 0)):
