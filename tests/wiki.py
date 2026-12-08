@@ -1336,6 +1336,8 @@ def bracket_rule():
         "declaration": "<!DOCTYPE html [x]>",
         "CDATA": "<![CDATA[ [x]\n]]>",
         "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
+        # A blockquote interrupts a paragraph: the definition it opens with counts, the links that use it stay links.
+        "definition opening a blockquote after a paragraph": "para\n> [r]: /docs/a\n\nUse [r] and [t][r].",
     }
     for name, (text, written) in converted.items():
         assert form(text) == written, (name, form(text))
