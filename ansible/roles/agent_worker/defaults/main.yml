@@ -37,11 +37,15 @@ agent_review_root: /srv/agent-review
 # (tests/merge-gate.py compares them).
 agent_gate_tools_dir: /opt/merge-gate-tools
 # The gate's provider mirror (TASK-119, tasks/merge_gate_providers.yml) holds exactly the provider versions the lock
-# files below these directories name, derived when the role is applied (no list to keep in step). The default is the
+# files committed in these checkouts name, derived when the role is applied (no list to keep in step). The default is the
 # checkout the role runs from; for a provider bump (a Renovate lock file change) the lead adds the candidate's
 # checkout for the integration, then applies again from main alone (docs/guides/engineering-orchestration.md).
+# The first root is main and decides which providers may be mirrored; a further root may only add versions of them,
+# at most agent_gate_provider_max_new_versions per provider (review of TASK-119, finding 1). Each root's committed
+# tree is read (HEAD), never its working tree.
 agent_gate_provider_lock_roots:
   - "{{ role_path }}/../../.."
+agent_gate_provider_max_new_versions: 2
 agent_gate_tools:
   gitleaks:
     version: "8.30.1"

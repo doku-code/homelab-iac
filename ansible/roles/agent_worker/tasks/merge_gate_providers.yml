@@ -4,24 +4,22 @@
 # TF_CLI_CONFIG_FILE at <tools>/providers.tfrc (a filesystem mirror, no `direct` block) and refuses a run whose lock
 # files name a version this mirror lacks, naming `make agent-worker-configure`.
 #
-# The versions are not listed in the role: they are the ones the lock files below agent_gate_provider_lock_roots name,
-# read as data by the gate's own parser (scripts/merge-gate-steps.py --provider-locks, which accepts only
-# registry.opentofu.org and registry.terraform.io and plain names and versions). For each one the registry's download
+# The versions are not listed in the role: they are the ones the committed lock files (HEAD's tree, never the working
+# tree) of agent_gate_provider_lock_roots name, read as data by the gate's own parser (scripts/merge-gate-steps.py
+# --provider-locks, which accepts only registry.opentofu.org and registry.terraform.io and plain names and versions).
+# The first root is main: a further root (a candidate, for a provider bump) may only add versions of providers main
+# names, at most agent_gate_provider_max_new_versions each, or the parser refuses before anything is downloaded.
+# Do not apply the role while a gate runs: the prune can remove a zip between the gate's check and a step's init
+# (the step then fails, closed). For each one the registry's download
 # API names the zip and its published SHA-256; that sum must be one of the lock files' zh: hashes (the official zips'
 # SHA-256, recorded when the lock file was written), and get_url checks the download against it. No signature is
 # checked, as for the gate's tools. Zips no lock file names are removed: the mirror holds exactly the list.
 
 - name: List the providers the lock files name (the gate's parser, on the controller)
   ansible.builtin.command:
-    argv:
-      - "{{ ansible_playbook_python }}"
-      - -I
-      - -B
-      - "{{ role_path }}/../../../scripts/merge-gate-steps.py"
-      - --provider-locks
-      - "{{ item }}"
-  loop: "{{ agent_gate_provider_lock_roots }}"
-  register: agent_gate_provider_lists
+    argv: "{{ [ansible_playbook_python, '-I', '-B', role_path ~ '/../../../scripts/merge-gate-steps.py', '--provider-locks']
+      + agent_gate_provider_lock_roots + ['--max-new-versions', agent_gate_provider_max_new_versions | string] }}"
+  register: agent_gate_provider_list
   delegate_to: localhost
   become: false
   run_once: true
@@ -30,7 +28,7 @@
 
 - name: Collect the providers of every lock root
   ansible.builtin.set_fact:
-    agent_gate_providers: "{{ agent_gate_provider_lists.results | map(attribute='stdout') | map('from_json') | flatten | unique }}"
+    agent_gate_providers: "{{ agent_gate_provider_list.stdout | from_json }}"
 
 - name: Read each registry's provider API (service discovery)
   ansible.builtin.uri:
@@ -39,6 +37,24 @@
   loop: "{{ agent_gate_providers | map(attribute='host') | unique }}"
   register: agent_gate_registry_discovery
   check_mode: false
+
+- name: Keep each registry's provider API path
+  ansible.builtin.set_fact:
+    agent_gate_registry_api: "{{ dict(agent_gate_registry_discovery.results | map(attribute='item')
+      | zip(agent_gate_registry_discovery.results | map(attribute='content') | map('from_json') | map('dict2items')
+      | map('selectattr', 'key', 'equalto', 'providers.v1') | map('first') | map(attribute='value'))) }}"
+
+# The value is pasted after https://<host>: an absolute URL, `//other` or `@other` would change the host.
+- name: Require each provider API to be a path on the registry's own host
+  ansible.builtin.assert:
+    that:
+      - item.value is string
+      - item.value is match('^/[A-Za-z0-9._~-][A-Za-z0-9._~/-]*$')
+    fail_msg: "{{ item.key }} names its provider API as {{ item.value | string | truncate(80) }}: not a path on its own host, refusing it"
+    quiet: true
+  loop: "{{ agent_gate_registry_api | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
 
 # registry.opentofu.org answers JSON as application/octet-stream: the content is parsed here, never `json`.
 - name: Ask the registry for the zip of each provider version and its published SHA-256
@@ -50,10 +66,6 @@
     label: "{{ item.path }}"
   register: agent_gate_provider_downloads
   check_mode: false
-  vars:
-    agent_gate_registry_api: "{{ dict(agent_gate_registry_discovery.results | map(attribute='item')
-      | zip(agent_gate_registry_discovery.results | map(attribute='content') | map('from_json') | map('dict2items')
-      | map('selectattr', 'key', 'equalto', 'providers.v1') | map('first') | map(attribute='value'))) }}"
 
 - name: Require the registry's published SHA-256 to be one of the lock files' zh hashes
   ansible.builtin.assert:

@@ -33,6 +33,7 @@ import os
 import re
 import shlex
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -356,9 +357,14 @@ PROVIDERS_DIR = "providers"
 PROVIDERS_CONFIG = "providers.tfrc"
 PROVIDERS_APPLY = "make agent-worker-configure"
 _LOCK_NAME = ".terraform.lock.hcl"
-_LOCK_BLOCK = re.compile(r'^provider "([^"\n]*)" \{\n(.*?)^\}$', re.M | re.S)
-_LOCK_VERSION = re.compile(r'^  version += "([^"\n]*)"$', re.M)
-_LOCK_HASH = re.compile(r'^    "([^"\n]*)",$', re.M)
+# A lock file is a few kB (31 of them hold one provider each); anything larger is refused unread.
+LOCK_MAX_BYTES = 1 << 20
+# A root other than the first (a candidate's checkout, for a provider bump) may add at most this many versions to each
+# provider the first root (main) already names, and no provider main does not name (review of TASK-119, finding 1).
+MAX_NEW_VERSIONS = 2
+_LOCK_OPEN = re.compile(r'provider "([^"\n]*)" \{')
+_LOCK_VERSION = re.compile(r'  version += "([^"\n]*)"')
+_LOCK_HASH = re.compile(r'    "([^"\n]*)",?')
 _PROVIDER_PART = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _PROVIDER_VERSION = re.compile(r"(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
 
@@ -377,23 +383,91 @@ def provider_zip(type_: str, version: str) -> str:
     return f"terraform-provider-{type_}_{version}_{PROVIDER_PLATFORM}.zip"
 
 
-def provider_locks(root: Path) -> tuple[dict, list[str]]:
-    """(host, namespace, type, version) -> {"zh": sorted zip hashes, "files": lock files} for every lock file below
-    root whose directories do not start with a dot (no .git, .terraform, .local, .venv), and the problems: a lock file
-    this reader cannot read exactly, a host the mirror does not serve, a name or version outside the plain forms."""
-    found: dict = {}
-    problems: list[str] = []
+def _printable(text: str) -> str:
+    """Candidate text for the gate's output: control characters removed, as merge-gate.sh does with `tr -d`."""
+    return re.sub(r"[\x00-\x1f\x7f]", "", text)
+
+
+def _lock_files_worktree(root: Path):
+    """(relative path, problem or None, read) for every lock file below root, .git excepted."""
     for path in sorted(root.rglob(_LOCK_NAME)):
         rel = path.relative_to(root)
-        if any(part.startswith(".") for part in rel.parts[:-1]) or not path.is_file() or path.is_symlink():
+        if rel.parts[0] == ".git":
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        blocks = _LOCK_BLOCK.findall(text)
-        if len(blocks) != len(re.findall(r"^provider ", text, re.M)):
-            problems.append(f"{rel}: a provider block this reader cannot read")
+        if path.is_symlink() or not path.is_file():
+            yield str(rel), "a symlink or not a regular file", None
             continue
-        for source, body in blocks:
-            versions = _LOCK_VERSION.findall(body)
+        size = path.stat().st_size
+        yield str(rel), (f"{size} bytes, more than {LOCK_MAX_BYTES}" if size > LOCK_MAX_BYTES else None), path.read_bytes
+
+
+def _lock_files_committed(root: Path):
+    """The same from root's committed tree (HEAD), never its working tree: an untracked or modified lock file changes
+    nothing (review of TASK-119, finding 2)."""
+    listing = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "-l", "--full-tree", "HEAD"],
+                             capture_output=True, check=True).stdout
+    for record in listing.split(b"\0"):
+        meta, _, name = record.decode("utf-8", "surrogateescape").partition("\t")
+        if not name or name.rsplit("/", 1)[-1] != _LOCK_NAME:
+            continue
+        mode, _kind, oid, size = meta.split()
+        if mode not in ("100644", "100755"):
+            yield name, f"mode {mode}: a symlink or not a regular file", None
+            continue
+        if int(size) > LOCK_MAX_BYTES:
+            yield name, f"{size} bytes, more than {LOCK_MAX_BYTES}", None
+            continue
+        yield name, None, lambda oid=oid: subprocess.run(["git", "-C", str(root), "cat-file", "blob", oid],
+                                                          capture_output=True, check=True).stdout
+
+
+def _lock_blocks(text: str) -> tuple[list[tuple[str, list[str], list[str]]], str | None]:
+    """The provider blocks of a lock file, line by line (linear in its length): (source, versions, quoted hashes), or
+    the first line this reader does not accept. Outside a block only blank and comment lines; a block opens with
+    `provider "..." {` at the start of a line and closes with `}` alone."""
+    blocks: list = []
+    current = None
+    for number, line in enumerate(text.split("\n"), 1):
+        if current is None:
+            opened = _LOCK_OPEN.fullmatch(line)
+            if opened:
+                current = (opened.group(1), [], [])
+            elif line.strip() and not line.startswith("#"):
+                return blocks, f"line {number}: outside a provider block, not a comment"
+            continue
+        if line == "}":
+            blocks.append(current)
+            current = None
+        elif "provider" in line and _LOCK_OPEN.search(line):
+            return blocks, f"line {number}: a provider block inside another"
+        elif version := _LOCK_VERSION.fullmatch(line):
+            current[1].append(version.group(1))
+        elif digest := _LOCK_HASH.fullmatch(line):
+            current[2].append(digest.group(1))
+    if current is not None:
+        return blocks, f"provider {current[0]!r} is never closed"
+    return blocks, None
+
+
+def provider_locks(root: Path, committed: bool = False) -> tuple[dict, list[str]]:
+    """(host, namespace, type, version) -> {"zh": sorted zip hashes, "files": lock files} for every lock file below
+    root (its working tree, or with committed its HEAD), and the problems: a lock file that is a symlink, too large,
+    under a dot directory (tofu would read it from a root there, so it is not skipped) or not read exactly, a host the
+    mirror does not serve, a name or version outside the plain forms."""
+    found: dict = {}
+    problems: list[str] = []
+    for rel, problem, read in (_lock_files_committed if committed else _lock_files_worktree)(root):
+        parts = rel.split("/")
+        if problem is None and any(part.startswith(".") for part in parts[:-1]):
+            problem = "under a dot directory: tofu would still read it from a root there"
+        if problem is not None:
+            problems.append(f"{rel}: {problem}")
+            continue
+        blocks, problem = _lock_blocks(read().decode("utf-8", errors="replace"))
+        if problem is not None:
+            problems.append(f"{rel}: a provider block this reader cannot read ({problem})")
+            continue
+        for source, versions, hashes in blocks:
             parts = source.split("/")
             if len(versions) != 1:
                 problems.append(f"{rel}: {source!r} has no single version")
@@ -406,15 +480,45 @@ def provider_locks(root: Path) -> tuple[dict, list[str]]:
             if not _PROVIDER_VERSION.fullmatch(version):
                 problems.append(f"{rel}: {source} version {version!r} is not a plain MAJOR.MINOR.PATCH")
                 continue
-            zh = sorted(h[3:] for h in _LOCK_HASH.findall(body) if re.fullmatch(r"zh:[0-9a-f]{64}", h))
+            zh = sorted(h[3:] for h in hashes if re.fullmatch(r"zh:[0-9a-f]{64}", h))
             if not zh:
                 problems.append(f"{rel}: {source} {version} lists no zh: hash (the zips' SHA-256)")
                 continue
             entry = found.setdefault((*parts, version), {"zh": set(), "files": []})
             entry["zh"].update(zh)
-            entry["files"].append(str(rel))
+            entry["files"].append(rel)
     for entry in found.values():
         entry["zh"] = sorted(entry["zh"])
+    return found, problems
+
+
+def provider_list(roots: list[Path], max_new: int = MAX_NEW_VERSIONS) -> tuple[dict, list[str]]:
+    """The role's list: the providers the committed lock files of every root name. The first root is main and names
+    what may be mirrored; another root (a candidate, for a bump) may add only versions of providers main names, at
+    most max_new per provider, so a lock file a candidate writes cannot have root download any provider, or any number
+    of versions (review of TASK-119, finding 1). Its entries carry the root they come from in `files`."""
+    found, problems = provider_locks(roots[0], committed=True)
+    keys = {key[:3] for key in found}
+    for root in roots[1:]:
+        more, extra = provider_locks(root, committed=True)
+        problems += [f"{root}: {p}" for p in extra]
+        added: dict = {}
+        for key, entry in sorted(more.items()):
+            files = ", ".join(f"{root}/{f}" for f in entry["files"])
+            if key[:3] not in keys:
+                problems.append(f"{files}: {'/'.join(key[:3])} is a provider the first root ({roots[0]}) does not "
+                                "name: only main's providers are mirrored")
+                continue
+            if key not in found:
+                added.setdefault(key[:3], []).append(key[3])
+                if len(added[key[:3]]) > max_new:
+                    problems.append(f"{files}: more than {max_new} new versions of {'/'.join(key[:3])} "
+                                    f"({', '.join(added[key[:3]])}): at most {max_new} per provider from a root other "
+                                    "than main")
+                    continue
+            target = found.setdefault(key, {"zh": [], "files": []})
+            target["zh"] = sorted(set(target["zh"]) | set(entry["zh"]))
+            target["files"] += [f"{root}/{f}" for f in entry["files"]]
     return found, problems
 
 
@@ -1075,8 +1179,9 @@ def main() -> int:
     group.add_argument("--list", action="store_true")
     group.add_argument("--emit", type=Path)
     group.add_argument("--check-tools", type=Path)
-    group.add_argument("--provider-locks", type=Path, metavar="ROOT",
-                       help="the providers the lock files below ROOT name, as JSON (the role's list)")
+    group.add_argument("--provider-locks", type=Path, nargs="+", metavar="ROOT",
+                       help="the providers the committed lock files of ROOT (main) and of each further ROOT (only "
+                            "versions of main's providers, at most --max-new-versions each) name, as JSON (the role's list)")
     group.add_argument("--check-providers", nargs=2, type=Path, metavar=("ROOT", "TOOLS"),
                        help="refuse a lock file below ROOT that names a provider TOOLS/providers lacks")
     group.add_argument("--harness-config-diff", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
@@ -1093,6 +1198,8 @@ def main() -> int:
     group.add_argument("--check-maps-patch", nargs=4, type=Path, metavar=("PATCH", "HARNESS_DIR", "ROOT", "LS_FILES"))
     group.add_argument("--cpu-budget", action="store_true",
                        help="print `cpus=N jobs=N test_jobs=N source=...`: the bound for the steps (TASK-118)")
+    parser.add_argument("--max-new-versions", type=int, default=MAX_NEW_VERSIONS,
+                        help="--provider-locks: new versions per provider a root other than the first may add")
     parser.add_argument("--cgroup", help="--cpu-budget: this cgroup path (default: this process's own)")
     parser.add_argument("--cgroup-root", type=Path, default=CGROUP_ROOT)
     parser.add_argument("--jobs", type=int, help="--cpu-budget: concurrent steps set by hand (MERGE_GATE_JOBS)")
@@ -1167,9 +1274,15 @@ def main() -> int:
         print("\n".join(touched))
         return 1 if problems else 0
     if args.provider_locks:
-        locks, problems = provider_locks(args.provider_locks)
+        if args.max_new_versions < 0:
+            print("merge-gate-steps: --max-new-versions must be 0 or more", file=sys.stderr)
+            return 2
+        try:
+            locks, problems = provider_list(args.provider_locks, args.max_new_versions)
+        except (OSError, subprocess.CalledProcessError) as error:
+            locks, problems = {}, [f"the committed lock files cannot be read: {error}"]
         for problem in problems:
-            print(f"merge-gate-steps: PROVIDER {problem}", file=sys.stderr)
+            print(_printable(f"merge-gate-steps: PROVIDER {problem}"), file=sys.stderr)
         if problems:
             return 1
         print(json.dumps([{"host": h, "namespace": n, "type": t, "version": v, "zip": provider_zip(t, v),
@@ -1180,9 +1293,9 @@ def main() -> int:
     if args.check_providers:
         problems, served = check_providers(*args.check_providers, TOOL_OWNER_UID)
         for problem in problems:
-            print(f"merge-gate-steps: PROVIDER {problem}", file=sys.stderr)
+            print(_printable(f"merge-gate-steps: PROVIDER {problem}"), file=sys.stderr)
         for line in served if not problems else []:
-            print(f"merge-gate-steps: provider from the mirror: {line}")
+            print(_printable(f"merge-gate-steps: provider from the mirror: {line}"))
         return 1 if problems else 0
     if args.check_tools:
         problems = check_tools(args.check_tools, TOOLS, TOOL_OWNER_UID)
