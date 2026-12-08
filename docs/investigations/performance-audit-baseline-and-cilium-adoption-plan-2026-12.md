@@ -31,7 +31,7 @@ Read-only audit of the running infrastructure with bounded benchmarks, done from
 file, pod, namespace and process was removed. Raw outputs, exact command lines and the re-run scripts are on
 the workstation in `.local/audit/2026-12-01/` (`hosts-network.md`, `storage-postgres.md`, `tools/`), outside Git.
 
-Marks: **[M]** measured or read from the live system, **[I]** inferred, **[D]** from vendor or project
+Marks: **\[M\]** measured or read from the live system, **\[I\]** inferred, **\[D\]** from vendor or project
 documentation.
 
 ## Verdict
@@ -107,7 +107,7 @@ drive), and was back at 5.3 ms later the same day with the snapshot still there:
 
 ## A. Infrastructure assessment
 
-### Discovered infrastructure [M]
+### Discovered infrastructure \[M\]
 
 | Host | Hardware | Uplink | Runs |
 | --- | --- | --- | --- |
@@ -165,7 +165,7 @@ drive), and was back at 5.3 ms later the same day with the snapshot still there:
 
 ## B. Performance baseline
 
-All figures [M], 2026-12-01, live workloads running. iperf3: 10 s per run. fio 3.39 and iperf3 were unpacked
+All figures \[M\], 2026-12-01, live workloads running. iperf3: 10 s per run. fio 3.39 and iperf3 were unpacked
 into temporary directories, never installed.
 
 ### Network
@@ -263,7 +263,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 - *Component*: PostgreSQL (which holds the secret store and the password vault), the NFS export, every guest,
   k3s etcd snapshots, TrueNAS datasets.
-- *Evidence* [M]: no WAL archiving, dump, cron job or backup tool on the PostgreSQL VMs; `/etc/pve/jobs.cfg`
+- *Evidence* \[M\]: no WAL archiving, dump, cron job or backup tool on the PostgreSQL VMs; `/etc/pve/jobs.cfg`
   empty and no backup storage defined; etcd snapshots (every 12 h, 5 kept) only on each node's own disk; TrueNAS
   has no snapshot, replication, cloud-sync or rsync task. Replication protects against a dead disk, not against
   a bad statement, a bad upgrade or a compromised application.
@@ -282,7 +282,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 **H1 — Inbound packet loss on the `pve-management` network port.**
 
 - *Component*: switch port 5 → cable → Intel I219-LM (e1000e) of `pve-management`.
-- *Evidence* [M]: TCP into the host 0.03 Gbit/s (1,798 retransmits), 0.34 Gbit/s with four streams; out of the
+- *Evidence* \[M\]: TCP into the host 0.03 Gbit/s (1,798 retransmits), 0.34 Gbit/s with four streams; out of the
   host 0.93 Gbit/s with none. UDP into the host: 7.2 % loss at 500 Mbit/s, 2.5 % at 900, 0.01 % at 100; reverse
   0.00 %. The switch counted 438,248 packets sent to the port, the NIC received 407,135: the gap of 31,113
   matches the 31,244 lost datagrams and every NIC error counter stayed at 0, so frames vanish between the
@@ -292,7 +292,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
   through this port; large downloads to the workstation crawl; corosync flaps.
 - *Recommendation*, in order, re-testing after each: replace the cable; move to another switch port; then at
   runtime `ethtool --set-priv-flags <nic> disable-k1 on` and EEE off (a known remedy class for I219 links
-  [I]); then firmware settings. Root cause not determined: the audit was read-only.
+  \[I\]); then firmware settings. Root cause not determined: the audit was read-only.
 - *Benefit*: a usable 1 GbE into the management host and a quiet corosync. *Risk*: low. *Complexity*: low
   (physical). *Downtime*: seconds of link loss per attempt; the cluster keeps quorum with four nodes.
 - *Verify*: `iperf3 -c 192.168.0.10 -t 10` ≥ 0.9 Gbit/s with near-zero retransmits; `iperf3 -u -b 900M` loss
@@ -300,7 +300,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **H2 — TrueNAS: no snapshots, application databases on single disks, mirror 80.7 % full.**
 
-- *Evidence* [M]: no snapshot or replication task; Forgejo's and Nextcloud's own PostgreSQL live on
+- *Evidence* \[M\]: no snapshot or replication task; Forgejo's and Nextcloud's own PostgreSQL live on
   `apps-pool`, one SATA SSD; `fastpool` is one USB SSD; `tank` (mirror 2 × 8 TB) has 1.44 TiB free; `pve-pool`
   is offline with a stale share and a permanent critical alert; boot device is the known USB stick (79 % busy).
 - *Recommendation*: periodic-snapshot tasks on the Forgejo, Nextcloud and application datasets now (free,
@@ -314,14 +314,14 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M1 — The slowest-flushing drive carries the PostgreSQL leader and an etcd member.**
 
-- *Evidence* [M]: `pve-lab`'s DRAM-less NVMe flushes in 4.4 ms (p50) against 0.6 ms on `pve-core` and 1.0 ms on
+- *Evidence* \[M\]: `pve-lab`'s DRAM-less NVMe flushes in 4.4 ms (p50) against 0.6 ms on `pve-core` and 1.0 ms on
   `pve-compute`. On `k3s-server-03` the etcd WAL fsync averages 5.7 ms, the backend-commit median sits in the
   8–16 ms bucket and 1,432 slow applies were logged in 3.5 days (184 and 115 on the others). `pg-02` on that
   drive is the PostgreSQL leader and the DCS leader. That host also has the highest steady I/O pressure
   (0.9 %) and 12 % wear after 6,180 hours.
 - *Recommendation*: (a) a planned Patroni switchover to `pg-01`, and give `pg-01` a higher
   `failover_priority` so the leader prefers the faster drives — cuts a commit from about 5 ms to about 1.5 ms
-  [I]; (b) keep etcd as is for now, it is stable; (c) when hardware is next bought, a drive with power-loss
+  \[I\]; (b) keep etcd as is for now, it is stable; (c) when hardware is next bought, a drive with power-loss
   protection for `pve-lab` fixes both at the root.
 - *Risk*: a switchover interrupts connections for a few seconds; needs approval. *Complexity*: low.
   *Downtime*: seconds. *Verify*: `patronictl list`; flush lag in `pg_stat_replication`; fsync histogram once
@@ -329,7 +329,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M2 — Corosync: one link on the shared LAN, a shortened token, constant retransmits on `pve-core`.**
 
-- *Evidence* [M]: a single knet link on `vmbr0`; `token_coefficient: 125` (default 650) gives a 3,375 ms token
+- *Evidence* \[M\]: a single knet link on `vmbr0`; `token_coefficient: 125` (default 650) gives a 3,375 ms token
   instead of 4,950 ms and is recorded nowhere in the repository; `pve-core` logs about 1,100 "Retransmit List"
   lines per hour since 2026-11-24 with no drop counter moving (cause not determined).
 - *Recommendation*: fix H1 first and re-count. Then restore the default coefficient unless there was a reason
@@ -340,7 +340,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M3 — `pve-compute`: 10 GbE adapter at a constant 85 °C, fan-control unit failing at every boot.**
 
-- *Evidence* [M]: ConnectX-4 Lx at 85 °C for 3.4 days regardless of traffic (driver high-water mark 89 °C,
+- *Evidence* \[M\]: ConnectX-4 Lx at 85 °C for 3.4 days regardless of traffic (driver high-water mark 89 °C,
   critical 105 °C); case fans at 650–720 rpm; the host's `pve-quiet-fans.service` exits with "Unsafe initial
   conditions" at each of the last three boots; the same card in `pve-core` runs at 74 °C. The 740 input errors
   on that switch port all date from 2026-11-25.
@@ -352,7 +352,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M4 — The Kubernetes control plane, the ingress and DNS are not monitored.**
 
-- *Evidence* [M]: no series for etcd, the API server, CoreDNS, Traefik, kubelet health or the scheduler; no
+- *Evidence* \[M\]: no series for etcd, the API server, CoreDNS, Traefik, kubelet health or the scheduler; no
   SMART/NVMe wear series; no LVM thin-pool series; PostgreSQL WAL and checkpoint-timing series are dropped by
   the relabel rule; `track_io_timing` off; `pg_stat_statements` preloaded but never created. The fsync problem
   of M1 was only visible by querying etcd by hand. Details and proposals in section E.7.
@@ -365,7 +365,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M5 — `pve-core` thin pool is overcommitted and nothing watches thin pools.**
 
-- *Evidence* [M]: 932 GB provisioned on an 849 GB pool, 54 % used, mostly four stopped Windows VMs; no
+- *Evidence* \[M\]: 932 GB provisioned on an 849 GB pool, 54 % used, mostly four stopped Windows VMs; no
   autoextend; no metric or alert sees pool data or metadata usage. A full pool suspends `k3s-server-02`, `pg-01`
   and `dns-01` at once. On `pve-compute` the pool metadata volumes are only 112 and 116 MiB (10–13 % used).
 - *Recommendation*: alert on pool data and metadata above 80 % (textfile collector fed by `lvs`, through the
@@ -375,32 +375,32 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 
 **M6 — Turbo Boost is disabled in firmware on `pve-management`.**
 
-- *Evidence* [M]: MSR 0x1a0 bit 38 set, `no_turbo=1`, all threads capped at 2.3 GHz; rated turbo 3.8 GHz [D];
+- *Evidence* \[M\]: MSR 0x1a0 bit 38 set, `no_turbo=1`, all threads capped at 2.3 GHz; rated turbo 3.8 GHz \[D\];
   package peaks at 54 °C. The workstation VM on it is the only OpenTofu and Ansible executor.
 - *Recommendation*: enable turbo in the BIOS at the next reboot of that host. Up to 65 % more single-thread
-  speed for plans, playbooks and the desktop [I]. *Risk*: more heat in a Tiny chassis — watch the temperature.
+  speed for plans, playbooks and the desktop \[I\]. *Risk*: more heat in a Tiny chassis — watch the temperature.
   *Complexity*: low. *Downtime*: one host reboot (workstation and Home Assistant down for minutes).
   *Verify*: `cpupower frequency-info`, `no_turbo=0`.
 
 **M7 — The pod network gives up 12–33 % of the 10 GbE path to VXLAN.**
 
-- *Evidence* [M]: section B: 7.5 / 8.2 / 6.2 Gbit/s pod to pod against 9.1–9.3 Gbit/s VM to VM on the same
+- *Evidence* \[M\]: section B: 7.5 / 8.2 / 6.2 Gbit/s pod to pod against 9.1–9.3 Gbit/s VM to VM on the same
   wire, with the receiving node at 57 % CPU; on the 2.5 GbE path the link is the limit and the overlay costs 3 %.
 - *Impact*: none on today's traffic (the busiest port averages 5 Mbit/s). It matters as the ceiling for the
   future (25 GbE, storage traffic from pods) and as the measured reason for the routing choice in part D.
 - *Recommendation*: Cilium with native routing (part D). *Verify*: the same iperf3 runs after migration,
-  expected ≥ 9 Gbit/s on the 10 GbE path [I] and path MTU 1500.
+  expected ≥ 9 Gbit/s on the 10 GbE path \[I\] and path MTU 1500.
 
 ### Low
 
-| # | Component | Current state and evidence [M] | Recommendation | Benefit | Risk · complexity · downtime | Verify |
+| # | Component | Current state and evidence \[M\] | Recommendation | Benefit | Risk · complexity · downtime | Verify |
 | --- | --- | --- | --- | --- | --- | --- |
 | L1 | Workstation VM 100 | 10 GB RAM, 2.1 GB in swap, 685 k pages swapped out in 3 days; its host has 14.6 GB free; disk `iothread=0` | 16 GB and `iothread=1` at the reboot of M6 (state lives on the workstation: plan must show only those two changes) | no swapping during plans and browser use | low · low · VM restart | `vmstat`, `free` |
 | L2 | `pve-compute` RAM | 26 of 30 GB committed (87 %), KSM already running; `k3s-server-01` has 12 GB and peaks at 5.9 GB; `deploy-runner-01` 4 GB, peaks 0.5 GB; `pg-03` 2 GB while its peers have 4 GB | `k3s-server-01` → 8 GB, `deploy-runner-01` → 2 GB, `pg-03` → 4 GB (equal members: any can lead) | 6 GB of headroom, symmetric PostgreSQL | low · low · one restart per VM | host `MemAvailable` |
 | L3 | Guest CPU model | every Linux VM is `x86-64-v2-AES`: no AVX/AVX2/BMI/PCID in guests; four of five hosts are x86-64-v3, `pve-infra` (no AVX) runs only containers | `x86-64-v3` for the k3s and PostgreSQL VMs through the module default; keep v2 where a guest may land on `pve-infra` | faster crypto, compression and checksums in Go and PostgreSQL; not measured, guest CPU averages 1–9 % | low (cold moves between the four hosts still work) · low · VM restart | `/proc/cpuinfo` flags |
 | L4 | virtio NIC queues | single queue on 4–12 vCPU guests; not a limit today (9.2 Gbit/s, busiest vCPU 29–56 %) | `queues = vCPUs` on the k3s servers and `storage-01`, **before** the Cilium baseline so both runs use the same layout | spreads receive work; headroom for eBPF | low · low · VM restart | `ethtool -l eth0` |
 | L5 | Guest NIC `firewall=1` | the Proxmox firewall is disabled cluster-wide, yet every guest gets a firewall bridge and veth pair that filter nothing | choose: turn the firewall on with rules (a network decision), or set `firewall = false` in the modules | one hop less per packet, or actual filtering | low · low · NIC re-plug per guest | `bridge link` |
-| L6 | NVMe power saving | APST on everywhere; on the idle 990 PRO behind `storage-01` a sync write takes 19.8 ms after a 150–500 ms pause against 0.95 ms back to back | `nvme_core.default_ps_max_latency_us=0` on `pve-compute` (kernel parameter, through Ansible); power draw is not a concern here | NFS sync-write p50 from about 20 ms to about 1 ms for sparse writers [I] | low · low · host reboot | fio idle-gap test in `tools/bench-idle.sh` |
+| L6 | NVMe power saving | APST on everywhere; on the idle 990 PRO behind `storage-01` a sync write takes 19.8 ms after a 150–500 ms pause against 0.95 ms back to back | `nvme_core.default_ps_max_latency_us=0` on `pve-compute` (kernel parameter, through Ansible); power draw is not a concern here | NFS sync-write p50 from about 20 ms to about 1 ms for sparse writers \[I\] | low · low · host reboot | fio idle-gap test in `tools/bench-idle.sh` |
 | L7 | Kingston NV1 on `pve-core` | sustained sequential write collapses to 209 MB/s; 4k random write p99.9 72 ms; 28 % wear after 47 TB | nothing now; do not place write-heavy guests there; first candidate for replacement | – | – | wear series once SMART is scraped |
 | L8 | Metrics and logs on a node disk | VictoriaMetrics and Loki on `local-path` on `k3s-server-01`, beside the etcd leader's WAL; lost with the VM | acceptable today (245 MB); move to `nvme-shared` only if history must survive a node rebuild | – | – | – |
 | L9 | Authentik connection churn | 248,921 PostgreSQL sessions in 3.5 days, each a 7–14 ms TLS handshake | persistent connections (`AUTHENTIK_POSTGRESQL__CONN_MAX_AGE`) | fewer handshakes, lower login latency | low · low · pod restart | `pg_stat_database.sessions` rate |
@@ -414,7 +414,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
   for a 10 Gbit/s link), `pve-management`'s Gen4 NVMe on a Gen3 platform. No AER, MCE or SMART error anywhere.
 - **I2 — TCP reordering between VMs on the 10 GbE path**: 14 k–106 k retransmits per 10 s run, none of them
   loss (no drop counter moves), throughput unaffected; probably transmit-queue selection on mlx5 combined with
-  vhost thread migration [I]. Expect the same numbers in every later pod test and do not blame the CNI.
+  vhost thread migration \[I\]. Expect the same numbers in every later pod test and do not blame the CNI.
 - **I3 — Leftovers**: PostgreSQL 17 directory and packages on each member (1.4 GB), a 5.3 GB dump filling
   `pve-compute`'s root to 68 %, three pending package upgrades on every node, containers never trim, the
   stopped Windows VMs carry a CPU affinity that names CPUs `pve-core` does not have.
@@ -429,7 +429,7 @@ Reproduce: `tools/bench.sh <dir> <size> <runtime> <fio-root>` on the workstation
 No blocker was found. Cilium **1.20.5** (current stable, released 2026-11-17) replaces Flannel, the k3s network
 policy controller and, in a second step, kube-proxy. Traefik, ServiceLB and kube-vip stay.
 
-### Compatibility [M/D]
+### Compatibility \[M/D\]
 
 | Requirement | Found | Result |
 | --- | --- | --- |
@@ -441,10 +441,10 @@ policy controller and, in a second step, kube-proxy. Traefik, ServiceLB and kube
 | Pod and service CIDRs | `10.42.0.0/16` (one /24 per node), `10.43.0.0/16`; no overlap with the LAN | keep both |
 | Node topology | three nodes on one L2 segment, no router between them | native routing possible without touching pfSense |
 | API endpoint for the agent | k3s' local load balancer listens on `127.0.0.1:6444` on every server | `k8sServiceHost` without depending on the shared address |
-| Ingress and load balancing | Traefik DaemonSet, `externalTrafficPolicy: Local`, shared address as an `externalIP`, ServiceLB host ports | supported by the eBPF service implementation [D]; to prove in the rehearsal |
+| Ingress and load balancing | Traefik DaemonSet, `externalTrafficPolicy: Local`, shared address as an `externalIP`, ServiceLB host ports | supported by the eBPF service implementation \[D\]; to prove in the rehearsal |
 | Existing policies | 4 `NetworkPolicy` objects (Argo CD chart) | enforced natively by Cilium |
 | External dependencies | PostgreSQL `.60`, NFS `.50`: reached from pods through masquerading to the node address, as today | unchanged; PostgreSQL's `pg_hba` already expects node addresses |
-| Resources | agent ≈ 150–300 MB per node [D]; nodes have 1.7–5.7 GB available at their 7-day minimum | ok; `k3s-server-03` (6 GB) is the tightest |
+| Resources | agent ≈ 150–300 MB per node \[D\]; nodes have 1.7–5.7 GB available at their 7-day minimum | ok; `k3s-server-03` (6 GB) is the tightest |
 | `inotify` limits | 128 instances | raise in the role (L11) |
 | Conflicts | none: no service mesh, no MetalLB, no other policy engine | – |
 
@@ -528,7 +528,7 @@ etcd-expose-metrics: true       # M4, independent of Cilium
 ```
 
 `cluster-cidr` and `service-cidr` stay. With Flannel off, k3s uses the standard CNI directories, which are
-Cilium's defaults [D]; to confirm in the rehearsal.
+Cilium's defaults \[D\]; to confirm in the rehearsal.
 
 ### Migration strategy
 
@@ -543,7 +543,7 @@ Cilium's defaults [D]; to confirm in the rehearsal.
 
 **Recommended: in place, one window.** The rebuild is not cleaner here, because the role is already
 declarative — a rebuilt node and a converted node end up with the same files — and it is riskier, because not
-all state is outside the cluster [M]:
+all state is outside the cluster \[M\]:
 
 - **The secret store itself runs in k3s** (Phase, database on the shared PostgreSQL). Every `*-deploy` target
   reads its secrets from it, so a rebuild needs the age recovery bundle first.
@@ -604,7 +604,7 @@ about 5 minutes. After the snapshots are deleted: role back to `k3s_cni: flannel
 - Every probe of the "Service health" dashboard green; a LAN-only name refuses a non-LAN client (client address
   preserved); the shared address answers from each server in turn (`kube-vip` takeover).
 - A pod reaches PostgreSQL at `.60` and writes to an `nvme-shared` volume.
-- Section B re-run: pod ↔ pod on the 10 GbE path ≥ 9 Gbit/s expected [I], path MTU 1472 bytes of payload, DNS
+- Section B re-run: pod ↔ pod on the 10 GbE path ≥ 9 Gbit/s expected \[I\], path MTU 1472 bytes of payload, DNS
   and latency no worse; etcd fsync and API latency unchanged.
 - Hubble shows flows between namespaces, to PostgreSQL and DNS; the drop metric is flat.
 
@@ -708,7 +708,7 @@ Recommended order; each numbered item can be measured on its own.
    - Jumbo frames: 10 GbE is reached at MTU 1500 with ≤ 20 % of one core; a flat network with Wi-Fi and
      consumer NICs is the wrong place for a second MTU.
    - RDMA/RoCE: both ConnectX-4 Lx support it, but nothing speaks RDMA, only two hosts have such a card and the
-     switch lists no PFC/DCB [D].
+     switch lists no PFC/DCB \[D\].
    - SR-IOV and PCI passthrough of NICs: guests already reach line rate through virtio; it would end portability.
    - Ceph, NVMe over Fabrics, a dedicated storage network: 85 MB of shared files and idle disks.
    - A PostgreSQL connection pooler, hugepages, CPU pinning, NUMA settings (single-node topology), more
@@ -739,7 +739,7 @@ Recommended order; each numbered item can be measured on its own.
   retransmit stream on `pve-core` (M2), the VM-path reordering (I2), why turbo is off.
 - **Not measured**: an authenticated query round trip and real commit latency over the PostgreSQL address;
   per-statement statistics (extension absent); `pg_test_fsync` on the leader; the effect of NIC queues,
-  x86-64-v3, the firewall flag, native routing and kube-proxy replacement — all estimates marked [I] until the
+  x86-64-v3, the firewall flag, native routing and kube-proxy replacement — all estimates marked \[I\] until the
   rehearsal and the post-migration run.
 - **History is short**: host metrics cover 3.4 days (since the last reboots), guest metrics 13 days.
 - **Assumptions to confirm in the rehearsal**: k3s uses the standard CNI directories once Flannel is off;

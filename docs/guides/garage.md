@@ -236,7 +236,7 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 | NetBox (chart 8.3.107) | images and attachments: none in use | django-storages S3: unverified | nothing to move; revisit if NetBox gets attachments |
 | Wiki.js (chart wiki 3.5.0) | pages and assets in `doku-pg` | storage targets: unverified for 3.x | nothing to move; a backup target belongs to TASK-070/TASK-088 |
 | Renovate (CronJob) | its cache, the pod's lifetime | an S3 repository cache: unverified | nothing to move (a cache) |
-| Nextcloud (TrueNAS catalog app) | files on `tank/nextcloud/data` | S3 primary storage exists but cannot be switched for an existing installation [unverified] | stays; TASK-074 moves only its database |
+| Nextcloud (TrueNAS catalog app) | files on `tank/nextcloud/data` | S3 primary storage exists but cannot be switched for an existing installation \[unverified\] | stays; TASK-074 moves only its database |
 | Vaultwarden, Home Assistant, media backups | local disks (`/var/lib/vaultwarden`, the VM, the workstation) | not assessed | stay: recovery-critical or not object stores; candidates for TASK-070's copies |
 | OpenTofu state | local on the workstation | the S3 backend exists | stays: remote state is deliberately postponed ([handoff](/docs/handoff)) |
 | `ansible/roles/garage` (Garage 2.4.1, deleted CT209) | nothing (the guest is gone) | — | retire, TASK-075 |

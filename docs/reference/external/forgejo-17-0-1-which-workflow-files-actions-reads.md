@@ -30,7 +30,7 @@ behaviour below. Forgejo version from the
 
 ## Endpoint or function
 
-`actions.ListWorkflows(commit)` and `actions.IsWorkflow(path)` in `modules/actions/workflows.go` — [verified: source]
+`actions.ListWorkflows(commit)` and `actions.IsWorkflow(path)` in `modules/actions/workflows.go` — \[verified: source\]
 
 - `ListWorkflows` tries `.forgejo/workflows`, `.gitea/workflows`, `.github/workflows` in that order and uses the
   **first one that exists**, even if it holds no workflow. A repository without `.forgejo/workflows` falls back to the

@@ -14,9 +14,9 @@ All notable changes to the `doku.infra` collection. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 A release is the Git tag `v<version>` on `main` (see README, "Release").
 
-## [Unreleased]
+## \[Unreleased\]
 
-## [0.1.0]
+## \[0.1.0\]
 
 ### Added
 

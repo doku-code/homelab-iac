@@ -430,9 +430,9 @@ pushed twice, so the previous image stays in the registry as it was.
 
 ## SDK releases: first setup (TASK-113)
 
-The lead's, in this order. **[operator]** marks a step that needs the operator's word.
+The lead's, in this order. **\[operator\]** marks a step that needs the operator's word.
 
-1. **Revoke the old token [operator]**: the token behind `PACKAGE_PUBLISH_USER` / `PACKAGE_PUBLISH_TOKEN` reached every
+1. **Revoke the old token \[operator\]**: the token behind `PACKAGE_PUBLISH_USER` / `PACKAGE_PUBLISH_TOKEN` reached every
    CI job of the SDK repositories (Forgejo hands every secret to every non-fork job). Its owner revokes it (user
    settings → Applications), then the lead deletes both secrets wherever they exist (organization doku-automation and
    each SDK repository, Settings → Actions → Secrets). Check, with a token that can read them:
@@ -470,7 +470,7 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
    ```
 
    Pass: each prints `"v*"` with exactly the operator's account and no team.
-4. **The new token [operator]**: a token with `write:package` only, of the account that publishes (a dedicated one
+4. **The new token \[operator\]**: a token with `write:package` only, of the account that publishes (a dedicated one
    is better: the scope covers every package of its owners), stored in Phase as `PACKAGE_UPLOAD_USER` /
    `PACKAGE_UPLOAD_TOKEN` under `/forgejo-packages`, never printed.
 5. **Merge the three SDK branches** `fix/trusted-publish` through pull requests in their repositories: `ci` passes,

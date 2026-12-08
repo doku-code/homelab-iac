@@ -14,7 +14,7 @@ All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/)
 as described in the README.
 
-## [Unreleased]
+## \[Unreleased\]
 
 ### Planned
 
@@ -22,7 +22,7 @@ as described in the README.
   version range in both modules, so consumers can upgrade the provider without a module release. It is a major
   release because it changes the provider constraint consumers resolve against.
 
-## [1.2.0] - 2026-12-05
+## \[1.2.0\] - 2026-12-05
 
 ### Added
 
@@ -42,7 +42,7 @@ as described in the README.
   offers `snippets` (needs a further optional module input); (c) an image that ships the agent, preferable if an
   image pipeline is built anyway.
 
-## [1.1.0] - 2026-12-04
+## \[1.1.0\] - 2026-12-04
 
 ### Added
 
@@ -52,7 +52,7 @@ as described in the README.
   descriptions over 8192 UTF-8 bytes (stricter than the Proxmox VE limit of 8 KiB characters). Mocked tests cover
   the null default, a multi-line override and the size limit at 8192/8193 bytes (ASCII and multi-byte).
 
-## [1.0.0] - 2026-12-04
+## \[1.0.0\] - 2026-12-04
 
 ### Added
 

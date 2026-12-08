@@ -360,7 +360,7 @@ Every command runs at the workstation. MinIO is reached through
    https://s3.doku-lab.net/plane-uploads/x`, shows `access-control-allow-origin: https://plane.doku-lab.net` and
    only that origin; the same with `Origin: https://example.org` answers `HTTP 403` (a failed preflight: the browser
    refuses the request; Garage's error answer itself carries `access-control-allow-origin: *`, which grants nothing
-   on a 403) [verified live, 2026-12-05].
+   on a 403) \[verified live, 2026-12-05\].
 4. **The mirror and its alert**: the CronJob exists, suspended (step 1). Prove the alert path once while Garage is
    still empty: `kubectl --context doku-lab -n plane create job --from=cronjob/plane-objects-mirror
    plane-objects-mirror-alert-test`; its log ends with `the source garage … is empty`, the Job fails and
@@ -377,7 +377,7 @@ Every command runs at the workstation. MinIO is reached through
    --direction to-garage --allow-empty` records `0 objects` on both sides, steps 7 and 8 have nothing to do, and
    after the switch the upload of step 12 comes before the mirror's first run (it fails on an empty Garage).
 6. **Maintenance note**: tell the operator (the only person uploading) not to upload or delete attachments until
-   step 11; the program's automation writes work items and comments, no files [inferred from `scripts/plane_api.py`].
+   step 11; the program's automation writes work items and comments, no files \[inferred from `scripts/plane_api.py`\].
 7. **Copy**: `… make plane-objects-copy PLANE_OBJECTS_APPROVED=yes` prints `minio -> garage: N copied (…), 0 already
    identical, … 0 failed; report .local/plane-objects/copy-to-garage-….json`. A failure exits 1: run it again.
 8. **Verify**: `… make plane-objects-verify` prints `N of N objects identical (…), 0 different`, exit 0, with the N of

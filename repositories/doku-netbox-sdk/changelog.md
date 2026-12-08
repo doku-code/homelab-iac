@@ -13,7 +13,7 @@ editor: markdown
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the package uses [Semantic Versioning](https://semver.org/).
 
-## [0.2.1] - 2026-12-04
+## \[0.2.1\] - 2026-12-04
 
 No hardware address in any output, and a supported way to extend a plan (TASK-061 follow-up). Backwards
 compatible: the plan file format is unchanged (`doku-netbox-plan/1`).
@@ -68,7 +68,7 @@ compatible: the plan file format is unchanged (`doku-netbox-plan/1`).
   with which PyYAML shortens a quoted line, is shortened as an address.
 - An IPv6 address whose groups have two hex digits (`2001:db8:10:20:30:40:50:60`) is no longer taken for one.
 
-## [0.2.0] - 2026-12-04
+## \[0.2.0\] - 2026-12-04
 
 Leases of fixed slots for disposable machines (TASK-061), and the allocation check of a plan JSON from any path.
 
@@ -115,7 +115,7 @@ Leases of fixed slots for disposable machines (TASK-061), and the allocation che
   `lease show --lease-id` before using a slot. Lease ids are not secrets. See the README.
 - `Planner.ensure` takes the caller's read of an object (`current`), so a plan's `before` is that read.
 
-## [0.1.0] - 2026-12-04
+## \[0.1.0\] - 2026-12-04
 
 First release, extracted from the NetBox reconciliation of homelab-iac (`scripts/netbox-sync.py`, ADR-016,
 ADR-018) and the Windmill `next_free` script.

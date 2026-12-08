@@ -29,15 +29,15 @@ What the boot disk change and the apps move of 2026-12-06/07 showed about calls 
 JSON-RPC 2.0 over the WebSocket `/api/current`, the transport the repository's TrueNAS tools use. Observed behaviour:
 
 - `boot-pool` is not in `pool.query`'s answer; `boot.get_state` is its own call. The exporter's pool metrics therefore
-  do not cover the boot disk. [observed: project, 2026-12-07]
+  do not cover the boot disk. \[observed: project, 2026-12-07\]
 - `boot.attach` rewrites the firmware's first boot entry to the new disk's EFI partition at once, before any reboot.
-  [observed: project]
-- `boot.detach` takes the vdev's partition name (for example `sdf3`), not the disk name (`sdf`). [observed: project]
-- `app.update` leaves a stopped app stopped (changing host paths does not start it). [observed: project]
+  \[observed: project\]
+- `boot.detach` takes the vdev's partition name (for example `sdf3`), not the disk name (`sdf`). \[observed: project\]
+- `app.update` leaves a stopped app stopped (changing host paths does not start it). \[observed: project\]
 - `docker.update {"pool": "<new pool>", "migrate_applications": true}` moves the apps and removes the old pool's
-  `ix-apps` dataset itself. [observed: project]
+  `ix-apps` dataset itself. \[observed: project\]
 - `filesystem.get` through `core.download` reads the EFI variables under `/sys/firmware/efi/efivars` (how the boot
-  entries were checked without a shell). [observed: project]
+  entries were checked without a shell). \[observed: project\]
 
 ## Parameters
 

@@ -30,7 +30,7 @@ administrator's. Read from the documentation tree of the tag v2.8.0 and, for Gra
 
 ## Widgets of the dashboard's services
 
-| Service | Native widget | Credential the widget needs (rows marked [unverified] were not re-read) | Appropriate without a privileged credential? |
+| Service | Native widget | Credential the widget needs (rows marked \[unverified\] were not re-read) | Appropriate without a privileged credential? |
 |---|---|---|---|
 | AdGuard Home | `adguard` | web interface username and password | No: AdGuard Home has no read-only user |
 | Argo CD | `argocd` | API token; the docs recommend a local account with the `apiKey` capability and `role:readonly` | Yes, with a new read-only account (lead creates it) |
@@ -38,14 +38,14 @@ administrator's. Read from the documentation tree of the tag v2.8.0 and, for Gra
 | Forgejo (`gitea`) | `gitea` | API token with notification, repository and issue read permissions | Yes, a scoped read-only token of a bot account (lead creates it) |
 | Grafana | `grafana` | username and password; calls `/api/admin/stats` | No: the statistics endpoint needs a server administrator |
 | Home Assistant | `homeassistant` | long-lived access token of a user | No: a token acts as its user on the whole API |
-| Jellyfin | `jellyfin` | API key (server-wide, administrator) [unverified] | No; the sidecar already shows the sessions |
+| Jellyfin | `jellyfin` | API key (server-wide, administrator) \[unverified\] | No; the sidecar already shows the sessions |
 | Nextcloud | `nextcloud` | username and password, or the `NC-Token` (serverinfo token set by the administrator) | Yes with the `NC-Token` only (read-only server information) |
-| pfSense | `pfsense` | the pfSense REST API package and a login [unverified] | No: it means installing a package on the router |
-| Proxmox VE | `proxmox` | API token [unverified] | The sidecar's PVEAuditor token would do; the node cards already show more |
-| Proxmox Backup Server | `proxmoxbackupserver` | API token [unverified] | TASK-127 |
-| qBittorrent | `qbittorrent` | web login (full control) [unverified] | No; the sidecar already shows the transfer graph |
-| Radarr, Sonarr, Prowlarr, Seerr | `radarr`, `sonarr`, `prowlarr`, `seerr` | the application's API key (administrator) [unverified] | No |
-| TrueNAS | `truenas` | API key [unverified] | No: the dashboard reads the NAS from the monitoring stack, never its API |
+| pfSense | `pfsense` | the pfSense REST API package and a login \[unverified\] | No: it means installing a package on the router |
+| Proxmox VE | `proxmox` | API token \[unverified\] | The sidecar's PVEAuditor token would do; the node cards already show more |
+| Proxmox Backup Server | `proxmoxbackupserver` | API token \[unverified\] | TASK-127 |
+| qBittorrent | `qbittorrent` | web login (full control) \[unverified\] | No; the sidecar already shows the transfer graph |
+| Radarr, Sonarr, Prowlarr, Seerr | `radarr`, `sonarr`, `prowlarr`, `seerr` | the application's API key (administrator) \[unverified\] | No |
+| TrueNAS | `truenas` | API key \[unverified\] | No: the dashboard reads the NAS from the monitoring stack, never its API |
 | Any PromQL value | `prometheusmetric` | none (a URL and queries) | Yes; it would read VictoriaMetrics like the sidecar does |
 | Garage, Headlamp, Hubble, NetBox, OpenProject, Phase, Renovate, Vaultwarden, Windmill, Wiki.js, PostgreSQL, k3s | none | | |
 

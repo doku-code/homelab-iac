@@ -31,8 +31,8 @@ other sources: every VM silently drops out of the run. This page records the set
 
 | Setting | Environment / ini | Default | Effect |
 |---------|-------------------|---------|--------|
-| `INVENTORY_ANY_UNPARSED_IS_FAILED` | `ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED`; `[inventory] any_unparsed_is_failed` | false | true: any one source that no plugin parses is a fatal error [verified: source] |
-| `INVENTORY_UNPARSED_IS_FAILED` | `ANSIBLE_INVENTORY_UNPARSED_FAILED` (no `_IS_`); `[inventory] unparsed_is_failed` | false | true: fatal only when *every* source fails, so it does not catch one lost source among three [verified: source] |
+| `INVENTORY_ANY_UNPARSED_IS_FAILED` | `ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED`; `[inventory] any_unparsed_is_failed` | false | true: any one source that no plugin parses is a fatal error \[verified: source\] |
+| `INVENTORY_UNPARSED_IS_FAILED` | `ANSIBLE_INVENTORY_UNPARSED_FAILED` (no `_IS_`); `[inventory] unparsed_is_failed` | false | true: fatal only when *every* source fails, so it does not catch one lost source among three \[verified: source\] |
 
 ## Usage example
 
@@ -42,7 +42,7 @@ ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True ansible-playbook -i netbox.yml -i 
 
 With an `nb_inventory` source whose endpoint does not resolve and a static source beside it: exit 1, "Failed to parse
 inventory with 'auto' plugin", no play runs. Without the setting: exit 0, the same text as a `[WARNING]`, and the
-play runs on the static hosts only [observed: project, 2026-12-08].
+play runs on the static hosts only \[observed: project, 2026-12-08\].
 
 ## Known limitations
 

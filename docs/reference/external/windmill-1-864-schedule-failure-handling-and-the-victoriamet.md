@@ -57,15 +57,15 @@ A 2xx status with no body on success (the documentation names no code); parse er
 
 - A schedule's error handler ("add a special script or flow to execute in case of an error") is an **Enterprise
   Edition** feature: "Schedule error handler is an Enterprise Edition feature."
-  [verified: https://www.windmill.dev/docs/core_concepts/scheduling, 2026-12-04]
+  \[verified: https://www.windmill.dev/docs/core_concepts/scheduling, 2026-12-04\]
 - The deployed image is `ghcr.io/windmill-labs/windmill:1.864.1` (`services/windmill/compose.yml`), the Community
-  Edition: no `on_failure` on the schedule. [observed: project]
+  Edition: no `on_failure` on the schedule. \[observed: project\]
 - The workspace error handler is documented with a `schedule_path` argument; the page does not say it is available
-  in the Community Edition. [unverified]
+  in the Community Edition. \[unverified\]
 - Hence the script reports itself: `wmill.get_state()` / `wmill.set_state(value)` keep a value across runs of the
-  same script (a resource of type `state`) [verified: PyPI `wmill` README and the Windmill docs]; whether the state
-  is separate per schedule is not documented [unverified]. `WM_SCHEDULE_PATH` is set in a job a schedule started
-  [inferred: Windmill's job environment variables]; a manual run has none and pushes nothing.
+  same script (a resource of type `state`) \[verified: PyPI `wmill` README and the Windmill docs\]; whether the state
+  is separate per schedule is not documented \[unverified\]. `WM_SCHEDULE_PATH` is set in a job a schedule started
+  \[inferred: Windmill's job environment variables\]; a manual run has none and pushes nothing.
 
 ## Windmill: queued and running jobs of a script
 
@@ -83,9 +83,9 @@ migration the lead starts `f/plane/reconcile` by hand and checks that this call 
 per line); a line without a timestamp gets "the current timestamp ... during data ingestion". The documentation does
 not name the success status (the code accepts any 2xx; urllib raises for 4xx and 5xx), and warns that import APIs
 "may not return parsing errors to the client" (`vm_rows_invalid_total` counts them).
-[verified: https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/, "How to import data in
-Prometheus exposition format", 2026-12-04] No credential in this deployment (port 8428 on `infra-observability-01`,
-admitted by its firewall for the workstation, the edge pair and the k3s servers). [observed: project]
+\[verified: https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/, "How to import data in
+Prometheus exposition format", 2026-12-04\] No credential in this deployment (port 8428 on `infra-observability-01`,
+admitted by its firewall for the workstation, the edge pair and the k3s servers). \[observed: project\]
 
 ## Known limitations
 

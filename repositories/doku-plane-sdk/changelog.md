@@ -13,7 +13,7 @@ editor: markdown
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the package uses [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - 2026-12-04
+## \[0.3.0\] - 2026-12-04
 
 The collaborative multi-agent model (TASK-063, design revision 2). Workers work offline on a mirror and an outbox;
 only the broker, on the orchestrator's account, holds the key. Orchestrator operations work across projects.
@@ -161,7 +161,7 @@ the Plane CE v1.5.1 source (`docs/plane-api.md`, section 0.3.0, live checks 13â€
 
 No plan or result JSON shape changed: `PLAN_FORMAT` and `RESULT_FORMAT` stay `/2`.
 
-## [0.2.0] - 2026-12-04
+## \[0.2.0\] - 2026-12-04
 
 Orchestration capabilities (TASK-063): the board, guarded transitions, ownership policies and a planned demo
 cleanup, verified against the Plane CE v1.5.1 source (see `docs/plane-api.md`, section 0.2.0, and its live checks).
@@ -217,7 +217,7 @@ cleanup, verified against the Plane CE v1.5.1 source (see `docs/plane-api.md`, s
   `Destructive` and that no other module sends a raw DELETE. A DELETE is never retried after a 5xx.
 - Key-leak tests extended to the event, archive and demo-cleanup paths.
 
-## [0.1.0] - 2026-12-04
+## \[0.1.0\] - 2026-12-04
 
 First release (TASK-056, part 1): a client for the public API of Plane Community Edition v1.5.1 and a generic,
 idempotent one-way synchronisation of work items.

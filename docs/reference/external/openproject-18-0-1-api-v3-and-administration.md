@@ -36,7 +36,7 @@ SHA-256 of `openapi-spec.yml`. Nothing here was run against a live instance.
 
 ## Endpoint or function
 
-Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` [verified: source]:
+Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` \[verified: source\]:
 
 | Use | Method and path |
 |---|---|
@@ -59,18 +59,18 @@ Every path below is in `OP:docs/api/apiv3/openapi-spec.yml` [verified: source]:
   maximum page size defaults to 1000 (`OPENPROJECT_APIV3__MAX__PAGE__SIZE`).
 - **Filters**: JSON `[{"<name>": {"operator": "<op>", "values": [...]}}]`. Names come from the model's key through
   `API::Utilities::PropertyNameConverter`: `_id` is dropped and the rest camel-cased (`label_id` becomes `label`,
-  `status_id` becomes `status`, `cf_12` becomes `customField12`) [verified: source,
-  `OP:lib/api/utilities/property_name_converter.rb`]. Filters combine with AND only.
+  `status_id` becomes `status`, `cf_12` becomes `customField12`) \[verified: source,
+  `OP:lib/api/utilities/property_name_converter.rb`\]. Filters combine with AND only.
 - **Saved query body**: `name`, `public`, `filters[]` as filter instances (`_links.filter`, `_links.operator` as
   `/api/v3/queries/operators/<op>`, `_links.values` for object values or `values` for literals), and `_links`
   `project` (null for global), `columns`, `sortBy` (`/api/v3/queries/sort_bys/<attr>-<asc|desc>`) and `groupBy`.
-  The create schema says "There are additional properties not mentioned here" [verified: source,
-  `components/schemas/query_create_form.yml`]. The tool posts to `/queries/form` first [inferred] and creates
+  The create schema says "There are additional properties not mentioned here" \[verified: source,
+  `components/schemas/query_create_form.yml`\]. The tool posts to `/queries/form` first \[inferred\] and creates
   nothing if the form reports validation errors. The operator's id is percent-encoded in its link, as the API's own
   links carry it (`%3D`, `%21%2A`, `%2A`, `%3Et-`): `=`, `!*` and `*` are also taken raw, `>t-` is not (422
   `ResourceTypeMismatch`: "a link like '/api/v3/queries/operators/:id' is expected"). `GET /api/v3/queries/operators`
-  is a 404; `GET /api/v3/queries/filter_instance_schemas/<filter>` lists a filter's operators [verified: live,
-  2026-12-07].
+  is a 404; `GET /api/v3/queries/filter_instance_schemas/<filter>` lists a filter's operators \[verified: live,
+  2026-12-07\].
 
 ## Request
 
@@ -99,7 +99,7 @@ status and this identifier.
 
 ## Known limitations
 
-- **Checked after the review of 2026-12-05** [verified: source or specification as named; not yet a live call]:
+- **Checked after the review of 2026-12-05** \[verified: source or specification as named; not yet a live call\]:
   - Status: API v3 reads `category`, `isDefault`, `excludedFromTotals`, `isClosed`, `isReadonly`, `color`,
     `position` (`components/schemas/status_model.yml`): the plan compares the first three with `structure.yaml`.
   - Schema properties of a text custom field carry `minLength`/`maxLength`; no property exposes a regular expression
@@ -138,7 +138,7 @@ status and this identifier.
     `message#…`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros, `@` and `#`
     mentions; "preceding them with a bang `!` … will prevent linking". The format is GitHub-flavoured CommonMark
     "with additional HTML for e.g. mentions".
-- **No write API** for statuses, types, roles, workflows or custom fields [verified: source, the GET-only paths].
+- **No write API** for statuses, types, roles, workflows or custom fields \[verified: source, the GET-only paths\].
 - **The Rails console is documented as an administration interface.** `OP:docs/installation-and-operations/operation/control/README.md`
   ("Process control") says: "Launch an interactive console to directly interact with the underlying Ruby on Rails
   application". For Kubernetes it gives `kubectl exec -it {POD_ID} -- bash -c "RAILS_ENV=production bundle exec rails console"`.
@@ -146,7 +146,7 @@ status and this identifier.
   incoming-mail page changes a setting with `bundle exec rails runner "Setting.mail_suffix_separators = ''"`, and
   restoring a deleted project runs code in `openproject run console`. The models behind it are internal and change
   between versions, so DokuLab does not write its structure through it (review of 2026-12-05).
-- **18.0 models** [verified: source]:
+- **18.0 models** \[verified: source\]:
   - `Status.category` is an enum: `to_do`, `in_progress` or `closed`. API v3 shows `category` and derives
     `isClosed` from it.
   - A `Type` has variants. Its default variant holds a named `Workflow` and a `FormConfiguration`.

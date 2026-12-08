@@ -48,10 +48,10 @@ Every statement about Forgejo carries one of these marks:
 
 | Mark | Source |
 |---|---|
-| **[docs]** | forgejo.org/docs/v17.0 |
-| **[source]** | the Forgejo code at v17.0.1, with the file named |
-| **[live-read]** | already observed live in an earlier reference |
-| **[verify live]** | not established; for the lead to check |
+| **\[docs\]** | forgejo.org/docs/v17.0 |
+| **\[source\]** | the Forgejo code at v17.0.1, with the file named |
+| **\[live-read\]** | already observed live in an earlier reference |
+| **\[verify live\]** | not established; for the lead to check |
 
 ## Findings
 
@@ -79,12 +79,12 @@ describes the intended placement, not the live one.
 
 | Runner | Host | Size, slots, per job | Isolation | Network reach of a job | What its jobs see |
 |---|---|---|---|---|---|
-| ci-runner-01 (VM 303, .33), **the only CI runner live** | pve-compute | 4 vCPU, 6 GiB. Slots: 2 on 2026-12-04 (baseline); 3 by TASK-078's formula if that configuration is applied ([verify live]). Per job, by that configuration: 2 CPU, 2 GiB, 4096 pids, 1 h | Rootful Podman, non-privileged containers; one image store for every registration. Whether the running configuration is TASK-078's (`ci-jobs.slice`, digest-pinned labels, socket only for `publish`) or the earlier one, in which any validation job could mount the Podman socket (baseline): [verify live] | LAN unrestricted (the egress filter would cover only pool hosts) | Every registration: homelab-iac (public, fork pull requests), doku-automation and doku-platform (fork pull requests), the private Homelab repositories, and the publication label when it is on. So every secret of homelab-iac, including `REGISTRY_PUBLISH_*` [docs, source], the organizations' secrets ([verify live]) and a task token that writes its own repository (§3) |
+| ci-runner-01 (VM 303, .33), **the only CI runner live** | pve-compute | 4 vCPU, 6 GiB. Slots: 2 on 2026-12-04 (baseline); 3 by TASK-078's formula if that configuration is applied (\[verify live\]). Per job, by that configuration: 2 CPU, 2 GiB, 4096 pids, 1 h | Rootful Podman, non-privileged containers; one image store for every registration. Whether the running configuration is TASK-078's (`ci-jobs.slice`, digest-pinned labels, socket only for `publish`) or the earlier one, in which any validation job could mount the Podman socket (baseline): \[verify live\] | LAN unrestricted (the egress filter would cover only pool hosts) | Every registration: homelab-iac (public, fork pull requests), doku-automation and doku-platform (fork pull requests), the private Homelab repositories, and the publication label when it is on. So every secret of homelab-iac, including `REGISTRY_PUBLISH_*` \[docs, source\], the organizations' secrets (\[verify live\]) and a task token that writes its own repository (§3) |
 | ci-runner-02 (VM 304, .34) | **not deployed** (TASK-078 blocked: egress filter, node) | planned 4 vCPU, 5 GiB, 2 slots | — | — | — |
 | deploy-runner-01 (VM 302) | pve-compute | 6 vCPU, 4 GiB; 1 slot, host mode | Host execution | Proxmox API | Deployment credentials (ADR-014): **excluded** |
 | Workstation (today's gate) | mgmt-control-01 | 12 CPUs, 9 GB; the gate's drop-in caps it at 5 CPUs | systemd sandbox above | Internet; this host and the site denied | Nothing: `ProtectHome`, no token |
 
-**Nodes.** pve-compute has 32 threads and 30 GiB, with 5 GiB free on 2026-12-04 ([verify live] today). pve-lab is
+**Nodes.** pve-compute has 32 threads and 30 GiB, with 5 GiB free on 2026-12-04 (\[verify live\] today). pve-lab is
 refused (ADR-025, standing rule).
 
 **Queue.** All CI of every repository shares ci-runner-01's slots: every push to homelab-iac starts three workflows,
@@ -127,18 +127,18 @@ option.**
 
 | # | Behaviour | Status |
 |---|---|---|
-| G1 | When an event fires, Forgejo reads workflows from that event's commit (`ListWorkflows(commit)`). For a tag push, the run's `commit_sha` is the tagged commit. | [source] [REF](/docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads); tag push [live-read] in [ci-runners](/docs/guides/ci-runners); a branch push [verify live] |
-| G2 | The `on.push.branches` filter is part of the workflow file. **A pushed candidate's own files decide what its push runs**, and an added `on: push` workflow runs on any branch. | [docs] reference, `on.push` |
-| G3 | `workflow_dispatch` reads the workflow from the commit of the dispatch's `ref` (`GetWorkflowFromCommit`: `ExpandRef`, `GetCommit`, `ListWorkflows`). The run gets `CommitSHA` = that commit, `Event` = `workflow_dispatch` and `TriggerUser` = the caller. | [source] services/actions/workflows.go |
-| G4 | `POST …/actions/workflows/{file}/dispatches` with `return_run_info` answers 201 with the run id, its number and its jobs. The permission it requires is not set in that handler. | [source] routers/api/v1/repo/action.go; permission [verify live] (inferred: write on Actions) |
-| G5 | `run-name` is "evaluated once, server-side, when the run is created", and may use `inputs`. | [docs] reference. That `inputs` resolves for a dispatch: [verify live] (the source calls `EvaluateRunName()` without arguments) |
-| G6 | A run carries `workflow_id`, `event`, `commit_sha`, `title`, `trigger_user`, `status`; its jobs carry `status` and `runs_on`. | [live-read] [REF](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric) |
-| G7 | A task's token has **write** access to its own repository unless the run comes from a fork pull request. Other repositories see it as the Actions pseudo-user. Whether a workflow `permissions:` key narrows it is undocumented. | [source] models/perm/access/repo_permission.go; `permissions:` [verify live] |
-| G8 | Every secret of the repository and its owner reaches every non-fork job, whatever its workflow. | [docs] + [source], in [ci-runners](/docs/guides/ci-runners) |
-| G9 | `runs-on` may name any label the repository's runners serve; nothing binds a label to an event or a ref. | [docs] admin security |
-| G10 | A push to a ref that is neither a branch nor a tag (`refs/gate/<sha>`): is it accepted, and does it start a run? The docs are silent. | [verify live] |
-| G11 | A repository with the Actions unit disabled starts no run on push. | [verify live] (inferred) |
-| G12 | Is the task token in every step's environment (e.g. `ACTIONS_RUNTIME_TOKEN`), or only where referenced? Does a push made with that token start new runs? | [verify live] (forgejo-runner source) |
+| G1 | When an event fires, Forgejo reads workflows from that event's commit (`ListWorkflows(commit)`). For a tag push, the run's `commit_sha` is the tagged commit. | \[source\] [REF](/docs/reference/external/forgejo-17-0-1-which-workflow-files-actions-reads); tag push \[live-read\] in [ci-runners](/docs/guides/ci-runners); a branch push \[verify live\] |
+| G2 | The `on.push.branches` filter is part of the workflow file. **A pushed candidate's own files decide what its push runs**, and an added `on: push` workflow runs on any branch. | \[docs\] reference, `on.push` |
+| G3 | `workflow_dispatch` reads the workflow from the commit of the dispatch's `ref` (`GetWorkflowFromCommit`: `ExpandRef`, `GetCommit`, `ListWorkflows`). The run gets `CommitSHA` = that commit, `Event` = `workflow_dispatch` and `TriggerUser` = the caller. | \[source\] services/actions/workflows.go |
+| G4 | `POST …/actions/workflows/{file}/dispatches` with `return_run_info` answers 201 with the run id, its number and its jobs. The permission it requires is not set in that handler. | \[source\] routers/api/v1/repo/action.go; permission \[verify live\] (inferred: write on Actions) |
+| G5 | `run-name` is "evaluated once, server-side, when the run is created", and may use `inputs`. | \[docs\] reference. That `inputs` resolves for a dispatch: \[verify live\] (the source calls `EvaluateRunName()` without arguments) |
+| G6 | A run carries `workflow_id`, `event`, `commit_sha`, `title`, `trigger_user`, `status`; its jobs carry `status` and `runs_on`. | \[live-read\] [REF](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric) |
+| G7 | A task's token has **write** access to its own repository unless the run comes from a fork pull request. Other repositories see it as the Actions pseudo-user. Whether a workflow `permissions:` key narrows it is undocumented. | \[source\] models/perm/access/repo_permission.go; `permissions:` \[verify live\] |
+| G8 | Every secret of the repository and its owner reaches every non-fork job, whatever its workflow. | \[docs\] + \[source\], in [ci-runners](/docs/guides/ci-runners) |
+| G9 | `runs-on` may name any label the repository's runners serve; nothing binds a label to an event or a ref. | \[docs\] admin security |
+| G10 | A push to a ref that is neither a branch nor a tag (`refs/gate/<sha>`): is it accepted, and does it start a run? The docs are silent. | \[verify live\] |
+| G11 | A repository with the Actions unit disabled starts no run on push. | \[verify live\] (inferred) |
+| G12 | Is the task token in every step's environment (e.g. `ACTIONS_RUNTIME_TOKEN`), or only where referenced? Does a push made with that token start new runs? | \[verify live\] (forgejo-runner source) |
 
 Consequences for any Forgejo-based option:
 
@@ -170,8 +170,8 @@ A candidate is public before its merge, and also if it is rejected.
 | Tool versions | Pinned sha256 downloads, as in validate.yml; the image by the label's digest | as (a) | as (a) | `--check-tools` against the guest's root-owned tools directory (agent_worker role), as today |
 | What candidate steps can do to the evidence | Print any line, including fake `PASS` or skip lines; fail their own step; write artifacts. As root in the container they can rewrite later steps' files, which is equivalent to today, where steps share the account and the checkout. They cannot change the run's `commit_sha`, `workflow_id`, `event`, `trigger_user` or `title` (server-set, G3/G5). They can use the task token: write on **gate** only (G7), and Actions are off on **candidates**. A container escape on a VM shared with fork pull requests (ci-runner-01 today, the pool later) could let a third party report a false success. | as (a) per job | Nothing decides on it | Same as today: lines are forgeable and guarded; the exit status is the manager's. An escape needs local root on a guest that holds no credential. |
 | End-to-end evidence chain | The lead keeps the run id from G4. Through the API with its own credential, it reads the run: `workflow_id` = `gate.yml`, `event` = `workflow_dispatch`, `commit_sha` = the gate `main` sha the lead pushed, `trigger_user` = the lead, `title` = `gate <sha>`, `status` success; then every job's `status`. It reads the log and applies `only_result` and `collect_skipped` to it, never as a decision. Locally it recomputes the code blob hashes at `base` and the gate workflow blob, and compares them with what it pushed to **gate**. | as (a), with every slice's job required | none | As today: the unit's exit status over SSH, the manager's summary, the code-copy manifest and the stray scans as root, all on the guest |
-| Binding key (audit §6 terms) | base, source sha, tree; sha256 of the code copy (merge-gate.sh, parser, harness tree, ignore list); sha256 of the plan; **gate commit sha** and gate.yml blob; image digest (label configuration, [verify live] that the job log's set-up lines show it); tool pins (in main's parser); runner name from the job (G6) | as (a) plus the slice digest | — | As the audit's key, plus `host=` and the guest's SSH host key |
-| A malicious candidate, compared with today | Today: it can make its own tests pass and lie in output lines, and nothing more. Here, additionally: (1) it is public before review; (2) a write token on **gate**: it can push a branch or edit **gate**'s `main` unless protected ([verify live]), and that would change the next run's definition; (3) LAN reach unless the egress filter is on; (4) it shares the VM with fork pull requests. It **cannot** authorize itself as long as the lead accepts only its own run id with gate `main` = what it pushed. | as (a) | The same exposure for no decision | Same as today, with a smaller payoff: the guest holds no credential, so an escape no longer reaches the lead's keys on the workstation |
+| Binding key (audit §6 terms) | base, source sha, tree; sha256 of the code copy (merge-gate.sh, parser, harness tree, ignore list); sha256 of the plan; **gate commit sha** and gate.yml blob; image digest (label configuration, \[verify live\] that the job log's set-up lines show it); tool pins (in main's parser); runner name from the job (G6) | as (a) plus the slice digest | — | As the audit's key, plus `host=` and the guest's SSH host key |
+| A malicious candidate, compared with today | Today: it can make its own tests pass and lie in output lines, and nothing more. Here, additionally: (1) it is public before review; (2) a write token on **gate**: it can push a branch or edit **gate**'s `main` unless protected (\[verify live\]), and that would change the next run's definition; (3) LAN reach unless the egress filter is on; (4) it shares the VM with fork pull requests. It **cannot** authorize itself as long as the lead accepts only its own run id with gate `main` = what it pushed. | as (a) | The same exposure for no decision | Same as today, with a smaller payoff: the guest holds no credential, so an escape no longer reaches the lead's keys on the workstation |
 | New things needing approval | Two repositories; a registration with a new label (e.g. `gate`) scoped to **gate**; a lead API token able to dispatch on **gate** (write); the egress filter on its runner; capacity (ci-runner-02 deployed with more than its planned 4 vCPU, or a runner of its own); `main` protected on **gate** | as (a) | as (a) | A guest (OpenTofu, through the pool root or its own); an SSH key held only by the lead, for a guest account with the gate's sudo rules; the guest's egress rule (internet yes, LAN no) |
 
 **What stays local in every option:**

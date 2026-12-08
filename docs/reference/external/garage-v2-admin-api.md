@@ -37,24 +37,24 @@ Access to the API (no endpoint takes credentials as parameters):
 
 
 - Base URL: the admin listener (`[admin] api_bind_addr`); in the TrueNAS app, the admin port (30190 here). The S3
-  API and the admin API are separate listeners. [verified: admin-api.md]
+  API and the admin API are separate listeners. \[verified: admin-api.md\]
 - `Authorization: Bearer <token>`. The master `admin_token` (TrueNAS form field `garage.admin_token`, passed as
   `GARAGE_ADMIN_TOKEN`) grants every endpoint; scoped, expiring tokens can be created (`garage admin-token create
-  --scope …`). [verified: admin-api.md]
-- `/health` needs no token: 200 when this node can serve requests (quorum), 503 otherwise. [verified: OpenAPI]
+  --scope …`). \[verified: admin-api.md\]
+- `/health` needs no token: 200 when this node can serve requests (quorum), 503 otherwise. \[verified: OpenAPI\]
 - `/metrics`: open unless `metrics_token` is set or `metrics_require_token = true` (since v2.0.0). The TrueNAS app
   sets neither by itself; this repository passes `GARAGE_METRICS_TOKEN` (an environment variable Garage reads,
-  equivalent to `metrics_token`) through the form's `garage.additional_envs`. [verified: configuration.md, app template]
+  equivalent to `metrics_token`) through the form's `garage.additional_envs`. \[verified: configuration.md, app template\]
 - TrueNAS side (25.10.x, used by `scripts/truenas-storage.py` for the datasets' owner): `filesystem.setperm`
   `{path, uid, gid, mode: "750", options: {recursive, traverse, stripacl}}` is a job (role
   `FILESYSTEM_ATTRS_WRITE`) and fails on an extended ACL unless `stripacl`; `filesystem.stat` gives `uid`, `gid`,
-  `mode` (with the type bits), `acl`, `is_mountpoint`. [verified: TrueNAS API docs 25.10.5; not in the 25.10.7
-  schema export of `.reference/`]
-- Errors: HTTP 4xx/5xx with a JSON body `{code, message, region, path}`. [verified: OpenAPI]
+  `mode` (with the type bits), `acl`, `is_mountpoint`. \[verified: TrueNAS API docs 25.10.5; not in the 25.10.7
+  schema export of `.reference/`\]
+- Errors: HTTP 4xx/5xx with a JSON body `{code, message, region, path}`. \[verified: OpenAPI\]
 
 ## Endpoint or function
 
-All are `GET /v2/<Name>?query` or `POST /v2/<Name>` with a JSON body. [verified: OpenAPI]
+All are `GET /v2/<Name>?query` or `POST /v2/<Name>` with a JSON body. \[verified: OpenAPI\]
 
 | Endpoint | Request | Response fields used |
 |---|---|---|
@@ -64,7 +64,7 @@ All are `GET /v2/<Name>?query` or `POST /v2/<Name>` with a JSON body. [verified:
 | `POST /v2/ApplyClusterLayout` | `{"version": <current + 1>}` (safety check) | `layout`, `message` (do not parse) |
 | `GET /v2/ListBuckets` | (`offset`, `limit` optional) | `[{id, globalAliases[], localAliases[]}]` |
 | `GET /v2/GetBucketInfo` | `id` or `globalAlias` or `search` | `keys[]`: `accessKeyId`, `name`, `permissions {read, write, owner}`; `quotas {maxSize, maxObjects}` (null when unset) |
-| `POST /v2/UpdateBucket?id=<id>` | `{"quotas": {"maxSize": <bytes>, "maxObjects": <n>}}`: both values given, or null to remove (an absent one counts as null); other fields (`websiteAccess`, `corsRules`, `lifecycleRules`) optional, unchanged when absent | bucket info (TASK-070: the size quota only) [verified: OpenAPI v2.6.0, 2026-12-05] |
+| `POST /v2/UpdateBucket?id=<id>` | `{"quotas": {"maxSize": <bytes>, "maxObjects": <n>}}`: both values given, or null to remove (an absent one counts as null); other fields (`websiteAccess`, `corsRules`, `lifecycleRules`) optional, unchanged when absent | bucket info (TASK-070: the size quota only) \[verified: OpenAPI v2.6.0, 2026-12-05\] |
 | `POST /v2/CreateBucket` | `{"globalAlias": "<name>"}` | `id` |
 | `GET /v2/ListKeys` | — | `[{id, name, expired}]`; names are **not unique** |
 | `POST /v2/CreateKey` | `{"name": "<name>"}` (body type `UpdateKeyRequestBody`: `allow`/`deny` `{createBucket}`, `expiration`, `neverExpires`) | `accessKeyId`, `secretAccessKey` |
@@ -102,7 +102,7 @@ Not used on purpose: `DeleteBucket`, `DeleteKey`, `DenyBucketKey`, `RemoveBucket
 
 ## Metrics (`/metrics`, Prometheus text)
 
-[verified: monitoring.md] `cluster_healthy` (all storage nodes connected), `cluster_available` (quorum for all
+\[verified: monitoring.md\] `cluster_healthy` (all storage nodes connected), `cluster_available` (quorum for all
 partitions), `cluster_storage_nodes`, `cluster_storage_nodes_ok`, `cluster_partitions_quorum`,
 `garage_local_disk_avail{volume="data|metadata"}` and `garage_local_disk_total` (bytes, of the filesystems
 holding the directories; on a ZFS dataset with a quota, the quota), `garage_build_info{version}`,
@@ -111,7 +111,7 @@ holding the directories; on a ZFS dataset with a quota, the quota), `garage_buil
 
 ## Configuration of the TrueNAS app (catalog 1.3.0)
 
-[verified: app template `templates/docker-compose.yaml`, `macros/setup.sh`]
+\[verified: app template `templates/docker-compose.yaml`, `macros/setup.sh`\]
 
 - A helper container writes `/var/lib/garage/config/garage.toml` at every start with `yq`: `metadata_dir`
   `/var/lib/garage/meta`, `data_dir` `/var/lib/garage/data`, `metadata_snapshots_dir` `/var/lib/garage/snapshots`,
@@ -128,13 +128,13 @@ holding the directories; on a ZFS dataset with a quota, the quota), `garage_buil
 ## Options relied on
 
 - `metadata_auto_snapshot_interval` (since v0.9.4): a snapshot of the metadata database at that interval into
-  `metadata_snapshots_dir`; Garage keeps the two most recent. [verified: configuration.md]
-- `metadata_fsync`: fsync of the metadata database (default false). [verified: configuration.md]
+  `metadata_snapshots_dir`; Garage keeps the two most recent. \[verified: configuration.md\]
+- `metadata_fsync`: fsync of the metadata database (default false). \[verified: configuration.md\]
 - `s3_api.root_domain`: enables virtual-host style `<bucket>.<root_domain>`; path style always works. Needs a
-  wildcard DNS name and a certificate that covers it. [verified: configuration.md]
+  wildcard DNS name and a certificate that covers it. \[verified: configuration.md\]
 - Recovery of a corrupted metadata database on a single node: stop Garage, move `db.lmdb` aside, copy a snapshot
   directory in its place, start, `garage repair -a --yes tables`; changes after the snapshot are lost.
-  [verified: operations/recovering.md]
+  \[verified: operations/recovering.md\]
 
 ## Known limitations
 

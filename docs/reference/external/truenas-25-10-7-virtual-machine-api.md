@@ -25,15 +25,15 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 `scripts/truenas-vms.py` keeps the NAS's virtual machines as files (`services/truenas/vms/`, TASK-066). This is the
 part of the TrueNAS middleware API it relies on, and what the live system showed where the schema says nothing.
-Labels: [verified: schema] read in `core.get_methods` of the installed system; [observed: live] seen by the lead
-on the NAS; [verified: source] read in the cited source; [unverified] not seen yet.
+Labels: \[verified: schema\] read in `core.get_methods` of the installed system; \[observed: live\] seen by the lead
+on the NAS; \[verified: source\] read in the cited source; \[unverified\] not seen yet.
 
 ## Endpoint or function
 
 The tool calls only `vm.query`, `vm.create`, `vm.update`, `vm.device.create`, `vm.device.disk_choices`,
 `vm.device.nic_attach_choices`, `filesystem.stat` and `vm.start`, all in the installed API's method list. Their
 `accepts` and `returns` are kept in the tests' fixture, which `tests/truenas-vms.py` checks the files and the calls
-against. [verified: schema]
+against. \[verified: schema\]
 
 ## Parameters
 
@@ -46,12 +46,12 @@ against. [verified: schema]
 ## Request
 
 `vm.device.create({"vm": <id>, "order": 1000, "attributes": {"dtype": "DISK", "path": "/dev/zvol/<pool>/<zvol>",
-"type": "VIRTIO", "serial": "<serial>"}})` over the API's WebSocket (JSON-RPC 2.0). [verified: schema]
+"type": "VIRTIO", "serial": "<serial>"}})` over the API's WebSocket (JSON-RPC 2.0). \[verified: schema\]
 
 ## Response
 
 The created device, `{"id", "vm", "order", "attributes"}`; the serial TrueNAS stored is in `attributes.serial` of the
-device as `vm.query` returns it, which the tool reads back after every disk it creates. [verified: schema]
+device as `vm.query` returns it, which the tool reads back after every disk it creates. \[verified: schema\]
 
 ## Usage example
 
@@ -63,33 +63,33 @@ device as `vm.query` returns it, which the tool reads back after every disk it c
 ### A disk's serial is fixed at creation
 
 - `vm.device.create` takes `attributes.serial` for DISK and RAW devices ("Serial number to assign to the virtual
-  disk. `null` for auto-generated"). [verified: schema]
+  disk. `null` for auto-generated"). \[verified: schema\]
 - `vm.device.update(id, {attributes, vm, order})` declares `attributes` as an open object, but the server refuses a
-  serial: `vm.device.update: [EINVAL] attributes.serial: This field is read-only.` [observed: live, 2026-12-05]. A
+  serial: `vm.device.update: [EINVAL] attributes.serial: This field is read-only.` \[observed: live, 2026-12-05\]. A
   disk's serial cannot be changed after the device exists; the tool never calls `vm.device.update`.
 - A disk created without a serial gets a generated one of 8 characters (`LvZQ5aZp` for the first live run's system
-  disk). [observed: live, 2026-12-05]
-- Whether `vm.device.create` keeps a serial that is sent: [unverified]. The tool reads every created disk back and
+  disk). \[observed: live, 2026-12-05\]
+- Whether `vm.device.create` keeps a serial that is sent: \[unverified\]. The tool reads every created disk back and
   stops with the remedy when TrueNAS stored another one.
-- In the guest a virtio disk's serial is cut to `VIRTIO_BLK_ID_BYTES` (20) bytes [verified: source, virtio_blk.h];
-  udev sets `ID_SERIAL` from it and links `/dev/disk/by-id/virtio-<ID_SERIAL>` [verified: source,
-  60-persistent-storage.rules]. A serial of 1 to 20 characters of `A-Z a-z 0-9 . _ -` reaches both unchanged; the
+- In the guest a virtio disk's serial is cut to `VIRTIO_BLK_ID_BYTES` (20) bytes \[verified: source, virtio_blk.h\];
+  udev sets `ID_SERIAL` from it and links `/dev/disk/by-id/virtio-<ID_SERIAL>` \[verified: source,
+  60-persistent-storage.rules\]. A serial of 1 to 20 characters of `A-Z a-z 0-9 . _ -` reaches both unchanged; the
   tool refuses any other.
 
 ### Display devices
 
 - TrueNAS refuses a DISPLAY device created without a password (`[EINVAL]`, "… is required for display devices").
-  [observed: live, 2026-12-05]
+  \[observed: live, 2026-12-05\]
 - The schema gives `attributes.password` as `string|null` and sets no length; SPICE refuses a ticket over 60
-  characters (spice-server). Whether `vm.query` returns the password itself to an API key: [unverified]; if it
+  characters (spice-server). Whether `vm.query` returns the password itself to an API key: \[unverified\]; if it
   does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display (TASK-066's
   checklist records which, step 3).
 
 ### libvirt on first use
 
 On a NAS that never ran a VM, `vm.create` answered `[EFAULT] Failed to connect to libvirt` and the next call took
-longer than 30 s while creating the VM all the same; the new VM read state `ERROR` for a while. [observed: live,
-2026-12-05]
+longer than 30 s while creating the VM all the same; the new VM read state `ERROR` for a while. \[observed: live,
+2026-12-05\]
 
 ## Verification
 

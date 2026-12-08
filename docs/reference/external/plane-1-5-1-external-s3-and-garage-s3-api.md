@@ -22,8 +22,8 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 >
 > **Related:** [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
-Labels: [verified: source] read in the named source; [observed: project] seen in this repository's own run;
-[inferred]; [unverified].
+Labels: \[verified: source\] read in the named source; \[observed: project\] seen in this repository's own run;
+\[inferred\]; \[unverified\].
 
 ## Purpose
 
@@ -65,7 +65,7 @@ the bucket `plane-uploads` and its three keys (Plane's read-write key, a read-on
 
 The repository keeps `minio.local_setup: true` (the bundled store stays defined and running) and selects the store
 by the name of the Secret Plane reads. With Argo CD's `prune: false`, `local_setup: false` would orphan the MinIO
-objects instead of deleting them [inferred]; it belongs to the later retirement change, not to the switch.
+objects instead of deleting them \[inferred\]; it belongs to the later retirement change, not to the switch.
 
 ### Plane 1.5.1: the variables and the client
 
@@ -103,8 +103,8 @@ objects instead of deleting them [inferred]; it belongs to the later retirement 
 - **The browser needs Garage.** With an external store Plane hands out URLs on the endpoint, so every user's browser
   must reach `https://s3.doku-lab.net`: it exists (edge pair, `lan_only`, TLS by the edge's `*.doku-lab.net`
   certificate, DNS on both resolvers: TASK-068) and has the same audience as Plane (LAN only). The edge's Traefik
-  keeps the `Host` header (the signature covers it) and sets no body limit [inferred: read in
-  `ansible/roles/edge_proxy`'s templates, not observed with a signed request through the edge].
+  keeps the `Host` header (the signature covers it) and sets no body limit \[inferred: read in
+  `ansible/roles/edge_proxy`'s templates, not observed with a signed request through the edge\].
 - **Plane's Content-Security-Policy: unverified.** If Plane's web app sends one (a header or an HTML meta tag), its
   `connect-src` and `img-src` must admit `https://s3.doku-lab.net`, or the browser blocks uploads and images. The
   guide's step 8b reads both before the switch.

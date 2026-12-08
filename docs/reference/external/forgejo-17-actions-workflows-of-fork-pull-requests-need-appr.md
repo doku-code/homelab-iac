@@ -31,21 +31,21 @@ page "Forgejo Actions | Security of Pull Requests" (docs v17.0), read on 2026-12
 ## Endpoint or function
 
 Repository web interface: the pull request's conversation page (approval and trust), the blocked run's page (links
-to it). No API call is used by this project. [verified: source]
+to it). No API call is used by this project. \[verified: source\]
 
 ## Parameters
 
 | Item | Behaviour |
 |------|-----------|
-| Which pull requests need approval | those from a fork of the repository, and those created with the AGit workflow, when their author has only read access; the page motivates it with public repositories on instances with open registration [verified: source] |
-| Who needs no approval | collaborators with write access, members of a team with write permission on the Actions unit, the repository's owners, instance administrators [verified: source] |
-| Who may approve | the same people [verified: source] |
-| Approve once | the pending workflows run; the next ones (a new commit) need approval again [verified: source] |
-| Approve always | trusts the pull request's author to run workflows in this repository from now on; revocable at any time on the pull request's conversation page [verified: source] |
-| Expiry | trust given with Approve always is revoked automatically when that author has submitted no pull request for more than three months [verified: source] |
-| Blocking a user | revokes their trust on every repository of the blocker and cancels their runs there [verified: source] |
-| Which workflow files run | for a trusted author, the pull request's own, except for `pull_request_target`, which always runs the base branch's; for an untrusted pull request a trusted user triggers, the target branch's [verified: source] |
-| Secrets | this page does not say; the Actions reference (v17.0) does: the `secrets` context "is empty if the event that triggered the workflow is `pull_request` and the head is from a fork"; `pull_request_target` gets the base repository's secrets; organization secrets reach every repository of the organization (basic concepts). Every non-fork job is handed all of them, named or not (Gitea/Forgejo source `GetSecretsOfTask`) [verified: docs 2026-12-07; source: not yet read at v17.0.1] |
+| Which pull requests need approval | those from a fork of the repository, and those created with the AGit workflow, when their author has only read access; the page motivates it with public repositories on instances with open registration \[verified: source\] |
+| Who needs no approval | collaborators with write access, members of a team with write permission on the Actions unit, the repository's owners, instance administrators \[verified: source\] |
+| Who may approve | the same people \[verified: source\] |
+| Approve once | the pending workflows run; the next ones (a new commit) need approval again \[verified: source\] |
+| Approve always | trusts the pull request's author to run workflows in this repository from now on; revocable at any time on the pull request's conversation page \[verified: source\] |
+| Expiry | trust given with Approve always is revoked automatically when that author has submitted no pull request for more than three months \[verified: source\] |
+| Blocking a user | revokes their trust on every repository of the blocker and cancels their runs there \[verified: source\] |
+| Which workflow files run | for a trusted author, the pull request's own, except for `pull_request_target`, which always runs the base branch's; for an untrusted pull request a trusted user triggers, the target branch's \[verified: source\] |
+| Secrets | this page does not say; the Actions reference (v17.0) does: the `secrets` context "is empty if the event that triggered the workflow is `pull_request` and the head is from a fork"; `pull_request_target` gets the base repository's secrets; organization secrets reach every repository of the organization (basic concepts). Every non-fork job is handed all of them, named or not (Gitea/Forgejo source `GetSecretsOfTask`) \[verified: docs 2026-12-07; source: not yet read at v17.0.1\] |
 
 ### Jobs waiting for a runner (used before starting the publication process)
 
@@ -54,12 +54,12 @@ action jobs according filter conditions" (also `/orgs/{org}/…`, `/user/…`, `
 jobs in status **waiting or running** whose `runs-on` matches the labels (`ItRunsOn`), as `ActionRunJob` objects:
 `id`, `run_id`, `name`, `runs_on`, `status`, `attempt`, `task_id`, `html_url`. Without `labels` it returns every
 waiting or running job. Read in the v17.0 branch: `templates/swagger/v1_json.tmpl` and
-`routers/api/v1/shared/runners.go` `GetActionRunJobs` [verified: source]. `GET …/actions/tasks` is not a substitute:
-it lists tasks, which exist only once a runner has picked a job up [verified: review round 2]. A `running` entry is a
+`routers/api/v1/shared/runners.go` `GetActionRunJobs` \[verified: source\]. `GET …/actions/tasks` is not a substitute:
+it lists tasks, which exist only once a runner has picked a job up \[verified: review round 2\]. A `running` entry is a
 job a runner holds: before a publication only `waiting` ones are cancelled (the guide's step 11).
 
 `POST /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/cancel` — cancels a pending or running run; 204 on success
-[verified: swagger v17.0].
+\[verified: swagger v17.0\].
 
 ## Request
 

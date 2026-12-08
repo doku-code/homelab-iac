@@ -30,14 +30,14 @@ lookup-only run (`--report-type=file --report-path=…`).
 
 Global (self-hosted) options, in `config.js` or as `--report-type` / `--report-path` / `RENOVATE_REPORT_TYPE`:
 
-- `reportType: 'file'` with `reportPath`: one JSON file written at the end of the run [verified: source,
-  `lib/instrumentation/reporting.ts`]. Other types are `logging` and `s3`; not used here.
+- `reportType: 'file'` with `reportPath`: one JSON file written at the end of the run \[verified: source,
+  `lib/instrumentation/reporting.ts`\]. Other types are `logging` and `s3`; not used here.
 
 ## Parameters
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| `reportType` | `logging` \| `file` \| `s3` | no | unset: no report; `addBranchStats` and the other collectors do nothing [verified: source] |
+| `reportType` | `logging` \| `file` \| `s3` | no | unset: no report; `addBranchStats` and the other collectors do nothing \[verified: source\] |
 | `reportPath` | string | with `file` | where the file goes; here `/tmp/report/report.json`, an `emptyDir` of the pod |
 
 ## Request
@@ -51,7 +51,7 @@ reportPath: '/tmp/report/report.json',
 
 ## Response
 
-The file's shape (`lib/instrumentation/types.ts`, `Report`, `RepoReport`) [verified: source]:
+The file's shape (`lib/instrumentation/types.ts`, `Report`, `RepoReport`) \[verified: source\]:
 
 ```json
 {"problems": [{"level": 40, "msg": "…"}],
@@ -67,16 +67,16 @@ The file's shape (`lib/instrumentation/types.ts`, `Report`, `RepoReport`) [verif
 - `branches`: written by `runBranchSummary` (`lib/workers/repository/finalize/repository-statistics.ts`) through
   `filterDependencyDashboardData`: per branch `baseBranch, branchName, prNo, prTitle, result, prBlockedBy` and the
   upgrades' `datasource, depName, displayPending, fixedVersion, currentVersion, currentValue, currentDigest, newValue,
-  newVersion, newDigest, packageFile, updateType, packageName`; the list replaces, never appends [verified: source].
+  newVersion, newDigest, packageFile, updateType, packageName`; the list replaces, never appends \[verified: source\].
   `isVulnerabilityAlert` is not among the upgrade fields: it is read from `packageFiles` updates.
 - `result` is a `BranchResult` (`lib/workers/types.ts`): already-existed, automerged, done, error, needs-approval,
   needs-pr-approval, not-scheduled, no-work, pending, pr-created, pr-edited, pr-limit-reached,
   commit-per-run-limit-reached, commit-hourly-limit-reached, branch-limit-reached, rebase, update-not-scheduled,
-  minimum-group-size-not-met [verified: source]. `prBlockedBy`: BranchAutomerge, NeedsApproval, AwaitingTests,
+  minimum-group-size-not-met \[verified: source\]. `prBlockedBy`: BranchAutomerge, NeedsApproval, AwaitingTests,
   RateLimited, Error.
 - `packageFiles` deps' `updates` are `LookupUpdate`s (`lib/modules/manager/types.ts`): `releaseTimestamp`,
-  `isVulnerabilityAlert`, `newValue`, `updateType` among them [verified: source]. Updates switched off by a package
-  rule still appear (the rules apply after the lookups are recorded) [observed: project, TASK-130 dry runs].
+  `isVulnerabilityAlert`, `newValue`, `updateType` among them \[verified: source\]. Updates switched off by a package
+  rule still appear (the rules apply after the lookups are recorded) \[observed: project, TASK-130 dry runs\].
 - `problems`: bunyan records (`level` 40 warn, 50 error, 60 fatal) with a free-text `msg`: counted, never copied.
 
 ## Usage example
@@ -88,7 +88,7 @@ this shape).
 
 - No date of a pull request or of an approval request: the age the dashboard shows is the release's.
 - `releaseTimestamp` is absent where the datasource gives none (ghcr.io without a github.com token, TASK-130).
-- That a real platform run (forgejo, not `--platform=local`) fills `branches` as read in the source: [unverified]
+- That a real platform run (forgejo, not `--platform=local`) fills `branches` as read in the source: \[unverified\]
   until the first run of the CronJob after TASK-131.
 
 ## Verification

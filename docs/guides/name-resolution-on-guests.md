@@ -41,13 +41,13 @@ role (`doku.infra.headless_baseline`) sets nothing about resolvers.
 | Root (guests) | Kind | Default list | Resolver on the guest | Exposed to the stuck-server trap |
 | --- | --- | --- | --- | --- |
 | observability (`infra-observability-01`) | VM | `.70 .71 9.9.9.9` | systemd-resolved, link `eth0`, search `doku-lab.net` (fact C) | **yes** (twice on 2026-12-05) |
-| phase (`mgmt-secrets-01`) | VM | `.70 .71 9.9.9.9` | same image and root pattern [inferred; step 1 reads it] | **yes** |
-| authentik (`infra-identity-01`) | VM | `.70 .71 9.9.9.9` | same [inferred] | **yes** |
-| disposable-vm (`lab-disp-0x`) | VM | `.70 .71 9.9.9.9` (inline) | same [inferred] | **yes** |
+| phase (`mgmt-secrets-01`) | VM | `.70 .71 9.9.9.9` | same image and root pattern \[inferred; step 1 reads it\] | **yes** |
+| authentik (`infra-identity-01`) | VM | `.70 .71 9.9.9.9` | same \[inferred\] | **yes** |
+| disposable-vm (`lab-disp-0x`) | VM | `.70 .71 9.9.9.9` (inline) | same \[inferred\] | **yes** |
 | edge (`infra-edge-01/02`) | LXC | `.70 .71 9.9.9.9` | glibc reads `/etc/resolv.conf` | no: glibc asks in order on every lookup |
 | vaultwarden (`mgmt-vault-01`) | LXC | `.70 .71 9.9.9.9` | glibc | no |
 | media (`media-*`) | LXC | `.20 9.9.9.9` | glibc | no |
-| home-assistant | VM, Home Assistant OS | `.20 9.9.9.9` | its own (no Ansible) | not known [unverified] |
+| home-assistant | VM, Home Assistant OS | `.20 9.9.9.9` | its own (no Ansible) | not known \[unverified\] |
 | dns (`dns-01/02`) | VM | `9.9.9.9 1.1.1.1` | systemd-resolved without stub | no internal server by design: a DNS guest must not depend on itself |
 | k3s, postgresql, storage, deploy-runner, ci-runner(-pool), legacy roots | VM/LXC | `.20` only | one server | no: one entry; the shared address moves in about 5 s |
 | Proxmox hosts (not a root) | host | `.20` (fact F; `search doku-lab.net`, pve-compute `home.arpa`) | glibc, systemd-resolved inactive | no |
@@ -152,10 +152,10 @@ proves it with a ping running.
 
 **Why a networkd drop-in, not netplan:** an override file under `/etc/netplan` needs `netplan apply`, which regenerates
 every unit and reloads networkd for all of them, and whether a later file replaces or appends to the
-`nameservers.addresses` list of an earlier one was not established [unverified]; the networkd drop-in's reset rule is
+`nameservers.addresses` list of an earlier one was not established \[unverified\]; the networkd drop-in's reset rule is
 documented. **Cloud-init:** it writes `50-cloud-init.yaml` when it applies network configuration, by default only on
-the first boot of a new instance (Proxmox changes the instance id when the VM's cloud-init settings change) [cloud-init
-documentation, not checked on this image]; a rewrite does not touch the drop-in. The drop-in names the unit, so only a
+the first boot of a new instance (Proxmox changes the instance id when the VM's cloud-init settings change) \[cloud-init
+documentation, not checked on this image\]; a rewrite does not touch the drop-in. The drop-in names the unit, so only a
 renamed interface entry would orphan it; the role, rerun, finds the new unit.
 
 **The pair, not `192.168.0.20`:** the shared address is held by one of the two, so it fails with that one and adds a
@@ -163,7 +163,7 @@ timeout before the other is asked; and glibc and Docker read three entries of th
 
 The roots are not changed. In bpg 0.112.0 a change of `initialization.dns.servers` is an in-place update (no
 `ForceNew` in `proxmoxtf/resource/vm/vm.go` and `container/container.go`), but on a VM it rebuilds the cloud-init drive
-and may count as a new instance at the next boot [inferred]: a separate decision.
+and may count as a new instance at the next boot \[inferred\]: a separate decision.
 
 ### What containers get, and alert delivery
 
@@ -175,12 +175,12 @@ query). With both DNS guests down no container resolves anything, with one excep
 - **Alertmanager** (`infra-observability-01`) gets `dns: [192.168.0.70, 192.168.0.71, 9.9.9.9]` and
   `dns_opt: ["timeout:10"]` in its Compose service (`observability_alertmanager_dns`). Docker 26.1.5's embedded
   resolver tries at most three upstreams in order on every query, 4 s each, and keeps no current server
-  (`libnetwork/resolver.go`, `forwardExtDNS`) [verified: source]; with both members down the third answers after about
+  (`libnetwork/resolver.go`, `forwardExtDNS`) \[verified: source\]; with both members down the third answers after about
   8 s, so the container's Go resolver gets `timeout:10` instead of its default 5 s (Go `net/dnsconfig_unix.go`)
-  [verified: Go 1.24 source]. Alertmanager v0.35.0 is built with the `netgo` tag (`.promu.yml`), which forces the
-  pure-Go resolver, on a busybox base [verified: its repository at v0.35.0]; Docker keeps `dns_opt` in the container's
+  \[verified: Go 1.24 source\]. Alertmanager v0.35.0 is built with the `netgo` tag (`.promu.yml`), which forces the
+  pure-Go resolver, on a busybox base \[verified: its repository at v0.35.0\]; Docker keeps `dns_opt` in the container's
   `resolv.conf` under its embedded resolver, adding only `ndots:0` if missing (`OverrideOptions`, `TransformForIntNS`,
-  v26.1.5) [verified: source]. With both members down a lookup takes about 8 to 9 s, inside the 10 s.
+  v26.1.5) \[verified: source\]. With both members down a lookup takes about 8 to 9 s, inside the 10 s.
 - Nothing else on these VMs needs a public name during a DNS outage: the databases are addressed by IP, Grafana's
   sign-in is internal, no mail is configured. Package updates, image pulls and ACME wait for the DNS pair.
 
@@ -210,7 +210,7 @@ What the first resolver is per host group, and why the probe is right there:
 | Hosts | First `nameserver` | Why `git.doku-lab.net` → `192.168.0.21` | Source |
 | --- | --- | --- | --- |
 | VMs with the role (observability, phase, authentik, disposable) | `127.0.0.53` | the stub asks `.70`/`.71` only | fact C for observability; the others read in step 1 |
-| k3s servers, PostgreSQL members, storage, deploy runner | `127.0.0.53` with `.20` on the link [inferred: Debian cloud image, root default `.20`] | `.20` is the LAN DNS | lead reads `grep nameserver /etc/resolv.conf; resolvectl dns` on one of each before step 7 |
+| k3s servers, PostgreSQL members, storage, deploy runner | `127.0.0.53` with `.20` on the link \[inferred: Debian cloud image, root default `.20`\] | `.20` is the LAN DNS | lead reads `grep nameserver /etc/resolv.conf; resolvectl dns` on one of each before step 7 |
 | Proxmox hosts | `192.168.0.20` | the LAN DNS | fact F |
 
 A host whose first resolver does not know the name shows 0 from the first scrape: set `alloy_agent_resolver_probe:
@@ -308,7 +308,7 @@ Nothing here touches the DNS guests, pfSense, DNS records or the shared address.
    OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS=--limit=infra-identity-01`. On the host: `systemctl status alloy`
    (active, no restart loop); `journalctl -u alloy --since -5min | grep -i resolver` (no error); the component's health
    in Alloy's interface (`curl -s http://127.0.0.1:12345/api/v0/web/components`, entry `prometheus.exporter.blackbox.resolver`,
-   healthy) [field names not checked]. In VictoriaMetrics: `probe_success{job="integrations/blackbox/internal-name",instance="infra-identity-01"}`
+   healthy) \[field names not checked\]. In VictoriaMetrics: `probe_success{job="integrations/blackbox/internal-name",instance="infra-identity-01"}`
    exists and is 1. Then the other agent hosts, then `make observability-hosts OBSERVABILITY_HOSTS_APPROVED=yes`
    (Proxmox hosts), then the rule with `observability-configure`. Before the k3s and PostgreSQL hosts get it, read their
    first resolver (table above).

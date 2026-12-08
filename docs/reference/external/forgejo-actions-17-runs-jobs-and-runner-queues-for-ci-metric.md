@@ -25,16 +25,16 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 What `scripts/ci-collector.py` (TASK-112) reads to compute queue time, duration and conclusion per workflow, duration
 and conclusion per job, and the running and waiting jobs per runner label. Read live and anonymously by the lead on
-2026-12-07 ([observed: live]); what those reads could not show is marked "to verify live".
+2026-12-07 (\[observed: live\]); what those reads could not show is marked "to verify live".
 
 ## Endpoint or function
 
 | Call | What the collector takes from it | Confidence |
 |------|----------------------------------|------------|
-| `GET /api/v1/repos/{owner}/{repo}/actions/runs?limit=&page=` | the runs, newest first | [observed: live] `limit=50` returns 50, `page` honoured, ids descending; 844 runs over 17 pages |
-| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}` | one run again (a run that was in progress) | [observed: live] 200, the same keys as a list item |
-| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | a run's jobs | [observed: live] a bare JSON list |
-| `GET /api/v1/repos/{owner}/{repo}/actions/tasks?limit=&page=` | the jobs' times | [observed: live] 200 anonymously; `page` honoured, ids descending with gaps |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs?limit=&page=` | the runs, newest first | \[observed: live\] `limit=50` returns 50, `page` honoured, ids descending; 844 runs over 17 pages |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}` | one run again (a run that was in progress) | \[observed: live\] 200, the same keys as a list item |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{run_id}/jobs` | a run's jobs | \[observed: live\] a bare JSON list |
+| `GET /api/v1/repos/{owner}/{repo}/actions/tasks?limit=&page=` | the jobs' times | \[observed: live\] 200 anonymously; `page` honoured, ids descending with gaps |
 
 `GET …/actions/runners/jobs` (waiting and running jobs by label, the fork-pull-request reference) is not used: the
 jobs of the runs in progress give the count per label for the listed repositories.
@@ -43,10 +43,10 @@ jobs of the runs in progress give the count per label for the listed repositorie
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| `limit` | int | no | page size; 50 returns 50 [observed: live] |
-| `page` | int | no | 1-based page number [observed: live, runs and tasks] |
+| `limit` | int | no | page size; 50 returns 50 \[observed: live\] |
+| `page` | int | no | 1-based page number \[observed: live, runs and tasks\] |
 
-Authentication: none for a public repository (runs, jobs and tasks read anonymously [observed: live]); otherwise
+Authentication: none for a public repository (runs, jobs and tasks read anonymously \[observed: live\]); otherwise
 `Authorization: token <read-only token>` (scope `read:repository`).
 
 ## Request
@@ -59,7 +59,7 @@ GET /api/v1/repos/Homelab/homelab-iac/actions/tasks?limit=50&page=1
 
 ## Response
 
-Runs list: `{"total_count": 844, "workflow_runs": [...]}`. A run's keys [observed: live]: `id` (1729), `index_in_repo`
+Runs list: `{"total_count": 844, "workflow_runs": [...]}`. A run's keys \[observed: live\]: `id` (1729), `index_in_repo`
 (844, the number the web interface shows), `workflow_id` (the file, `validate.yml`), `status`, `event` and
 `trigger_event` (`push`; the empty string on 9 of 844), `created`, `started`, `stopped`, `updated` (RFC 3339),
 `duration` (nanoseconds), `commit_sha`, `prettyref`, `title`, `html_url`, `is_fork_pull_request`, `need_approval`,
@@ -71,11 +71,11 @@ A run cancelled or skipped before it started (43 of 844): `started` is present a
 carries all three times. The collector treats null, absent, empty, any time at or before the epoch and any time before
 the run's `created` as unset.
 
-Job (a list item of `…/jobs`) [observed: live]: `id`, `run_id`, `name`, `status`, `runs_on` (a list), `attempt`,
+Job (a list item of `…/jobs`) \[observed: live\]: `id`, `run_id`, `name`, `status`, `runs_on` (a list), `attempt`,
 `task_id`, `handle`, `html_url`, `needs`, `owner_id`, `repo_id`. **No time of any kind.** `task_id` is 0 for a job no
 runner took (run 1612's cancelled job).
 
-Task (`workflow_runs[]` of `…/tasks`, the same key name as the runs list) [observed: live]: `id` (equal to a job's
+Task (`workflow_runs[]` of `…/tasks`, the same key name as the runs list) \[observed: live\]: `id` (equal to a job's
 `task_id`), `name`, `workflow_id`, `run_number` (the run's `index_in_repo`), `head_branch`, `head_sha`, `event`,
 `status`, `display_title`, `url`, `created_at`, `run_started_at`, `updated_at`. For a finished task `created_at` and
 `run_started_at` equal the run's `started` and `updated_at` equals its `stopped` (one-job run 1729). The collector's
@@ -83,14 +83,14 @@ job duration is `updated_at - run_started_at` of a finished task in the job's st
 `[started, stopped]`: a running task's `updated_at` is a heartbeat, and a later update of an old task is not an end.
 A job's wait for a runner is not exposed: the task is created when a runner takes the job.
 
-Statuses: `success`, `failure`, `cancelled`, `skipped` on all 844 runs [observed: live]. The words of a run or job in
+Statuses: `success`, `failure`, `cancelled`, `skipped` on all 844 runs \[observed: live\]. The words of a run or job in
 progress (`waiting`, `running`, `blocked`, `unknown` in Forgejo's source) — to verify live: no run was in progress
 during the reads. The collector keeps a run with any other word pending and counts it in its report.
 
 Re-run: Forgejo re-runs a run under the same id with a new attempt (`attempt` 2, a new task) — to verify live: every
 job of the 40 newest runs has `attempt` 1, no re-run existed to read.
 
-Deleted or renamed repository: 404 on the runs list [observed: live].
+Deleted or renamed repository: 404 on the runs list \[observed: live\].
 
 ## Usage example
 

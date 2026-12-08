@@ -33,19 +33,19 @@ of `code.forgejo.org/forgejo/runner`: `internal/pkg/config/config.example.yaml`,
 
 | Key | Meaning | Notes |
 |---------|---------|-------|
-| `runner.capacity` | jobs the process runs at once (default 1) | one process may hold several `server.connections`; they share these slots [verified: config.example.yaml] |
-| `runner.timeout` | longest a job may run (example: `3h`) | the Forgejo instance may stop jobs sooner; a negative value is ignored with a warning [verified: config.go] |
-| `runner.shutdown_timeout` | on TERM/INT, how long running jobs get before they are cancelled; unset or 0 cancels at once | systemd's `TimeoutStopSec` must be longer, or systemd kills the process first [inferred] |
-| `server.connections.<name>` | `url`, `uuid`, `token` (or `token_url`), `labels`, `fetch_interval` | one registration per connection; a connection without labels uses `runner.labels` [verified: config.example.yaml] |
-| `runner.envs`, `runner.env_file` | "Extra environment variables to run jobs" (a map; or a file, ignored when empty or missing) | every job of that process gets them, whatever its workflow says, unmasked in its log: never a credential here (TASK-113, ADR-028) [verified: config.example.yaml at v13.0.0, read 2026-12-07] |
-| `container.options` | extra `docker run` flags for every job and service container | parsed with docker's flag set (`addFlags` in cli.go): `--memory/-m`, `--memory-swap`, `--cpus`, `--pids-limit` exist; merged into `HostConfig` with override; `--network` is ignored with a warning; `privileged` stays off unless `container.privileged` [verified: run.go `mergeConfigOptions`, cli.go] |
-| `container.options` `--cgroup-parent` | parsed (cli.go) and merged with the rest of `HostConfig` | puts every job and service container under one cgroup, e.g. a systemd slice with `MemoryMax`; Podman's compatible API takes `HostConfig.CgroupParent` [verified: cli.go, run.go; Podman side unverified: project] |
-| job `container.options` and `services.<id>.options` (workflow) | only these flags are taken from a workflow: `-v/--volume` (binds and volumes), `--tmpfs`, `--memory` (refused if larger than the runner's), `--hostname`, `--user`, `--group-add`, `--health-*` | everything else a workflow writes there is parsed and **dropped**: `--mount`, `--privileged`, `--cap-add`, `--pid`, `--userns`, `--device`, `--cgroup-parent`, `--cpus`, `--pids-limit`, `--network` [verified: run.go `mergeJobOptions`] |
-| `container.valid_volumes` | glob list of volumes and bind mounts a job (or service) may mount; empty allows none | checked in `sanitizeConfig` after all options are merged: each bind is parsed and kept only if its **source** matches; each mount likewise by `Source` only (a mount's type and volume options are not looked at); anything else is dropped with the warning `[<source>] is not a valid volume, will be ignored` and the job still runs. The job's own internal volumes (workdir, env) are always allowed [verified: run.go `sanitizeConfig`, run_context.go `GetBindsAndMounts`] |
-| workflow `container.volumes` | `name:/path` becomes a named-volume mount (type volume, no options); an absolute path or a string without `:` becomes a bind | so a workflow cannot pass volume options (`volume-opt=type=none,o=bind,device=/`): those exist only for `--mount`, which a workflow cannot set. A named volume that does not exist yet is created by the engine as a plain local volume on first use [verified: run_context.go `GetBindsAndMounts`, run.go `create`] |
-| `container.docker_host` | `-` or empty: nothing mounted; `automount`; or a URL mounted at `/var/run/docker.sock` | the engine itself comes from `DOCKER_HOST` [verified: config.example.yaml] |
+| `runner.capacity` | jobs the process runs at once (default 1) | one process may hold several `server.connections`; they share these slots \[verified: config.example.yaml\] |
+| `runner.timeout` | longest a job may run (example: `3h`) | the Forgejo instance may stop jobs sooner; a negative value is ignored with a warning \[verified: config.go\] |
+| `runner.shutdown_timeout` | on TERM/INT, how long running jobs get before they are cancelled; unset or 0 cancels at once | systemd's `TimeoutStopSec` must be longer, or systemd kills the process first \[inferred\] |
+| `server.connections.<name>` | `url`, `uuid`, `token` (or `token_url`), `labels`, `fetch_interval` | one registration per connection; a connection without labels uses `runner.labels` \[verified: config.example.yaml\] |
+| `runner.envs`, `runner.env_file` | "Extra environment variables to run jobs" (a map; or a file, ignored when empty or missing) | every job of that process gets them, whatever its workflow says, unmasked in its log: never a credential here (TASK-113, ADR-028) \[verified: config.example.yaml at v13.0.0, read 2026-12-07\] |
+| `container.options` | extra `docker run` flags for every job and service container | parsed with docker's flag set (`addFlags` in cli.go): `--memory/-m`, `--memory-swap`, `--cpus`, `--pids-limit` exist; merged into `HostConfig` with override; `--network` is ignored with a warning; `privileged` stays off unless `container.privileged` \[verified: run.go `mergeConfigOptions`, cli.go\] |
+| `container.options` `--cgroup-parent` | parsed (cli.go) and merged with the rest of `HostConfig` | puts every job and service container under one cgroup, e.g. a systemd slice with `MemoryMax`; Podman's compatible API takes `HostConfig.CgroupParent` \[verified: cli.go, run.go; Podman side unverified: project\] |
+| job `container.options` and `services.<id>.options` (workflow) | only these flags are taken from a workflow: `-v/--volume` (binds and volumes), `--tmpfs`, `--memory` (refused if larger than the runner's), `--hostname`, `--user`, `--group-add`, `--health-*` | everything else a workflow writes there is parsed and **dropped**: `--mount`, `--privileged`, `--cap-add`, `--pid`, `--userns`, `--device`, `--cgroup-parent`, `--cpus`, `--pids-limit`, `--network` \[verified: run.go `mergeJobOptions`\] |
+| `container.valid_volumes` | glob list of volumes and bind mounts a job (or service) may mount; empty allows none | checked in `sanitizeConfig` after all options are merged: each bind is parsed and kept only if its **source** matches; each mount likewise by `Source` only (a mount's type and volume options are not looked at); anything else is dropped with the warning `[<source>] is not a valid volume, will be ignored` and the job still runs. The job's own internal volumes (workdir, env) are always allowed \[verified: run.go `sanitizeConfig`, run_context.go `GetBindsAndMounts`\] |
+| workflow `container.volumes` | `name:/path` becomes a named-volume mount (type volume, no options); an absolute path or a string without `:` becomes a bind | so a workflow cannot pass volume options (`volume-opt=type=none,o=bind,device=/`): those exist only for `--mount`, which a workflow cannot set. A named volume that does not exist yet is created by the engine as a plain local volume on first use \[verified: run_context.go `GetBindsAndMounts`, run.go `create`\] |
+| `container.docker_host` | `-` or empty: nothing mounted; `automount`; or a URL mounted at `/var/run/docker.sock` | the engine itself comes from `DOCKER_HOST` \[verified: config.example.yaml\] |
 | `container.network` | `host`, `bridge`, a network name, or empty: a network created per job | |
-| `cache.enabled`, `cache.dir`, `cache.port`, `cache.external_server` | built-in cache server for `actions/cache`; `dir` defaults to `$HOME/.cache/actcache` | the server opens `bolt.db` in that directory with an exclusive lock and a 5 s timeout: **two processes with the same `HOME` and no `cache.dir` cannot both start their cache** [verified: caches.go] |
+| `cache.enabled`, `cache.dir`, `cache.port`, `cache.external_server` | built-in cache server for `actions/cache`; `dir` defaults to `$HOME/.cache/actcache` | the server opens `bolt.db` in that directory with an exclusive lock and a 5 s timeout: **two processes with the same `HOME` and no `cache.dir` cannot both start their cache** \[verified: caches.go\] |
 
 ## Usage example
 
@@ -76,12 +76,12 @@ server:
   only the work caches of the registrations a host holds (ADR-025).
 
 - Limits act through the engine: with rootful Podman on Debian 13 (cgroups v2) `--memory`, `--cpus` and
-  `--pids-limit` are enforced by Podman; not observed on a runner yet [unverified: project].
+  `--pids-limit` are enforced by Podman; not observed on a runner yet \[unverified: project\].
 - Act's per-job volumes (`act-…-env`, workdir) are removed after the job; a killed runner leaves them behind, which
-  is why the pool's clean-up removes dangling volumes older than a day [verified: run_context.go; observed: 20 GB
-  reclaimable on ci-runner-01, 2026-12-04].
+  is why the pool's clean-up removes dangling volumes older than a day \[verified: run_context.go; observed: 20 GB
+  reclaimable on ci-runner-01, 2026-12-04\].
 - Podman 5.4 `volume ls` supports `--filter dangling=true` and `--filter until=`; different keys must all match
-  [verified: docs.podman.io v5.4.2].
+  \[verified: docs.podman.io v5.4.2\].
 
 ## Verification
 

@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Wiki.js documentation portal
 
-> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [cfa57225d41c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cfa57225d41c711fd0a303152c27f83e05ce4e50/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
+> **ID:** GUIDE-wiki · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [0b8dc98d1f2d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0b8dc98d1f2d01c87b71bf520c650be82c5ed044/docs/guides/wiki.md) · `docs/guides/wiki.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/wiki.md)
 >
 > **Related:** [ADR-029 — Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) · [TASK-129 — Wiki.js in the Charcoal Titanium theme through its supported theme configuration](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-129-wiki-js-in-the-dokulab-charcoal-titanium-theme-through-its-s.md) · [TASK-039 — Charcoal Titanium: one design system for the services' interfaces](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md) · [TASK-111 — Documentation publication to Wiki.js from every repository and the Forgejo external wiki links](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-111-documentation-publication-to-wiki-js-from-every-repository-a.md) · [TASK-088 — Wiki.js as the DokuLab documentation portal: domain navigation, provenance, several repositories, publication checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-088-wiki-js-as-the-dokulab-documentation-portal-domain-navigatio.md) · [TASK-029 — Wiki.js 3 on k3s showing this repository's documentation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-029-wiki-js-3-on-k3s-showing-this-repository-s-documentation.md) · [TASK-035 — Documentation maps: hub pages generated from the repository and a wiki with a curated sidebar](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-035-documentation-maps-hub-pages-generated-from-the-repository-a.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-087 — Self-contained Plane work items and the documentation ownership model (Plane, Git and Forgejo, Wiki.js)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-087-self-contained-plane-work-items-and-the-documentation-owners.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) · [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr)
 
@@ -183,6 +183,8 @@ It prints one summary line, then one `path<TAB>kind` line per difference:
 | `mermaid-not-drawn` | a Mermaid fence outside a diagram block, or the block's markers shown as text. The diagram itself is drawn in the reader's browser, so this proves the block form is stored, not the drawing |
 | `unresolved-link` | a link in the render that leads to no page of the wiki |
 | `text-lost` | a text in braces of the stored source is not in the render's text (outside code): taken by the renderer, see below; the literal text is searched, so another copy hides a loss and Markdown inside the braces reads as lost |
+| `brackets-lost` | a bare `[text]` in the stored source whose text the render shows without its brackets (an inline span): a page exported before the export escaped them. It sees only bare pairs, never an escaped one; Markdown inside the brackets, or another copy, hides a loss |
+| `escape-not-shown` | an escaped `\[text\]` in the stored source (as the export writes it) whose text the render shows without its brackets: the escape did not render; bounded as `brackets-lost` |
 
 The defect kinds are those the export can produce; it writes no image and no admonition, and `tests/wiki.py` fails
 when an exported page holds one, so that a kind is added with it.
@@ -223,6 +225,14 @@ repository's Markdown stays GFM for Forgejo):
 renders `truenas_info`: [reference](/docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it)),
 so the export stops at every `{` outside a code span or fenced block, naming `file:line`: write the expression as code,
 fenced rather than indented. An SDK repository's page only warns (repository, file, line) and is published unchanged.
+**Square brackets are escaped by the export.** The same renderer shows a bare `[text]` as a span without its brackets;
+the export writes such pairs `\[text\]` (links, references, footnotes, task lists and code untouched): write them plainly in Git.
+
+After publication (the lead), the escaped form, which only the source proves:
+
+- (a) an escaped pair in a paragraph, a table cell, link text and emphasis shows its brackets;
+- (b) a heading with an escaped pair: its anchor, and the page title;
+- (c) a bare URL with brackets still links.
 
 The `multimdTable` setting is left as it is: no exported page uses a MultiMarkdown table feature (no `||` colspan,
 `^^` rowspan, headerless or multi-line rows), and the forms above do not depend on it. The same export rendered with
@@ -550,8 +560,8 @@ scripts/secrets.py run /wiki -- make wiki-verify
    VictoriaMetrics is 1:
    `for p in /metrics /metrics/ //metrics /Metrics; do curl -s https://wiki.doku-lab.net$p | grep -c '^wiki_'; done`
    (each prints 0). The route excludes them with ``!PathRegexp(`(?i)^/+metrics/?$`)``: Traefik v3 rule syntax, Go
-   regexp, `(?i)` for any case, anchored by `^`/`$` [verified: Traefik reference "Rules and priority", v3 docs]. That
-   the k3s release here (`v1.35.8+k3s1`) bundles Traefik v3 is [unverified]: the probes are the check.
+   regexp, `(?i)` for any case, anchored by `^`/`$` \[verified: Traefik reference "Rules and priority", v3 docs\]. That
+   the k3s release here (`v1.35.8+k3s1`) bundles Traefik v3 is \[unverified\]: the probes are the check.
 7. Administration → Security (or the site's editor settings): HTML sanitization is on, so raw HTML from an SDK
    README cannot run script in a reader's session. Record the setting in the task.
 8. Forgejo: the release tags of the published repositories are protected (Settings → Tags), so a tag cannot be
