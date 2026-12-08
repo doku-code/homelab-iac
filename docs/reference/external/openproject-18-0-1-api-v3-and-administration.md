@@ -16,7 +16,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9f4c3fff4d08](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9f4c3fff4d08165930962cc0eb99aa770b974cd5/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [9df85fd6eb28](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9df85fd6eb28f4b76db8b6ec7c95021590326452/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -175,8 +175,9 @@ status and this identifier.
   read-only:
   - `GET /notifications`: elements with `id`, `reason`, `readIAN`, `createdAt` and the links `activity`, `actor`,
     `project`, `resource` and `readIAN`. The filter `readIAN = f` works.
-  - `GET /my_preferences`: `notifications` holds one global entry (`_links.project.href` null). Its flags are `watched`,
-    `assignee`, `responsible`, `mentioned`, `shared` and the `workPackage*` events; the specification's example says
+  - `GET /my_preferences` (followed through its redirect, below): `notifications` holds one global entry
+    (`_links.project.href` null). Its flags are `watched`, `assignee`, `responsible`, `mentioned`, `shared` and the
+    `workPackage*` events; the specification's example says
     `involved` instead of the first two.
   - `GET /work_packages/{id}/activities`: elements with `id`, `version`, `comment`, `details`, `internal`, `createdAt`
     and the links `user` and `workPackage`.
@@ -188,6 +189,12 @@ status and this identifier.
   - another user's notification answers 404;
   - the bulk `POST /notifications/read_ian` marks every match read, and the cycle never calls it;
   - `PATCH /my_preferences` takes the properties to change.
+
+  Read live at 22:45Z as the lead: **the specification's `/my_preferences` is a redirect on 18.0.1.** `GET` answers 301
+  and `PATCH` 308, both with `Location: /api/v3/users/me/preferences` (relative). `GET` and `PATCH
+  /api/v3/users/me/preferences` answer 200; an empty `{}` PATCH left the document byte-identical. The repository's client
+  follows a redirect on a GET only and refuses one on a write, so the lead's notification settings are written to
+  `users/me/preferences` (`scripts/openproject_cycle.py` `PREFERENCES`).
 
   Read live at 20:15Z as the lead:
   - a saved query's result elements carry `lockVersion`;

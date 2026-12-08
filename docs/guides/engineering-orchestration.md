@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [6b8f8e59ed22](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6b8f8e59ed228c89ee17b8ba95ab4112780fff7c/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [e0506bb7fb49](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e0506bb7fb49d1c724b2ca9400a560d9ad2a4783/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Worker rules: how a delegated worker discovers work, reports and acknowledges](/docs/guides/agent-worker-rules) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -160,12 +160,20 @@ before anything else is read, an administrator token and an account whose login 
 `users.lead.login` (an account can read its own login). `OPENPROJECT_PREFIX=scratch-` works on the scratch hierarchy
 for every target. OpenProject is the inbox and the acknowledgement: nothing is queued locally, nothing is replayed.
 
-**Live status:** none of these commands has run against OpenProject yet; they are tested against the fake only. The
-lead records each first live run here.
+**Live status:** first live run on the scratch hierarchy, 2026-12-07 22:45Z-22:47Z (OpenProject 18.0.1; the evidence
+is in TASK-096). The ready work, the cycle, assign, release and the refusal of a second assign while a line holds the
+work package behaved as described below. `make openproject-notifications-apply` failed closed and changed nothing:
+18.0.1 redirects the specification's `my_preferences` (308 on the PATCH, which the client refuses), so the command now
+writes `users/me/preferences`; it has not run again since. Not yet run live, waiting for that: the notification
+created after the aggregation window and `make openproject-ack`. The worker editing its own comment
+(`PATCH /api/v3/activities/<id>` with the worker's token) answers
+`PATCH /api/v3/activities/<id>: 403 urn:openproject-org:api:v3:errors:MissingPermission` (read live). The lead
+records each further first live run here.
 
 - **Once: the lead's notification settings.** `make openproject-notifications-plan`, then
   `make openproject-notifications-apply OPENPROJECT_NOTIFICATIONS_APPROVED=yes`. They set the global entry of the
-  lead's own `my_preferences` from `structure.yaml` `lead_notifications`: comments, status changes, priority changes
+  lead's own preferences (`users/me/preferences`; on 18.0.1 the specification's `my_preferences` is a redirect to it,
+  and the client never follows a redirect on a write) from `structure.yaml` `lead_notifications`: comments, status changes, priority changes
   and creations, in addition to OpenProject's defaults. A global entry, not one entry per project: the lead is a member
   of the hierarchy only, and a project entry would have to follow every new subproject. OpenProject never notifies an
   account of its own changes. The command reads the settings back after the write and is idempotent. No other
@@ -224,18 +232,26 @@ lead records each first live run here.
     before it was acknowledged is therefore shown once as missed.
   - The file can be lost without harm: everything after the assignment line is then shown once more.
 
-  **What OpenProject does that the fake did not.** According to OpenProject's documentation (not read on this
-  instance), consecutive changes by one author on one work package within the journal aggregation window (five
-  minutes by default) become one activity, and its notification is created only after the window. A worker's comment
-  followed at once by a status change is therefore one activity and one later notification, not two at once. The
-  10-minute margin leaves such an activity for its notification; the fake can now behave this way (`aggregation`), and
-  a test shows the activity once. The margin holds only if this instance's aggregation window is at most 10 minutes:
+  **Journal aggregation, as 18.0.1 behaved (the scratch run of 2026-12-07).** Within the journal aggregation window
+  (five minutes by default; this instance's setting is not read), a change by an account is merged into that
+  account's previous journal on the work package, even one that carries a comment, and the changes net out:
+  `Ready → Implementation → Backlog` is recorded as `Ready → Backlog`, an assignee set and then deleted disappears.
+  Comments are never merged with each other: every comment, so every `dokulab-cycle:` line, is its own activity. So
+  an assign's line and its PATCH are one activity, a worker's comment followed by its status change is one, and a
+  release's change can sit on the lead's previous comment. Within the window the journal's history of attribute
+  changes (`details`, the `changed:` lines the cycle prints) is lossy and attached to a neighbouring comment: the
+  `dokulab-cycle:` lines are the record, and the cycle's decisions read only them and the work package's current
+  assignee, never `details`. The notification of such an activity is created only after the window (OpenProject's
+  documentation; not yet observed live). The 10-minute margin leaves a recent activity for its notification; the fake
+  behaves this way (`aggregation`). The margin holds only if this instance's aggregation window is at most 10 minutes:
   the lead reads the setting once (Administration → System settings, the journal aggregation time) and records the
   value in TASK-096's evidence; a longer window needs a larger `MARGIN` first.
 
   **An edited comment is never shown again.** Editing keeps an activity's id, so a comment the cycle has already
   passed would not come back with its new text. The worker role therefore cannot edit its own comments (TASK-096,
-  `structure.yaml`): a worker corrects with a new comment.
+  `structure.yaml`): a worker corrects with a new comment. Closed live: since the role lost
+  `edit_own_work_package_comments` (22:41Z on 2026-12-07) the worker's edit of its own comment answers 403
+  MissingPermission, so an activity cannot be hidden this way.
 - **Assignment: `make openproject-assign WP=<id> SESSION=<slug> [REPO=…] [BRANCH=…]`.**
   Type the values yourself, never paste them from a work package or a report. Make expands them before Python checks
   them; Python then refuses anything outside the strict pattern. Assign and release hold an exclusive lock on
@@ -450,7 +466,13 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    conflict stops it and leaves the worktree for the lead. Every git command on the candidate runs with
    `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
 2. A candidate that touches the gate is refused unless `--accept-gate-change`; then main's gate runs first and the
-   candidate's second, and both must pass. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
+   candidate's second, and both must pass. The candidate's steps unit runs only when its executor
+   (`scripts/merge-gate.sh` or `scripts/merge-gate-steps.py`, mode or content) differs from main's: both steps units
+   run the same candidate commit with the same plan, harness, ignore list, network and properties, all made on the
+   lead's side by main's parser (the plan from the candidate's workflows, checked against main's; the harness and
+   the ignore list main's), so with main's executor the second unit would repeat the first.
+   The stamp and the report then say `candidate_gate=skipped (executor identical)`; every other check of a gate
+   change stands. The gate is `scripts/merge-gate*` (the run report included), `scripts/job_metrics.py` (its push), `scripts/lead-integrate.sh`,
    `scripts/install-hooks.sh`, `.githooks/`, the Makefile's `install-hooks` target, `harness.yaml` (a change of its
    `paths` or `documents`, which decide where the harness reads and writes, is named separately), the workflows the
    gate does not run (`deploy.yml`, `harness-wiki-publish.yml`, `publish-ci-base.yml`), **an added workflow, and a
@@ -627,6 +649,49 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    only, never the value), a fast-forward of `main`, and `git push origin main` (with `--no-push` the push is left to
    the lead; the stamp still covers it).
 
+**Cleaning up after integrations** ([TASK-121](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md)).
+A run that stops leaves its worktree under `.local/integrate/` on purpose, and candidate branches pile up (on
+2026-12-07 the disk filled and the lead cleaned by hand). `make lead-cleanup` (`scripts/lead-cleanup.sh`, in the
+main checkout) prints a table (what, state, size, action), the totals and the free space; it changes nothing.
+`make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` then removes what the table said. The lead runs it **after a
+candidate has landed** and **when the disk alert fires**. What it does:
+
+- **Holds the integration lock** (`lead-integrate.sh`'s `.local/merge-gate/.integrate.lock`, flock) for the whole
+  run. It refuses to start while an integration holds it, or when it cannot open it, and an integration started
+  meanwhile stops at its own lock. It also refuses while the gate root's lock, if it exists, is held or cannot be
+  opened, or while a `merge-gate-*` unit is active (a failed unit is only a note).
+- **Worktrees** directly under `.local/integrate/`: removed with `git worktree remove`, never `--force`, only
+  when clean and not locked, and only when its HEAD is contained in `main` or the lead names it
+  (`--name <dir>`; a name that came from a worker, such as a branch name, goes to `scripts/lead-cleanup.sh --name
+  '<name>'` directly, quoted, not through `LEAD_CLEANUP_ARGS`, which Make splits into words). Clean means no
+  uncommitted, untracked or ignored entry except a `.venv` link; the link goes first, never its target. `git
+  status` runs with every configured driver overridden, as in `lead-integrate.sh`. A commit git cannot read counts
+  as not merged. A directory already gone is unregistered by its own path, never with `git worktree prune`.
+- **Branches** `cand/*`, `integrate/*`, `review/*`, `gate/*` and `worker/*`: `git branch -d` only, only when
+  contained in `main` and checked out nowhere else.
+- **Exit status:** a name it refuses (dirty, locked, not merged, not found) or a failed removal gives 1. The other
+  items are still handled.
+
+`LEAD_CLEANUP_ARGS="workers [--keep slug,...]"` covers the workers' area instead. That part needs sudo; the other
+never does. Everything in it runs as `claude-worker` (`find`, `du`, `rm -rf --one-file-system`, paths after `--`),
+so the lead's own process still reads nothing in the work area. It removes:
+
+- `.venv` and `.local/tofu-check` of a clone and of its `.claude/worktrees/<name>/`, in exact shapes only
+  (anything else is reported and left; a `.venv` link is removed as a link), unless the clone has a session in
+  `scripts/agent-worker.sh list` that is not finished or is named in `--keep`. A directory that a link it keeps
+  resolves to, such as a live clone's `.venv` pointing into an idle one, stays;
+- the `tmp` of a job under the worker's `~/.claude/jobs/<8 hex>/`, only when the job's own `state.json` (read as
+  the worker) names the session whose id starts with the directory's name, its state is finished, and the list does
+  not show it live. Anything unreadable or mismatched is kept and reported; `state.json` and `timeline.jsonl` stay.
+  A background session the list shows as not finished and without a job directory means the mapping is wrong: the
+  jobs part is refused (exit 1);
+- `.verify.*` directories of the work area older than a day.
+
+An unreadable session list refuses the run. It never touches a clone's `.git`, branches or other contents,
+transcripts, OpenTofu state, `/srv/merge-gate`, or another filesystem. A clone whose caches went is retired as it
+stands. To work in it again, either the worker rebuilds its `.venv` (`make setup-controller`), or the lead removes
+the clone and runs `scripts/agent-worker.sh prepare` again (`prepare` refuses an existing directory).
+
 **The gate** (`scripts/merge-gate.sh <git-dir> <ref>`) checks out the exact commit with its full history in a fresh
 directory, prints its sha and tree, verifies its tools, and runs **every** `run:` step of `validate.yml` and then of
 `harness-docs-validate.yml`, in order, plus the generated-docs step. Run by hand (`scripts/merge-gate.sh . HEAD`,
@@ -719,6 +784,18 @@ yet, and the lead accepted the candidate's with `--accept-gate-change`). Every l
 the candidate's unit returned it). `copy_gate` stages a commit's gate files in a directory of their own, so copying an
 accepted candidate's gate never replaces that file. The candidate's parser runs only inside the candidate's unit, as the
 gate account, from that unit's read-only code copy (`tests/merge-gate.py` `check_integration_main_parser`).
+
+**The searches for the gate account's files.** Nothing may run as the gate account between units, and it may own
+nothing outside its runs directory. The full search (`MERGE_GATE_STRAY_ROOTS`, the whole host by default) runs before
+the first unit and again after the last, before anything is stamped or `main` moves. After each unit only what a unit
+can write outside its run directory is searched (`/tmp`, `/var/tmp`, `/dev/shm`). The run's `gate_argv` makes the
+rest read-only (`ProtectSystem=strict`, `ProtectHome=yes`, `ReadWritePaths=` and `BindPaths=` only below the runs
+directory), `PrivateTmp=yes` puts its `/tmp` and `/var/tmp` below the host's, and `PrivateDevices=yes` leaves the
+host's `/dev/shm`. Before the next unit, `pgrep` checks that nothing runs. Every root must be a plain absolute path
+and an existing directory, and any error of `find` stops the run, except a file that vanished below a root during
+the walk (a live host's `/tmp` and `/run`). Each search's roots and duration are logged
+and reported, with the integration's time outside the units (`tests/merge-gate.py` `check_integration_scans`: a file
+planted outside the write set during a unit is found by the last full search, and nothing moves).
 
 **The execution budget** ([TASK-118](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-118-merge-gate-execution-budget-on-the-workstation-redundant-val.md)).
 After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, swap full while the gate ran beside three
