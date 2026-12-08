@@ -3514,7 +3514,7 @@ os-patching-report-install:
 	@test "$(OS_PATCHING_TIMER_APPROVED)" = yes || (echo "Approve the daily report timer on this workstation with OS_PATCHING_TIMER_APPROVED=yes" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@command -v phase >/dev/null || (echo "phase must be on PATH when installing" >&2; exit 1)
-	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):/usr/local/bin:/usr/bin:/bin#" services/os-patching/os-patching-report.service > "$(HOME)/.config/systemd/user/os-patching-report.service"
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):/usr/local/bin:/usr/bin:/bin#" services/os-patching/os-patching-report.service | install -m 0644 /dev/stdin "$(HOME)/.config/systemd/user/os-patching-report.service"
 	@install -m 0644 services/os-patching/os-patching-report.timer "$(HOME)/.config/systemd/user/os-patching-report.timer"
 	@sudo loginctl enable-linger "$(USER)"
 	@systemctl --user daemon-reload && systemctl --user enable --now os-patching-report.timer
