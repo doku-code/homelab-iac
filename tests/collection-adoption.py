@@ -25,6 +25,7 @@ import json
 import posixpath
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -32,6 +33,9 @@ from pathlib import Path
 import yaml
 from ansible.module_utils.parsing.convert_bool import boolean
 from jinja2 import Environment, StrictUndefined
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
 
 ROOT = Path(__file__).resolve().parents[1]
 # The last commit with the former roles in ansible/roles (main, before their removal).
@@ -210,7 +214,7 @@ def test_third_party_install_retries():
         for fails, expected_rc, expected_calls in ((0, 0, 1), (2, 0, 3), (3, 2, 3), (9, 2, 3)):
             calls = tmp / f"calls-{fails}"
             calls.write_text("")
-            result = subprocess.run(
+            result = reaper.run(
                 ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
                  "GALAXY_RETRY_PAUSE=0", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
                 capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": str(fails)})
@@ -223,7 +227,7 @@ def test_third_party_install_retries():
         for attempts in ("", "three", "0", "-1", "2x"):
             calls = tmp / "calls-odd"
             calls.write_text("")
-            result = subprocess.run(
+            result = reaper.run(
                 ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
                  "GALAXY_RETRY_PAUSE=0", f"GALAXY_INSTALL_ATTEMPTS={attempts}", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
                 capture_output=True, text=True, timeout=30,
