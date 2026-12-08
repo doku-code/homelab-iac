@@ -274,7 +274,7 @@ def test_role():
     assert "pgbackrest_archive_mode.stdout == 'on'" in tasks["Check archiving end to end (on the primary, after the restart)"]["when"]
     # Garage's name resolves without DNS to the edge pair, which answers for s3 to the LAN.
     dns = {r["domain"]: r["answer"] for r in load_yaml("ansible/vars/dns.yml")["dns_rewrites"]} if "dns_rewrites" in load_yaml("ansible/vars/dns.yml") else None
-    answers = re.findall(r"\{domain: s3\.doku-lab\.net, answer: ([0-9.]+)\}", (ROOT / "ansible/vars/dns.yml").read_text())
+    answers = re.findall(r"\{domain: s3\.doku-lab\.net, answer: ([0-9.]+)[,}]", (ROOT / "ansible/vars/dns.yml").read_text())
     assert answers == [defaults["pgbackrest_s3_address"]], (answers, dns)
     site = next(s for s in load_yaml("ansible/vars/edge.yml")["edge_sites"] if s["name"] == "s3")
     assert site["lan_only"] is True and "192.168.0.13:30188" in site["backend"]
