@@ -15,3 +15,8 @@
   ansible.builtin.systemd_service:
     name: prometheus-node-exporter
     state: restarted
+
+- name: Apply the kernel settings
+  ansible.builtin.command:
+    argv: [sysctl, -p, /etc/sysctl.d/60-validation-guest.conf]
+  changed_when: true

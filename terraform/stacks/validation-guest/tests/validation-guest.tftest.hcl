@@ -24,14 +24,14 @@ run "validation_01_on_pve_compute" {
   assert {
     condition = (
       module.guest.vm.cpu[0].cores == 12 &&
-      module.guest.vm.memory[0].dedicated == 4096 &&
+      module.guest.vm.memory[0].dedicated == 3500 &&
       module.guest.vm.disk[0].size == 32 &&
       module.guest.vm.disk[0].datastore_id == "lab-vms" &&
       module.guest.vm.initialization[0].datastore_id == "lab-vms" &&
       module.guest.vm.disk[0].discard == "on" &&
       module.guest.vm.disk[0].import_from == "local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"
     )
-    error_message = "TASK-118 size: 12 vCPUs, 4096 MiB, 32 GB on lab-vms, TRIM passed through, from the existing image."
+    error_message = "TASK-118 size: 12 vCPUs, 3500 MiB, 32 GB on lab-vms, TRIM passed through, from the existing image."
   }
 
   assert {
@@ -94,18 +94,38 @@ run "the_repository_key_by_default" {
 run "fits_exactly" {
   command = plan
   variables {
-    available_mib = 5120
+    available_mib = 4524
   }
   assert {
-    condition     = module.guest.vm.memory[0].dedicated == 4096
-    error_message = "4096 MiB plus the 1024 MiB reserve fits 5120 MiB available."
+    condition     = module.guest.vm.memory[0].dedicated == 3500
+    error_message = "3500 MiB plus the 1024 MiB reserve fits 4524 MiB available."
+  }
+}
+
+run "the_smallest_guest" {
+  command = plan
+  variables {
+    memory_mib    = 2560
+    available_mib = 3584
+  }
+  assert {
+    condition     = module.guest.vm.memory[0].dedicated == 2560
+    error_message = "2560 MiB is the smallest guest the lead may pass."
   }
 }
 
 run "refuses_to_overcommit_the_host" {
   command = plan
   variables {
-    available_mib = 5119
+    available_mib = 4523
+  }
+  expect_failures = [var.memory_mib]
+}
+
+run "refuses_less_than_2560" {
+  command = plan
+  variables {
+    memory_mib = 2559
   }
   expect_failures = [var.memory_mib]
 }
@@ -160,11 +180,10 @@ run "refuses_too_many_cores" {
   expect_failures = [var.cores]
 }
 
-run "refuses_memory_outside_whole_gib" {
+run "refuses_a_fraction_of_a_mib" {
   command = plan
   variables {
-    memory_mib    = 4500
-    available_mib = 8192
+    memory_mib = 3500.5
   }
   expect_failures = [var.memory_mib]
 }

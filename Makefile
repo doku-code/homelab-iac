@@ -999,7 +999,7 @@ ci-runner-pool-configure:
 # The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md, OpenTofu on doku-tofu-modules v1.2.0):
 # validation-01, VM 305 at .35 on pve-compute, where the lead runs the gate's steps units over SSH. No credential on
 # it, no Forgejo runner. Order of a first deployment:
-#   make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes VALIDATION_GUEST_AVAILABLE_MIB=<fresh read> MGMT_INPUT_SOURCE=…
+#   make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes VALIDATION_GUEST_AVAILABLE_MIB=<fresh read> [VALIDATION_GUEST_MEMORY_MIB=3500] [VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
 #   make validation-guest-apply VALIDATION_GUEST_APPLY_APPROVED=yes VALIDATION_GUEST_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
 #   make validation-guest-hostkeys
 #   make validation-guest-configure VALIDATION_GUEST_CONFIGURE_APPROVED=yes VALIDATION_GUEST_DRIVER_KEY=<.pub> VALIDATION_GUEST_ANSIBLE_ARGS=--check
@@ -1007,10 +1007,14 @@ ci-runner-pool-configure:
 # ─────────────────────────────────────────────
 VALIDATION_GUEST_DIR := terraform/stacks/validation-guest
 VALIDATION_GUEST_PLAN := validation-guest.tfplan
+# The guest's memory in MiB (at least 2560), the lead's choice from actual capacity (decision 528 on #311).
+VALIDATION_GUEST_MEMORY_MIB ?= 3500
 # The memory preflight (scripts/ci-runner-pool-preflight.py on the saved plan: every guest's configured maximum on
-# pve-compute plus this one, against the node less 3 GiB). enforce: a refusal stops the plan. report: it is printed and
-# the plan kept; only with the operator's word that the configured maxima may exceed the node (the guide says when).
-VALIDATION_GUEST_PREFLIGHT ?= enforce
+# pve-compute plus this one, against the node less 3 GiB) is always enforced: a refusal or a failure to read moves the
+# plan aside and prints no checksum. VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,… leaves out stopped guests the operator
+# keeps stopped (the script refuses a running one, one that starts at boot or one under HA); the target prints the
+# list, and the list with each guest's reason goes on the work package with the plan summary.
+VALIDATION_GUEST_EXCLUDE_STOPPED ?=
 
 .PHONY: validation-guest-check validation-guest-plan validation-guest-apply validation-guest-hostkeys validation-guest-configure
 
@@ -1026,20 +1030,20 @@ validation-guest-check:
 validation-guest-plan:
 	@test "$(VALIDATION_GUEST_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 305, 192.168.0.35, reserved in NetBox), then set VALIDATION_GUEST_ALLOCATION_REVIEWED=yes" >&2; exit 1)
 	@printf '%s' "$(VALIDATION_GUEST_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set VALIDATION_GUEST_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/validation-guest.md)" >&2; exit 1)
-	@case "$(VALIDATION_GUEST_PREFLIGHT)" in enforce|report) ;; *) echo "VALIDATION_GUEST_PREFLIGHT is enforce or report" >&2; exit 1;; esac
+	@printf '%s' "$(VALIDATION_GUEST_MEMORY_MIB)" | grep -Eq '^[1-9][0-9]{3,4}$$' || (echo "VALIDATION_GUEST_MEMORY_MIB is the guest's memory in MiB (at least 2560)" >&2; exit 1)
+	@printf '%s' "$(VALIDATION_GUEST_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "VALIDATION_GUEST_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
+	@echo "memory_mib=$(VALIDATION_GUEST_MEMORY_MIB) available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) exclude_stopped=$(or $(VALIDATION_GUEST_EXCLUDE_STOPPED),none) (record them on the work package)"
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfvars" || (echo "Create the private $(VALIDATION_GUEST_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfstate" || test "$(VALIDATION_GUEST_NEW_STATE)" = yes || (echo "No $(VALIDATION_GUEST_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (VALIDATION_GUEST_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
 	@test ! -e "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" || mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.previous.tfplan"
 	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) plan -input=false -var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) -out=$(VALIDATION_GUEST_PLAN))
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) plan -input=false -var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) -var memory_mib=$(VALIDATION_GUEST_MEMORY_MIB) -out=$(VALIDATION_GUEST_PLAN))
 	$(call NETBOX_ALLOCATION,validation-guest,$(VALIDATION_GUEST_PLAN))
 	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/validation-guest-plan.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) show -json $(VALIDATION_GUEST_PLAN) > "$$json"
-	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/validation-guest-plan.json) || \
-	  { rm -f "$(CURDIR)/.local/validation-guest-plan.json"; \
-	    if [ "$(VALIDATION_GUEST_PREFLIGHT)" = report ]; then echo "preflight refused; kept by VALIDATION_GUEST_PREFLIGHT=report (record the operator's word)" >&2; \
-	    else mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.refused.tfplan"; exit 1; fi; }
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/validation-guest-plan.json --exclude-stopped "$(VALIDATION_GUEST_EXCLUDE_STOPPED)") || \
+	  { rm -f "$(CURDIR)/.local/validation-guest-plan.json"; mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.refused.tfplan"; exit 1; }
 	@rm -f "$(CURDIR)/.local/validation-guest-plan.json"
 	@shasum -a 256 "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)"
 

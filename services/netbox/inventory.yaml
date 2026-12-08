@@ -538,7 +538,7 @@ config_contexts:
         ansible_group: validation_guest
         vmid_range: [305, 305]
         proxmox_hosts: [pve-compute]
-        minimum: {cores: 2, memory_mb: 4096, disk_gb: 32}
+        minimum: {cores: 2, memory_mb: 2560, disk_gb: 32}
   - name: role-secrets
     description: "Provisioning rules of the secret store's VM (terraform/stacks/phase)"
     roles: [secrets]

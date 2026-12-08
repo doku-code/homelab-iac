@@ -48,9 +48,11 @@ variable "name" {
   }
 }
 
-# Size (TASK-118): CPU is not the constraint on pve-compute (32 threads at load 0.1), memory is. The steps unit peaks at
-# about 2.1 GiB with 4 concurrent steps (MemoryMax 5G on the workstation); 4 GiB without ballooning leaves the guest's
-# own services and page cache about 1.9 GiB. More memory is a decision against available_mib below.
+# Size (TASK-118, the lead's decision 528 on #311): CPU is not the constraint on pve-compute (32 threads at load 0.1),
+# memory is: the node's configured guests already take most of it, so the guest's memory is the lead's choice from
+# actual capacity (default 3500 MiB, at least 2560), and the plan target always enforces the memory preflight. The
+# steps unit peaked at about 2.3 GiB; on this guest the runner limits it with memory_max=2900M and memory_high=2500M
+# (per host, #312; docs/guides/validation-guest.md).
 variable "cores" {
   description = "vCPUs: 12 gives the gate 4 concurrent steps with TEST_JOBS 3 (merge-gate.sh derives both from the CPUs)."
   type        = number
@@ -62,14 +64,15 @@ variable "cores" {
 }
 
 variable "memory_mib" {
-  description = "Dedicated memory in MiB, no ballooning. Must fit available_mib less host_reserve_mib."
+  description = "Dedicated memory in MiB, no ballooning: the lead passes it (make validation-guest-plan VALIDATION_GUEST_MEMORY_MIB). Must fit available_mib less host_reserve_mib."
   type        = number
-  default     = 4096
+  default     = 3500
   validation {
-    condition     = floor(var.memory_mib) == var.memory_mib && var.memory_mib >= 4096 && var.memory_mib % 1024 == 0
-    error_message = "At least 4096 MiB, in whole GiB (the steps unit peaks at about 2.1 GiB)."
+    condition     = floor(var.memory_mib) == var.memory_mib && var.memory_mib >= 2560
+    error_message = "At least 2560 MiB in whole MiB (the steps unit peaks at about 2.3 GiB; the guest's own services need the rest)."
   }
-  # The guard against overcommitting the host: no default for available_mib, so no plan without a fresh read.
+  # The guard against overcommitting the host at plan time: no default for available_mib, so no plan without a fresh
+  # read. The commitments are the memory preflight's (make validation-guest-plan), which is always enforced.
   validation {
     condition     = var.memory_mib + var.host_reserve_mib <= var.available_mib
     error_message = "memory_mib plus host_reserve_mib is more than available_mib, the memory pve-compute has available now: the guest would overcommit the host. Read it again (docs/guides/validation-guest.md) or plan a smaller guest."

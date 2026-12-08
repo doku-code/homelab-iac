@@ -41,7 +41,8 @@ validation_guest_denied_fallback:
   - 64:ff9b:1::/48
 
 # What the steps call from /usr/bin (the gate's PATH is /usr/bin:/bin plus the verified tools): the Debian cloud image
-# lacks make, git, jq, zip and shasum (perl); nodejs lets tests/renovate.py check the Renovate configuration instead of
+# lacks make, git, jq, zip and shasum (perl); procps, util-linux and tar are listed for the remote runner (pgrep,
+# flock, findmnt, tar) although the image has them; nodejs lets tests/renovate.py check the Renovate configuration instead of
 # skipping it. bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
 # and age (their cases skip themselves, as on the workstation), docker (the compose check uses the pinned
 # docker-compose binary).
@@ -57,25 +58,31 @@ validation_guest_packages:
   - nodejs
   - openssh-client
   - perl
+  - procps
   - prometheus-node-exporter
   - python3
   - python3-venv
   - python3-yaml
   - sudo
+  - tar
   - unattended-upgrades
   - unzip
+  - util-linux
   - xz-utils
   - zip
 
-# The commands scripts/lead-integrate.sh runs with `sudo -n` (systemd-run for the units; systemctl stop for a unit an
-# interrupted run left; install, stat and rm for the run directories; find for the stray-file search). systemd-run
-# with properties of the caller's choice is root on this guest: the rule does not narrow the driving account to the
-# gate's exact argv, and the guide says so. What keeps it the lead's is the key only the lead holds, SSH from the
-# workstation only, and a guest that holds nothing worth taking.
-validation_guest_sudo_commands:
+# The command lines scripts/lead-integrate.sh's remote runner runs with `sudo -n` (the runner review of TASK-118, item 4),
+# one sudoers command specification each: sudo 1.9.10 regular expressions over the whole argument string (`:` escaped
+# as sudoers requires), find as one exact line (a wildcard would admit -exec). They name the gate's root
+# /srv/merge-gate and user claude-gate (agent_worker's agent_gate_root and agent_gate_user): regenerate them if either
+# changes. systemd-run cannot be narrowed (later -p User= arguments are free), so this account is root on the guest
+# whatever the other rules say; what bounds it is the key only the lead holds, SSH from the workstation only, and a
+# guest that holds nothing worth taking (docs/guides/validation-guest.md). tests/validation-guest.py compares the
+# commands with the script's `sudo -n` lines.
+validation_guest_sudo_rules:
   - /usr/bin/systemd-run
-  - /usr/bin/systemctl
-  - /usr/bin/install
-  - /usr/bin/stat
-  - /usr/bin/rm
-  - /usr/bin/find
+  - '/usr/bin/systemctl ^stop -- merge-gate-[0-9a-f]{12}-(main|candidate)-steps-[0-9]+-[0-9]+\.service$'
+  - '/usr/bin/rm ^-rf --one-file-system -- /srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+$'
+  - '/usr/bin/install ^-d -o claude-gate -g claude-gate -m 0700 -- (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+) (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+)/home$'
+  - '/usr/bin/stat ^-c %U\:%G\:%a\:%F -- (/srv/merge-gate/runs/run\.[0-9a-f]{12}\.[a-z]{2}\.[0-9]{6}\.[0-9]+)(/home)?$'
+  - /usr/bin/find / /tmp /var/tmp /dev/shm /run -mindepth 1 -xdev -path /srv/merge-gate/runs -prune -o -user claude-gate -print

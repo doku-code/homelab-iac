@@ -1,5 +1,6 @@
 # Copy to terraform.tfvars (git-ignored). Everything but the endpoint and the image has its decided default (TASK-118):
-# validation-01, VM 305 at 192.168.0.35/24 on pve-compute (lab-vms), 12 vCPUs, 4096 MiB without ballooning, 32 GB.
+# validation-01, VM 305 at 192.168.0.35/24 on pve-compute (lab-vms), 12 vCPUs, 32 GB. memory_mib (default 3500, at least
+# 2560, no ballooning) is passed by the plan target from VALIDATION_GUEST_MEMORY_MIB.
 # Reserve VMID 305 and 192.168.0.35 in NetBox before the first plan (the plan target's allocation check reads NetBox).
 #
 # available_mib is not set here: `make validation-guest-plan VALIDATION_GUEST_AVAILABLE_MIB=<n>` passes the fresh read

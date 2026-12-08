@@ -7,13 +7,15 @@ It checks what the root's own tests cannot:
   CI roots that no longer admit 305/.35;
 - the role reuses the agent_worker role's merge_gate tasks (never a copy) with the driving account in the lead's part,
   and holds nothing of a runner or a secret;
-- the sudo rule names exactly the commands scripts/lead-integrate.sh runs with `sudo -n`;
+- the sudo rule names exactly the commands scripts/lead-integrate.sh runs with `sudo -n`, each in the narrow form of
+  the runner review (regular expressions that admit the gate's command lines and nothing beside them);
+- sshd is reloaded whenever its configuration changes, and gate-driver's keys come from the root-owned file only;
 - the packet filter, rendered from the role's template: its denied destinations are main's GATE_NETWORK (the fallback)
   or what the proof derived, and on the LAN it admits only the resolver and the edge on 443, SSH from the workstation
-  and the node exporter for the observability VM;
+  and the node exporter for the observability VM; it is loaded right after its template and asserted live;
 - the integrations: scrape target, Homepage card and status line, OS patching class, Renovate, CI and harness entries;
-- the Make targets' guards refuse without their approvals, and the plan passes available_mib and runs the preflight
-  before printing a checksum.
+- the Make targets' guards refuse without their approvals, and the plan passes available_mib and memory_mib and
+  always runs the preflight (no report mode) before printing a checksum.
 """
 import importlib.util
 import ipaddress
@@ -53,7 +55,8 @@ def test_one_allocation():
     block = variables.split('variable "available_mib" {', 1)[1].split("\n}\n", 1)[0]
     assert not re.search(r"^\s*default\s*=", block, re.M), "available_mib must stay without a default"
     assert "var.memory_mib + var.host_reserve_mib <= var.available_mib" in variables
-    assert re.search(r'variable "memory_mib" \{[^}]*default\s+= 4096', variables)
+    memory = variables.split('variable "memory_mib" {', 1)[1].split("\n}\n", 1)[0]
+    assert re.search(r"^\s*default\s+= 3500$", memory, re.M) and "var.memory_mib >= 2560" in memory
     assert re.search(r'variable "cores" \{[^}]*default\s+= 12', variables)
     assert re.search(r'variable "disk_gb" \{[^}]*default\s+= 32', variables)
 
@@ -115,6 +118,24 @@ def test_role_reuses_the_gate_tasks():
         "No execution budget (budget.yml)", "")
 
 
+RUN = "/srv/merge-gate/runs/run.0123456789ab.cd.123456.42"
+
+
+def sudoers_admits(rule, command_line):
+    r"""Whether one sudoers command specification admits a command line (sudo 1.9.10 semantics, enough for these
+    rules: a bare command admits any arguments, ^…$ is a regular expression over the argument string with `\:` for
+    `:`, anything else is literal)."""
+    command, _, args = rule.partition(" ")
+    line_command, _, line_args = command_line.partition(" ")
+    if command != line_command:
+        return False
+    if not args:
+        return True
+    if args.startswith("^"):
+        return re.fullmatch(args.replace("\\:", ":")[1:].rstrip("$"), line_args) is not None
+    return args == line_args
+
+
 def test_sudo_rule_is_lead_integrates_commands():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     script = (ROOT / "scripts/lead-integrate.sh").read_text()
@@ -122,17 +143,67 @@ def test_sudo_rule_is_lead_integrates_commands():
     argv = re.search(r"gate_argv=\((\S+)", script).group(1)
     assert '"${gate_argv[@]}"' in script and argv == "systemd-run"
     used.add(argv)
-    granted = {Path(c).name for c in defaults["validation_guest_sudo_commands"]}
-    assert granted == used, f"the sudo rule grants {sorted(granted)}, lead-integrate.sh runs {sorted(used)} with sudo -n"
-    assert all(c.startswith("/usr/bin/") for c in defaults["validation_guest_sudo_commands"])
+    rules = defaults["validation_guest_sudo_rules"]
+    assert "validation_guest_sudo_commands" not in defaults, "one variable holds the rule set"
+    granted = [Path(r.split(" ", 1)[0]).name for r in rules]
+    assert sorted(granted) == sorted(used), f"the sudo rule grants {sorted(granted)}, lead-integrate.sh runs {sorted(used)} with sudo -n"
+    assert all(r.startswith("/usr/bin/") for r in rules)
+    # Only systemd-run is bare (it cannot be narrowed); every other rule is anchored or one exact line.
+    bare = [r for r in rules if " " not in r]
+    assert bare == ["/usr/bin/systemd-run"], bare
+    for r in rules:
+        args = r.partition(" ")[2]
+        assert not args or (args.startswith("^") and args.endswith("$")) or "*" not in args, r
+    admitted = [
+        "/usr/bin/systemctl stop -- merge-gate-0123456789ab-candidate-steps-1-2.service",
+        "/usr/bin/systemctl stop -- merge-gate-0123456789ab-main-steps-10-3.service",
+        f"/usr/bin/rm -rf --one-file-system -- {RUN}",
+        f"/usr/bin/install -d -o claude-gate -g claude-gate -m 0700 -- {RUN} {RUN}/home",
+        f"/usr/bin/stat -c %U:%G:%a:%F -- {RUN}/home",
+        f"/usr/bin/stat -c %U:%G:%a:%F -- {RUN}",
+        "/usr/bin/find / /tmp /var/tmp /dev/shm /run -mindepth 1 -xdev -path /srv/merge-gate/runs -prune -o -user claude-gate -print",
+    ]
+    refused = [
+        "/usr/bin/systemctl start -- merge-gate-0123456789ab-candidate-steps-1-2.service",
+        "/usr/bin/systemctl stop -- sshd.service",
+        "/usr/bin/systemctl stop -- merge-gate-0123456789ab-candidate-steps-1-2.service nftables.service",
+        f"/usr/bin/rm -rf --one-file-system -- {RUN} /",
+        "/usr/bin/rm -rf --one-file-system -- /srv/merge-gate/runs/run.x /",
+        "/usr/bin/rm -rf --one-file-system -- /srv/merge-gate/runs/../../etc",
+        f"/usr/bin/install -d -o claude-gate -g claude-gate -m 0700 -- /etc /etc/home",
+        f"/usr/bin/install -d -o claude-gate -g claude-gate -m 0700 -- {RUN} {RUN}/home /etc",
+        f"/usr/bin/stat -c %U:%G:%a:%F -- /etc/shadow",
+        "/usr/bin/find / -exec /bin/sh ;",
+        "/usr/bin/find / /tmp /var/tmp /dev/shm /run -mindepth 1 -xdev -path /srv/merge-gate/runs -prune -o -user claude-gate -print -delete",
+    ]
+    for line in admitted:
+        assert any(sudoers_admits(r, line) for r in rules), f"not admitted: {line}"
+    for line in refused:
+        assert not any(sudoers_admits(r, line) for r in rules if not r.endswith("systemd-run")), f"admitted: {line}"
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     rule = next(t for t in tasks if t["name"].startswith("Allow the driving account"))["ansible.builtin.copy"]
     assert rule["validate"] == "/usr/sbin/visudo -cf %s" and rule["mode"] == "0440" and rule["owner"] == "root"
-    assert "ALL=(root) NOPASSWD: {{ validation_guest_sudo_commands | join(', ') }}" in rule["content"]
+    assert "{% for rule in validation_guest_sudo_rules %}" in rule["content"]
+    assert "{{ validation_guest_driver }} ALL=(root) NOPASSWD: {{ rule }}" in rule["content"]
+    names = [t["name"] for t in tasks]
+    assert names.index("Require sudo 1.9.10 or later") < names.index(next(n for n in names if n.startswith("Allow the driving account")))
     keys = next(t for t in tasks if t["name"] == "Authorize the lead's key for the driving account")["ansible.builtin.copy"]
     assert keys["owner"] == "root" and keys["dest"].startswith("/etc/ssh/authorized_keys/")
     assert 'restrict,from="{{ validation_guest_lead_address }}" {{ validation_guest_driver_key }}' in keys["content"]
-    sshd = next(t for t in tasks if t["name"].startswith("Harden SSH"))["ansible.builtin.copy"]["content"]
+    harden = next(t for t in tasks if t["name"].startswith("Harden SSH"))
+    sshd = harden["ansible.builtin.copy"]["content"]
+    # Review of TASK-118, finding 1: the reload hangs on the tasks that change the configuration, not on a check that
+    # never reports a change.
+    match = next(t for t in tasks if t["name"] == "Read the driving account's keys from the root-owned file only")
+    assert harden.get("notify") == "Reload SSH" and match.get("notify") == "Reload SSH"
+    block = match["ansible.builtin.blockinfile"]
+    assert block["path"] == "/etc/ssh/sshd_config" and block["insertafter"] == "EOF" and block["validate"] == "/usr/sbin/sshd -t -f %s"
+    assert block["block"].split("\n")[:2] == ["Match User {{ validation_guest_driver }}",
+                                               "    AuthorizedKeysFile /etc/ssh/authorized_keys/%u"]
+    check = next(t for t in tasks if t["name"].startswith("Check the SSH server's whole configuration"))
+    assert "notify" not in check and check["ansible.builtin.command"]["argv"] == ["/usr/sbin/sshd", "-t"]
+    handlers = {h["name"]: h for h in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
+    assert handlers["Reload SSH"]["ansible.builtin.systemd_service"]["state"] == "reloaded"
     for line in ("PasswordAuthentication no", "AllowAgentForwarding no", "AllowTcpForwarding no", "PermitRootLogin no",
                  "AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys"):
         assert line in sshd, line
@@ -140,7 +211,7 @@ def test_sudo_rule_is_lead_integrates_commands():
     key = next(t for t in tasks if t["name"] == "Require the driving account's Ed25519 public key")["ansible.builtin.assert"]
     pattern = re.search(r"match\('(.+)'\)", key["that"][1]).group(1)
     assert re.match(pattern, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead@mgmt-control-01")
-    for bad in ("-----BEGIN OPENSSH PRIVATE KEY-----", "ssh-rsa AAAAB3Nza lead@x",
+    for bad in ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "ssh-rsa AAAAB3Nza lead@x",
                 'command="sh" ssh-ed25519 AAAAC3Nza x', "ssh-ed25519 AAAA x\nssh-ed25519 BBBB y"):
         assert not re.match(pattern + r"\Z", bad), bad
 
@@ -183,7 +254,7 @@ def test_packet_filter():
             'iif "lo" accept', "ct state established,related accept",
             f"ip saddr {LEAD} tcp dport 22 accept", f"ip saddr {READER} tcp dport 9100 accept",
             "ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept",
-            "ip6 nexthdr icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, "
+            "meta l4proto icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, "
             "parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept"], accepts
         assert "policy drop;" in chain(text, "forward") and "accept" not in chain(text, "forward")
         outbound = [line.strip() for line in chain(text, "output").splitlines() if line.strip() and not line.strip().startswith("type ")]
@@ -191,7 +262,7 @@ def test_packet_filter():
             'oif "lo" accept', "ct state established,related accept", "ct state invalid drop",
             f"ip daddr {RESOLVER} udp dport 53 accept", f"ip daddr {RESOLVER} tcp dport 53 accept",
             f"ip daddr {EDGE} tcp dport {{ 443 }} accept",
-            "ip6 nexthdr icmpv6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept",
+            "meta l4proto icmpv6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept",
             "ip daddr @denied_v4 drop", "ip6 daddr @denied_v6 drop",
             "meta nfproto ipv4 accept", "meta nfproto ipv6 accept"], outbound
         # Every LAN address but the two admitted ones falls in a denied range: the Proxmox hosts, the workstation,
@@ -201,8 +272,29 @@ def test_packet_filter():
             assert any(host in ipaddress.ip_network(n) for n in v4), host
 
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
-    write = next(t for t in tasks if t["name"] == "Write the packet filter")["ansible.builtin.template"]
+    task = next(t for t in tasks if t["name"] == "Write the packet filter")
+    write = task["ansible.builtin.template"]
     assert write["validate"] == "/usr/sbin/nft -c -f %s" and write["dest"] == "/etc/nftables.conf"
+    # Minor 7: the deny set holds the site's public IPv4; configure runs with --diff.
+    assert task.get("diff") is False and task.get("notify") == "Load the packet filter"
+    # Finding 2: loaded right after the template, the service started, the table asserted live before the play ends.
+    names = [t["name"] for t in tasks]
+    at = names.index("Write the packet filter")
+    assert tasks[at + 1].get("ansible.builtin.meta") == "flush_handlers"
+    service = tasks[at + 2]["ansible.builtin.systemd_service"]
+    assert service == {"name": "nftables", "enabled": True, "state": "started"}
+    live = tasks[at + 3]
+    assert live["ansible.builtin.command"]["argv"] == ["nft", "list", "table", "inet", "validation_guest"]
+    assert live.get("failed_when") is False and live.get("check_mode") is False
+    proof = tasks[at + 4]["ansible.builtin.assert"]["that"]
+    assert proof[0] == "validation_guest_live_filter.rc == 0"
+    # Minor 6: router advertisements ignored.
+    ra = next(t for t in tasks if t["name"] == "Ignore IPv6 router advertisements")
+    assert "net.ipv6.conf.all.accept_ra = 0" in ra["ansible.builtin.copy"]["content"]
+    handlers = {h["name"] for h in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
+    assert {"Load the packet filter", "Reload SSH", "Apply the kernel settings"} <= handlers
+    # Minor 8: the remote runner's own needs (pgrep, flock, findmnt, tar) installed explicitly.
+    assert {"procps", "util-linux", "tar"} <= set(defaults["validation_guest_packages"])
     source = next(t for t in tasks if t["name"].startswith("Take the denied destinations"))["ansible.builtin.set_fact"]
     assert "^IPAddressDeny=" in source["validation_guest_denied"] and "validation_guest_denied_fallback" in source["validation_guest_denied"]
 
@@ -232,6 +324,12 @@ def test_integrations():
     assert "make validation-guest-check" in runs
     harness = load("harness.yaml")
     assert any(c["run"] == "make validation-guest-check" for c in harness["verification"]["commands"])
+    alerts = {r["alert"]: r for g in load("services/observability/alerts.yml")["groups"] for r in g["rules"]}
+    assert alerts["ValidationGuestDown"]["expr"] == 'up{job="validation-guest"} == 0'
+    assert 'job_name        = "validation-guest"' in alloy or '"validation-guest"' in alloy
+    # The stale mentions of ci-runner-03 at 305/.35 are gone (minor 10).
+    assert "303-305" not in (ROOT / "terraform/stacks/ci-runner-pool/terraform.tfvars.example").read_text()
+    assert "(`ci-runner-03`, VM 305" not in (ROOT / "docs/guides/ci-runners.md").read_text()
     tasks = (ROLE / "tasks/main.yml").read_text()
     assert 'Unattended-Upgrade::Automatic-Reboot "false"' in tasks and 'APT::Periodic::Unattended-Upgrade "1"' in tasks
 
@@ -244,9 +342,18 @@ def make(*args):
 def test_make_guards():
     makefile = (ROOT / "Makefile").read_text()
     plan = makefile.split("\nvalidation-guest-plan:")[1].split("\n\n")[0]
-    assert "-var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB)" in plan
-    assert "scripts/ci-runner-pool-preflight.py --plan-json" in plan and "validation-guest.refused.tfplan" in plan
+    assert "-var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) -var memory_mib=$(VALIDATION_GUEST_MEMORY_MIB)" in plan
+    # The operator (2026-12-08): "Do not bypass the capacity preflight." No report mode, no other way past it: a refusal
+    # or a failure to read moves the plan aside and exits before the checksum.
+    assert "VALIDATION_GUEST_PREFLIGHT" not in makefile and "report" not in plan
+    preflight = [line for line in plan.splitlines() if "ci-runner-pool-preflight.py" in line]
+    assert len(preflight) == 1 and '--plan-json $(CURDIR)/.local/validation-guest-plan.json --exclude-stopped "$(VALIDATION_GUEST_EXCLUDE_STOPPED)")' in preflight[0]
+    after = plan.split(preflight[0], 1)[1].splitlines()[1:]
+    assert after[0].strip().startswith("{ rm -f") and 'validation-guest.refused.tfplan"; exit 1; }' in after[0]
     assert plan.index("ci-runner-pool-preflight.py") < plan.index("shasum -a 256"), "no checksum for a refused plan"
+    assert re.search(r"^VALIDATION_GUEST_MEMORY_MIB \?= 3500$", makefile, re.M)
+    assert re.search(r"^VALIDATION_GUEST_EXCLUDE_STOPPED \?=$", makefile, re.M)
+    assert "exclude_stopped=$(or $(VALIDATION_GUEST_EXCLUDE_STOPPED),none)" in plan, "the plan prints the excluded guests"
     assert "NETBOX_ALLOCATION,validation-guest" in plan
     configure = makefile.split("\nvalidation-guest-configure:")[1].split("\n\n")[0]
     assert "ANSIBLE_HOST_KEY_CHECKING=True" in configure and "secrets.py" not in configure
@@ -256,7 +363,13 @@ def test_make_guards():
         positions = [recipe.index(g) for g in guards]
         assert positions == sorted(positions) and positions[-1] < recipe.index(first), (guards, first)
     before_first_command(plan, ['"$(VALIDATION_GUEST_ALLOCATION_REVIEWED)" = yes', "VALIDATION_GUEST_AVAILABLE_MIB)\" | grep -Eq '^[1-9][0-9]{2,4}$$'",
-                                'case "$(VALIDATION_GUEST_PREFLIGHT)" in enforce|report', "$(MGMT_REQUIRE_SOURCE)"], "$(TOFU)")
+                                "VALIDATION_GUEST_MEMORY_MIB)\" | grep -Eq", "VALIDATION_GUEST_EXCLUDE_STOPPED)\" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$'",
+                                "$(MGMT_REQUIRE_SOURCE)", 'test -f "$(VALIDATION_GUEST_DIR)/terraform.tfvars"',
+                                'test "$(VALIDATION_GUEST_NEW_STATE)" = yes'], "$(TOFU)")
+    # The VMID list the preflight gets is only digits and commas (nothing a shell would read otherwise).
+    exclude = re.search(r"VALIDATION_GUEST_EXCLUDE_STOPPED\)\" \| grep -Eq '(.+?)'", plan).group(1).replace("$$", "$")
+    assert re.fullmatch(exclude, "") and re.fullmatch(exclude, "501,700") and not re.fullmatch(exclude, "501;rm") \
+        and not re.fullmatch(exclude, "501,")
     apply = makefile.split("\nvalidation-guest-apply:")[1].split("\n\n")[0]
     before_first_command(apply, ['"$(VALIDATION_GUEST_APPLY_APPROVED)" = yes', 'test -n "$(VALIDATION_GUEST_PLAN_SHA256)"',
                                  "$(MGMT_REQUIRE_SOURCE)", "shasum -a 256 -c"], "$(TOFU)")

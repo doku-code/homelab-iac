@@ -108,7 +108,7 @@
     dest: /etc/ssh/sshd_config.d/10-validation-guest.conf
     content: |
       # Managed by Ansible (roles/validation_guest). The first value of a keyword wins: this file is read before
-      # sshd_config's own settings.
+      # sshd_config's own settings. gate-driver's key file: the Match block at the end of sshd_config.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin no
@@ -123,24 +123,55 @@
     owner: root
     group: root
     mode: "0644"
-  register: validation_guest_sshd
+  notify: Reload SSH
 
-- name: Check the SSH server's configuration
+# Only the root-owned file for the driving account: nothing running as it can add a key of its own. At the end of
+# sshd_config itself, so the Match block ends with that file and scopes nothing else (a Match in an included drop-in
+# would depend on how sshd ends it); checked with sshd -t before it is written.
+- name: Read the driving account's keys from the root-owned file only
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} homelab-iac validation_guest"
+    insertafter: EOF
+    block: |
+      Match User {{ validation_guest_driver }}
+          AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload SSH
+
+- name: Check the SSH server's whole configuration before the reload
   ansible.builtin.command:
     argv: [/usr/sbin/sshd, -t]
   changed_when: false
-  when: validation_guest_sshd.changed and not ansible_check_mode
-  notify: Reload SSH
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Read the sudo version (the narrow rules use sudoers regular expressions, sudo 1.9.10 or later)
+  ansible.builtin.command:
+    argv: [sudo, -V]
+  register: validation_guest_sudo_version
+  changed_when: false
+  check_mode: false
+
+- name: Require sudo 1.9.10 or later
+  ansible.builtin.assert:
+    that:
+      - (validation_guest_sudo_version.stdout_lines | first | regex_search('([0-9]+\.[0-9]+\.[0-9]+)', '\\1') | first) is version('1.9.10', '>=')
+    fail_msg: "{{ validation_guest_sudo_version.stdout_lines | first }}: the sudo rule's regular expressions need 1.9.10 or later"
+    quiet: true
 
 - name: Allow the driving account the gate's root commands, without a password
   ansible.builtin.copy:
     dest: /etc/sudoers.d/validation-guest
     content: |
-      # Managed by Ansible (roles/validation_guest, TASK-118). The commands scripts/lead-integrate.sh runs with
-      # `sudo -n`. systemd-run with properties of the caller's choice is root: this rule is as strong as the lead's
-      # own sudo on the workstation, and the key, the source address and a guest without credentials bound it.
+      # Managed by Ansible (roles/validation_guest, TASK-118). The command lines scripts/lead-integrate.sh's remote runner
+      # runs with `sudo -n`, each as narrow as sudoers can say it (regular expressions over the whole argument string).
+      # systemd-run cannot be narrowed (later -p User= arguments are free): it is root on this guest, as the lead's own
+      # sudo is on the workstation; the key, the source address and a guest without credentials bound it.
       Defaults:{{ validation_guest_driver }} !requiretty
-      {{ validation_guest_driver }} ALL=(root) NOPASSWD: {{ validation_guest_sudo_commands | join(', ') }}
+      {% for rule in validation_guest_sudo_rules %}
+      {{ validation_guest_driver }} ALL=(root) NOPASSWD: {{ rule }}
+      {% endfor %}
     owner: root
     group: root
     mode: "0440"
@@ -179,7 +210,7 @@
   ansible.builtin.assert:
     that:
       - "validation_guest_driver_groups.stdout.split() | sort == [validation_guest_driver, agent_gate_user | default('claude-gate')] | sort"
-      - "validation_guest_driver_sudo.stdout is search('NOPASSWD: ' ~ (validation_guest_sudo_commands | join(', ')))"
+      - "validation_guest_sudo_rules | map('split', ' ') | map('first') | reject('in', validation_guest_driver_sudo.stdout) | list | length == 0"
       - "validation_guest_driver_sudo.stdout is not search('[(]ALL[)]|[(]ALL : ALL[)]|NOPASSWD: ALL')"
     fail_msg: "{{ validation_guest_driver }} must be in its own group and {{ agent_gate_user | default('claude-gate') }} only, with exactly the gate's sudo commands."
   when: validation_guest_driver_groups.rc == 0
@@ -207,6 +238,7 @@
     fail_msg: "git.doku-lab.net resolves to {{ validation_guest_edge_resolved }}, not {{ validation_guest_edge_address }}: change validation_guest_edge_address with the edge, then apply again."
     quiet: true
 
+# diff: false: the deny set holds the site's public IPv4 (from the proof), and configure runs with --diff.
 - name: Write the packet filter
   ansible.builtin.template:
     src: nftables.conf.j2
@@ -215,12 +247,51 @@
     group: root
     mode: "0600"
     validate: /usr/sbin/nft -c -f %s
+  diff: false
   notify: Load the packet filter
 
-- name: Load the packet filter at boot
+# Loaded now, not at the end of the play: a later failure must not leave the file written and the rules unloaded.
+- name: Load the packet filter now (and reload SSH if its configuration changed)
+  ansible.builtin.meta: flush_handlers
+
+- name: Start the packet filter and load it at boot
   ansible.builtin.systemd_service:
     name: nftables
     enabled: true
+    state: started
+
+- name: Read the live packet filter
+  ansible.builtin.command:
+    argv: [nft, list, table, inet, validation_guest]
+  register: validation_guest_live_filter
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Require the packet filter to be live
+  ansible.builtin.assert:
+    that:
+      - validation_guest_live_filter.rc == 0
+      - "'policy drop' in validation_guest_live_filter.stdout"
+    fail_msg: "table inet validation_guest is not loaded: the guest must not gate without its filter"
+    quiet: true
+  when: not ansible_check_mode
+
+# Router advertisements off: the filter drops the LAN's private and link-local ranges, but a global IPv6 prefix pfSense
+# might advertise one day would make every LAN host reachable by its global address.
+- name: Ignore IPv6 router advertisements
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-validation-guest.conf
+    content: |
+      # Managed by Ansible (roles/validation_guest): no SLAAC address, no route from a router advertisement.
+      net.ipv6.conf.all.accept_ra = 0
+      net.ipv6.conf.default.accept_ra = 0
+      net.ipv6.conf.{{ ansible_facts['default_ipv4']['interface'] }}.accept_ra = 0
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply the kernel settings
 
 # ── Patching and monitoring ──────────────────────────────────────────────────────────────────────────────────────
 # Debian's security origins (50unattended-upgrades as packaged); never an automatic reboot, which would kill a running

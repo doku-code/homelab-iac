@@ -26,7 +26,7 @@ table inet validation_guest {
     ip saddr {{ validation_guest_lead_address }} tcp dport 22 accept
     ip saddr {{ validation_guest_metrics_reader }} tcp dport 9100 accept
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
-    ip6 nexthdr icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+    meta l4proto icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
   }
 
   chain forward {
@@ -46,7 +46,7 @@ table inet validation_guest {
     ip daddr {{ validation_guest_resolver }} udp dport 53 accept
     ip daddr {{ validation_guest_resolver }} tcp dport 53 accept
     ip daddr {{ validation_guest_edge_address }} tcp dport { {{ validation_guest_edge_ports | join(', ') }} } accept
-    ip6 nexthdr icmpv6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept
+    meta l4proto icmpv6 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept
     ip daddr @denied_v4 drop
     ip6 daddr @denied_v6 drop
     meta nfproto ipv4 accept
