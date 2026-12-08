@@ -309,7 +309,10 @@ KINDS = {
                          "in the reader's browser: the stored render holds the block and its source, never the drawing)",
     "unresolved-link": "a relative link that leads to no page",
     "text-lost": "text in braces outside code in the export is not in the stored render's text (markdown-it-mdc and markdown-it-attrs "
-                 "take `{...}`; the export refuses them, so this is a page that slipped past it or an escape that failed)",
+                 "take `{...}`; the export refuses them in this repository's pages, so this is an SDK page, a page that slipped "
+                 "past it or an escape that failed). Approximate: the literal text is searched in the page's text, so another "
+                 "copy of it elsewhere hides a loss, and Markdown inside the braces is not compared (reported though shown); "
+                 "the line is the export file's",
 }
 
 
@@ -568,17 +571,27 @@ def exporter():
 _EXPORTER = None
 
 
-def lost_braces(source, render):
-    """The texts in braces outside code of the stored source that the render's text does not show. Bounded: only those
-    texts are looked for (whitespace collapsed, entities and backslash escapes read as the render shows them), so a
-    page without braces outside code is never reported, whatever else its render does."""
+def lost_braces(source, render, offset=0):
+    """The texts in braces outside code of the stored source that the render's text does not show, each with its line in
+    the export's file (offset: the lines before the stored source, front matter and leading heading). Bounded, and
+    approximate: each braced text is searched literally (whitespace collapsed, entities and backslash escapes read as
+    the render shows them) in the render's text outside code, as many times as the source holds it; so a page without
+    braces outside code is never reported, another copy of the same text elsewhere in the render hides a loss, and
+    Markdown inside the braces (emphasis, a link) or a typographer's quotes are reported as lost though shown."""
     shown = " ".join(html.unescape(render.text()).split())
-    lost = []
+    lost, wanted_so_far = [], {}
     for number, snippet in exporter().brace_forms(source):
         wanted = " ".join(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(snippet)).split())
-        if wanted not in shown:
-            lost.append({"line": number, "text": snippet})
+        wanted_so_far[wanted] = wanted_so_far.get(wanted, 0) + 1
+        if shown.count(wanted) < wanted_so_far[wanted]:
+            lost.append({"line": number + offset, "text": snippet})
     return lost
+
+
+def source_offset(raw, source):
+    """The number of lines of an export file before the source the wiki stores (front matter and leading heading)."""
+    at = raw.find(source)
+    return raw[:at].count("\n") if source and at != -1 else 0
 
 
 def first_difference(export, wiki, key):
@@ -608,7 +621,7 @@ def compare(path, raw, page, pages):
         differing["links"] = {"not in the render": sorted(wanted["links"] - render.items["links"])}
     if differing:
         out.append(("render", differing))
-    lost = lost_braces(source, render)
+    lost = lost_braces(source, render, source_offset(raw, source))
     if lost:
         out.append(("text-lost", lost))
     for defect in defects(path, render, pages):

@@ -538,7 +538,7 @@ def newer_export_kept():
             to_main(newer_root)
             real_build, raced = export.build, []
 
-            def racing(out, repositories=(), root=export.ROOT):
+            def racing(out, repositories=(), root=export.ROOT, warnings=None):
                 if not raced:
                     raced.append(1)
                     other = Path(directory) / "other"
@@ -547,7 +547,7 @@ def newer_export_kept():
                     subprocess.run(["git", "-C", str(other), "add", "extra.md"], check=True)
                     subprocess.run(["git", "-C", str(other), "commit", "-q", "-m", "meanwhile"], check=True)
                     subprocess.run(["git", "-C", str(other), "push", "-q", "origin", "wiki"], check=True)
-                return real_build(out, repositories, root)
+                return real_build(out, repositories, root, warnings)
 
             with mock.patch.object(export, "build", racing):
                 assert export.publish(f"file://{remote}", with_repositories=False, root=newer_root) is True
@@ -1160,6 +1160,14 @@ def verify_command():
         assert "docs/extra\textra" in lines and "docs/table\ttable-as-text" in lines
         report = json.loads((Path(directory) / ".local/v.json").read_text())
         assert {d["kind"] for d in report["differences"]} == set(admin.KINDS) - {"manifest"}
+        lost = next(d["detail"] for d in report["differences"] if d["path"] == "docs/braces" and d["kind"] == "text-lost")
+        heading = export.front_matter("Braces", "", [], {}).count("\n") + 1  # the line of `# Braces` in the export file
+        assert lost == [{"line": heading + 2, "text": "{version}"}], ("the export file's line", lost)
+        # Bounded: a second copy of the text that survives elsewhere counts once, so one of the two is still reported.
+        twice = admin.lost_braces("a{b}\n\nand {b} shown", admin.Render("<p>a</p><p>and {b} shown</p>"), 4)
+        assert twice == [{"line": 7, "text": "{b}"}], twice
+        assert admin.source_offset("---\nt: x\n---\n\n# T\n\nbody", "body") == 6
+        assert "another copy of it elsewhere hides a loss" in admin.KINDS["text-lost"]
         stale = next(d["detail"] for d in report["differences"] if d["path"] == "docs/stale")
         assert stale == {"headings": {"export": 1, "wiki": 1, "at": 0, "export_item": "New", "wiki_item": "Old"}}, stale
 
@@ -1243,6 +1251,11 @@ def brace_rule():
         "dollar brace": "the cost is ${b}",
         "double brace": "a {{ b }}",
         "escaped": "an escaped \\{x} (no escape is proven live yet)",
+        "after a code span holding a comment opener": "`<!--` then {b}\n\nand {c}",
+        "heading, one line": "## A `b\nc{d}` e",
+        "after a backtick fence opener with a backtick": "```a`b\n{x}",
+        "after an HTML comment block": "<!--\n\n```\n\n-->\n{y}",
+        "indented code (write it fenced)": "text\n\n    a{b}",
     }
     accepted = {
         "code span": "The exporter reports `truenas_info{version}` only.",
@@ -1254,6 +1267,11 @@ def brace_rule():
         "link destination": "[x](/docs/a?q={y})",
         "front matter": "---\ntitle: \"{x}\"\n---\n\n# T",
         "entities": "<code>&#123;a&#125;</code>",
+        "HTML comment block": "<!--\n{x}\n\n{y}\n-->",
+        "fence in a blockquote": "> ```json\n> {\"a\": 1}\n> ```\n\nafter",
+        "fence in a nested blockquote": "> > ~~~\n> > a{b}\n> > ~~~",
+        "code span over two blockquote lines": "> a `x{y}\n> z` b",
+        "comment holding a backtick": "a <!-- ` --> b `c{d}` e",
     }
     for name, text in refused.items():
         assert forms(text), f"{name}: not refused"
@@ -1262,6 +1280,11 @@ def brace_rule():
     assert forms("x\n\nreports truenas_info{version} only") == [(3, "{version}")]
     assert forms("an opening { with nothing") == [(1, "{ with nothing")], "to the end of the line when no } follows"
     assert forms("a {{ b }} and ${c}") == [(1, "{{ b }"), (1, "{ b }"), (1, "{c}")], "each brace, whatever stands before it"
+    assert forms("`<!--` then {b}\n\nand {c}") == [(1, "{b}"), (3, "{c}")], "a code span holding <!-- opens no comment"
+    assert forms("## A `b\nc{d}` e") == [(2, "{d}")],"a heading ends its inline text: no code span across it"
+    assert forms("```a`b\n{x}\n```\n{z}\n```") == [(2, "{x}")], "not a fence: the info string holds a backtick"
+    assert forms("> ```\n> a{b}\n\n{c}") == [(4, "{c}")], "a fence in a blockquote ends with the blockquote"
+    assert forms("<!--\n\n```\n\n-->\n{y}") == [(6, "{y}")], "an HTML comment block runs to -->, fences in it are not fences"
     # In the export: the page's source line is named, the fix said, nothing written.
     with tempfile.TemporaryDirectory(prefix="wiki-brace-test-") as directory:
         root = fixture(directory)
@@ -1275,6 +1298,52 @@ def brace_rule():
         assert not (out / "docs/b.md").exists(), "nothing exported"
         commit(root, {"docs/b.md": "# B\n\nThe exporter reports `truenas_info{version}` only.\n"}, 1_700_000_210)
         assert "docs/b.md" in export.build(out, root=root)
+        # The line named is the occurrence's own, not an earlier copy of the same text inside code.
+        commit(root, {"docs/b.md": "# B\n\nThe code `a{b}` first.\n\nThen a{b} outside.\n"}, 1_700_000_220)
+        try:
+            export.build(out, root=root)
+            raise AssertionError("a brace outside code was exported")
+        except ValueError as stopped:
+            assert "docs/b.md:5: '{b}'" in str(stopped) and "docs/b.md:3" not in str(stopped), stopped
+        commit(root, {"docs/b.md": "# B\n\nPlain.\n"}, 1_700_000_230)
+        # An SDK repository's page is advisory (the lead's decision): a warning per occurrence on stderr with repository,
+        # file and line, the page published unchanged, the count in the summary; this repository's pages still stop it.
+        sdk = Path(directory) / "sdk"
+        subprocess.run(["git", "init", "-q", "--initial-branch", "main", str(sdk)], check=True)
+        commit(sdk, {"README.md": "# doku-x {beta}\n\nSee [the guide](docs/guide.md).\n",
+                     "docs/guide.md": "# Guide\n\nThe `a{b}` code.\n\nReports x{version} and\n\n- an item{y}\n"}, 1_700_000_240)
+        repositories = [export.sdk_repository("org/doku-x", sdk, "v1.0.0")]
+        warnings, err = [], io.StringIO()
+        with contextlib.redirect_stderr(err):
+            files = export.build(out, repositories, root=root, warnings=warnings)
+        assert "repositories/doku-x/docs/guide.md" in files, files
+        assert "Reports x{version} and" in (out / "repositories/doku-x/docs/guide.md").read_text(), "published unchanged"
+        assert "org/doku-x docs/guide.md:5: '{version}'" in warnings and "org/doku-x docs/guide.md:7: '{y}'" in warnings, warnings
+        assert "org/doku-x README.md:1: '{beta}'" in warnings, warnings
+        assert [w for w in warnings if w.startswith("org/doku-x domains/sdk.md (exported) line ") and w.endswith("from README.md: '{beta}'")], \
+            ("a generated page repeating the SDK's title is advisory too", warnings)
+        assert not [w for w in warnings if not w.startswith("org/doku-x ")], warnings
+        assert err.getvalue().count("wiki-export: warning: text in braces outside code") == len(warnings), err.getvalue()
+        assert "org/doku-x docs/guide.md:5: '{version}' (published unchanged" in err.getvalue()
+        assert export.braces(warnings) == f"; {len(warnings)} text(s) in braces in SDK pages, published unchanged (warnings above)"
+        assert export.braces([]) == ""
+        commit(root, {"docs/b.md": "# B\n\nThe exporter reports truenas_info{version} only.\n"}, 1_700_000_250)
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                export.build(out, repositories, root=root, warnings=[])
+                raise AssertionError("this repository's brace was exported beside an SDK's")
+            except ValueError as stopped:
+                assert "docs/b.md:3: '{version}'" in str(stopped) and "doku-x" not in str(stopped), stopped
+        # The summary line of `--out` counts them and the exit code stays 0.
+        commit(root, {"docs/b.md": "# B\n\nPlain.\n"}, 1_700_000_260)
+        argv = ["wiki-export.py", "--out", str(Path(directory) / "cli")]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(export, "registry", lambda root=root: []), \
+                mock.patch.object(export, "fetch_repositories", lambda work, entries: repositories), \
+                mock.patch.object(export, "read_registry", lambda root=root: ([], [])), \
+                contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
+            assert not export.main()
+        assert "text(s) in braces in SDK pages, published unchanged" in printed.getvalue(), printed.getvalue()
     build = (ROOT / "scripts/wiki-export.py").read_text().split("def build(", 1)[1]
     assert build.index("for_the_wiki(text)") < build.index("check_braces(written"), "checked in the form the wiki receives"
 
@@ -1324,7 +1393,7 @@ def main():
           "against main, SDK repositories from their pinned registry tag, freshness metrics for the alert route; "
           "configuration tool idempotent with pull-only Git storage, the metrics endpoint and the local sign-in kept, the theme from the shared "
           "tokens planned, applied and read back; the export in the forms the wiki renders (Mermaid in a diagram "
-          "block, tables kept apart, pipes in code cells), text in braces outside code refused with its source line; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
+          "block, tables kept apart, pipes in code cells), text in braces outside code refused with its own source line (an SDK page warned and published), blockquoted and commented code kept; verify finds each difference (text lost in braces included) of the stored pages and renders from the export and only reads; documentation maps equal to "
           "the repository; portal home by audience, records and generated bulk linked on Forgejo; the Forgejo built-in wiki not published "
           "by any workflow and the harness's publication left without a token")
 

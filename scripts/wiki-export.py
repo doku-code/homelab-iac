@@ -623,6 +623,15 @@ TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 CODE_SPAN = re.compile(r"(?<!\\)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 
 
+def fence_opening(line):
+    """The fence a line opens or closes (WIKI_FENCE), or None: a backtick fence whose info string holds a backtick is
+    not a fence in CommonMark, it is text (a code span perhaps)."""
+    opening = WIKI_FENCE.match(line)
+    if opening and opening.group(1)[0] == "`" and "`" in opening.group(2):
+        return None
+    return opening
+
+
 def code_element(match):
     code = match.group(2).replace("\\|", "|")
     if "|" not in code:
@@ -636,7 +645,7 @@ def for_the_wiki(text):
     """A page's Markdown in the forms this wiki renders as meant (see above); fenced code is left as it is."""
     out, fence, block, last_row, opened = [], None, False, None, 0
     for line in text.split("\n"):
-        opening = WIKI_FENCE.match(line)
+        opening = fence_opening(line)
         if fence:
             out.append(line)
             if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not opening.group(2).strip():
@@ -673,20 +682,40 @@ def for_the_wiki(text):
 # character before it, up to the next `}` or to the end of the inline text (`truenas_info{version}` renders as
 # `truenas_info`), and markdown-it-attrs 5.0.1 takes the others when they end a paragraph, heading, list item or cell, or
 # follow an inline element. Which exact positions survive depends on both plugins and on how Wiki.js wraps them, and no
-# escape has been seen to survive a live render yet: so every `{` in inline text stops the export, certain rather than
-# clever. Not inline text, so not checked: front matter, fenced code, code spans, HTML comments, the inside of an HTML tag
-# and a link's destination. The fix is to write the expression as code.
+# escape has been seen to survive a live render yet: so every `{` in inline text is refused, certain rather than clever.
+# Not inline text, so not checked: front matter, fenced code (also inside a blockquote), code spans, HTML comments, the
+# inside of an HTML tag and a link's destination. Indented code blocks are not recognised: write code fenced. The fix
+# is to write the expression as code. This repository's pages stop the export; an SDK repository's pages are published
+# unchanged with a warning (the lead's decision, 2026-12-08: another repository's release never blocks this one's).
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 LINK_DESTINATION = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+\"[^\"]*\")?\)")
 REFERENCE_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*\S+")
-BLOCK_START = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>)")
+BLOCK_START = re.compile(r"^\s*(?:[-*+]\s|\d+[.)]\s)")
+HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+QUOTE = re.compile(r"^ {0,3}> ?")
+HTML_COMMENT_BLOCK = re.compile(r"^ {0,3}<!--")
 
 
-def without_code_spans(text):
+def quoted(line):
+    """(blockquote depth, the line without its markers)."""
+    depth = 0
+    while (marker := QUOTE.match(line)):
+        depth, line = depth + 1, line[marker.end():]
+    return depth, line
+
+
+def inline_code_and_comments(text):
     """text with every code span (CommonMark: a run of n backticks up to the next run of exactly n, across line breaks)
-    replaced by spaces, line breaks kept, so positions still map to lines. An unmatched run stays as it is."""
+    and every inline HTML comment replaced by spaces, line breaks kept, so positions still map to lines. Whichever
+    starts first wins, as in markdown-it: a code span holding `<!--` opens no comment. Unmatched, both stay as text."""
     out, at = [], 0
     while at < len(text):
+        if text.startswith("<!--", at):
+            end = text.find("-->", at + 4)
+            if end != -1:
+                out.append("".join("\n" if c == "\n" else " " for c in text[at:end + 3]))
+                at = end + 3
+                continue
         if text[at] != "`":
             out.append(text[at])
             at += 1
@@ -709,7 +738,7 @@ def brace_forms(text):
     first = 0
     if lines and lines[0] == "---":  # the export's front matter: read by the wiki's import, never rendered
         first = next((i + 1 for i in range(1, len(lines)) if lines[i] == "---"), 0)
-    blocks, block, fence, comment = [], [], None, False
+    blocks, block, fence, comment, depth_before = [], [], None, False, 0
 
     def close():
         if block:
@@ -717,35 +746,39 @@ def brace_forms(text):
             block.clear()
 
     for number in range(first, len(lines)):
-        line = lines[number]
-        opening = WIKI_FENCE.match(line)
+        depth, line = quoted(lines[number])
+        if fence and depth < fence[1]:  # the blockquote holding the fence ended, and the fence with it
+            fence = None
         if fence:
-            if opening and opening.group(1)[0] == fence[0] and len(opening.group(1)) >= len(fence) and not opening.group(2).strip():
+            opening = fence_opening(line)
+            if opening and opening.group(1)[0] == fence[0][0] and len(opening.group(1)) >= len(fence[0]) and not opening.group(2).strip():
                 fence = None
             continue
+        if comment:  # an HTML block that is a comment runs to the line holding `-->`, blank lines and fences included
+            comment = "-->" not in lines[number]
+            continue
+        if HTML_COMMENT_BLOCK.match(line):
+            close()
+            comment = "-->" not in line[line.index("<!--") + 4:]
+            continue
+        opening = fence_opening(line)
         if opening:
             close()
-            fence = opening.group(1)
+            fence = (opening.group(1), depth)
             continue
-        if comment:  # inside an HTML comment that began on an earlier line
-            if "-->" not in line:
-                continue
-            line, comment = " " * (line.index("-->") + 3) + line.split("-->", 1)[1], False
-        line = re.sub(r"<!--.*?-->", lambda m: " " * len(m.group(0)), line)
-        if "<!--" in line:
-            line, comment = line.split("<!--", 1)[0], True
-        # One inline text: a paragraph or list item runs over its lines (a code span may too); a table row, a heading
-        # or the start of an item begins a new one.
-        if not line.strip() or TABLE_ROW.match(line) or BLOCK_START.match(line):
+        # One inline text: a paragraph or list item runs over its lines (a code span may too); a table row, a heading,
+        # the start of an item or a change of blockquote depth begins a new one, and a heading is one line.
+        if not line.strip() or TABLE_ROW.match(line) or BLOCK_START.match(line) or HEADING.match(line) or depth != depth_before:
             close()
+        depth_before = depth
         if line.strip():
             block.append((number + 1, line))
-        if TABLE_ROW.match(line):
+        if TABLE_ROW.match(line) or HEADING.match(line):
             close()
     close()
     found = []
     for block in blocks:
-        text_lines = without_code_spans("\n".join(line for _, line in block)).split("\n")
+        text_lines = inline_code_and_comments("\n".join(line for _, line in block)).split("\n")
         for (number, _), line in zip(block, text_lines):
             line = HTML_TAG.sub(lambda m: " " * len(m.group(0)), LINK_DESTINATION.sub(lambda m: "]" + " " * (len(m.group(0)) - 1),
                                                                                  REFERENCE_DEFINITION.sub(lambda m: " " * len(m.group(0)), line)))
@@ -757,22 +790,44 @@ def brace_forms(text):
     return found
 
 
-def check_braces(written, origins=None):
-    """Refuse the export when a page holds text the wiki's renderer would drop (see brace_forms), naming each place: the
-    source file and line for a document, else the exported page and its line. origins: exported name -> (root, source)."""
-    problems = []
+def source_line(snippet, ordinal, source_text):
+    """The line of the source holding the ordinal-th (from 0) brace outside code with this text, as the export reads it:
+    the occurrence's own line, never an earlier copy inside code. None when the source has no such occurrence."""
+    lines = [number for number, found in brace_forms(for_the_wiki(source_text)) if found == snippet]
+    return lines[ordinal] if ordinal < len(lines) else None
+
+
+def check_braces(written, origins=None, warnings=None):
+    """Find the text a page holds that the wiki's renderer would drop (see brace_forms), naming each place: the source
+    file and line for a document, else the exported page and its line. origins: exported name -> (repository, root,
+    source, whether it is an SDK repository's). An SDK repository's page is advisory: one line per occurrence on stderr,
+    appended to warnings, the page published unchanged; any other stops the export (ValueError), nothing written."""
+    problems, origins = [], origins or {}
+    sources = {name: content(origin[1], origin[2]) or "" for name, origin in origins.items()}
     for name, text in sorted(written.items()):
         if not name.endswith(".md"):
             continue
+        origin, original = origins.get(name), sources.get(name)
+        seen = {}
         for number, snippet in brace_forms(text):
+            ordinal = seen[snippet] = seen.get(snippet, -1) + 1
             where = f"{name} (exported) line {number}"
-            if origins and name in origins:
-                origin_root, source = origins[name]
-                original = (content(origin_root, source) or "").split("\n")
-                at = next((i for i, line in enumerate(original) if snippet in line), None)
-                if at is not None:
-                    where = f"{source}:{at + 1}"
-            problems.append(f"{where}: {snippet!r}")
+            at = None if original is None else source_line(snippet, ordinal, original)
+            if at is not None:
+                where = f"{origin[2]}:{at}"
+            owner = origin
+            if origin is None:  # a generated page (index, domain, portal): advisory when it only repeats an SDK page's text
+                copied = next((other for other, held in sorted(sources.items()) if origins[other][3] and snippet in held), None)
+                if copied and not any(snippet in held for other, held in sources.items() if not origins[other][3]):
+                    owner, where = origins[copied], f"{name} (exported) line {number}, from {origins[copied][2]}"
+            if owner and owner[3]:
+                line = f"{owner[0]} {where}: {snippet!r}"
+                print(f"wiki-export: warning: text in braces outside code, which the wiki's renderer drops: {line} "
+                      "(published unchanged; write it as code in that repository)", file=sys.stderr)
+                if warnings is not None:
+                    warnings.append(line)
+            else:
+                problems.append(f"{where}: {snippet!r}")
     if problems:
         raise ValueError("text in braces outside code, which the wiki's renderer drops (markdown-it-mdc, markdown-it-attrs); "
                          "write it as code (`...`); nothing exported:\n  " + "\n  ".join(problems))
@@ -912,8 +967,9 @@ def fetch_repositories(work, entries, base=FORGEJO):
     return repositories
 
 
-def build(out, repositories=(), root=ROOT):
-    """Write the tree into out; repositories are SDK repositories already checked out (sdk_repository)."""
+def build(out, repositories=(), root=ROOT, warnings=None):
+    """Write the tree into out; repositories are SDK repositories already checked out (sdk_repository). warnings, a list,
+    receives one line per text in braces of an SDK repository's page (check_braces), which is published unchanged."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for entry in out.iterdir():
@@ -941,8 +997,9 @@ def build(out, repositories=(), root=ROOT):
     written = {name: for_the_wiki(text) for name, text in written.items()}
     for name, text in written.items():
         check_sensitive(name, text)
-    origins = {f"{site.pages[(repository.name, source)]}.md": (repository.root, source) for repository, source, _, _ in site.documents}
-    check_braces(written, origins)
+    origins = {f"{site.pages[(repository.name, source)]}.md": (repository.name, repository.root, source, repository is not home)
+               for repository, source, _, _ in site.documents}
+    check_braces(written, origins, warnings)
     written[MANIFEST] = json.dumps({
         "generator": "scripts/wiki-export.py", "pages": len(written),
         "repositories": [{"repository": r.name, "ref": r.ref, "commit": r.commit, "documents": len(r.documents)} for r in site.repositories],
@@ -995,6 +1052,11 @@ def on_remote_main(root, remote, commit, env):
     return main
 
 
+def braces(warnings):
+    """The summary line's count of the SDK pages' texts in braces (published unchanged, see check_braces)."""
+    return f"; {len(warnings)} text(s) in braces in SDK pages, published unchanged (warnings above)" if warnings else ""
+
+
 def publish(remote, with_repositories=True, root=ROOT):
     """Push the export of HEAD unless the branch already holds the export of a commit HEAD does not contain. Returns
     True when the branch holds this export afterwards (pushed or unchanged), False when a newer one was left alone."""
@@ -1022,17 +1084,18 @@ def publish(remote, with_repositories=True, root=ROOT):
                 print(f"wiki-export: the branch {BRANCH} holds the export of {previous}, which {commit} does not "
                       "contain (a newer main or an old job run again): nothing pushed")
                 return False
-            files = build(work, repositories, root)
+            warnings = []
+            files = build(work, repositories, root, warnings)
             git(work, "add", "--all")
             if not git(work, "status", "--porcelain", capture=True).stdout.strip():
-                print(f"wiki-export: {len(files)} files, nothing changed since the last export")
+                print(f"wiki-export: {len(files)} files, nothing changed since the last export{braces(warnings)}")
                 return True
             identity = ["-c", "user.name=homelab-iac wiki export", "-c", "user.email=wiki-export@doku-lab.net"]
             git(work, *identity, "commit", "--quiet", "-m", f"docs: export of {commit}")
             pushed = subprocess.run(["git", "-C", str(work), "push", "--quiet", remote, f"HEAD:refs/heads/{BRANCH}"],
                                     env=push_env, capture_output=True, text=True)
             if pushed.returncode == 0:
-                print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]})")
+                print(f"wiki-export: {len(files)} files pushed to the branch {BRANCH} (export of {commit[:12]}){braces(warnings)}")
                 return True
             if attempt == 2:
                 raise RuntimeError(f"the push to {BRANCH} was refused twice: {pushed.stderr.strip()[-300:]}")
@@ -1054,10 +1117,11 @@ def main():
     else:
         with tempfile.TemporaryDirectory(prefix="wiki-export-") as directory:
             repositories = [] if args.no_repositories else fetch_repositories(directory, registry())
-            files = build(args.out, repositories)
+            warnings = []
+            files = build(args.out, repositories, warnings=warnings)
         for name, reason in ([] if args.no_repositories else read_registry()[1]):
             print(f"wiki-export: registry row {name} not published: {reason}")
-        print(f"wiki-export: {len(files)} files written to {args.out}")
+        print(f"wiki-export: {len(files)} files written to {args.out}{braces(warnings)}")
 
 
 if __name__ == "__main__":
