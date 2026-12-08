@@ -1297,7 +1297,10 @@ def bracket_rule():
                                                         "- item text\n  \\[unverified\\]: check it under Administration → "
                                                         "Navigation.\n\nLater \\[unverified\\] here."),
         "text after the destination": ("[r]: /docs/a trailing text\n\n[r] here", "\\[r\\]: /docs/a trailing text\n\n\\[r\\] here"),
-        "a definition-like line inside a paragraph": ("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
+        "an empty label is no definition": ("[ ]: /docs/a\n\nsee [ ] here", "\\[ \\]: /docs/a\n\nsee \\[ \\] here"),
+        "an ordered list not starting at 1 does not interrupt a paragraph": ("text\n2. [ ] y", "text\n2. \\[ \\] y"),
+        "a title followed by text: no definition": ("[r]: /docs/a \"t\" junk\n\n[r] here", "\\[r\\]: /docs/a \"t\" junk\n\n\\[r\\] here"),
+        "a definition-like line inside a paragraph":("para\n[r]: /docs/a\n\n[r] here", "para\n\\[r\\]: /docs/a\n\n\\[r\\] here"),
         # A chain of undefined references: escaping the last makes the one before it a span, and so on, in one pass.
         "a chain of twelve": ("a" + "".join(f"[{i}]" for i in range(12)), "a" + "".join(f"\\[{i}\\]" for i in range(12))),
         # A `]` inside a code span closes the span rule's pair; no backslash goes inside code: the `[` alone is escaped.
@@ -1338,6 +1341,13 @@ def bracket_rule():
         "leading heading (the page title)": "---\ntitle: \"T [x]\"\n---\n\n# T [x]\n\nbody",
         # A blockquote interrupts a paragraph: the definition it opens with counts, the links that use it stay links.
         "definition opening a blockquote after a paragraph": "para\n> [r]: /docs/a\n\nUse [r] and [t][r].",
+        # Definitions as markdown-it reads them: a title on the next line, with an escaped quote, over several lines.
+        "definition, title on the next line": "[r]: /docs/a\n\"the [title]\"\n\nUse [r] and [t][r].",
+        "definition, title with an escaped quote": "[r]: /docs/a \"a \\\" [b]\"\n\nUse [r] and [t][r].",
+        "definition, title over two lines": "[r]: /docs/a \"a\n[b] c\"\n\nUse [r] and [t][r].",
+        "definition, destination and title on their own lines": "[r]:\n/docs/a\n'title'\n\nUse [r] and [t][r].",
+        "ordered list starting at 1 interrupting a paragraph": "text\n1. [ ] y",
+        "ordered list's second item": "1. a\n2. [ ] b",
         # An indented line right after a block no line continues is indented code, blank line or not.
         "indented code after a heading": "## H\n    [code]",
         "indented code after a table": "| A |\n|---|\n| 1 |\n    [code]",

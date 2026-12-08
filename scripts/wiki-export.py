@@ -879,11 +879,12 @@ def check_braces(written, origins=None, warnings=None, own=None):
 # heading's raw text as the title, backend/helpers/storageFiles.ts takeLeadingH1, so a backslash there would show); the
 # Markdown in Git stays as Forgejo and editors read it.
 # docs/reference/external/wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it.md has the sources.
-# A reference definition, as markdown-it's `reference` block rule accepts one on a line: the label, a destination, and
-# nothing after it but a title (or a destination alone on the next line).
-DEFINITION = re.compile(r"^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*(?:<[^<>\n]*>|[^\s<][^\s]*)?(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
-DEFINITION_LABEL_ONLY = re.compile(r"^\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*$")
-DESTINATION_LINE = re.compile(r"^[ \t]*(?:<[^<>\n]*>|[^\s<][^\s]*)(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$")
+# A reference definition, as markdown-it's `reference` block rule accepts one: the label (not blank), a destination
+# (on the label's line or the next), and nothing after it on its line but a title, which may start on the next line,
+# hold escaped quotes and run over several lines (never a blank one). Matched against the line and those after it.
+_DEFINITION_TITLE = r"(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))"
+DEFINITION = re.compile(r"\[((?:[^\[\]\\]|\\.)+)\]:[ \t]*\n?[ \t]*(?:<(?:[^<>\n\\]|\\.)*>|[^\s<]\S*)"
+                        r"(?:(?:[ \t]+|[ \t]*\n[ \t]*)" + _DEFINITION_TITLE + r")?[ \t]*(?:\n|\Z)")
 FOOTNOTE_DEFINITION = re.compile(r"^\[\^[^\]]+\]:")
 ABBREVIATION = re.compile(r"^\*\[[^\]]+\]:")
 HTML_BLOCK_NAMES = ("address article aside base basefont blockquote body caption center col colgroup dd details dialog dir "
@@ -955,7 +956,7 @@ def inline_texts(text):
         first += 2
     labels, blocks, block = set(), [], []
     fence, comment, html, code, depth_before, blank_before, item_indent = None, None, None, False, 0, True, None
-    skip_next = False
+    skip = 0
 
     def close():
         if block:
@@ -964,21 +965,25 @@ def inline_texts(text):
 
     def definition_at(rest, number):
         """The label when rest (the line from where a block may start) is a reference definition, else None."""
-        nonlocal skip_next
-        if block:  # a definition cannot interrupt a paragraph
+        nonlocal skip
+        if block or not rest.startswith("["):  # a definition cannot interrupt a paragraph
             return None
-        found = DEFINITION.match(rest)
-        if not found:
-            found = DEFINITION_LABEL_ONLY.match(rest)
-            if not (found and number + 1 < len(lines) and DESTINATION_LINE.match(quoted(lines[number + 1])[1])):
-                return None
-            skip_next = True
-        return None if found.group(1).startswith("^") else found.group(1)
+        following = [rest]
+        for later in lines[number + 1:number + 12]:  # what a title may run over: up to a blank line
+            later = quoted(later)[1]
+            if not later.strip():
+                break
+            following.append(later)
+        found = DEFINITION.match("\n".join(following))
+        if not found or not found.group(1).strip() or found.group(1).startswith("^"):
+            return None
+        skip = found.group(0).rstrip("\n").count("\n")  # the lines after this one that the definition takes
+        return found.group(1)
 
     for number in range(first, len(lines)):
         raw = lines[number]
-        if skip_next:
-            skip_next = False
+        if skip:
+            skip -= 1
             continue
         depth, line = quoted(raw)
         start = len(raw) - len(line)
@@ -1068,6 +1073,9 @@ def inline_texts(text):
             close()
             blocks.append([(number, start + indent + heading.end(), len(raw))])
             continue
+        ordered = item and item.group(1)[:-1].isdigit()
+        if item and block and item_indent is None and ((ordered and int(item.group(1)[:-1]) != 1) or not item.group(2)):
+            item = None  # an ordered list not starting at 1, or an empty item, cannot interrupt a paragraph
         if item:
             close()
             content = indent + item.end() if item.group(2) else indent + len(item.group(1)) + 1
