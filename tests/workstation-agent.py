@@ -191,6 +191,21 @@ LATER = {
              '\t\tregex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds)"',
              '\t\tregex         = "probe_(success|duration_seconds|http_status_code|dns_lookup_time_seconds|ssl_earliest_cert_expiry|http_redirects|failed_due_to_regex)"',
          )))),
+        ("TASK-118: the scrape of the merge gate's validation guest (its node exporter, the runners' relabelling)",
+         re.compile("|".join(re.escape(line) for line in (
+             "// The merge gate's validation guest (TASK-118, terraform/stacks/validation-guest): candidate code runs on it, so like",
+             '// the CI runners it pushes nothing; its node exporter listens on the LAN address and its packet filter answers this',
+             '// VM only (roles/validation_guest). Same series as the runners (their relabel); the Homepage card reads node_load1.',
+             'prometheus.scrape "validation_guest" {',
+             '\ttargets = [',
+             '\t\t{"__address__" = "192.168.0.35:9100", "instance" = "validation-01"},',
+             '\t]',
+             '\tjob_name        = "validation-guest"',
+             '\tscrape_interval = "60s"',
+             '\tforward_to      = [prometheus.relabel.ci_runners.receiver]',
+             '}',
+             '',
+         )))),
     ],
 }
 
