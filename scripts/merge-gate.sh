@@ -101,6 +101,14 @@ export TEST_JOBS=${BASH_REMATCH[3]}
 # (Only for the gate's own commands: the steps get the environment CI gives them.)
 safe=(-c "safe.directory=$src" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
 ggit() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "${safe[@]}" "$@"; }
+# A fetch from a local repository starts git upload-pack without the command line's configuration: git 2.47 (the
+# validation guest's Debian) then refuses a repository of another owner ("dubious ownership"; seen on the first remote
+# run, 2026-12-09; the workstation's 2.53 does not). The fetch names its upload-pack with the same exception.
+fetch_from=()
+if [[ -d $src ]]; then
+  printf -v upload_pack 'git -c safe.directory=%q upload-pack' "$src"
+  fetch_from=(--upload-pack="$upload_pack")
+fi
 
 parent=${MERGE_GATE_TMPDIR:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "$parent/merge-gate.XXXXXX")
@@ -136,7 +144,7 @@ verify_tools() {  # PATH: the role's verified copies first, its Python last (`py
 if [[ $mode == checks ]]; then
   bare=$work/candidate.git
   ggit init -q --bare "$bare"
-  ggit --git-dir="$bare" fetch -q --no-tags "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
+  ggit --git-dir="$bare" fetch -q --no-tags "${fetch_from[@]}" "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
   sha=$(git --git-dir="$bare" rev-parse FETCH_HEAD)
   tree=$(git --git-dir="$bare" rev-parse 'FETCH_HEAD^{tree}')
   echo "merge-gate: candidate $sha tree $tree (trusted checks: nothing of the candidate runs)"
@@ -181,7 +189,7 @@ fi
 co=$work/checkout
 # A fresh repository and a fetch of exactly <ref>: no state from an earlier run, full history for the secret scan.
 ggit init -q "$co"
-ggit -C "$co" fetch -q --no-tags "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
+ggit -C "$co" fetch -q --no-tags "${fetch_from[@]}" "$src" "$ref" || { cleanup; die "cannot fetch '$ref' from $src"; }
 ggit -C "$co" checkout -q --detach FETCH_HEAD
 sha=$(git -C "$co" rev-parse HEAD)
 tree=$(git -C "$co" rev-parse 'HEAD^{tree}')
@@ -215,7 +223,7 @@ export PATH MERGE_GATE_CONTROLLER_PYTHON MERGE_GATE_TMP TMPDIR
 
 base_sha=none
 if [[ -n $base_ref ]]; then
-  ggit -C "$co" fetch -q --no-tags "$src" "$base_ref" || fail "cannot fetch the base '$base_ref'"
+  ggit -C "$co" fetch -q --no-tags "${fetch_from[@]}" "$src" "$base_ref" || fail "cannot fetch the base '$base_ref'"
   base_sha=$(git -C "$co" rev-parse FETCH_HEAD)
   echo "merge-gate: base $base_sha"
 fi
@@ -302,7 +310,7 @@ stale_patch() {  # stale_patch: 0 and the patch on stdout when the checkout diff
   local pd
   pd=$(mktemp -d "$work/patch.XXXXXX")
   ggit init -q --bare "$pd"
-  ggit --git-dir="$pd" fetch -q --no-tags "$src" "$sha"
+  ggit --git-dir="$pd" fetch -q --no-tags "${fetch_from[@]}" "$src" "$sha"
   pg() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.bare=false -c core.hooksPath=/dev/null -c core.fsmonitor=false -c diff.external= \
            -c core.attributesFile=/dev/null --git-dir="$pd" --work-tree="$co" "$@"; }
   pg read-tree "$sha"
