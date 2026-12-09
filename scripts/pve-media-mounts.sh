@@ -2,38 +2,79 @@
 # What only root on the node may give the media containers (TASK-036); run on the node over SSH by
 # `make media-mounts`, idempotent. Usage: pve-media-mounts.sh <nas> <jellyfin-id> <radarr-id> <sonarr-id>
 #
-#   - the NAS's Plex library and downloads, mounted read-only on the node (NFS) and passed on read-only
-#   - the test area, a directory of the node that Radarr and Sonarr write and Jellyfin reads
+#   - the NAS's Plex library: read-only for Jellyfin; three of its directories read-write, each only into the
+#     tool that files into it (Movies -> Radarr; Series, Animes -> Sonarr), nothing else of it anywhere
+#   - the finished downloads (`complete`, a dataset of its own on the NAS), read-only for Radarr and Sonarr at
+#     the path qBittorrent reports, /downloads/complete
+#   - the test area, a directory of the node that Radarr and Sonarr write (the recycling bin is in it) and
+#     Jellyfin reads
 #   - the node's graphics device for Jellyfin's hardware transcoding
 #
-# The NAS is never writable from here: its shares are exported read-only, mounted read-only and bound read-only.
+# Downloads and library are on different pools of the NAS: every import is a copy, never a hard link.
+# The script refuses rather than guesses: a mount that is not in the mode of the table below, an fstab line for
+# one of its mount points that says something else, a read-write directory that does not exist or is not
+# writable stop it before any container changes. It never creates anything on the NAS.
 # A container is restarted only when its mounts or devices change.
 set -euo pipefail
 
 nas="$1" jellyfin="$2" radarr="$3" sonarr="$4"
-library=/mnt/media-nas/plex downloads=/mnt/media-nas/downloads area=/srv/media-test
+library=/mnt/media-nas/plex library_rw=/mnt/media-nas/plex-rw
+downloads=/mnt/media-nas/downloads complete=/mnt/media-nas/downloads-complete area=/srv/media-test
 # Unprivileged containers: their user 2000 ("media") is 102000 on the node.
 owner=102000
 
-# 1. The NAS shares. An empty mount point is made immutable so that nothing is ever written under it when the
-#    NAS is away; nofail lets the node boot without the NAS.
-for pair in "plex_media:$library:/mnt/tank/plex_media" "downloads:$downloads:/mnt/fastpool/downloads"; do
-  IFS=: read -r _ point export <<<"$pair"
+# 1. The NAS shares on the node: export, mount point, mode. The library is mounted twice, read-only for Jellyfin
+#    and read-write for the imports (a different mode is a different NFS superblock, so neither changes the
+#    other). The parent downloads share stays read-only on the node only: it does not show its child datasets.
+#    An empty mount point is made immutable so that nothing is ever written under it when the NAS is away;
+#    nofail lets the node boot without the NAS.
+MOUNTS=(
+  "/mnt/tank/plex_media $library ro"
+  "/mnt/tank/plex_media $library_rw rw"
+  "/mnt/fastpool/downloads $downloads ro"
+  "/mnt/fastpool/downloads/complete $complete ro"
+)
+for entry in "${MOUNTS[@]}"; do
+  read -r share point mode <<<"$entry"
   if ! mountpoint -q "$point"; then
     mkdir -p "$point"
     chattr +i "$point" 2>/dev/null || true
   fi
-  line="$nas:$export $point nfs ro,nofail,_netdev,soft,timeo=100,retrans=3,x-systemd.mount-timeout=30 0 0"
-  grep -qF "$nas:$export $point " /etc/fstab || echo "$line" >>/etc/fstab
+  line="$nas:$share $point nfs $mode,nofail,_netdev,soft,timeo=100,retrans=3,x-systemd.mount-timeout=30 0 0"
+  present="$(awk -v p="$point" '$2 == p' /etc/fstab)"
+  if [ -z "$present" ]; then
+    echo "$line" >>/etc/fstab
+    echo "changed: fstab $point ($mode)"
+  elif [ "$present" != "$line" ]; then
+    echo "/etc/fstab has another line for $point than the table ($nas:$share, $mode): $present" >&2
+    exit 1
+  fi
 done
 systemctl daemon-reload
-for point in "$library" "$downloads"; do
-  mountpoint -q "$point" || mount "$point"
-  findmnt -no OPTIONS "$point" | tr ',' '\n' | grep -qx ro || { echo "$point is not read-only" >&2; exit 1; }
+for entry in "${MOUNTS[@]}"; do
+  read -r share point mode <<<"$entry"
+  if ! mountpoint -q "$point"; then
+    mount "$point" || { echo "$nas:$share could not be mounted on $point: is it exported to this node on the NAS?" >&2; exit 1; }
+  fi
+  mountpoint -q "$point" || { echo "$point is not mounted ($nas:$share)" >&2; exit 1; }
+  source="$(findmnt -no SOURCE "$point")"
+  [ "$source" = "$nas:$share" ] || { echo "$point is $source, not $nas:$share" >&2; exit 1; }
+  actual="$(findmnt -no OPTIONS "$point" | cut -d, -f1)"
+  [ "$actual" = "$mode" ] || { echo "$point is mounted $actual, the table says $mode" >&2; exit 1; }
+done
+
+# The only parts of the library a container may write, and the tool each goes to. They must already exist on the
+# NAS (they are the operator's folders) and the export must let the node write: nothing is created there.
+RW_RADARR=(Movies) RW_SONARR=(Series Animes)
+for dir in "${RW_RADARR[@]}" "${RW_SONARR[@]}"; do
+  [ -d "$library_rw/$dir" ] || { echo "$library_rw/$dir does not exist on the NAS: refused (nothing is created there)" >&2; exit 1; }
+  [ -w "$library_rw/$dir" ] || { echo "$library_rw/$dir is not writable: the NAS still exports the library read-only" >&2; exit 1; }
 done
 
 # 2. The test area.
-mkdir -p "$area/test-movies" "$area/test-series"
+# The recycling bin of Radarr and Sonarr is here, outside the library: a file they replace or delete is moved
+# here (a copy across filesystems), never destroyed. It is emptied by hand (guide).
+mkdir -p "$area/test-movies" "$area/test-series" "$area/recycle"
 chown -R "$owner:$owner" "$area"
 
 # 3. The graphics device back to the node's own driver (it was handed whole to the retired VM).
@@ -75,7 +116,9 @@ configure() {
 render="$(pct exec "$jellyfin" -- getent group render | cut -d: -f3)"
 [ -n "$render" ] || { echo "no group render in container $jellyfin (install Jellyfin first)" >&2; exit 1; }
 configure "$jellyfin" -mp0 "$library,mp=/media/plex,ro=1" -mp1 "$area,mp=/data/media,ro=1" -dev0 "/dev/dri/renderD128,gid=$render,mode=0660"
-for id in "$radarr" "$sonarr"; do
-  configure "$id" -mp0 "$downloads,mp=/downloads,ro=1" -mp1 "$area,mp=/data/media"
-done
-echo "library: $(findmnt -no SOURCE "$library"), $(ls "$library" | wc -l) entries; downloads: $(findmnt -no SOURCE "$downloads"); test area: $area"
+configure "$radarr" -mp0 "$complete,mp=/downloads/complete,ro=1" -mp1 "$area,mp=/data/media" \
+  -mp2 "$library_rw/Movies,mp=/media/library/Movies"
+configure "$sonarr" -mp0 "$complete,mp=/downloads/complete,ro=1" -mp1 "$area,mp=/data/media" \
+  -mp2 "$library_rw/Series,mp=/media/library/Series" -mp3 "$library_rw/Animes,mp=/media/library/Animes"
+echo "library: $(findmnt -no SOURCE "$library"), $(ls "$library" | wc -l) entries (read-only; Movies, Series, Animes read-write for the imports)"
+echo "downloads: $(findmnt -no SOURCE "$complete"), $(ls "$complete" | wc -l) entries (read-only); test area: $area"

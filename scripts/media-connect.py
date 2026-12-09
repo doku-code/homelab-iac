@@ -6,11 +6,17 @@ addresses in MEDIA_ADDRESSES. Every step looks first and writes only what is mis
 nothing ("changed: " lines say what was written). No credential is ever printed.
 
   Jellyfin   first administrator (the setup wizard's own endpoints), the libraries of the test area and of
-             the NAS share, hardware transcoding when the container has the graphics device
-  Radarr     its administrator, the test root folder, the NAS's qBittorrent as download client
-  Sonarr     the same
+             the NAS share, hardware transcoding and tone mapping when the container has the graphics device,
+             the edge proxies as known proxies
+  Radarr     its administrator, the library's Movies as root folder, the NAS's qBittorrent as download client,
+             the settings that protect the library's files; the test root folder retired when nothing is in it
+  Sonarr     the same with the library's Series and Animes
   Prowlarr   its administrator, Radarr and Sonarr as applications (indexers are then pushed to both)
-  Seerr      first administrator (the Jellyfin one), Jellyfin's libraries, Radarr and Sonarr with the test folders
+  Seerr      first administrator (the Jellyfin one), Jellyfin's libraries, Radarr and Sonarr with the library's
+             folders
+
+What it never does: add an indexer, add a movie or a series, import the existing library ("library import"),
+delete a file (every removal passes deleteFiles=false), or change anything in the NAS's qBittorrent.
 """
 import http.cookiejar
 import json
@@ -25,6 +31,10 @@ PASSWORD = os.environ["MEDIA_ADMIN_PASSWORD"]
 KEYS = {name: os.environ[f"{name.upper()}_API_KEY"] for name in ("radarr", "sonarr", "prowlarr", "seerr")}
 TEST_MOVIES = os.environ["MEDIA_TEST_MOVIES"]
 TEST_SERIES = os.environ["MEDIA_TEST_SERIES"]
+# The library's directories bound read-write into the tool that files into them (scripts/pve-media-mounts.sh).
+LIBRARY = os.environ["MEDIA_LIBRARY"].rstrip("/")
+RECYCLE_BIN = os.environ["MEDIA_RECYCLE_BIN"].rstrip("/")
+EDGE_PROXIES = [address for address in os.environ.get("MEDIA_EDGE_PROXIES", "").split(",") if address]
 NAS_LIBRARIES = json.loads(os.environ.get("MEDIA_NAS_LIBRARIES") or "[]")
 GPU = os.environ.get("MEDIA_GPU") == "yes"
 GPU_DEVICE = os.environ.get("MEDIA_GPU_DEVICE", "/dev/dri/renderD128")
@@ -39,9 +49,11 @@ SECRETS = [PASSWORD, QBIT_PASSWORD, *KEYS.values()]
 # container's name, which every container has in its /etc/hosts (role media_service).
 ARR = {
     "radarr": {"local": f"http://{ADDRESSES['radarr']}:7878/radarr", "inside": "http://radarr:7878/radarr", "api": "api/v3", "port": 7878,
-               "root": TEST_MOVIES, "category_field": "movieCategory"},
+               "roots": [f"{LIBRARY}/Movies"], "test": TEST_MOVIES, "category_field": "movieCategory",
+               "items": "movie", "unmonitor": "autoUnmonitorPreviouslyDownloadedMovies"},
     "sonarr": {"local": f"http://{ADDRESSES['sonarr']}:8989/sonarr", "inside": "http://sonarr:8989/sonarr", "api": "api/v3", "port": 8989,
-               "root": TEST_SERIES, "category_field": "tvCategory"},
+               "roots": [f"{LIBRARY}/Series", f"{LIBRARY}/Animes"], "test": TEST_SERIES, "category_field": "tvCategory",
+               "items": "series", "unmonitor": "autoUnmonitorPreviouslyDownloadedEpisodes"},
     "prowlarr": {"local": f"http://{ADDRESSES['prowlarr']}:9696/prowlarr", "inside": "http://prowlarr:9696/prowlarr", "api": "api/v1", "port": 9696},
 }
 JELLYFIN = f"http://{ADDRESSES['jellyfin']}:8096"
@@ -105,13 +117,59 @@ def arr_administrator(name):
     changed(f"{name}: administrator {ADMIN} created (password: store path /media)")
 
 
-def arr_root_folder(name):
-    wanted = ARR[name]["root"]
+def arr_root_folders(name):
+    """The library's directories as root folders. Adding one lists what is in it as "unmapped": nothing is added
+    or imported from it (that would be the library import, which this script never calls)."""
     folders = [folder["path"].rstrip("/") for folder in arr(name, "GET", "rootfolder")]
-    if wanted in folders:
+    for wanted in ARR[name]["roots"]:
+        if wanted not in folders:
+            arr(name, "POST", "rootfolder", {"path": wanted})
+            changed(f"{name}: root folder {wanted} (the library)")
+
+
+# What protects the files already in the library: a file the application replaces (an upgrade) or deletes goes to
+# the recycling bin outside the library; no folder is removed because it looks empty; a deleted file is not
+# fetched again; no permission is changed on the NAS. "Copy using hard links" is left as it is: downloads and
+# library are on different filesystems, so the application copies.
+def media_management(name):
+    return {"recycleBin": RECYCLE_BIN, "recycleBinCleanupDays": 0, "deleteEmptyFolders": False,
+            ARR[name]["unmonitor"]: True, "setPermissionsLinux": False}
+
+
+def arr_media_management(name):
+    config = arr(name, "GET", "config/mediamanagement")
+    wanted = media_management(name)
+    missing = [key for key in wanted if key not in config]
+    if missing:
+        raise Failed(f"{name}: media management has no {', '.join(missing)}: this release names its settings otherwise; nothing written")
+    if all(config[key] == value for key, value in wanted.items()):
         return
-    arr(name, "POST", "rootfolder", {"path": wanted})
-    changed(f"{name}: root folder {wanted} (the test area)")
+    config.update(wanted)
+    arr(name, "PUT", f"config/mediamanagement/{config['id']}", config)
+    changed(f"{name}: recycling bin {RECYCLE_BIN} (never emptied by itself), empty folders kept, deleted files unmonitored, permissions untouched")
+
+
+def arr_retire_test_folder(name):
+    """The test root folder and the test items in it go, only when the application knows no file in it: they are
+    removed from the application's list with deleteFiles=false; the directories of the test area stay."""
+    test = ARR[name]["test"]
+    folders = [folder for folder in arr(name, "GET", "rootfolder") if folder["path"].rstrip("/") == test]
+    if not folders:
+        return
+    items = [item for item in arr(name, "GET", ARR[name]["items"]) if (item.get("path") or "").startswith(test + "/")]
+    statistics = [item.get("statistics") or {} for item in items]
+    with_files = [item["title"] for item, stats in zip(items, statistics)
+                  if item.get("hasFile") or item.get("sizeOnDisk") or stats.get("sizeOnDisk") or stats.get("episodeFileCount")]
+    unmapped = [entry.get("name") or entry.get("path") for folder in folders for entry in folder.get("unmappedFolders") or []]
+    if with_files or unmapped:
+        print(f"review: {name}: test root folder {test} kept: files in {with_files or unmapped}")
+        return
+    for item in items:
+        arr(name, "DELETE", f"{ARR[name]['items']}/{item['id']}?deleteFiles=false&addImportExclusion=false")
+        changed(f"{name}: test item {item['title']} removed from the list (no file; nothing deleted on disk)")
+    for folder in folders:
+        arr(name, "DELETE", f"rootfolder/{folder['id']}")
+        changed(f"{name}: test root folder {test} removed from the list (the directory stays)")
 
 
 def arr_download_client(name):
@@ -190,12 +248,29 @@ def jellyfin_transcoding(token):
         "HardwareDecodingCodecs": ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9"],
         "EnableDecodingColorDepth10Hevc": True, "EnableDecodingColorDepth10Vp9": True,
         "AllowHevcEncoding": False, "AllowAv1Encoding": False,
+        # HDR to SDR for devices that cannot show HDR: VPP tone mapping on the graphics device (Intel's VA-API
+        # driver offers it from this generation on); the general switch is Jellyfin's fallback.
+        "EnableTonemapping": True, "EnableVppTonemapping": True,
     }
     if all(encoding.get(key) == value for key, value in wanted.items()):
         return
     encoding.update(wanted)
     jellyfin("POST", "/System/Configuration/encoding", encoding, token=token)
-    changed(f"jellyfin: hardware transcoding through VA-API on {GPU_DEVICE}, low-power encoders")
+    changed(f"jellyfin: hardware transcoding through VA-API on {GPU_DEVICE}, low-power encoders, VPP tone mapping")
+
+
+def jellyfin_known_proxies(token):
+    """The edge proxies (ansible/vars/edge.yml) forward the requests: Jellyfin then sees the client's address."""
+    if not EDGE_PROXIES:
+        return
+    network = jellyfin("GET", "/System/Configuration/network", token=token)
+    if "KnownProxies" not in network:
+        raise Failed("jellyfin: its network configuration has no KnownProxies: nothing written")
+    if sorted(network["KnownProxies"] or []) == sorted(EDGE_PROXIES):
+        return
+    network["KnownProxies"] = EDGE_PROXIES
+    jellyfin("POST", "/System/Configuration/network", network, token=token)
+    changed(f"jellyfin: known proxies {', '.join(EDGE_PROXIES)}; effective after Jellyfin restarts (systemctl restart jellyfin in its container)")
 
 
 # ── Seerr ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -241,22 +316,40 @@ def seerr_external_address():
     changed(f"seerr: links to Jellyfin lead to {JELLYFIN_URL}")
 
 
+def seerr_folders(name):
+    """Where a request is filed: the library's folders (series: Series, anime: Animes)."""
+    folders = {"activeDirectory": ARR[name]["roots"][0]}
+    if name == "sonarr":
+        folders["activeAnimeDirectory"] = ARR[name]["roots"][1]
+    return folders
+
+
 def seerr_arr(name):
-    """Requests go to the test folder, with the application's standard 1080p profile."""
-    if seerr("GET", f"settings/{name}"):
+    """Requests go to the library's folders, with the application's standard 1080p profile. preventSearch is left
+    as Seerr has it (false: Radarr or Sonarr searches when a request is approved); without an indexer the search
+    finds nothing (guide, "Automatic acquisition")."""
+    servers = seerr("GET", f"settings/{name}")
+    if servers:
+        for server in servers:
+            wanted = seerr_folders(name)
+            if all(server.get(key) == value for key, value in wanted.items()):
+                continue
+            server.update(wanted)
+            seerr("PUT", f"settings/{name}/{server['id']}", server)
+            changed(f"seerr: {server['name']} files requests in {', '.join(wanted.values())}")
         return
     profiles = arr(name, "GET", "qualityprofile")
     profile = next((p for p in profiles if p["name"] == "HD-1080p"), profiles[0])
     server = {"name": name.capitalize(), "hostname": name, "port": ARR[name]["port"], "apiKey": KEYS[name], "useSsl": False,
               "baseUrl": f"/{name}", "activeProfileId": profile["id"], "activeProfileName": profile["name"],
-              "activeDirectory": ARR[name]["root"], "is4k": False, "isDefault": True, "syncEnabled": True,
-              "preventSearch": False, "externalUrl": f"{MEDIA_URL}/{name}" if MEDIA_URL else ""}
+              **seerr_folders(name), "is4k": False, "isDefault": True, "syncEnabled": True,
+              "externalUrl": f"{MEDIA_URL}/{name}" if MEDIA_URL else ""}
     if name == "radarr":
         server["minimumAvailability"] = "released"
     else:
         server.update({"seriesType": "standard", "animeSeriesType": "anime", "enableSeasonFolders": True})
     seerr("POST", f"settings/{name}", server)
-    changed(f"seerr: {name.capitalize()} with {ARR[name]['root']} and profile {profile['name']}")
+    changed(f"seerr: {name.capitalize()} with {', '.join(seerr_folders(name).values())} and profile {profile['name']}")
 
 
 def qbittorrent_sign_in():
@@ -277,7 +370,8 @@ def main():
     for name in ("radarr", "sonarr", "prowlarr"):
         arr_administrator(name)
     for name in ("radarr", "sonarr"):
-        arr_root_folder(name)
+        arr_root_folders(name)
+        arr_media_management(name)
         arr_download_client(name)
         prowlarr_application(name)
     jellyfin_administrator()
@@ -285,6 +379,7 @@ def main():
     try:
         jellyfin_libraries(token)
         jellyfin_transcoding(token)
+        jellyfin_known_proxies(token)
     finally:
         jellyfin("POST", "/Sessions/Logout", token=token)
     seerr_setup()
@@ -292,6 +387,7 @@ def main():
     seerr_external_address()
     for name in ("radarr", "sonarr"):
         seerr_arr(name)
+        arr_retire_test_folder(name)
     print("connected: qBittorrent (NAS) <- Radarr, Sonarr <- Prowlarr; Jellyfin <- Seerr -> Radarr, Sonarr")
 
 

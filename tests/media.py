@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Offline tests for the media services (TASK-036): one container per service, pinned native installs, firewall,
-protection of the NAS, connections, routes, Make guards. No container, no network."""
+the NAS boundary (Jellyfin reads, three library directories written by their tool),
+connections against fake APIs, routes, Make guards. No container, no network."""
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
 import subprocess
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -90,25 +95,248 @@ def test_firewall():
         assert f"ip saddr {lan} tcp dport 22 accept" in text and "8080" not in text
 
 
-def test_the_nas_is_never_writable():
+def configure_binds(script):
+    """Every container the mounts script configures, with its binds: {container: {target: (source, read_only)}}."""
+    joined = re.sub(r"\\\n\s*", " ", script)
+    binds = {}
+    for line in joined.splitlines():
+        match = re.match(r'\s*configure "\$(\w+)" (.+)', line)
+        if not match:
+            continue
+        container, arguments = match.groups()
+        assert container not in binds, f"{container} configured twice"
+        binds[container] = {}
+        for source, target, options in re.findall(r'-mp\d+ "([^",]+),mp=([^",]+)((?:,[^"]*)?)"', arguments):
+            binds[container][target] = (source, options == ",ro=1")
+            assert options in ("", ",ro=1"), options
+    return binds
+
+
+def test_the_nas_boundary():
+    """Jellyfin reads; downloads are read-only everywhere; only Movies (Radarr), Series and Animes (Sonarr) of the
+    library are writable, each only in its tool; nothing else of the NAS reaches a container."""
     script = (ROOT / "scripts/pve-media-mounts.sh").read_text()
     lines = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-    fstab = next(line for line in lines if " nfs " in line)
-    assert " nfs ro," in fstab and "nofail" in fstab, "mounted read-only on the node, which boots without the NAS"
-    assert 'grep -qx ro || { echo "$point is not read-only"' in script, "refuses a share that came up writable"
+    table = re.search(r"MOUNTS=\(\n(.*?)\n\)", script, re.S).group(1)
+    mounts = {point: (share, mode) for share, point, mode in re.findall(r'"(\S+) (\$\w+) (ro|rw)"', table)}
+    assert mounts == {
+        "$library": ("/mnt/tank/plex_media", "ro"),
+        "$library_rw": ("/mnt/tank/plex_media", "rw"),
+        "$downloads": ("/mnt/fastpool/downloads", "ro"),
+        "$complete": ("/mnt/fastpool/downloads/complete", "ro"),
+    }, mounts
+    assert len(re.findall(r'"\S+ \$\w+ (?:ro|rw)"', table)) == 4, "one entry per mount point"
+    # The fstab line carries the table's mode; another line for the same point is refused, not rewritten; the
+    # mounted mode must be the table's (a read-only share that came up writable still fails, and the reverse).
+    fstab = next(line for line in lines if " nfs " in line and "line=" in line)
+    assert ' nfs $mode,nofail,' in fstab
+    assert '"$present" != "$line"' in script and "/etc/fstab has another line for $point" in script
+    assert '[ "$actual" = "$mode" ] || { echo "$point is mounted $actual, the table says $mode"' in script
+    assert '[ "$source" = "$nas:$share" ]' in script, "the right export on each point"
+    assert "is it exported to this node on the NAS?" in script, "an absent export (complete) stops the run"
     assert "chattr +i" in script, "nothing is written under an absent share"
-    nas_mounts = re.findall(r'-mp\d "\$(library|downloads),mp=[^"]+"', script)
-    assert sorted(nas_mounts) == ["downloads", "library"]
-    assert all(",ro=1" in m for m in re.findall(r'-mp\d "\$(?:library|downloads)[^"]+"', script)), "bound read-only into the containers"
+    # Read-write directories must exist and be writable already; nothing is created on the NAS.
+    assert re.search(r'\[ -d "\$library_rw/\$dir" \] \|\| \{ echo .*refused', script)
+    assert re.search(r'\[ -w "\$library_rw/\$dir" \] \|\| \{ echo .*read-only', script)
+    for line in lines:
+        if re.search(r"\b(mkdir|touch|chown|chmod|rm|mv|cp)\b", line):
+            assert not re.search(r"\$(library|library_rw|downloads|complete)\b", line) or "mkdir -p \"$point\"" in line, line
+    assert script.index('[ -w "$library_rw/$dir" ]') < script.index("configure() {"), "checked before any container changes"
+    assert re.search(r"RW_RADARR=\(Movies\) RW_SONARR=\(Series Animes\)", script)
+
+    binds = configure_binds(script)
+    assert binds == {
+        "jellyfin": {"/media/plex": ("$library", True), "/data/media": ("$area", True)},
+        "radarr": {"/downloads/complete": ("$complete", True), "/data/media": ("$area", False),
+                   "/media/library/Movies": ("$library_rw/Movies", False)},
+        "sonarr": {"/downloads/complete": ("$complete", True), "/data/media": ("$area", False),
+                   "/media/library/Series": ("$library_rw/Series", False), "/media/library/Animes": ("$library_rw/Animes", False)},
+    }, binds
+    # Seerr and Prowlarr get no NAS path: they are not even arguments of the script.
+    assert "seerr" not in script.lower().split("set -euo pipefail")[1] and "prowlarr" not in script.lower()
     jellyfin = next(line for line in lines if line.startswith('configure "$jellyfin"'))
-    assert '"$area,mp=/data/media,ro=1"' in jellyfin and "-dev0" in jellyfin and "$downloads" not in jellyfin, "Jellyfin only reads"
-    tools = next(line for line in lines if '-mp1 "$area,mp=/data/media"' in line)
-    assert "$library" not in tools, "Radarr and Sonarr never see the Plex library"
+    assert "-dev0" in jellyfin
+    assert "$area/recycle" in script, "the recycling bin is in the test area, outside the library"
     assert not re.search(r"\b(pct destroy|qm destroy|rm -rf|pveum)\b", script)
     # Jellyfin refuses to start on an empty library instead of dropping it from its database.
     jellyfin_tasks = (ROLE / "tasks/jellyfin.yml").read_text()
     assert "ExecStartPre=" in jellyfin_tasks and "is empty: the NAS share is not mounted" in jellyfin_tasks
     assert [library["path"] for library in VARS["media_nas_libraries"]] == ["Movies", "Series", "Animes"]
+    # The import paths media-connect.py configures are the targets bound read-write here.
+    makefile = (ROOT / "Makefile").read_text()
+    library = re.search(r"^MEDIA_LIBRARY := (\S+)$", makefile, re.M).group(1)
+    assert {f"{library}/{d}" for d in ("Movies", "Series", "Animes")} == {
+        target for container in ("radarr", "sonarr") for target, (_, ro) in binds[container].items() if not ro and target != "/data/media"}
+    recycle = re.search(r"^MEDIA_RECYCLE_BIN := (\S+)$", makefile, re.M).group(1)
+    assert recycle.startswith("/data/media/") and not recycle.startswith(library), "the bin is outside the library"
+    edge = (ROOT / "terraform/stacks/edge/terraform.tfvars.example").read_text()
+    proxies = re.search(r"^MEDIA_EDGE_PROXIES := (\S+)$", makefile, re.M).group(1).split(",")
+    assert proxies == re.findall(r'ipv4 = "([\d.]+)/24"', edge), "Jellyfin's known proxies are the edge containers"
+
+
+class FakeMedia:
+    """The applications' APIs as media-connect.py uses them, with the state the lead read on 2026-12-09."""
+
+    def __init__(self, module, test_files=False):
+        self.m = module
+        self.writes = []
+        self.requests = []
+        mm = lambda unmonitor: {"id": 1, "recycleBin": "", "recycleBinCleanupDays": 7, "deleteEmptyFolders": False,
+                                unmonitor: False, "setPermissionsLinux": False, "copyUsingHardlinks": True}
+        self.arr = {
+            "radarr": {"rootfolder": [{"id": 1, "path": "/data/media/test-movies", "unmappedFolders": []}],
+                       "movie": [{"id": 7, "title": "Big Buck Bunny", "path": "/data/media/test-movies/Big Buck Bunny (2008)",
+                                  "hasFile": test_files, "sizeOnDisk": 0}],
+                       "config/mediamanagement": mm("autoUnmonitorPreviouslyDownloadedMovies")},
+            "sonarr": {"rootfolder": [{"id": 1, "path": "/data/media/test-series", "unmappedFolders": []}],
+                       "series": [{"id": 3, "title": "Pioneer One", "path": "/data/media/test-series/Pioneer One",
+                                   "statistics": {"episodeFileCount": 0, "sizeOnDisk": 0}}],
+                       "config/mediamanagement": mm("autoUnmonitorPreviouslyDownloadedEpisodes")},
+        }
+        self.encoding = {"HardwareAccelerationType": "none"}
+        self.network = {"KnownProxies": []}
+        self.seerr = {"radarr": [{"id": 0, "name": "Radarr", "activeDirectory": "/data/media/test-movies"}],
+                      "sonarr": [{"id": 0, "name": "Sonarr", "activeDirectory": "/data/media/test-series"}]}
+
+    def __call__(self, method, url, body=None, headers=None, opener=None, expect=None, form=False):
+        path = urllib.parse.urlsplit(url).path
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        self.requests.append((method, path, query))
+        if method != "GET" and not path.endswith(("/auth/login", "/AuthenticateByName", "/Logout", "/library/sync")):
+            self.writes.append((method, path, query, body))
+        if ":8080" in url:
+            assert path == "/api/v2/auth/login", "nothing but the sign-in reaches qBittorrent"
+            return "Ok."
+        match = re.search(r"/(radarr|sonarr|prowlarr)/api/v\d/(.+)$", path)
+        if match:
+            name, rest = match.groups()
+            if rest == "config/host":
+                return {"id": 1, "username": "admin"}
+            if rest == "downloadclient":
+                return [{"implementation": "QBittorrent"}]
+            if rest == "applications":
+                return [{"implementation": "Radarr"}, {"implementation": "Sonarr"}]
+            state = self.arr[name]
+            if rest in state and method == "GET":
+                return json.loads(json.dumps(state[rest]))
+            if rest == "rootfolder" and method == "POST":
+                state["rootfolder"].append({"id": len(state["rootfolder"]) + 10, "path": body["path"], "unmappedFolders": []})
+                return {}
+            if rest.startswith("config/mediamanagement/") and method == "PUT":
+                state["config/mediamanagement"] = body
+                return body
+            kind, _, ident = rest.partition("/")
+            if method == "DELETE" and kind in state:
+                state[kind] = [entry for entry in state[kind] if str(entry["id"]) != ident]
+                return None
+            raise AssertionError(f"unexpected {method} {path}")
+        if ":8096" in url:
+            if path == "/System/Info/Public":
+                return {"StartupWizardCompleted": True}
+            if path == "/Users/AuthenticateByName":
+                return {"AccessToken": "token"}
+            if path == "/Library/VirtualFolders":
+                return [{"Name": "Test movies", "Locations": ["/data/media/test-movies"]},
+                        {"Name": "Test series", "Locations": ["/data/media/test-series"]},
+                        *({"Name": n, "Locations": [f"/media/plex/{n}"]} for n in ("Movies", "Series", "Animes"))]
+            if path == "/System/Configuration/encoding":
+                if method == "POST":
+                    self.encoding = body
+                return dict(self.encoding)
+            if path == "/System/Configuration/network":
+                if method == "POST":
+                    self.network = body
+                return dict(self.network)
+            if path == "/Sessions/Logout":
+                return None
+            raise AssertionError(f"unexpected {method} {path}")
+        if ":5055" in url:
+            rest = path.split("/api/v1/", 1)[1]
+            if rest == "settings/public":
+                return {"initialized": True}
+            if rest == "settings/jellyfin/library/sync":
+                return []
+            if rest == "settings/jellyfin":
+                return {"externalHostname": "https://jellyfin.doku-lab.net"}
+            name, _, ident = rest.removeprefix("settings/").partition("/")
+            if method == "GET" and name in self.seerr:
+                return json.loads(json.dumps(self.seerr[name]))
+            if method == "PUT" and name in self.seerr:
+                self.seerr[name] = [body if str(server["id"]) == ident else server for server in self.seerr[name]]
+                return body
+            raise AssertionError(f"unexpected {method} {path}")
+        raise AssertionError(f"unexpected {method} {url}")
+
+
+def load_connect():
+    env = {**SECRETS, "MEDIA_ADMIN_USER": "admin", "SEERR_API_KEY": SECRETS["MEDIA_ADMIN_PASSWORD"] + "seerr",
+           "MEDIA_TEST_MOVIES": "/data/media/test-movies", "MEDIA_TEST_SERIES": "/data/media/test-series",
+           "MEDIA_LIBRARY": "/media/library", "MEDIA_RECYCLE_BIN": "/data/media/recycle", "MEDIA_GPU": "yes",
+           "MEDIA_EDGE_PROXIES": "192.168.0.72,192.168.0.73", "MEDIA_ADDRESSES": json.dumps(SERVICES),
+           "MEDIA_QBIT_URL": "http://192.168.0.13:8080", "MEDIA_QBIT_USERNAME": "user", "MEDIA_QBIT_PASSWORD": "synthetic-qbit",
+           "MEDIA_URL": "https://media.doku-lab.net", "MEDIA_JELLYFIN_URL": "https://jellyfin.doku-lab.net",
+           "MEDIA_NAS_LIBRARIES": json.dumps(VARS["media_nas_libraries"])}
+    saved = dict(os.environ)
+    os.environ.update(env)
+    try:
+        spec = importlib.util.spec_from_file_location("media_connect", ROOT / "scripts/media-connect.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    return module
+
+
+def run_connect(module, fake):
+    module.call = fake
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        module.main()
+    return output.getvalue()
+
+
+def test_connections_protect_the_library():
+    module = load_connect()
+    fake = FakeMedia(module)
+    first = run_connect(module, fake)
+    radarr, sonarr = fake.arr["radarr"], fake.arr["sonarr"]
+    assert [f["path"] for f in radarr["rootfolder"]] == ["/media/library/Movies"], radarr["rootfolder"]
+    assert [f["path"] for f in sonarr["rootfolder"]] == ["/media/library/Series", "/media/library/Animes"]
+    assert radarr["movie"] == [] and sonarr["series"] == [], "the stale test items are gone from the lists"
+    for name, unmonitor in (("radarr", "autoUnmonitorPreviouslyDownloadedMovies"), ("sonarr", "autoUnmonitorPreviouslyDownloadedEpisodes")):
+        config = fake.arr[name]["config/mediamanagement"]
+        assert config["recycleBin"] == "/data/media/recycle" and config["recycleBinCleanupDays"] == 0
+        assert config["deleteEmptyFolders"] is False and config[unmonitor] is True and config["setPermissionsLinux"] is False
+        assert config["copyUsingHardlinks"] is True, "left as it is: the applications fall back to a copy"
+    assert fake.seerr["radarr"][0]["activeDirectory"] == "/media/library/Movies"
+    assert fake.seerr["sonarr"][0]["activeDirectory"] == "/media/library/Series"
+    assert fake.seerr["sonarr"][0]["activeAnimeDirectory"] == "/media/library/Animes"
+    assert "preventSearch" not in fake.seerr["radarr"][0], "Seerr's own default is left alone"
+    assert fake.network["KnownProxies"] == ["192.168.0.72", "192.168.0.73"]
+    assert fake.encoding["EnableTonemapping"] is True and fake.encoding["EnableVppTonemapping"] is True
+    assert fake.encoding["HardwareAccelerationType"] == "vaapi"
+    deletes = [(path, query) for method, path, query, _ in fake.writes if method == "DELETE"]
+    assert all(query.get("deleteFiles") == ["false"] for path, query in deletes if "/rootfolder/" not in path), deletes
+    assert len(deletes) == 4, deletes
+    # Nothing that fetches or adds titles: no indexer, no movie or series added, no import, no command (search).
+    for method, path, _, _ in fake.writes:
+        assert not re.search(r"/(indexer|command|movie|series|importlist|manualimport|movie/import|series/import)$", path), path
+        assert not (method == "POST" and re.search(r"/(movie|series)\b", path)), path
+    assert "changed: radarr: root folder /media/library/Movies" in first
+    # A second run writes nothing.
+    fake.writes.clear()
+    second = run_connect(module, fake)
+    assert fake.writes == [] and "changed:" not in second, (fake.writes, second)
+
+
+def test_connections_keep_a_test_folder_with_files():
+    module = load_connect()
+    fake = FakeMedia(module, test_files=True)
+    output = run_connect(module, fake)
+    assert [f["path"] for f in fake.arr["radarr"]["rootfolder"]] == ["/data/media/test-movies", "/media/library/Movies"]
+    assert fake.arr["radarr"]["movie"] and "review: radarr: test root folder /data/media/test-movies kept" in output
+    assert not any(method == "DELETE" and "/radarr/" in path for method, path, _, _ in fake.writes)
 
 
 def test_connections():
@@ -160,12 +388,14 @@ def test_make_guards():
 
 
 def main():
-    tests = [test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_is_never_writable,
-             test_connections, test_databases_routes_and_names, test_make_guards]
+    tests = [test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
+             test_connections, test_connections_protect_the_library, test_connections_keep_a_test_folder_with_files,
+             test_databases_routes_and_names, test_make_guards]
     for test in tests:
         test()
     print(f"PASS: {len(tests)} tests: pinned native installs, settings without secrets in Git, firewall per container, "
-          "NAS read-only at every layer, connections, databases and routes, Make guards")
+          "the NAS boundary (Jellyfin read-only, downloads read-only, three library directories each in its tool), "
+          "connections (library root folders, recycling bin, nothing fetched, second run writes nothing), databases and routes, Make guards")
 
 
 if __name__ == "__main__":
