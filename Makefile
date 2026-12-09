@@ -2608,7 +2608,8 @@ pbs-config-backup:
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
-# application supports it; the NAS read-only; a test area on the node's own disk.
+# application supports it; Jellyfin reads the NAS's library, Radarr and Sonarr file
+# into three of its directories and read the finished downloads; a test area on the node's own disk.
 # Same gates as the other workstation roots. Guide: docs/guides/media-stack.md.
 # ─────────────────────────────────────────────
 
@@ -2621,6 +2622,12 @@ MEDIA_QBIT_URL := http://192.168.0.13:8080
 MEDIA_SECRET_INPUTS := MEDIA_ADMIN_PASSWORD RADARR_API_KEY SONARR_API_KEY PROWLARR_API_KEY SEERR_API_KEY
 MEDIA_DATABASES := SEERR RADARR SONARR PROWLARR
 MEDIA_BACKUP_DIR ?= .local/media-backups
+# Where the library's Movies, Series and Animes arrive in Radarr and Sonarr (scripts/pve-media-mounts.sh), the
+# recycling bin outside the library (the test area), and the edge proxies in front of Jellyfin (infra-edge-01 and
+# -02, terraform/stacks/edge).
+MEDIA_LIBRARY := /media/library
+MEDIA_RECYCLE_BIN := /data/media/recycle
+MEDIA_EDGE_PROXIES := 192.168.0.72,192.168.0.73
 MEDIA_HOSTS = $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r '.all.children.media.hosts | to_entries[] | "\(.key) \(.value.vm_id) \(.value.ansible_host)"'
 
 .PHONY: media-check media-plan media-apply media-hostkeys media-mounts media-secrets media-configure media-connect media-status media-backup
@@ -2663,9 +2670,11 @@ media-hostkeys:
 	jq -r '{"pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.media.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
-# What only root on the node may give the containers: the NAS's Plex library and downloads (NFS, read-only on
-# the node and in the containers), the test area, and the node's graphics device for Jellyfin. Idempotent; a
-# container restarts only when its mounts change. Run after the first media-configure (it needs Jellyfin's groups).
+# What only root on the node may give the containers: the NAS's Plex library (read-only for Jellyfin; Movies
+# read-write in Radarr, Series and Animes read-write in Sonarr), the finished downloads (read-only in Radarr and
+# Sonarr at /downloads/complete), the test area with the recycling bin, and the node's graphics device for
+# Jellyfin. Refuses when a share is not in the mode its table says. Idempotent; a container restarts only when its
+# mounts change. Run after the first media-configure (it needs Jellyfin's groups) and before media-connect.
 media-mounts:
 	@test "$(MEDIA_MOUNTS_APPROVED)" = yes || (echo "Approve the mounts and the graphics device of the media containers with MEDIA_MOUNTS_APPROVED=yes" >&2; exit 1)
 	@set -euo pipefail; id() { $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r ".all.children.media.hosts.$$1.vm_id"; }; \
@@ -2690,8 +2699,9 @@ media-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-media.yml --diff $(MEDIA_ANSIBLE_ARGS)
 
 # Connects the applications to each other through their own APIs (scripts/media-connect.py): administrators,
-# the test folders, the NAS's qBittorrent as download client, Jellyfin's libraries and hardware transcoding,
-# Seerr with Jellyfin, Radarr and Sonarr. Writes only what is missing. The NAS's qBittorrent sign-in is read
+# the library's folders and the settings that protect its files, the NAS's qBittorrent as download client,
+# Jellyfin's libraries, hardware transcoding, tone mapping and known proxies, Seerr with Jellyfin, Radarr and
+# Sonarr. Writes only what is missing; adds no indexer and no title. The NAS's qBittorrent sign-in is read
 # from the store path /homepage:
 #   scripts/secrets.py run /media /homepage -- make media-connect MEDIA_CONNECT_APPROVED=yes
 media-connect:
@@ -2701,6 +2711,7 @@ media-connect:
 	MEDIA_ADDRESSES="$$($(TOFU) -chdir=$(MEDIA_DIR) output -json addresses)" MEDIA_ADMIN_USER=admin \
 	RADARR_API_KEY="$${RADARR_API_KEY:0:32}" SONARR_API_KEY="$${SONARR_API_KEY:0:32}" PROWLARR_API_KEY="$${PROWLARR_API_KEY:0:32}" \
 	MEDIA_TEST_MOVIES=/data/media/test-movies MEDIA_TEST_SERIES=/data/media/test-series MEDIA_NAS_LIBRARY=/media/plex MEDIA_GPU=yes \
+	MEDIA_LIBRARY=$(MEDIA_LIBRARY) MEDIA_RECYCLE_BIN=$(MEDIA_RECYCLE_BIN) MEDIA_EDGE_PROXIES=$(MEDIA_EDGE_PROXIES) \
 	MEDIA_NAS_LIBRARIES="$$($(VENV)/bin/python -c 'import json, yaml; print(json.dumps(yaml.safe_load(open("ansible/vars/media.yml"))["media_nas_libraries"]))')" \
 	MEDIA_QBIT_URL=$(MEDIA_QBIT_URL) MEDIA_QBIT_USERNAME="$$HOMEPAGE_QBIT_USERNAME" MEDIA_QBIT_PASSWORD="$$HOMEPAGE_QBIT_PASSWORD" \
 	MEDIA_URL=https://media.doku-lab.net MEDIA_JELLYFIN_URL=https://jellyfin.doku-lab.net \
