@@ -328,7 +328,7 @@ def test_connections_protect_the_library():
     assert fake.seerr["sonarr"][0]["activeAnimeDirectory"] == "/media/library/Animes"
     assert "preventSearch" not in fake.seerr["radarr"][0], "Seerr's own default is left alone"
     assert fake.network["KnownProxies"] == ["192.168.0.72", "192.168.0.73"]
-    assert fake.encoding["EnableTonemapping"] is True and fake.encoding["EnableVppTonemapping"] is True
+    assert fake.encoding["EnableTonemapping"] is False and fake.encoding["EnableVppTonemapping"] is False
     assert fake.encoding["HardwareAccelerationType"] == "vaapi"
     deletes = [(path, query) for method, path, query, _ in fake.writes if method == "DELETE"]
     assert all(query.get("deleteFiles") == ["false"] for path, query in deletes if "/rootfolder/" not in path), deletes

@@ -2700,7 +2700,7 @@ media-configure:
 
 # Connects the applications to each other through their own APIs (scripts/media-connect.py): administrators,
 # the library's folders and the settings that protect its files, the NAS's qBittorrent as download client,
-# Jellyfin's libraries, hardware transcoding, tone mapping and known proxies, Seerr with Jellyfin, Radarr and
+# Jellyfin's libraries, hardware transcoding and known proxies, Seerr with Jellyfin, Radarr and
 # Sonarr. Writes only what is missing; adds no indexer and no title. The NAS's qBittorrent sign-in is read
 # from the store path /homepage:
 #   scripts/secrets.py run /media /homepage -- make media-connect MEDIA_CONNECT_APPROVED=yes

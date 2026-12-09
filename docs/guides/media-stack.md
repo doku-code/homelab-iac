@@ -219,9 +219,12 @@ restart: a 1080p file sent to a limited client came out as 720p H.264 about six 
 the session reported `vaapi`. To see it work: play something a device cannot play as it is, then
 Jellyfin → Dashboard → Activity shows the transcode and its hardware method.
 
-Tone mapping (HDR to SDR, for a device that cannot show HDR) is on, through VPP on the graphics device (Intel's
-VA-API driver offers it on this generation); the general tone-mapping switch is also on, as Jellyfin's fallback,
-which needs OpenCL in the container (not installed: VPP is the path used). Not verified on a real HDR file yet.
+Tone mapping (HDR to SDR, for a device that cannot show HDR) is off. With VPP tone mapping on, every transcode of
+an HDR film failed on this graphics device ("VAAPI driver doesn't support HDR", 2026-12-09); the other path needs an
+OpenCL runtime (`intel-opencl-icd`), which Debian 13 does not package. Verified the same day on a 2160p HEVC 10-bit
+HDR film: decoded and encoded on the graphics device (`-hwaccel vaapi`, `h264_vaapi`, low power) at about five times
+playback speed. An HDR film transcoded for a device without HDR therefore shows dull colours; a device that plays it
+directly (an Apple TV 4K on an HDR screen) is not affected.
 
 Jellyfin knows the edge proxies (`192.168.0.72`, `192.168.0.73`, Dashboard → Networking → Known proxies): it then
 logs and limits by the client's address instead of the proxy's. The setting takes effect when Jellyfin restarts.
