@@ -1,6 +1,6 @@
 {
   "uid": "accessibility",
-  "title": "Accessibility: each name as a person meets it",
+  "title": "Accessibility",
   "tags": [
     "accessibility",
     "probes",
@@ -67,7 +67,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "As declared (HTTP and DNS)",
+      "title": "As declared",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -187,7 +187,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "DNS answers not as declared",
+      "title": "DNS not as declared",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -247,7 +247,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Earliest certificate end",
+      "title": "Certificate end",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -258,7 +258,7 @@
         "x": 12,
         "y": 6
       },
-      "description": "AccessCertificateExpiring under 14 days.",
+      "description": "The earliest one. AccessCertificateExpiring under 14 days.",
       "targets": [
         {
           "refId": "A",
@@ -448,7 +448,7 @@
     {
       "id": 10,
       "type": "table",
-      "title": "Each name and machine path",
+      "title": "Each name",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -459,7 +459,7 @@
         "x": 0,
         "y": 11
       },
-      "description": "as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). DNS: the LAN's answer is exactly the declared one (the name's row only).",
+      "description": "One row per name and machine path. as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). DNS: the LAN's answer is exactly the declared one (the name's row only).",
       "targets": [
         {
           "refId": "A",
@@ -709,7 +709,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Probes not as declared",
+      "title": "Not as declared",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

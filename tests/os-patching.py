@@ -739,7 +739,7 @@ def test_dashboard_host_table():
     """The host table as the guide says: a host that stopped answering reads "not collected" with its value cells
     empty (Last collected excepted); Reboot pending for is empty once Reboot required is no."""
     observability = _observability()
-    board = json.loads((ROOT / "services/observability/dashboards/os-patching.json").read_text())
+    board = json.loads((ROOT / "services/observability/dashboards/Maintenance/os-patching.json").read_text())
     (table,) = [p for p in board["panels"] if p["type"] == "table"]
     names = {o["matcher"]["options"]: i for i, o in enumerate(table["fieldConfig"]["overrides"])}
     columns = dict(zip(["Collected", "OS", "Pending", "Security pending", "Reboot required", "Reboot pending for", "Kernel",

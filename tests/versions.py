@@ -31,7 +31,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "tests/fixtures/renovate/report.json"
-DASHBOARD = ROOT / "services/observability/dashboards/versions.json"
+DASHBOARD = ROOT / "services/observability/dashboards/Engineering/versions.json"
 NOW = 1_796_700_000  # 2026-12-08 02:40 UTC
 DAY = 86400
 METRIC = re.compile(r"\bhomelab_renovate_[a-z_]+")

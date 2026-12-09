@@ -1,6 +1,6 @@
 {
   "uid": "versions",
-  "title": "Software versions: Git, upstream, running",
+  "title": "Versions",
   "tags": [
     "renovate",
     "versions",
@@ -379,7 +379,7 @@
     {
       "id": 8,
       "type": "stat",
-      "title": "Branches waiting for approval",
+      "title": "Awaiting approval",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -907,7 +907,7 @@
     {
       "id": 16,
       "type": "timeseries",
-      "title": "Components with an update available, pull request open, awaiting approval, blocked",
+      "title": "Components per state",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -918,7 +918,7 @@
         "x": 0,
         "y": 40
       },
-      "description": "",
+      "description": "Update available, pull request open, awaiting approval, blocked.",
       "targets": [
         {
           "refId": "A",
@@ -962,7 +962,7 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "Branches per result (all repositories)",
+      "title": "Branches per result",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -973,7 +973,7 @@
         "x": 12,
         "y": 40
       },
-      "description": "",
+      "description": "All repositories.",
       "targets": [
         {
           "refId": "A",

@@ -618,7 +618,9 @@ def check_alloy_blocks():
 def check_dashboard():
     """Platform accessibility and authentication (item 5): generated, asks only for kept metrics, its host variable is
     every name that has a front door, and no panel can show a query string or a header."""
-    path, generator = OBS / "dashboards/platform-access.json", (ROOT / "scripts/grafana-dashboards.py").read_text()
+    # In the Grafana folder scripts/grafana-dashboards.py's FOLDERS gives it (one subdirectory per folder).
+    path = next((OBS / "dashboards").glob("*/platform-access.json"), OBS / "dashboards/platform-access.json")
+    generator = (ROOT / "scripts/grafana-dashboards.py").read_text()
     if '"platform-access.json"' not in generator and not path.exists():
         return False  # the first delivery: the dashboard comes with the access logs (this file is the same in both)
     board = json.loads(path.read_text())
