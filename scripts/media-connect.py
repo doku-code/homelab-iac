@@ -335,7 +335,8 @@ def seerr_arr(name):
             if all(server.get(key) == value for key, value in wanted.items()):
                 continue
             server.update(wanted)
-            seerr("PUT", f"settings/{name}/{server['id']}", server)
+            # Seerr 3.5.2 refuses a body that carries the server's own id ("request/body/id is read-only").
+            seerr("PUT", f"settings/{name}/{server['id']}", {key: value for key, value in server.items() if key != "id"})
             changed(f"seerr: {server['name']} files requests in {', '.join(wanted.values())}")
         return
     profiles = arr(name, "GET", "qualityprofile")

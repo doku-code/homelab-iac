@@ -262,7 +262,8 @@ class FakeMedia:
             if method == "GET" and name in self.seerr:
                 return json.loads(json.dumps(self.seerr[name]))
             if method == "PUT" and name in self.seerr:
-                self.seerr[name] = [body if str(server["id"]) == ident else server for server in self.seerr[name]]
+                assert "id" not in body, "Seerr refuses a body with the server's id (read-only, seen live 2026-12-09)"
+                self.seerr[name] = [dict(body, id=server["id"]) if str(server["id"]) == ident else server for server in self.seerr[name]]
                 return body
             raise AssertionError(f"unexpected {method} {path}")
         raise AssertionError(f"unexpected {method} {url}")
