@@ -78,7 +78,7 @@ prometheus.relabel "cadvisor" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "container_cpu_usage_seconds_total|container_memory_working_set_bytes|container_network_(receive|transmit)_bytes_total|container_cpu_cfs_throttled_periods_total|container_oom_events_total"
+		regex         = "container_cpu_usage_seconds_total|container_memory_working_set_bytes|container_cpu_cfs_throttled_periods_total|container_oom_events_total"
 		action        = "keep"
 	}
 
@@ -325,8 +325,8 @@ prometheus.relabel "etcd" {
 	}
 }
 
-// The API server through its Service: request counts by verb and code, and total time (no histograms: they
-// are thousands of series).
+// The API server through its Service: whether it answers and how many requests it holds at once. The request
+// counts and times are not kept (#319: nothing read them; their histograms are thousands of series).
 prometheus.scrape "apiserver" {
 	targets           = [{"__address__" = "kubernetes.default.svc:443"}]
 	job_name          = "apiserver"
@@ -346,7 +346,7 @@ prometheus.relabel "apiserver" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|apiserver_request_total|apiserver_request_duration_seconds_(sum|count)|etcd_request_duration_seconds_(sum|count)|apiserver_current_inflight_requests"
+		regex         = "up|apiserver_current_inflight_requests"
 		action        = "keep"
 	}
 
@@ -374,7 +374,8 @@ prometheus.relabel "coredns" {
 	}
 }
 
-// Traefik, one pod per server, on its metrics entry point (9100): requests and time per service and code.
+// Traefik, one pod per server, on its metrics entry point (9100): open connections and certificate end dates; the
+// request counters and times are not kept (#319: nothing read them).
 discovery.relabel "traefik" {
 	targets = discovery.kubernetes.pods.targets
 
@@ -408,13 +409,14 @@ prometheus.relabel "traefik" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"
+		regex         = "up|traefik_open_connections|traefik_tls_certs_not_after"
 		action        = "keep"
 	}
 }
 
 // The pod network (Cilium, ADR-019). The agents (9962), their flow metrics (Hubble, 9965) and the operator (9963)
-// listen on the node address: state of the nodes and endpoints, drops by reason, map pressure, flows by verdict.
+// listen on the node address: state of the nodes and endpoints, drops by reason, map pressure, TCP flags and DNS
+// of the flows (#319: flows processed, ICMP and port distribution are not kept; nothing read them).
 discovery.relabel "cilium" {
 	targets = discovery.kubernetes.pods.targets
 
@@ -453,7 +455,7 @@ prometheus.relabel "cilium" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(flows_processed_total|drop_total|tcp_flags_total|icmp_total|dns_.+|port_distribution_total|lost_events_total)"
+		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(drop_total|tcp_flags_total|dns_.+|lost_events_total)"
 		action        = "keep"
 	}
 }

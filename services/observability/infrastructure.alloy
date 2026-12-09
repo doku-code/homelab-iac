@@ -302,7 +302,8 @@ prometheus.relabel "probes" {
 }
 
 // The edge proxy pair (ADR-020, terraform/stacks/edge): Traefik on two containers outside k3s, on their health
-// and metrics port. Requests and time per service and code, and the end date of the certificate each one holds.
+// and metrics port. Open connections and the end date of the certificate each one holds; the request counters
+// and times are not kept (#319: nothing read them; the access logs answer per request).
 prometheus.scrape "edge" {
 	targets = [
 		{"__address__" = "192.168.0.72:8082", "instance" = "infra-edge-01"},
@@ -318,7 +319,7 @@ prometheus.relabel "edge" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"
+		regex         = "up|traefik_open_connections|traefik_tls_certs_not_after"
 		action        = "keep"
 	}
 }

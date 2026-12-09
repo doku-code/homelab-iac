@@ -33,6 +33,14 @@ prometheus.relabel "host" {
     target_label = "instance"
     replacement  = "{{ inventory_hostname }}"
   }
+
+  // Node exporter series no dashboard, rule or script reads (#319, about 500 series): device and clocksource info,
+  // voltages and the lower temperature limits of the sensors, the exporter's own error counter. The collectors stay.
+  rule {
+    source_labels = ["__name__"]
+    regex         = "node_disk_(info|device_mapper_info|filesystem_info)|node_time_clocksource_(available|current)_info|node_hwmon_in_.+|node_hwmon_temp_min_celsius|promhttp_metric_handler_errors_total"
+    action        = "drop"
+  }
 {% if alloy_agent_workstation | bool %}
 
   // Of tmpfs, /tmp only (TASK-125, alloy_agent_workstation_tmpfs_mountpoints): a tmpfs series at any other path is
