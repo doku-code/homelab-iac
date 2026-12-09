@@ -32,8 +32,7 @@ One owner per concern; never let two tools write the same object.
 - **OpenProject** (ADR-027, ADR-030): the one operational backlog: work packages, their acceptance criteria,
   priorities, assignments, dependencies, blockers, comments, scheduling, discovered work and completion summaries.
   Git and Forgejo keep desired state, code, documentation, decisions, contracts, tests, pull requests, CI, releases
-  and evidence under source control; Wiki.js publishes from Git; the Claude sessions own execution state. Plane is
-  kept but takes no writes (`writes: disabled` in `services/plane/projects.yaml`).
+  and evidence under source control; Wiki.js publishes from Git; the Claude sessions own execution state.
 - **Secrets**: Phase (`scripts/secrets.py`, store selected in `.local/secret-store`); an age-encrypted
   recovery bundle holds the bootstrap paths (ADR-004). No automatic fallback between stores.
 - **NetBox** (ADR-016): inventory and IPAM. Git owns what the OpenTofu roots define, NetBox owns physical
@@ -183,7 +182,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `(d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/) continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done)` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet && DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages plane-sync data-services truenas-storage truenas-vms plane-orchestration plane-broker resolver openproject openproject-structure openproject-admin openproject-migrate openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching versions access run-preflight; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tfstate-backups tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage program-board service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching versions access run-preflight; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 
