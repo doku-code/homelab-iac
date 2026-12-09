@@ -290,8 +290,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   2026-11-26, instead of the first Compose VM): `jellyfin` 381 `.81`, `seerr` 382 `.82`, `radarr` 383 `.83`, `sonarr` 384
   `.84`, `prowlarr` 385 `.85` (root `terraform/stacks/media`, role `media_service`, native installs pinned by
   checksum). qBittorrent is the NAS's own app (`qbit-vpn`). Seerr and the three Arr tools use the shared PostgreSQL.
-  The NAS's Plex library and downloads are NFS shares for `192.168.0.12`, read-only on the node and in the
-  containers (`make media-mounts`); Jellyfin uses the node's graphics device. Names: `jellyfin`, `seerr` (their
+  The NAS's Plex library and downloads are NFS shares for `192.168.0.12`: Jellyfin reads the library; since 2026-12-09 Radarr writes its `Movies`, Sonarr its `Series` and `Animes`, both read `downloads/complete` read-only (`make media-mounts`, guide "Storage"); Jellyfin uses the node's graphics device. Names: `jellyfin`, `seerr` (their
   own sign-in) and `media.doku-lab.net` (the tools, behind Authentik). The first version, the VM `media-01` (380, `.80`), was deleted on 2026-11-27 on the
   operator's word. **Open:** no indexer in Prowlarr (operator's accounts). State: `make media-status`.
 - **TrueNAS** 2026-11-27 ([TASK-037](../tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md),
