@@ -9,13 +9,13 @@ tags:
 - ci
 - pve-compute
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Validation guest: the merge gate's steps units on pve-compute
 
-> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [3373384c17c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3373384c17c6bdbf2e0e13bc75d1aa1b7aca1809/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
+> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
 >
 > **Related:** [Remote validation capacity for merge candidates and its trust model](/docs/investigations/remote-validation-capacity-for-merge-candidates-and-its-trus) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [Operating-system patching: how each class of host is patched, read and restarted](/docs/guides/operating-system-patching) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)
 
@@ -41,7 +41,7 @@ removed with it.
 | Size | 12 vCPUs, 3500 MiB by default (at least 2560, the lead's choice) **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
 | Role | `ansible/roles/validation_guest` (includes `agent_worker`'s `merge_gate.yml`), playbook `configure-validation-guest.yml` |
 | Make | `validation-guest-check`, `-plan`, `-apply`, `-hostkeys`, `-configure` |
-| Monitoring | node exporter scraped by the observability VM (job `validation-guest`); Homepage card "Validation guest" |
+| Monitoring | node exporter scraped by the observability VM (job `validation-guest`); no Homepage card (the operator's decision of 2026-12-09) |
 | Tests | `make validation-guest-check` (mocked `tofu test`, syntax check, `tests/validation-guest.py`) |
 
 ## Allocation and size

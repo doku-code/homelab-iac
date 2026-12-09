@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [82bcd04a3de7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/82bcd04a3de71b5f280f2f4ad1102ec2815da0a5/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -267,8 +267,8 @@ minutes.
    ```
 
    ci-runner-01's exporter answers after step 7: until then its target in the `ci-runners` job is down (`up == 0`)
-   and the card says "1 of 2 reporting"; that is expected. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
-   once step 7 is done; the Homepage card "CI runners" then says "2 of 2 reporting".
+   and only ci-runner-02 reports; that is expected. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
+   once step 7 is done.
 7. **ci-runner-01**, when Forgejo shows it idle (not during a Validate run), with publication off. First confirm
    that ci-runner-02 serves homelab-iac: the log of one homelab-iac run since step 5 names the runner
    `ci-runner-02/homelab-iac` in its first lines (after this step it is the only runner of that label). Then:

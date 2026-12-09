@@ -12,13 +12,13 @@ tags:
 - authentik
 - probes
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Tracing a failed request
 
-> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [43e7d53455a9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/43e7d53455a92434e329737d5cddbad3d5cf85c5/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
+> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [570756c55657](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/570756c55657072967e5dac9658efd2d67c4b316/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
 >
 > **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -36,7 +36,7 @@ the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](https://git.doku-lab
 |---|---|---|
 | `page` | a page, after any redirect of the application itself (`/` to its own login page is fine) | `page`: redirects followed, a 2xx at the end, and not Authentik's sign-in page |
 | `sign-in` | someone not signed in ends on Authentik's sign-in page (forward authentication; `auth` itself) | `sign_in`: redirects followed, a 2xx at the end that is Authentik's flow page (`ak-flow-executor`) |
-| `refusal` | a machine endpoint that answers a GET of its routed path, without a body, with its declared `status` and nothing else: metrics `/api/v1/write` 204 (the probe runs on a managed host, so the edge admits it and VictoriaMetrics takes the GET as an empty write that stores nothing; from another address the edge answers 403), logs `/loki/api/v1/push` 405, S3 `/` 403 (all three read live on 2026-12-08) | `refusal_<status>`: a GET, no body, no redirect followed, exactly that status. Never 404: the edge answers 404 for a route it lacks, so a lost route would pass |
+| `refusal` | a machine endpoint that answers a GET of its routed path, without a body, with its declared `status` and nothing else: metrics `/api/v1/write` 204 (the probe runs on a managed host, so the edge admits it and VictoriaMetrics takes the GET as an empty write that stores nothing; from another address the edge answers 403), S3 `/` 403 (both read live on 2026-12-08); logs `/loki/api/v1/push` is declared `method: POST` and answers a POST without a body with 400 (Loki 3.6 answers its GET with the edge's own 404; read live on 2026-12-09) | `refusal_<status>`: a GET, no body, no redirect followed, exactly that status; `refusal_post_<status>` the same as a POST without a body (only status 400, only where declared). Never 404: the edge answers 404 for a route it lacks, so a lost route would pass |
 | `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
 | `retired` | still routed until its removal (Plane): not probed, not presented | none |
 | `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
@@ -88,6 +88,15 @@ Every log line Loki receives passes one Alloy component, `loki.process "redact"`
 `cluster.alloy` carries a verbatim copy of `redaction.alloy` (the ConfigMap is built from that one file); the agent
 template includes the file. [tests/log-redaction.py](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tests/log-redaction.py) fails when the copy differs, when
 anything else forwards to `loki.write`, or when a sample line of any stream keeps a secret.
+
+Before the redaction, each collector drops a few measured sources of noise (#319, 2026-12-09), by source and message
+only, never a warning or an error: the agents (`ansible/roles/alloy_agent/templates/config.alloy.j2`, except on the
+workstation) drop debug lines, Patroni's heartbeat and the serial console loop of the cloud-image VMs
+(`serial-getty@ttyS0` and systemd's three lines about its restarts); the k3s collector (`loki.process "pods_noise"` in
+`cluster.alloy`) drops the Windmill worker's `ping update` and the app's `health check completed` lines and Argo CD
+repo-server's `started call` and successful `finished call` lines at info. Plane's `process_logs` stage below stays in
+the redaction although Plane is gone: it matches nothing now, and removing it changes the fingerprint every collector
+must carry (`RedactionOutdated`).
 
 The stages, in order (the file says why for each):
 

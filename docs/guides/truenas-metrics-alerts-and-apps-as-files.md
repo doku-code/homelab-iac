@@ -6,13 +6,13 @@ tags:
 - guide
 - current
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-11-27T00:00:00.000Z'
 ---
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2a40df0d0870](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2a40df0d0870074cd28ad82e0efc24d19a2b8327/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [e8db2451590e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e8db2451590e1ff9724bf2644c4f9f91d2409085/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -41,7 +41,7 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
 | API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
-- Dashboard: Grafana → **TrueNAS** (`services/observability/dashboards/truenas.json`).
+- Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
   metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),

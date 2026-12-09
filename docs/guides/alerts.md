@@ -10,13 +10,13 @@ tags:
 - kubernetes
 - etcd
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [abff99ccf836](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abff99ccf8369782a31411f56273986005fdd7b6/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [a11700757799](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a11700757799ddb8f9e3f567f66f54cab86ba498/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -268,8 +268,8 @@ fires for each source.
 
 The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
-not include the workstation). Its row is **The workstation (mgmt-control-01)** at the bottom of the dashboard
-*Virtual machines* (Homepage card *Workstation*): CPU and memory pressure, swap in use, load per CPU.
+not include the workstation). Its row is **Workstation (mgmt-control-01)** at the bottom of the dashboard
+*Virtual machines* (Homepage card *Management Workstation*): CPU and memory pressure, swap in use, load per CPU.
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and

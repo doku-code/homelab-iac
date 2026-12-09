@@ -8,13 +8,13 @@ tags:
 - service
 - homepage
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Adding a service
 
-> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [5777a261ad55](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5777a261ad55687e3d0f7ecc9e681cfe0ffb72e1/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
+> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
 >
 > **Related:** [TASK-062 — Service integration contract: Homepage, catalog and platform integration for every deployed service](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)
 
@@ -75,7 +75,8 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
 
 **Headless services** (no interface of their own, such as a CronJob) still get an operational card: it links to
 something that exists (the bot's Forgejo page, the guide) and its status line reflects the workload (the last run
-of the CronJob). Never an invented dashboard.
+of the CronJob). Never an invented dashboard. An internal engineering mechanism (the CI runners, the validation guest,
+the access probes) gets no card without the operator's approval: `NO_CARD` in the test lists them (2026-12-09).
 
 ## The test
 
@@ -84,7 +85,7 @@ rules under `services/`, the hosts of chart-rendered routes in its `CHART_ROUTES
 name without a Homepage card, unless its `EXEMPT` table gives a one-line reason. It also fails when DNS sends a
 name to the cluster that no collected route serves, when a card has no `id` or no status line, when a directory
 under `services/` holds a CronJob and no route but is not in `HEADLESS`, and when a service listed in `HEADLESS`
-has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
+has no card, and when a card exists for a mechanism of `NO_CARD`. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
 adds itself to `HEADLESS`.
 
 `.venv/bin/python tests/data-services.py` (offline; CI runs it) checks the data-service step: see the
