@@ -798,6 +798,7 @@ CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID C
 # The publication process: off unless CI_RUNNER_PUBLISH=enabled (then its registration, store path /forgejo-runner/publish,
 # is required too); a configure without it stops the process and removes its registration from the VM.
 CI_RUNNER_PUBLISH ?= disabled
+CI_RUNNER_INTERIM ?= yes
 CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
 .PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure ci-base-digest
@@ -846,15 +847,19 @@ ci-runner-hostkeys:
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
 # CI_RUNNER_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit.
+# CI_RUNNER_INTERIM=yes (default while ci-runner-02 does not exist) keeps the public registrations on ci-runner-01:
+# ansible/vars/ci-runner-01-interim.yml; a configure without it would remove them (it did on 2026-12-08).
 ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@case "$(CI_RUNNER_PUBLISH)" in enabled|disabled) ;; *) echo "CI_RUNNER_PUBLISH is enabled or disabled (default)" >&2; exit 1;; esac
+	@test "$(CI_RUNNER_INTERIM)" != yes || test "$(CI_RUNNER_PUBLISH)" != enabled || (echo "No publication beside the public registrations: CI_RUNNER_INTERIM=yes keeps them on ci-runner-01 (ansible/vars/ci-runner-01-interim.yml)" >&2; exit 1)
 	@for v in $(CI_RUNNER_SECRETS) $(if $(filter enabled,$(CI_RUNNER_PUBLISH)),$(CI_RUNNER_PUBLISH_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections, /forgejo-runner/registry$(if $(filter enabled,$(CI_RUNNER_PUBLISH)), and /forgejo-runner/publish))" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
+	  $(if $(filter yes,$(CI_RUNNER_INTERIM)),-e @ansible/vars/ci-runner-01-interim.yml) \
 	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
 
 # Read-only, anonymous: the digest of a published ci-base version, as the line ci_runner_ci_base_image takes

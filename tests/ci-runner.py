@@ -159,6 +159,19 @@ def static_checks(play, text):
     assert "-e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)" in makefile
     assert "RELEASE" not in makefile.split("ci-runner-configure:", 1)[1].split("\n\n", 1)[0], "no release process"
     assert "configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)" in makefile
+    # Interim (operator, 2026-12-09): while the pool runner does not exist the configure passes a variables file that
+    # keeps the public registrations on ci-runner-01. It is the playbook's table with only those hosts changed, holds
+    # no publication registration, and the target refuses to turn publication on with it.
+    interim = yaml.safe_load((ROOT / "ansible/vars/ci-runner-01-interim.yml").read_text())
+    assert set(interim) == {"ci_runner_connections", "ci_runner_publish_connections", "ci_runner_pool_hosts", "ci_runner_egress_filter"}
+    moved = {name: dict(c, hosts=["ci-runner-01"]) if c["public"] else c for name, c in connections.items()}
+    assert interim["ci_runner_connections"] == moved, "the interim table is the playbook's, hosts of the public entries apart"
+    assert interim["ci_runner_publish_connections"] == {} and interim["ci_runner_pool_hosts"] == ["ci-runner-01"]
+    assert interim["ci_runner_egress_filter"] is False
+    assert re.search(r"^CI_RUNNER_INTERIM \?= yes$", makefile, re.M)
+    recipe = makefile.split("\nci-runner-configure:", 1)[1].split("\n\n", 1)[0]
+    assert "$(if $(filter yes,$(CI_RUNNER_INTERIM)),-e @ansible/vars/ci-runner-01-interim.yml)" in recipe
+    assert 'test "$(CI_RUNNER_INTERIM)" != yes || test "$(CI_RUNNER_PUBLISH)" != enabled ||' in recipe, "no publication beside public registrations"
 
     # Monitoring without a write path: the runners are not among the hosts that push (their job containers would push
     # too), the observability VM scrapes their node exporter, which answers that VM only.
