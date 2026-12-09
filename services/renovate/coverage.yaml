@@ -181,39 +181,6 @@ components:
   dep: docker.io/memcached
   app: openproject
   live: [docker.io/library/memcached]
-- component: Plane (chart plane-ce)
-  runs: k3s (plane)
-  file: services/plane/kustomization.yaml
-  pin: 'name: plane-ce\n\s+repo: \S+\n\s+version: (?P<version>\S+)'
-  dep: plane-ce
-  covers: [Makefile]
-  app: plane
-  namespace: plane
-  live: [docker.io/library/rabbitmq, docker.io/valkey/valkey, docker.io/pgsty/silo]
-  reason: the data services' images are the chart's; the Makefile pin moves in the same branch
-- component: Plane (application images, planeVersion)
-  runs: k3s (plane)
-  file: services/plane/values.yaml
-  pin: '^planeVersion: (?P<version>\S+)$'
-  live: [artifacts.plane.so/makeplane/plane-admin, artifacts.plane.so/makeplane/plane-backend, artifacts.plane.so/makeplane/plane-frontend,
-         artifacts.plane.so/makeplane/plane-live, artifacts.plane.so/makeplane/plane-space]
-  class: missing coverage
-  reason: >-
-    `planeVersion` is a key of the chart, not an image block: no manager reads it. Not closed: Plane is retired at the
-    cutover to OpenProject (ADR-027); an annotation would need the values files in the annotated manager
-- component: Plane bucket job (busybox)
-  runs: k3s (plane)
-  file: services/plane/values.yaml
-  pin: 'init_image: docker\.io/library/busybox:(?P<version>\S+)'
-  dep: docker.io/library/busybox
-  app: plane
-- component: Plane attachment mirror (Python, suspended)
-  runs: k3s (plane)
-  file: services/plane/mirror/cronjob.yaml
-  pin: 'image: python:(?P<version>[^@\s]+)'
-  dep: python
-  covers: [services/plane/mirror/verify.yaml]
-  app: plane
 - component: Wiki.js (chart)
   runs: k3s (wiki)
   file: services/argocd/apps/wiki.yaml
@@ -641,11 +608,11 @@ components:
   dep: https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz
   class: intentionally pinned
   reason: a release asset by URL with `sha256` and `files_sha256` (make collections); bumped with the release (README.md)
-- component: DokuLab SDKs (doku-secrets, doku-netbox, doku-plane)
+- component: DokuLab SDKs (doku-secrets, doku-netbox)
   runs: workstation, Windmill
   file: requirements-doku.txt
   pin: '^doku-secrets==(?P<version>\S+)'
-  dep: [doku-secrets, doku-netbox, doku-plane]
+  dep: [doku-secrets, doku-netbox]
   class: intentionally pinned
   reason: bumped by hand with both hashes from the Forgejo registry (TASK-051, tests/doku-packages.py)
 - component: twine (SDK release upload)

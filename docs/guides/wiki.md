@@ -631,6 +631,8 @@ checks homelab-iac's).
 
 ## Live checklist: one exporter and the Wiki tabs (TASK-111)
 
+The checklist as it ran before the cutover; its Plane steps name tools removed with Plane (TASK-126).
+
 Before the merge: check in Windmill that the schedule `f/plane/reconcile_every_15min` is still disabled (it is
 committed disabled): a scheduled reconciliation would write the changed Plane descriptions of step 3 on its own.
 

@@ -10,8 +10,8 @@
                                         become Windmill administrators at their first sign-in
 
 Credentials come from the environment only and are never printed: WINDMILL_ADMIN_PASSWORD and NETBOX_READ_TOKEN
-(bootstrap), PLANE_API_KEY (bootstrap, optional: the Plane reconciliation's variable), WINDMILL_TOKEN (push, run,
-sso), SSO_WINDMILL_CLIENT_SECRET (sso). Store paths /windmill, /netbox, /plane and /authentik.
+(bootstrap), WINDMILL_TOKEN (push, run, sso), SSO_WINDMILL_CLIENT_SECRET (sso). Store paths /windmill, /netbox and
+/authentik.
 """
 import hashlib
 import json
@@ -38,7 +38,6 @@ SCHEDULE_FIELDS = ("schedule", "timezone", "script_path", "args", "summary", "re
 # Workspace variables written by bootstrap: path -> (environment name, description, required).
 VARIABLES = {
     "f/netbox/read_token": ("NETBOX_READ_TOKEN", "Read-only NetBox API token of the account automation-read (written by make windmill-bootstrap)", True),
-    "f/plane/api_key": ("PLANE_API_KEY", "Plane API key of the reconciliation f/plane/reconcile (Phase /plane, written by make windmill-bootstrap)", False),
 }
 AUTHENTIK = os.environ.get("AUTHENTIK_URL", "https://auth.doku-lab.net")
 

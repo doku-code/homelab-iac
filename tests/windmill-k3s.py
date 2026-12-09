@@ -96,8 +96,6 @@ def scripts():
             assert third_party <= {REQUIREMENT_OF.get(name.lower(), name) for name in pins}, f"{source}: imports {sorted(third_party)}, lists {sorted(pins)}"
             if "wmill" in pins:  # the client of the server's own version (services/windmill: the chart's appVersion)
                 assert pins["wmill"] == WINDMILL_VERSION, f"{source}: wmill {pins['wmill']}, the server runs {WINDMILL_VERSION}"
-        if "plane" in source.parts:  # the Plane key comes from the workspace variable only (tests/plane-orchestration.py)
-            assert 'wmill.get_variable("f/plane/api_key")' in text and "PLANE_API_KEY=" not in text, source
         if "wiki" in source.parts:  # anonymous and read-only: no variable, no token, only the metrics push writes
             assert "get_variable" not in text and "Authorization" not in text and 'method="POST"' in text and text.count("method=") == 1, source
         if "netbox" in source.parts:
@@ -116,8 +114,8 @@ def admin_tool():
     schema = admin.signature_schema((ROOT / "windmill/f/netbox/next_free.py").read_text())
     assert schema["properties"]["role"] == {"type": "string", "description": "", "default": "k3s-server"} and schema["required"] == []
     assert admin.signature_schema("def main(count: int, name: str = 'x'):\n    pass\n")["required"] == ["count"]
-    assert set(admin.local_scripts()) == {"f/netbox/inventory_summary", "f/netbox/list_roles", "f/netbox/next_free", "f/plane/reconcile", "f/wiki/freshness"}
-    assert set(admin.local_schedules()) == {"f/plane/reconcile_every_15min", "f/wiki/freshness_every_15min"}
+    assert set(admin.local_scripts()) == {"f/netbox/inventory_summary", "f/netbox/list_roles", "f/netbox/next_free", "f/wiki/freshness"}
+    assert set(admin.local_schedules()) == {"f/wiki/freshness_every_15min"}
     text = (ROOT / "scripts/windmill-admin.py").read_text()
     assert '"DELETE"' not in text and "/delete" not in text, "publishing never deletes"
     assert "print(token" not in text and "print(password" not in text

@@ -3,17 +3,24 @@ id: GUIDE-openproject-migration
 title: Migrating the task records into OpenProject
 summary: "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze."
 type: guide
-status: current
+status: archived
 importance: 3
 created: 2026-12-05
 updated: 2026-12-08
 tags: [guide, openproject, program, migration]
 topics: [openproject, plane, migration, work-packages, mapping, verification]
-source_paths: [scripts/openproject-migrate.py, scripts/plane_content.py, scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/openproject-migrate.py, tests/fixtures/openproject]
+source_paths: [scripts/openproject_api.py, scripts/openproject_config.py, services/openproject/structure.yaml, tests/fixtures/openproject]
 related: [GUIDE-openproject-structure, REF-openproject-api-v3, GUIDE-plane, ADR-021, ADR-022, ARCH-dokulab-program]
 ---
 
 # Migrating the task records into OpenProject
+
+> **Archived (TASK-126).** The migration ran and was verified before Plane's decommissioning; its tool
+> (`scripts/openproject-migrate.py`) and its Make targets are removed, and Plane, its export and plane-sync no longer
+> exist. The migration's manifest and mapping stay with the cutover's evidence outside Git, the manifest's checksum in
+> `services/openproject/migration-manifest.sha256`; `services/openproject/migration-decisions.yaml` stays as the record
+> ([Plane's decommissioning](plane-decommissioning.md)).
+> The text-safety tests of `openproject_text` live on in `tests/openproject-text.py`.
 
 `scripts/openproject-migrate.py` writes the program's work into the OpenProject structure that
 [openproject-structure](openproject-structure.md) creates. **Git is the source**: every record in `tasks/` (with a

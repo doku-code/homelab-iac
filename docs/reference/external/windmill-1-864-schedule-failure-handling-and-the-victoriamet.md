@@ -11,11 +11,11 @@ source: https://www.windmill.dev/docs/core_concepts/scheduling
 source_authority: official
 verified: 2026-12-04
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [reference, external]
 related_tasks: [TASK-056]
 related_milestones: []
-related_implementations: [windmill/f/plane/reconcile.py, scripts/plane-sync.py, scripts/plane_broker.py, services/observability/alerts.yml]
+related_implementations: [services/observability/alerts.yml]
 ---
 
 # Windmill 1.864 schedule failure handling and the VictoriaMetrics import API

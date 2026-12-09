@@ -8,8 +8,6 @@ agent_worker_group: agent-work
 # The lead (operator) account: member of the work group so it can prepare, review and fetch worker clones.
 agent_worker_lead: ubuntu
 agent_worker_root: /srv/agent-work
-# The Plane relay (spool and mirror): root's, outside the work area (TASK-056).
-agent_worker_relay_root: /srv/plane-relay
 # Groups that would bypass the isolation; the play fails if the worker is ever in one of them.
 agent_worker_forbidden_groups: [sudo, admin, adm, docker, lxd, libvirt, kvm, disk, shadow, systemd-journal]
 # Tools the worker needs to implement and test (no secret-store CLIs).

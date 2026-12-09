@@ -8,9 +8,7 @@ Each run below gets a fresh, empty TMPDIR, which must be empty again afterwards:
     stopped by SIGTERM (it dies of TERM at once, as a shell's 143); a forked process pool whose groups catch
     BaseException, as tests/postgresql-backup.py's do, with TERM sent to the process group (it stops at once instead
     of running the remaining groups); a bare os.fork() child that calls sys.exit (the directory stays for its
-    parent); a second install() (the same directory); TEST_KEEP_TMP=1 (kept, and its path printed);
-  - tests/plane-objects.py, a real test that left 22 directories per run before (about 5 s, offline, no tool beyond
-    Python: the cheapest of the tests that leaked).
+    parent); a second install() (the same directory); TEST_KEEP_TMP=1 (kept, and its path printed).
 Only the TMPDIR passed is inspected, not the real /tmp: other processes of the same account (the lead's and the
 workers' sessions, the merge gate's callers) create and remove entries there at any moment, so a count before and
 after would fail without cause. A child that a test starts with an environment of its own gets TMPDIR passed on.
@@ -531,19 +529,10 @@ def main():
             # minor 4: only the process that opened a scope ends it (the marked grandchild and its sleep still run)
             assert mode != "forkexit" or output.strip() not in ("", "marked after the fork's exit: 0"), output
 
-        real = base / "plane-objects"
-        real.mkdir()
-        started = time.monotonic()
-        result = subprocess.run([sys.executable, str(ROOT / "tests/plane-objects.py")], capture_output=True, text=True,
-                                env={**os.environ, "TMPDIR": str(real)}, timeout=300)
-        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
-        left = sorted(p.name for p in real.iterdir())
-        assert left == [], f"tests/plane-objects.py left {left} in TMPDIR"
-        seconds = time.monotonic() - started
     print("PASS: tests leave nothing in TMPDIR: scratch.install() removes the run's files after success, a failed "
           "assertion and SIGTERM; a forked pool stopped by TERM to its group exits at once "
           f"({pool_seconds:.1f} s) and leaves nothing; a bare fork's child never removes them; TEST_KEEP_TMP=1 keeps "
-          f"them and says where; tests/plane-objects.py leaves nothing ({seconds:.1f} s); reaper.py leaves no "
+          "them and says where; reaper.py leaves no "
           "process of a run (a grandchild in a new session that ignores TERM, with and without the test's "
           "environment) after success, a failed assertion, a timeout, SIGTERM and SIGTERM to a pool's parent, and "
           f"spares the controls; a scope refuses {refusals} kinds of directory")

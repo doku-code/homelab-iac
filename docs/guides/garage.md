@@ -203,7 +203,8 @@ Removing a grant, a key or a bucket is never done by the script (it lists them a
 admin token, `garage bucket deny`, `garage key delete` or `garage bucket delete` in the app's shell (TrueNAS →
 Apps → garage → Shell), after the consumer has moved its data.
 
-A browser that receives presigned URLs from an application on another name (Plane) needs a CORS rule on the bucket.
+A browser that receives presigned URLs from an application on another name (OpenProject; Plane was the first) needs a
+CORS rule on the bucket.
 Garage lets only a key with `owner` on the bucket put it (`PutBucketCors`). **No runtime key is owner**: an owner key
 can change the bucket's CORS, website and lifecycle settings and delete the bucket once empty, and a lifecycle rule is
 a second way to delete every object. Give the bucket a separate admin key `<bucket>-admin` with `owner` alone, stored
@@ -221,7 +222,7 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 
 | Consumer | What it stores, where today | External S3, path style, custom region | Outcome |
 |---|---|---|---|
-| Plane (chart plane-ce 1.9.2, Plane v1.5.1) | attachments, uploads, exports: the chart's bundled MinIO (Silo), 10 GiB on `nvme-shared` (storage-01) | **yes**: `USE_MINIO=0`, `AWS_S3_ENDPOINT_URL`, `AWS_REGION`; boto3 sends path style to a custom endpoint; the browser reaches the endpoint by presigned URL (verified: [reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)) | **migrate now** (TASK-071): bucket `plane-uploads`, keys `plane-uploads` (read, write), `plane-uploads-read`, `plane-uploads-admin` (owner, CORS only), reversible switch, [Plane guide](plane.md#object-storage). Plane's live attachments then sit on `fast-pool`, one NVMe disk without redundancy or backup (on `backup-pool`, the USB disk shared with PBS, until 2026-12-06; ADR-023 allows it; not a PVC, so ADR-012 holds); the bundled MinIO stays as the hourly-mirrored second copy, and its exception stays, until TASK-070's backups exist and it is retired |
+| Plane (chart plane-ce 1.9.2, Plane v1.5.1; decommissioned, TASK-126) | attachments, uploads, exports: the chart's bundled MinIO (Silo), 10 GiB on `nvme-shared` (storage-01) | **yes**: `USE_MINIO=0`, `AWS_S3_ENDPOINT_URL`, `AWS_REGION`; boto3 sends path style to a custom endpoint; the browser reaches the endpoint by presigned URL (verified: [reference](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)) | **migrate now** (TASK-071): bucket `plane-uploads`, keys `plane-uploads` (read, write), `plane-uploads-read`, `plane-uploads-admin` (owner, CORS only), reversible switch, [Plane guide](plane.md#object-storage). Plane's live attachments then sit on `fast-pool`, one NVMe disk without redundancy or backup (on `backup-pool`, the USB disk shared with PBS, until 2026-12-06; ADR-023 allows it; not a PVC, so ADR-012 holds); the bundled MinIO stays as the hourly-mirrored second copy, and its exception stays, until TASK-070's backups exist and it is retired |
 | Backups of PostgreSQL and the applications (TASK-070) | nothing scheduled yet | the dump tools write files; an S3 client puts them | **migrate later**, TASK-070: a bucket and key per backup producer, plus a copy that does not live on this disk |
 | Proxmox Backup Server (TASK-066) | its datastore, a zvol on `backup-pool` | not used | **never through Garage**: PBS recovery must not depend on Garage (operator's rule); no S3 datastore |
 | Windmill (chart 4.0.324, in k3s) | jobs, logs and results in `doku-pg` | its object-storage settings: unverified | nothing to move: the chart's `minio.enabled: false` (`services/windmill/values.yaml`), no bundled store |
@@ -237,8 +238,8 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 | `ansible/roles/garage` (Garage 2.4.1, deleted CT209) | nothing (the guest is gone) | — | retire, TASK-075 |
 | `garage-selftest` | two test buckets | — | consumer since TASK-068 |
 
-`services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store besides Plane's,
-whose entry stays (TASK-071) until the bundled MinIO is retired.
+`services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store (Plane's left with
+Plane, TASK-126).
 
 ## Backup and recovery
 

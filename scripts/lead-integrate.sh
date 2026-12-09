@@ -1165,7 +1165,7 @@ run_unit() {  # run_unit <mode> <label> <code-dir>: unit_rc, unit_out (this run'
     echo "lead-integrate: NOTE $edge_limit" | tee -a "$log"
   fi
   # RestrictSUIDSGID= refuses every chmod with a set-id bit, directories included, and the steps make setgid
-  # directories (the worker relay's 2750 and 2770, which tests/agent-worker.py and tests/plane-broker.py build): the
+  # directories (tests/agent-worker.py builds some): the
   # steps units run without it, the checks unit (nothing of the candidate runs) keeps it. A set-id file of the gate
   # account must then never be executable by anyone outside the unit. What holds instead, each asserted here or in
   # the properties below (removing one breaks the argument):

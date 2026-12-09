@@ -607,7 +607,8 @@ def check_config_and_units():
     import yaml
     config = C.load_config()
     names = [e["name"] for e in config["repositories"]]
-    assert len(names) == 8 and names[0] == REPO and all(e["public"] for e in config["repositories"])
+    # doku-plane-sdk left with Plane (TASK-126): its repository is archived, no runs to collect.
+    assert len(names) == 7 and "doku-automation/doku-plane-sdk" not in names and names[0] == REPO and all(e["public"] for e in config["repositories"])
     assert config["runs_per_pass"] == 35 <= C.RUNS_PER_PASS == 40 and config["reset_rollup_cache"] is False
     unit_dir = ROOT / "services/forgejo/ci-collector"
     service, timer = (unit_dir / "ci-collector.service").read_text(), (unit_dir / "ci-collector.timer").read_text()

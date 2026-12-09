@@ -523,7 +523,6 @@ def toolkit_cases():
     rows = {name: (r.owner, r.distribution, r.registry) for name, r in uploader.REPOSITORIES.items()}
     assert rows == {"doku-secrets-sdk": ("doku-automation", "doku-secrets", "doku-automation"),
                     "doku-netbox-sdk": ("doku-automation", "doku-netbox", "doku-automation"),
-                    "doku-plane-sdk": ("doku-automation", "doku-plane", "doku-automation"),
                     "doku-engineering": ("doku-platform", "doku-engineering", "doku-automation")}, rows
     name = "doku-engineering"
     with tempfile.TemporaryDirectory(prefix="sdk-release-toolkit-") as directory:

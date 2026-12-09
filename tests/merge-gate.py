@@ -358,11 +358,10 @@ def check_real_workflows():
     named = set(subprocess.run(["git", "grep", "-l", "-I", "-e", M.NO_LOOPBACK_ENV, "--", ".", ":!docs/knowledge-map.*"],
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
-                     "tests/plane-sync.py", "tests/plane-broker.py", "tests/garage.py", "tests/homepage-k3s.py",
-                     "tests/plane-orchestration.py", "tests/plane-views.py", "tests/shared-clients.py",
+                     "tests/garage.py", "tests/homepage-k3s.py", "tests/shared-clients.py",
                      "tests/windmill-netbox.py", "tests/sdk-release.py", "tests/versions.py",
                      "docs/guides/engineering-orchestration.md"}, named
-    assert {"tests/plane-broker.py", "tests/garage.py"} <= named, named
+    assert {"tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is
     # held to it, whether a step names it or reaches it through a Make target (the first real run failed on one that
     # a step ran through make).
@@ -616,7 +615,7 @@ def check_role():
             "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "64:ff9b::/96",
             "64:ff9b:1::/48"} <= set(network["deny"])
     assert all(ipaddress.ip_address(r).is_global for r in network["resolvers"]) and network["hosts"] == ("git.doku-lab.net",)
-    for path in ("-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review", "-/run/systemd/resolve/io.systemd.Resolve"):
+    for path in ("-/srv/agent-work", "-/srv/agent-review", "-/run/systemd/resolve/io.systemd.Resolve"):
         assert path in network["inaccessible"], path
     assert json.loads(subprocess.run([sys.executable, str(STEPS), "--gate-network-json"], capture_output=True, text=True,
                                      check=True).stdout) == {k: " ".join(v) for k, v in network.items()}

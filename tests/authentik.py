@@ -331,7 +331,6 @@ def forward_auth():
 # AUTHENTIK_CLIENTS or AUTHENTIK_FORWARD_AUTH, no forward authentication on their route (their API is called with
 # tokens), and their guide records the exception under the heading below. Local accounts only, the administrator kept.
 NO_SSO = {
-    "plane": ("docs/guides/plane.md", "services/plane", "single sign-on is not in Plane's Community Edition"),
     "openproject": ("docs/guides/openproject.md", "services/openproject",
                     "OpenID Connect and SAML are Enterprise features (Professional plan) of OpenProject 18: "
                     "not used without a licence, by the operator's decision"),

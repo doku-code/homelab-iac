@@ -24,7 +24,6 @@ CLUSTER = "192.168.0.45"
 # Routes rendered by a Helm chart from its values, not written as an IngressRoute in Git: name -> (values file,
 # key path). The test reads the value, so a renamed host fails here instead of going unnoticed.
 CHART_ROUTES = {
-    "plane.doku-lab.net": ("services/plane/values.yaml", ("ingress", "appHost")),
     "headlamp.doku-lab.net": ("services/headlamp/values.yaml", ("ingress", "hosts", 0, "host")),
 }
 
@@ -36,8 +35,6 @@ EXEMPT = {
     "logs.doku-lab.net": "write endpoint of the agents (/loki/api/v1/push), nothing to open",
     "plex.doku-lab.net": "card removed by the operator (c72c8fb); Jellyfin is the media card, Plex stays a widget source",
     "dropper.doku-lab.net": "the operator's own service on a Windows VM, not running (ansible/vars/edge.yml)",
-    "plane.doku-lab.net": "retired from the dashboard by the operator (2026-12-08): OpenProject is the engineering management "
-                          "platform; the route stays only for the migration and goes with Plane's decommissioning (TASK-126)",
     "s3.doku-lab.net": "Garage's S3 API: a machine endpoint with no page; the Garage card opens the guide until its "
                        "administration interface and the object browser are routed (TASK-101)",
 }
@@ -402,7 +399,7 @@ def main():
     card_content_self_test()
     members_status()
     hosts = routed_hosts()
-    assert {"plane.doku-lab.net", "hubble.doku-lab.net", "git.doku-lab.net", "media.doku-lab.net"} <= set(hosts), sorted(hosts)
+    assert {"hubble.doku-lab.net", "git.doku-lab.net", "media.doku-lab.net"} <= set(hosts), sorted(hosts)
     entries = cards()
     health, nodes = card_tables()
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())
@@ -412,9 +409,9 @@ def main():
     if failures:
         print("FAIL: service integration contract\n  " + "\n  ".join(failures))
         sys.exit(1)
-    # Plane has no card any more (the operator, 2026-12-08): still routed for the migration, exempt by name until it goes.
+    # Plane is decommissioned (the operator, 2026-12-08; TASK-126): no card, no route, no DNS answer, no exemption.
     assert "plane-service" not in entries and "plane-service" not in health and "plane" not in sources["services"]
-    assert "plane.doku-lab.net" in EXEMPT and not any("plane.doku-lab.net" in str(e.get("href")) for e in entries.values())
+    assert "plane.doku-lab.net" not in hosts and "plane.doku-lab.net" not in dns and "plane.doku-lab.net" not in EXEMPT
     # OpenProject (TASK-092): routed by its IngressRoute, card in the Services group, status from the health check.
     assert hosts["openproject.doku-lab.net"] == "services/openproject/access.yaml" and dns["openproject.doku-lab.net"] == CLUSTER
     assert entries["openproject-service"]["href"] == "https://openproject.doku-lab.net" and health["openproject-service"] == "openproject"

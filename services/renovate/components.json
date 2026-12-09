@@ -352,74 +352,6 @@
    "risk": "ordinary"
   },
   {
-   "app": "plane",
-   "class": null,
-   "component": "Plane (chart plane-ce)",
-   "constraint": false,
-   "deps": [
-    "plane-ce"
-   ],
-   "desired": "1.9.2",
-   "files": [
-    "services/plane/kustomization.yaml",
-    "Makefile"
-   ],
-   "id": "plane-chart-plane-ce",
-   "image": null,
-   "risk": "ordinary"
-  },
-  {
-   "app": null,
-   "class": "missing coverage",
-   "component": "Plane (application images, planeVersion)",
-   "constraint": false,
-   "deps": [],
-   "desired": "v1.5.1",
-   "files": [
-    "services/plane/values.yaml"
-   ],
-   "id": "plane-application-images-planeversion",
-   "image": null,
-   "risk": "ordinary"
-  },
-  {
-   "app": "plane",
-   "class": null,
-   "component": "Plane bucket job (busybox)",
-   "constraint": false,
-   "deps": [
-    "docker.io/library/busybox"
-   ],
-   "desired": "1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec",
-   "files": [
-    "services/plane/values.yaml"
-   ],
-   "id": "plane-bucket-job-busybox",
-   "image": null,
-   "risk": "ordinary"
-  },
-  {
-   "app": "plane",
-   "class": null,
-   "component": "Plane attachment mirror (Python, suspended)",
-   "constraint": false,
-   "deps": [
-    "python"
-   ],
-   "desired": "3.13.18-alpine",
-   "files": [
-    "services/plane/mirror/cronjob.yaml",
-    "services/plane/mirror/verify.yaml"
-   ],
-   "id": "plane-attachment-mirror-python-suspended",
-   "image": {
-    "kind": "CronJob",
-    "namespace": "plane",
-    "repository": "python"
-   },
-   "risk": "ordinary"
-  },
-  {
    "app": "wiki",
    "class": null,
    "component": "Wiki.js (chart)",
@@ -1365,18 +1297,17 @@
   {
    "app": null,
    "class": "intentionally pinned",
-   "component": "DokuLab SDKs (doku-secrets, doku-netbox, doku-plane)",
+   "component": "DokuLab SDKs (doku-secrets, doku-netbox)",
    "constraint": false,
    "deps": [
     "doku-secrets",
-    "doku-netbox",
-    "doku-plane"
+    "doku-netbox"
    ],
    "desired": "0.1.0",
    "files": [
     "requirements-doku.txt"
    ],
-   "id": "dokulab-sdks-doku-secrets-doku-netbox-doku-plane",
+   "id": "dokulab-sdks-doku-secrets-doku-netbox",
    "image": null,
    "risk": "ordinary"
   },

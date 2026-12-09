@@ -124,7 +124,7 @@ DOMAINS = [
      {"backup", "backups", "recovery", "pbs", "break-glass", "state"}),
     ("forgejo", "Forgejo and CI/CD", "The source of truth, its workflows, runners and checks.",
      {"forgejo", "ci", "runner", "runners", "merge-gate", "renovate", "deployment"}),
-    ("plane", "Work tracking and orchestration", "OpenProject, the retiring Plane, and how the agents of the program are coordinated.",
+    ("plane", "Work tracking and orchestration", "OpenProject, the retired Plane, and how the agents of the program are coordinated.",
      {"plane", "openproject", "orchestration", "agents", "program", "delegation", "subagents", "worktrees", "background-sessions",
       "worker-rules", "brief-template", "claude-code", "backlog", "session-recovery", "intake", "program-sync",
       "reconciliation", "worker-broker", "project-management", "roadmap"}),
@@ -309,8 +309,8 @@ def hidden(source):
 
 def eligible(root, paths):
     """The Markdown documents under paths that the export's rules allow: tracked regular files outside hidden folders,
-    not marked private. scripts/openproject-migrate.py applies the same rules to the task records, which the portal
-    does not publish."""
+    not marked private. scripts/openproject-migrate.py (retired, TASK-126) applied the same rules to the task
+    records, which the portal does not publish."""
     return [s for s in tracked(root, paths) if s.endswith(".md") and not hidden(s) and publishable(root, s)]
 
 

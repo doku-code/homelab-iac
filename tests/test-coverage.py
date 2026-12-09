@@ -50,7 +50,7 @@ EXCEPTIONS = {
                        "runs inside each test that imports it",
 }
 STEP_PYTHON = re.compile(r'^(?:\.venv/bin/python3?|python3?|"\$MERGE_GATE_CONTROLLER_PYTHON"|\$MERGE_GATE_CONTROLLER_PYTHON)$')
-RECIPE_PYTHON = re.compile(r"^(?:\$MAKEVAR_[A-Z_]*VENV/bin/python3?|python3?)$")  # $(VENV), $(PLANE_CONTRACT_VENV)
+RECIPE_PYTHON = re.compile(r"^(?:\$MAKEVAR_[A-Z_]*VENV/bin/python3?|python3?)$")  # $(VENV), or another $(..._VENV)
 RECIPE_MAKE = re.compile(r"^\$MAKEVAR_MAKE$")
 TEST_ARG = re.compile(r"^tests/([\w.-]+\.py)$")
 DRY = {"-n", "--dry-run", "--just-print", "--recon", "-q", "--question",

@@ -9,14 +9,6 @@
 #   unmanaged: (optional) why the deployment is not described in this repository yet; the test cannot see it
 # Inventory, versions and recommendations: docs/architecture/data-services.md.
 exceptions:
-  - service: plane
-    component: object-storage
-    reason: the chart's bundled Silo (a MinIO fork) holds Plane's attachments; Garage does not exist yet
-    task: TASK-071
-  - service: plane
-    component: redis
-    reason: the chart's bundled Valkey (cache, transient); no central cache exists yet
-    task: TASK-072
   - service: openproject
     component: memcached
     reason: >-
@@ -28,12 +20,6 @@ exceptions:
     component: redis
     reason: a pinned Valkey of its own (services/netbox/access.yaml) for NetBox's job queue and cache; no central cache exists yet
     task: TASK-072
-  - service: plane
-    component: rabbitmq
-    reason: >-
-      Plane's Celery broker; it is the only AMQP consumer of the homelab, so a central broker would be this instance
-      with one tenant. Reconsider when a second consumer appears.
-    task: ADR-023
   - service: argocd
     component: redis
     reason: >-

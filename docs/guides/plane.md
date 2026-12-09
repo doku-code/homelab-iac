@@ -3,17 +3,23 @@ id: GUIDE-plane
 title: "Plane Community Edition on k3s: deployment, sign-in, backups and operation"
 summary: "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery."
 type: guide
-status: current
+status: archived
 importance: 3
 created: 2026-12-04
 updated: 2026-12-08
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik, garage, s3, object-storage]
-source_paths: [services/plane, services/plane/object-store.yaml, services/plane/mirror/cronjob.yaml, services/plane/mirror/verify.yaml, scripts/plane-objects.py, tests/plane-objects.py, services/plane/projects.yaml, services/plane/broker, scripts/plane-sync.py, scripts/plane_api.py, scripts/plane_projects.py, scripts/plane_broker.py, scripts/plane-board.py, scripts/plane-task.py, scripts/agent-worker.sh, windmill/f/plane, tests/plane-sync.py, tests/plane-orchestration.py, tests/plane-broker.py, services/plane/access.yaml, services/plane/redirects.yaml, services/plane/patches/signup.yaml, services/argocd/apps/plane.yaml, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml, tests/plane.py, services/plane/migration.yaml, scripts/plane_web.py]
+source_paths: [scripts/agent-worker.sh, windmill/f/plane, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml]
 related: [TASK-055, TASK-056, TASK-071, REF-plane-external-s3-garage, GUIDE-garage, ADR-005, ADR-011, ADR-012, ADR-015, ADR-017, ADR-021, ADR-022, ADR-023, GUIDE-engineering-orchestration, GUIDE-agent-worker-rules, ARCH-dokulab-program]
 ---
 
 # Plane Community Edition on k3s
+
+> **Archived (TASK-126, 2026-12-08).** Plane is decommissioned: OpenProject is the one backlog
+> ([ADR-030](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)), and the repository no
+> longer deploys, synchronizes or relays anything of Plane's. This page describes Plane as it ran, for reading the
+> history and the final recovery archive; none of its commands exist any more. The decommissioning, the archive and
+> how to restore from it: [Plane's decommissioning](plane-decommissioning.md).
 
 Plane is the project and work tracker of the operator and the agents (TASK-055; the API integration is TASK-056).
 It is not needed to repair anything, so it runs in k3s ([ADR-011](../decisions/ADR-011-k3s-first-argocd-headlamp.md),
@@ -195,7 +201,7 @@ switch has one copy, on that USB disk, for up to an hour (until the next mirror 
 ### How the store is selected
 
 Plane reads the Secret that `external_secrets.doc_store_existingSecret` in `services/plane/values.yaml` names;
-[`services/plane/object-store.yaml`](../../services/plane/object-store.yaml) describes the two stores and which Secret
+`services/plane/object-store.yaml` (removed with the deployment, TASK-126) describes the two stores and which Secret
 belongs to each. Compatibility (what Plane 1.5.1 and the chart read, what Garage supports):
 [REF-plane-external-s3-garage](../reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md).
 

@@ -21,7 +21,7 @@ related: [TASK-072, TASK-070, ADR-011, ADR-015, ADR-017, ADR-021, ADR-023, REF-o
 [`services/openproject/values.yaml`](../../services/openproject/values.yaml); every choice is explained in that file's
 comments. Facts about the product and the chart, with their sources and what is unverified:
 [OpenProject reference](../reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar.md).
-Plane keeps running until a cutover is decided; nothing here touches it.
+OpenProject is the one backlog since the cutover (ADR-030); Plane is decommissioned ([TASK-126](plane-decommissioning.md)).
 
 ## What runs where
 
@@ -258,5 +258,5 @@ alert.
 - **A failed upgrade** (chart or image): revert the commit that moved the pin; Argo CD syncs back. A migration that
   already ran cannot be reverted by an older image: restore the database from before the upgrade (take a dump first;
   TASK-070 until then means `pg_dump` by hand).
-- Plane stays the working tool until the operator decides a cutover, so a rollback of OpenProject loses no
-  operational function.
+- Since the cutover a rollback of OpenProject has no Plane to fall back to (decommissioned, TASK-126): restore
+  OpenProject's database and attachments instead ([backup](#backup)).

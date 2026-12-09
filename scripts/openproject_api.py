@@ -7,7 +7,7 @@ this repository (only a transitive one of the controller's packages), and urllib
 
 - Identity: each tool names the environment variable of its own token. OPENPROJECT_ADMIN_TOKEN (the
   administrator, for openproject-structure.py only: users, projects, memberships) and OPENPROJECT_MIGRATION_TOKEN (a
-  non-administrator service account with the DokuLab Migration role, for openproject-migrate.py). The token is read
+  non-administrator service account with the DokuLab Migration role, for the retired openproject-migrate.py). The token is read
   from the environment only (never an argument, never printed, never in an error) and sent as HTTP basic
   authentication with the literal user `apikey` (the documented form, `UserBasicAuth`).
 - Transport: OPENPROJECT_URL names the instance, https://host[:port] only (plain http only to 127.0.0.1, for a local
@@ -24,7 +24,7 @@ this repository (only a transitive one of the controller's packages), and urllib
   409 and `update` re-reads) are retried on 429, 5xx and connection failures. POST creates: it is retried only on 429
   (the request was refused before any work). A 5xx, a timeout or a lost connection after a POST raises `Uncertain`:
   OpenProject may have committed it. The caller then looks the object up again and adopts it, or creates it once
-  more if it is absent (openproject-migrate.py `create_once`; openproject-structure.py plans again).
+  more if it is absent (openproject-structure.py plans again).
 - Errors are one line: method, path, status and OpenProject's `errorIdentifier` (never a request or response body:
   a body may hold a description). `Unreachable` is a connection failure or a 429/5xx after the retries;
   `OpenProjectError` is any other refusal.

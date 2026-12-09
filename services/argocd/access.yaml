@@ -58,7 +58,6 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: windmill}
     - {server: https://kubernetes.default.svc, namespace: homepage}
     - {server: https://kubernetes.default.svc, namespace: wiki}
-    - {server: https://kubernetes.default.svc, namespace: plane}
     - {server: https://kubernetes.default.svc, namespace: renovate}
     - {server: https://kubernetes.default.svc, namespace: openproject}
   clusterResourceWhitelist:

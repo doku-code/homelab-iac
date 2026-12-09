@@ -61,7 +61,6 @@ class Repository:
 REPOSITORIES = {
     "doku-secrets-sdk": Repository("doku-automation", "doku-secrets", REGISTRY),
     "doku-netbox-sdk": Repository("doku-automation", "doku-netbox", REGISTRY),
-    "doku-plane-sdk": Repository("doku-automation", "doku-plane", REGISTRY),
     "doku-engineering": Repository("doku-platform", "doku-engineering", REGISTRY),
 }
 WORKFLOW = "release.yml"
