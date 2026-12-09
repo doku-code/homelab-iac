@@ -7,8 +7,9 @@
 
 // The switch (QNAP QSW-M3216R-8S8T, 192.168.0.3) over SNMPv3: state, bytes, frames, errors and discards of each
 // port. snmp.yml (copied beside the configuration) says what is asked; the sign-in, /etc/alloy-snmp/auth.yml, is
-// written by the role from the secret store (path /switch). The switch only has 32-bit byte counters, which wrap
-// after 4 GiB: read every 15 seconds they stay correct up to about 2.3 Gbit/s.
+// written by the role from the secret store (path /switch). Read once a minute like everything else of its size
+// (#319). The switch only has 32-bit byte counters, which wrap after 4 GiB: read every 60 seconds a port's rate stays
+// correct up to about 570 Mbit/s averaged over the minute; above that a wrap is taken for a reset and the rate reads low.
 prometheus.exporter.snmp "switch" {
 	config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/auth.yml"]
 
@@ -21,7 +22,7 @@ prometheus.exporter.snmp "switch" {
 
 prometheus.scrape "switch" {
 	targets         = prometheus.exporter.snmp.switch.targets
-	scrape_interval = "15s"
+	scrape_interval = "60s"
 	scrape_timeout  = "12s"
 	forward_to      = [prometheus.relabel.switch.receiver]
 }
