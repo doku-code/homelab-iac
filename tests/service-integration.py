@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Service integration contract (TASK-062, AGENTS.md "Service integration contract"): every routed name has its
-Homepage card, every card has a status line, and every headless service has its operational card.
+Homepage card, every card has a status line, and every headless service has its operational card, except the internal
+engineering mechanisms of NO_CARD.
 
 Routed names: the Host(`...`) rules of the Traefik routes in services/** (IngressRoutes in Git), the routes a Helm
 chart renders from its values (CHART_ROUTES, checked against the values), and the edge routes of
@@ -43,6 +44,15 @@ EXEMPT = {
 # comes from the workload. Directory under services/ -> card id.
 HEADLESS = {
     "renovate": "renovate-service",
+}
+
+# Internal engineering mechanisms without a card: Homepage is the operator's portal, and such a mechanism gets a card
+# only with the operator's approval (the operator's decision of 2026-12-09). Card id -> the mechanism; their
+# monitoring (scrape targets, probes, alerts, Grafana dashboards) is unaffected.
+NO_CARD = {
+    "accessibility-service": "the access probes (TASK-104); the accessibility dashboard in Grafana stays",
+    "ci-runners-service": "the Forgejo Actions runner VMs",
+    "validation-guest-service": "the merge gate's validation guest (TASK-118)",
 }
 
 # Cards whose state is a widget of their own rather than a line of HEALTH_CARDS (custom.js).
@@ -125,6 +135,8 @@ def check(hosts, entries, health, nodes, sources, dns, dirs):
             failures.append(f"services/{directory}: listed as headless but the directory is gone")
         if card_id not in entries:
             failures.append(f"services/{directory}: headless service without its operational card {card_id}")
+    for card_id in sorted(set(NO_CARD) & set(entries)):
+        failures.append(f"{card_id}: an internal engineering mechanism ({NO_CARD[card_id]}); no card without the operator's approval")
     for card_id, card in sorted(entries.items()):
         if not card.get("id"):
             failures.append(f"{card['name']} ({card['group']}): card without id; custom.js and this test find cards by id")
@@ -161,6 +173,9 @@ def self_test():
     assert any("b.doku-lab.net" in f for f in check({**hosts, "b.doku-lab.net": "x"}, entries, health, nodes, sources, {}, dirs))
     assert any("DNS sends" in f for f in check(hosts, entries, health, nodes, sources, {"c.doku-lab.net": CLUSTER}, dirs))
     assert any("operational card" in f for f in check(hosts, {"a-service": entries["a-service"]}, {"a-service": "a"}, nodes, sources, {}, dirs))
+    mechanism = dict(entries["a-service"], id="ci-runners-service", href="https://git.doku-lab.net/Homelab/homelab-iac/actions")
+    assert any("operator's approval" in f for f in check(hosts, {**entries, "ci-runners-service": mechanism},
+                                                         {**health, "ci-runners-service": "a"}, nodes, sources, {}, dirs))
     assert any("status line" in f for f in check(hosts, entries, {"a-service": "a"}, nodes, sources, {}, dirs))
     assert any("no check" in f for f in check(hosts, entries, health, nodes, {"services": {"a": {}}}, {}, dirs))
     assert any("no longer routed" in f for f in check({"a.doku-lab.net": "x"}, entries, health, nodes, sources, {}, dirs))
@@ -356,7 +371,8 @@ def card_content_self_test():
 
 
 def members_status():
-    """Status lines of a service with several members (kinds "urls" and "deployments") on canned answers."""
+    """Status lines of a service with several members (kinds "urls" and "deployments") and of a headless machine
+    (kind "hosts") on canned answers."""
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("homelab_metrics", HOMEPAGE / "metrics/server.py")
     server = importlib.util.module_from_spec(spec)
@@ -387,6 +403,16 @@ def members_status():
 
     server.prom = unreachable
     assert server.check_deployments(hubble, "http://victoria-metrics.invalid")["error"].startswith("Prometheus: ")
+    # kind "hosts": the management workstation's card, online when its agent has sent node_load1 in the last minutes.
+    workstation = sources["workstation"]
+    assert workstation["kind"] == "hosts" and workstation["instances"] == ["mgmt-control-01"]
+    pair = {**workstation, "instances": ["mgmt-control-01", "other-01"]}
+    ok = server.hosts_state(pair, {"mgmt-control-01": 0.4, "other-01": 1.25})
+    assert (ok["online"], ok["reporting"], ok["total"], ok["load"], ok["missing"]) == (True, 2, 2, 1.25, [])
+    silent = server.hosts_state(pair, {"mgmt-control-01": 0.4})
+    assert (silent["online"], silent["missing"]) == (False, ["other-01"])
+    assert server.hosts_state(workstation, {})["online"] is False
+    assert server.check_hosts({"label": "x", "instances": ['a"}']}, "http://unused.invalid")["error"] == "invalid instance names"
     script = (HOMEPAGE / "config/custom.js").read_text()
     assert "check.verb" in script, "custom.js says answering or ready, not reporting, for a service's members"
     # A status line never keeps its colour when the checks stopped: the collector's age, and the page's own refreshes.
@@ -417,12 +443,19 @@ def main():
     assert entries["openproject-service"]["href"] == "https://openproject.doku-lab.net" and health["openproject-service"] == "openproject"
     assert entries["openproject-service"]["group"] == "Services" and entries["openproject-service"]["icon"] == "openproject.png"
     assert sources["services"]["openproject"]["url"] == "https://openproject.doku-lab.net/health_checks/default", "the application and its database"
+    # The operator's portal (2026-12-09): the media applications in their own group, the workstation beside the
+    # remote desktops; the engineering mechanisms of NO_CARD have neither a card nor a status line.
+    assert [card_id for card_id, card in entries.items() if card["group"] == "Media"] == [
+        "seerr-service", "radarr-service", "sonarr-service", "prowlarr-service", "jellyfin-service", "qbit-service"]
+    workstation = entries["workstation-service"]
+    assert (workstation["name"], workstation["group"], health["workstation-service"]) == ("Management Workstation", "Remote desktop", "workstation")
+    assert not set(NO_CARD) & set(health), "a status line without its card"
     renovate = sources["services"]["renovate"]
     cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
     assert renovate["kind"] == "cronjob" and health["renovate-service"] == "renovate"
     assert (cronjob["kind"], cronjob["metadata"]["namespace"], cronjob["metadata"]["name"]) == ("CronJob", renovate["namespace"], renovate["cronjob"])
     print(f"PASS: {len(hosts)} routed names, each with a Homepage card or a recorded exemption ({len(EXEMPT)}); "
-          f"{len(entries)} cards with icon, link, description and a status line; headless services have their card; "
+          f"{len(entries)} cards with icon, link, description and a status line; headless services have their card, none for NO_CARD; "
           "CronJob status correct on canned data")
 
 

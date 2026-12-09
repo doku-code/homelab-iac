@@ -19,14 +19,6 @@
         icon: grafana.png
         href: https://grafana.doku-lab.net
         description: Metrics and logs · VictoriaMetrics · Loki
-    # The accessibility overview (TASK-104): every name as a person or a machine meets it (DNS, TLS, the expected page,
-    # sign-in or refusal), from the access probes that ansible/vars/dns.yml declares. Its status line counts the probes
-    # that pass their declared module (metrics/sources.json, kind "probes").
-    - Accessibility:
-        id: accessibility-service
-        icon: grafana.png
-        href: https://grafana.doku-lab.net/d/accessibility
-        description: Every name as a person meets it · DNS, TLS, sign-in
     - NetBox:
         id: netbox-service
         icon: netbox.png
@@ -37,21 +29,6 @@
         icon: forgejo.png
         href: https://git.doku-lab.net
         description: Git hosting · CI
-    # The CI runners have no interface of their own (ADR-025): the card opens the Actions page of homelab-iac,
-    # its status line says how many runner VMs the observability VM scrapes (metrics/sources.json, kind "hosts":
-    # the runners that exist; the pool runner joins the list when TASK-078 deploys it).
-    - CI runners:
-        id: ci-runners-service
-        icon: forgejo.png
-        href: https://git.doku-lab.net/Homelab/homelab-iac/actions
-        description: Forgejo Actions · runner VMs · opens the job list
-    # The merge gate's validation guest (TASK-118): no interface of its own; the card opens its guide in the wiki and its
-    # status line says whether the observability VM scrapes it (metrics/sources.json, kind "hosts").
-    - Validation guest:
-        id: validation-guest-service
-        icon: debian-linux.png
-        href: https://wiki.doku-lab.net/docs/guides/validation-guest
-        description: Merge gate's steps units · pve-compute · no credentials
     - Windmill:
         id: windmill-service
         icon: windmill.png
@@ -109,6 +86,13 @@
         icon: wikijs.png
         href: https://wiki.doku-lab.net
         description: Homelab documentation
+    - Home Assistant:
+        id: homeassistant-service
+        icon: home-assistant.png
+        href: https://homeassistant.doku-lab.net
+        description: Home automation · lights · Matter
+
+- Media:
     - Seerr:
         id: seerr-service
         icon: seerr.png
@@ -129,11 +113,6 @@
         icon: prowlarr.png
         href: https://media.doku-lab.net/prowlarr
         description: Indexers for Radarr and Sonarr
-    - Home Assistant:
-        id: homeassistant-service
-        icon: home-assistant.png
-        href: https://homeassistant.doku-lab.net
-        description: Home automation · lights · Matter
     # The two cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
     - Jellyfin:
         id: jellyfin-service
@@ -174,30 +153,23 @@
         icon: garage.png
         href: https://wiki.doku-lab.net/docs/guides/garage
         description: Shared S3 · TrueNAS app · guide and buckets
-    # The operator's workstation (TASK-120): no web interface of its own; the card opens its row of the machines'
-    # dashboard (CPU and memory pressure, swap, load per CPU) and its status line says whether its agent reports.
-    - Workstation:
-        id: workstation-service
-        icon: ubuntu-linux.png
-        href: https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01
-        description: Operator workstation · lead, workers, merge gate
     # The Proxmox nodes: each description is the node's hardware as NetBox records it (services/netbox/inventory.yaml),
     # which a live migration does not make wrong; the node widget under it shows the guests that run there now.
     - PVE Management:
         id: pve-management-service
         icon: proxmox.png
         href: https://pve-management.doku-lab.net
-        description: Intel Core i5-10500T · 32 GB RAM · 256 GB NVMe
+        description: Intel Core i5-10500T · 32 GB RAM · two 256 GB NVMe
     - PVE Core:
         id: pve-core-service
         icon: proxmox.png
         href: https://pve-core.doku-lab.net
-        description: Intel Core i7-11700 · 32 GB RAM · 25 Gb SFP28
+        description: Intel Core i7-11700 · 32 GB RAM · 1 TB NVMe · SFP28 at 10 Gb
     - PVE Infra:
         id: pve-infra-service
         icon: proxmox.png
         href: https://pve-infra.doku-lab.net
-        description: Intel Celeron N5095A · 8 GB RAM · 256 GB SATA SSD
+        description: Intel Celeron N5095A · 16 GB RAM · 256 GB SATA SSD
     - PVE Lab:
         id: pve-lab-service
         icon: proxmox.png
@@ -207,7 +179,7 @@
         id: pve-compute-service
         icon: proxmox.png
         href: https://pve-compute.doku-lab.net
-        description: AMD Ryzen 9 9950X3D · 32 threads · 2 TB NVMe
+        description: AMD Ryzen 9 9950X3D · 32 threads · 32 GB RAM · 2 TB NVMe
     - TrueNAS:
         id: truenas-service
         icon: truenas.png
@@ -252,3 +224,10 @@
         href: /api/rdp/win11-game
         target: _self
         description: w11-game · VM 501 · 192.168.0.52
+    # The operator's management workstation (TASK-120): no web interface of its own; the card opens its row of the
+    # machines' dashboard (CPU and memory pressure, swap, load per CPU) and its status line says whether its agent reports.
+    - Management Workstation:
+        id: workstation-service
+        icon: ubuntu-linux.png
+        href: https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01
+        description: Operator workstation · lead and worker sessions
