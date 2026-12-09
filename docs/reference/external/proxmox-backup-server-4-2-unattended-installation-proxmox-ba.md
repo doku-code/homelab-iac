@@ -11,7 +11,7 @@ source: https://pbs.proxmox.com/docs/ ; https://pve.proxmox.com/wiki/Automated_I
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [reference, external, cli, pbs, backup]
 related_tasks: [TASK-066]
 related_milestones: [M023]
@@ -82,7 +82,7 @@ All accept `--output-format json` for reading. [verified: Command Syntax appendi
 | `prune-job create <id> --store --schedule [--ns] [--max-depth] --keep-last/daily/weekly/monthly` | retention | `prune.cfg` |
 | `verify-job create <id> --store [--schedule] [--ignore-verified true] [--outdated-after <days>]` | verification | defaults 1 reader, 4 verify threads |
 | `verify <store> [--ns] [--ignore-verified]` | one verification run now | used by the restore test |
-| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) [inferred]; `list-tokens` for a user that does not exist exits non-zero [inferred], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
+| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name>` (no `--output-format`: refused live on 4.2; it prints `Result: {…}` with the secret once), `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) [inferred field name]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) [inferred]; `list-tokens` for a user that does not exist exits non-zero [inferred], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
 | `acl update <path> <role> --auth-id <user or token>` | rights | a token's rights are the intersection of its own ACL and its user's |
 | `openid create <realm> --issuer-url --client-id [--client-key] [--username-claim] [--autocreate] [--scopes] [--default]` | sign-in realm | **no group claim** in PBS 4.2: autocreated users have no rights |
 | `cert info` | the certificate and its SHA-256 fingerprint | what Proxmox VE pins |

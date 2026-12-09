@@ -18,9 +18,13 @@ while read -r name vmid address; do
     jellyfin)
       remote "$address" 'printf "          Plex library: %s entries (%s); test area: %s; graphics device: %s\n" "$(ls /media/plex 2>/dev/null | wc -l)" "$(findmnt -no OPTIONS /media/plex | cut -d, -f1)" "$(findmnt -no OPTIONS /data/media | cut -d, -f1)" "$(ls /dev/dri/renderD128 2>/dev/null || echo absent)"' </dev/null ;;
     radarr|sonarr)
-      remote "$address" 'printf "          downloads: %s entries (%s); test area: %s\n" "$(ls /downloads 2>/dev/null | wc -l)" "$(findmnt -no OPTIONS /downloads | cut -d, -f1)" "$(findmnt -no OPTIONS /data/media | cut -d, -f1)"' </dev/null ;;
+      # The finished downloads (read-only), the test area, and each library directory bound into this tool.
+      remote "$address" 'mode() { o="$(findmnt -no OPTIONS "$1" 2>/dev/null)" && echo "${o%%,*}" || echo "NOT MOUNTED"; }
+        printf "          downloads/complete: %s entries (%s); test area: %s\n" "$(ls /downloads/complete 2>/dev/null | wc -l)" "$(mode /downloads/complete)" "$(mode /data/media)"
+        for d in /media/library/*; do [ -d "$d" ] && printf "          library %s: %s entries (%s)\n" "${d##*/}" "$(ls "$d" 2>/dev/null | wc -l)" "$(mode "$d")"; done' </dev/null ;;
   esac
 done
 printf 'node %s: ' "$node"
-remote "$node" 'for p in /mnt/media-nas/plex /mnt/media-nas/downloads; do printf "%s %s; " "$p" "$(findmnt -no SOURCE,OPTIONS "$p" | awk "{split(\$2,o,\",\"); print \$1\" \"o[1]}" || echo "NOT MOUNTED")"; done; echo' </dev/null
+# The three NAS mounts of the node (scripts/pve-media-mounts.sh) with their source and mode.
+remote "$node" 'for p in /mnt/media-nas/plex /mnt/media-nas/plex-rw /mnt/media-nas/downloads-complete; do m="$(findmnt -no SOURCE,OPTIONS "$p")" && printf "%s %s %s; " "$p" "${m%% *}" "$(echo "${m##* }" | cut -d, -f1)" || printf "%s NOT MOUNTED; " "$p"; done; echo' </dev/null
 exit "$failed"

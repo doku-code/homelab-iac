@@ -122,10 +122,16 @@ def test_the_nas_boundary():
     assert mounts == {
         "$library": ("/mnt/tank/plex_media", "ro"),
         "$library_rw": ("/mnt/tank/plex_media", "rw"),
-        "$downloads": ("/mnt/fastpool/downloads", "ro"),
         "$complete": ("/mnt/fastpool/downloads/complete", "ro"),
     }, mounts
-    assert len(re.findall(r'"\S+ \$\w+ (?:ro|rw)"', table)) == 4, "one entry per mount point"
+    assert len(re.findall(r'"\S+ \$\w+ (?:ro|rw)"', table)) == 3, "one entry per mount point"
+    # The parent downloads share is neither mounted nor in fstab: while it is exported, NFSv4 shows its empty
+    # directory instead of the child dataset. Its old line is removed (exactly that share on that point), and an
+    # empty `complete` is refused before any container changes.
+    assert "/mnt/fastpool/downloads " not in table and "retired=/mnt/media-nas/downloads\n" in script
+    assert 'umount "$retired"' in script and """'!($1 == s && $2 == p)' /etc/fstab""" in script
+    empty = script.index('if [ -z "$(ls -A "$complete")" ]; then')
+    assert "must not be exported to this node" in script[empty:empty + 400] and empty < script.index("configure() {")
     # The fstab line carries the table's mode; another line for the same point is refused, not rewritten; the
     # mounted mode must be the table's (a read-only share that came up writable still fails, and the reverse).
     fstab = next(line for line in lines if " nfs " in line and "line=" in line)
@@ -169,6 +175,13 @@ def test_the_nas_boundary():
         target for container in ("radarr", "sonarr") for target, (_, ro) in binds[container].items() if not ro and target != "/data/media"}
     recycle = re.search(r"^MEDIA_RECYCLE_BIN := (\S+)$", makefile, re.M).group(1)
     assert recycle.startswith("/data/media/") and not recycle.startswith(library), "the bin is outside the library"
+    # make media-status shows every node mount of the table and the binds of Radarr and Sonarr.
+    status = (ROOT / "scripts/media-status.sh").read_text()
+    points = dict(re.findall(r"^(\w+)=(/mnt/media-nas/[\w-]+)", script.replace(" ", "\n"), re.M))
+    node_line = next(line for line in status.splitlines() if line.startswith('remote "$node"'))
+    assert re.findall(r"/mnt/media-nas/[\w-]+", node_line) == [points[p.lstrip("$")] for p in mounts], node_line
+    assert "/downloads/complete" in status and "/media/library/*" in status and "ls /downloads " not in status
+    assert "media_downloads" not in DEFAULTS, "no stale default: the bind is /downloads/complete"
     edge = (ROOT / "terraform/stacks/edge/terraform.tfvars.example").read_text()
     proxies = re.search(r"^MEDIA_EDGE_PROXIES := (\S+)$", makefile, re.M).group(1).split(",")
     assert proxies == re.findall(r'ipv4 = "([\d.]+)/24"', edge), "Jellyfin's known proxies are the edge containers"
@@ -262,7 +275,8 @@ class FakeMedia:
             if method == "GET" and name in self.seerr:
                 return json.loads(json.dumps(self.seerr[name]))
             if method == "PUT" and name in self.seerr:
-                self.seerr[name] = [body if str(server["id"]) == ident else server for server in self.seerr[name]]
+                assert "id" not in body, "Seerr refuses a body with the server's id (read-only, seen live 2026-12-09)"
+                self.seerr[name] = [dict(body, id=server["id"]) if str(server["id"]) == ident else server for server in self.seerr[name]]
                 return body
             raise AssertionError(f"unexpected {method} {path}")
         raise AssertionError(f"unexpected {method} {url}")
@@ -314,7 +328,7 @@ def test_connections_protect_the_library():
     assert fake.seerr["sonarr"][0]["activeAnimeDirectory"] == "/media/library/Animes"
     assert "preventSearch" not in fake.seerr["radarr"][0], "Seerr's own default is left alone"
     assert fake.network["KnownProxies"] == ["192.168.0.72", "192.168.0.73"]
-    assert fake.encoding["EnableTonemapping"] is True and fake.encoding["EnableVppTonemapping"] is True
+    assert fake.encoding["EnableTonemapping"] is False and fake.encoding["EnableVppTonemapping"] is False
     assert fake.encoding["HardwareAccelerationType"] == "vaapi"
     deletes = [(path, query) for method, path, query, _ in fake.writes if method == "DELETE"]
     assert all(query.get("deleteFiles") == ["false"] for path, query in deletes if "/rootfolder/" not in path), deletes

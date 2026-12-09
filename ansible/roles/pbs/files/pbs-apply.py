@@ -166,16 +166,18 @@ class Server:
                 self.change(f"delete token {tokenid} (the secret store holds no secret for it; replaced)",
                             [PBM, "user", "delete-token", userid, name])
             answer = self.change(f"generate token {tokenid}",
-                                 [PBM, "user", "generate-token", userid, name, "--comment", token.get("comment", ""),
-                                  "--output-format", "json"], secret_out=True)
+                                 [PBM, "user", "generate-token", userid, name, "--comment", token.get("comment", "")],
+                                 secret_out=True)
             if answer is not None:
                 self.keep_secret(tokenid, token["store_as"], answer)
 
     def keep_secret(self, tokenid, name, output):
         """The secret from generate-token's answer. An answer of another shape is kept whole (under <name>_UNPARSED,
         for the store) before the run fails: PBS never shows that secret again."""
+        # PBS 4.2 takes no --output-format here (seen live 2026-12-09) and prints `Result: { "tokenid": …, "value": … }`:
+        # the object is read from the first brace to the last.
         try:
-            value = json.loads(output).get("value")
+            value = json.loads(output[output.index("{"):output.rindex("}") + 1]).get("value")
         except (ValueError, AttributeError):
             value = None
         if not value:

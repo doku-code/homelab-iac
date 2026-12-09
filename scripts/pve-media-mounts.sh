@@ -19,21 +19,35 @@ set -euo pipefail
 
 nas="$1" jellyfin="$2" radarr="$3" sonarr="$4"
 library=/mnt/media-nas/plex library_rw=/mnt/media-nas/plex-rw
-downloads=/mnt/media-nas/downloads complete=/mnt/media-nas/downloads-complete area=/srv/media-test
+complete=/mnt/media-nas/downloads-complete area=/srv/media-test
 # Unprivileged containers: their user 2000 ("media") is 102000 on the node.
 owner=102000
 
 # 1. The NAS shares on the node: export, mount point, mode. The library is mounted twice, read-only for Jellyfin
 #    and read-write for the imports (a different mode is a different NFS superblock, so neither changes the
-#    other). The parent downloads share stays read-only on the node only: it does not show its child datasets.
+#    other). The parent downloads share is not mounted and must not be exported to the node: while it is, an
+#    NFSv4 mount of `complete` lands on the parent's empty directory instead of the child dataset (seen live on
+#    2026-12-09); the NAS has it disabled.
 #    An empty mount point is made immutable so that nothing is ever written under it when the NAS is away;
 #    nofail lets the node boot without the NAS.
 MOUNTS=(
   "/mnt/tank/plex_media $library ro"
   "/mnt/tank/plex_media $library_rw rw"
-  "/mnt/fastpool/downloads $downloads ro"
   "/mnt/fastpool/downloads/complete $complete ro"
 )
+# The parent downloads mount of earlier runs goes: unmounted, and its fstab line (exactly that share on that
+# point) removed. Its empty, immutable mount point stays.
+retired=/mnt/media-nas/downloads
+if mountpoint -q "$retired"; then
+  umount "$retired"
+  echo "changed: $retired unmounted (the parent downloads share is no longer used)"
+fi
+if awk -v s="$nas:/mnt/fastpool/downloads" -v p="$retired" '$1 == s && $2 == p { found = 1 } END { exit !found }' /etc/fstab; then
+  kept="$(awk -v s="$nas:/mnt/fastpool/downloads" -v p="$retired" '!($1 == s && $2 == p)' /etc/fstab)"
+  printf '%s\n' "$kept" >/etc/fstab
+  echo "changed: fstab line of $retired removed"
+fi
+
 for entry in "${MOUNTS[@]}"; do
   read -r share point mode <<<"$entry"
   if ! mountpoint -q "$point"; then
@@ -62,6 +76,13 @@ for entry in "${MOUNTS[@]}"; do
   actual="$(findmnt -no OPTIONS "$point" | cut -d, -f1)"
   [ "$actual" = "$mode" ] || { echo "$point is mounted $actual, the table says $mode" >&2; exit 1; }
 done
+
+# The finished downloads must show the child dataset. Mounted but empty is the symptom of the parent share being
+# exported to the node (NFSv4 then shows the parent's empty directory): refused, never bound empty.
+if [ -z "$(ls -A "$complete")" ]; then
+  echo "$complete ($nas:/mnt/fastpool/downloads/complete) is mounted but empty: the parent share /mnt/fastpool/downloads must not be exported to this node (disable it on the NAS, then run again); if qBittorrent really has no finished download, run again after one" >&2
+  exit 1
+fi
 
 # The only parts of the library a container may write, and the tool each goes to. They must already exist on the
 # NAS (they are the operator's folders) and the export must let the node write: nothing is created there.
