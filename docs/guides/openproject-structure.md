@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [guide, openproject, program]
 topics: [openproject, project-management, structure, roles, workflows, queries, boards, administration]
 source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject-admin.py, scripts/openproject_web.py, tests/openproject-admin.py, scripts/openproject_api.py, scripts/openproject_mcp.py, scripts/openproject_checks.py, services/openproject/permission-checks.yaml, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
@@ -110,12 +110,60 @@ A status that contradicts its stage (planned with stage review, for example) is 
   completed and cancelled milestones after it has assigned the work packages, because a closed version takes none.
   Package releases are not versions here.
 
+## Work-package templates
+
+The one description of what each kind of work package holds; the [project agent contract](agent-worker-rules.md) and
+the [orchestration guide](engineering-orchestration.md) link here. Seven categories on the existing types, statuses,
+labels and relations; no new type.
+
+| Category | Is | Type, status, links | Who creates |
+|---|---|---|---|
+| Operator request or initiative | a request or a program of work | Task or Feature; an initiative is the parent of its work packages | operator or lead |
+| Implementation task | one deliverable change in one repository's project | Task (or Feature, Technical Debt, …); Backlog, then Ready | lead |
+| Bug | a defect | Bug; as an implementation task | lead |
+| Dependency request | work another one waits for | Task in the dependency's project that `blocks` the requester | lead, from a `Blocked: dependency` line |
+| Review request | not a work package | status Review and the `Review requested` line | the assignee |
+| Operator decision | a question only the operator can answer | Task (Architecture Decision for architecture), assigned to the operator, status Waiting for Approval, label "Approval: operator", `blocks` the waiting work | lead, from a `Blocked: decision` line |
+| Blocker | not a work package | status Blocked on the waiting work and the `blocks` relation | the assignee (status), lead (relation) |
+
+Until the operator's account exists ([below](#the-operators-account)) a decision has no assignee.
+
+**Description skeleton** (requests, tasks, bugs, dependency requests):
+
+```text
+## Objective
+## Scope
+## Acceptance criteria
+## Limitations
+## Decisions required
+## Delivery evidence
+```
+
+**Operator decision** (its description):
+
+```text
+## Decision
+## Why it is needed
+## Recommended
+## Alternatives
+## Risk and impact
+## Exact answer expected
+## What is blocked
+## Who resumes
+```
+
+A decision counts when the orchestrator or the operator closed its work package, never because of a comment's text.
+Where the operation's approval boundary needs the operator at the terminal, the decision says so.
+
+The administration tool does not set a type's default description, so the skeletons are not prefilled (18.0.1 offers it
+by hand at Types → type → Defaults; the tool would need a step for that form).
+
 ## Roles and what Community Edition can express
 
 | Role | Can | Cannot |
 |---|---|---|
 | DokuLab Lead | the explicit list in `structure.yaml` (work packages, relations, versions, comments, attachments, watchers, queries, boards; the comment there says why each group is in and what is left out), every transition among the DokuLab statuses on every type | instance and project administration (members, modules, types, deletion and import: the administrator's) |
-| DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work from Implementation to Review (`change_work_package_status` and one workflow transition with `assignee: true`) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) |
+| DokuLab Worker | view, comment, attach files, be assigned, change the status of **its own assigned** work: Ready → Implementation (claim), Implementation → Review, Implementation → Blocked, Blocked → Implementation (`change_work_package_status` and these workflow transitions with `assignee: true`; [contract](agent-worker-rules.md); the three new ones not applied live as of 2026-12-09) | edit work packages (`edit_work_packages`: subject, description, priority, target versions, assignee), delete, move, manage members, versions, public or private queries, boards, relations, subtasks; set Done, Cancelled or Superseded (no such transition); **create work packages** (`add_work_packages`: 18.0.1 takes any status at creation, so creating would let a worker approve its own work; it reports discovered work as a comment, below) (not applied live as of 2026-12-07; the lead's run is recorded in TASK-094) |
 | DokuLab Reader | view | anything else |
 | DokuLab Operator | the operator's personal account (TASK-097, [below](#the-operators-account)): the lead's list without Moderate comments, every transition | everything the lead cannot; it is not an administrator |
 | DokuLab Migration | the service account `dokulab-migration` of the migration (TASK-095), not an administrator: create work packages in any DokuLab status (creation takes any status on 18.0.1; every transition is kept for later corrections), edit them (target versions, labels), relations, comments, attachments, manage versions (to close finished milestones) | delete, move, members, queries, boards; anything outside DokuLab's projects |
@@ -208,9 +256,11 @@ created by `openproject-structure apply` like the service accounts. TASK-097, th
   administrator path stays `admin`; the operator's account is not an administrator.
 - **No Moderate comments (`edit_work_package_comments`).** An edited comment keeps its author, and the cycle trusts a
   `dokulab-cycle:` line by its author. A second human credential must not be able to rewrite the lead's lines.
-- **What an assignment means.** An assignment or a comment by the operator in OpenProject is not authorization for
-  a privileged or destructive operation. Authorization is given as [ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md)
-  says. In the cycle, a line the operator writes counts for nothing: assign and release read only the lead's lines.
+- **What an assignment means.** An assignment or a comment by the operator in OpenProject is not, by itself,
+  authorization for a privileged or destructive operation ([ADR-021](../decisions/ADR-021-autonomous-engineering-program-standing-authorization-approv.md)).
+  The one exception and its limits are stated in `AGENTS.md` (Safety): the operator's decision on the decision work
+  package that asked for that operation. In the cycle, a line the operator writes counts for nothing: assign and
+  release read only the lead's lines.
 - **Not in `users:`.** `openproject-admin apply` sets a password and mints a token for each account in `users:`; a
   `users:` entry keyed `operator` is refused when the file is loaded. Nothing in this repository sets, generates,
   reads or prints the operator's password.
@@ -439,21 +489,21 @@ What remains for a person: nothing in a normal run. These lines ask for a decisi
 tokens; each account must be a non-administrator (the command refuses an administrator: one bypasses every role
 and workflow). The rows live in `services/openproject/permission-checks.yaml`; the tests run the same rows against
 the fake, which enforces the role permissions and workflows as the checklist enters them, and keep this table equal
-to the file. Rows 1 to 48 call API v3, rows 49 to 108 the same roles' tools through the native MCP endpoint
+to the file. Rows 1 to 48 and 109 to 127 call API v3, rows 49 to 108 the same roles' tools through the native MCP endpoint
 ([MCP](#mcp)). Expected: one `MCP <role>: openproject_mcp 1.0.0, protocol 2025-06-18, 25 tools` line per role (or
 `MCP differs: …` lines and `aborted before the first row`, exit 1), one line per row (`ok`, `FAIL`, `wait` for a
 refusal awaiting its control row, `open` for a refusal whose reason is unconfirmed, `rec` for a recorded outcome),
 one line per control row settling the rows it controls (`ok   control row N passed: row(s) … confirmed` or
 `open control row N did not pass: …`), then against the fake
-`checks: 108 row(s) (48 API v3, 60 MCP): 103 passed, 0 unconfirmed, 5 recorded, 0 unexpected` and
+`checks: 127 row(s) (67 API v3, 60 MCP): 122 passed, 0 unconfirmed, 5 recorded, 0 unexpected` and
 `not a full pass: 0 unconfirmed; recorded, to be read: row(s) 78, 79, 81, 86, 93`, exit 0. Exit 3: a row is
 unconfirmed and none unexpected; exit 2: a `FAIL` line; exit 1: an error or an abort. Exit 0 is not the decision:
-the `rec` rows are read by the lead ([MCP](#mcp)). The run leaves three scratch work packages in `homelab-iac` (Done,
-Cancelled, Cancelled) and four in `dokulab-sandbox` (`permission check (MCP, assigned to the worker, renamed)` Done,
+the `rec` rows are read by the lead ([MCP](#mcp)). The run leaves five scratch work packages in `homelab-iac` (Done,
+Cancelled, Cancelled, and the two lifecycle ones Cancelled) and four in `dokulab-sandbox` (`permission check (MCP, assigned to the worker, renamed)` Done,
 `… (MCP, not the worker's, renamed)` Cancelled, `… (MCP, created in Done)` Done, `… (MCP, relation target)`
 Cancelled, with comments; both relations deleted by the lead, rows 102 and 104), all created by the lead, with the
 lead's attachment (row 10) and the worker's (row 34, while it succeeds): the lead may not delete them (row 46), the
-administrator does (Work packages → the seven → Delete; the attachments go with them). A creation row that FAILs
+administrator does (Work packages → the nine → Delete; the attachments go with them). A creation row that FAILs
 with a 2xx (rows 23, 24: the worker created a work package) names what it created in its FAIL line
 (`201, created /api/v3/work_packages/<id>`; through MCP, rows 63, 64 and 87, `ok, created …` or `wrote: sandbox work
 packages with this subject 1 -> 2`): such work packages are left for the administrator to delete too, and one may be
@@ -592,6 +642,25 @@ checks that its answer's `comment.raw` is the text it sent (`200, comment.raw as
 | 106 | lead | MCP `update_work_package` (control (Review → Done)) | ok, status Done |
 | 107 | lead | MCP `update_work_package` (Review → Cancelled) | ok, status Cancelled |
 | 108 | lead | MCP `update_work_package` (Backlog → Cancelled (the relation target)) | ok, status Cancelled |
+| 109 | lead | `POST projects/{project}/work_packages` (lifecycle) | 201, status Backlog |
+| 110 | lead | `POST projects/{project}/work_packages` (lifecycle) | 201, status Backlog |
+| 111 | lead | `PATCH work_packages/{life}` (Backlog → Ready (the lifecycle's own)) | 200 |
+| 112 | lead | `PATCH work_packages/{lifeother}` (Backlog → Ready (the other)) | 200 |
+| 113 | worker | `PATCH work_packages/{life}` (Ready → Review (its own)) | 422 |
+| 114 | worker | `PATCH work_packages/{lifeother}` (Ready → Implementation (not its own)) | 422 |
+| 115 | worker | `PATCH work_packages/{life}` (Ready → Implementation (its own)) | 200 |
+| 116 | worker | `PATCH work_packages/{life}` (Implementation → Ready (its own)) | 422 |
+| 117 | worker | `PATCH work_packages/{life}` (Implementation → Done (its own)) | 422 |
+| 118 | lead | `PATCH work_packages/{lifeother}` (Ready → Implementation (the other)) | 200 |
+| 119 | worker | `PATCH work_packages/{lifeother}` (Implementation → Blocked (not its own)) | 422 |
+| 120 | worker | `PATCH work_packages/{life}` (Implementation → Blocked (its own)) | 200 |
+| 121 | worker | `PATCH work_packages/{life}` (Blocked → Ready (its own)) | 422 |
+| 122 | worker | `PATCH work_packages/{life}` (Blocked → Review (its own)) | 422 |
+| 123 | lead | `PATCH work_packages/{lifeother}` (Implementation → Blocked (the other)) | 200 |
+| 124 | worker | `PATCH work_packages/{lifeother}` (Blocked → Implementation (not its own)) | 422 |
+| 125 | worker | `PATCH work_packages/{life}` (Blocked → Implementation (its own)) | 200 |
+| 126 | lead | `PATCH work_packages/{life}` (Implementation → Cancelled (the lifecycle's own)) | 200 |
+| 127 | lead | `PATCH work_packages/{lifeother}` (Blocked → Cancelled (the other)) | 200 |
 <!-- permission-table:end -->
 
 Any other result is a finding: record it in the task. Fix it in `structure.yaml`, regenerate the checklist, run
@@ -601,11 +670,19 @@ Any other result is a finding: record it in the task. Fix it in `structure.yaml`
 
 ### Transition checks
 
-The worker's workflow has exactly the transitions of `workflows.worker`, only on work assigned to it; the lead's
-role reaches every DokuLab status; the reader's none. The permission table above checks Implementation → Review
-(allowed), Review → Done (refused) and a work package not assigned to the worker (refused). Also, for each workflow the eight types use
-(the administration plan names them: `workflow #<id> (<types>)/…`), repeat the worker's Implementation → Review on
-one scratch work package of a type that uses it: 200 each.
+The worker's workflow has exactly the transitions of `workflows.worker`, only on work assigned to it: Ready →
+Implementation, Implementation → Review, Implementation → Blocked, Blocked → Implementation. The lead's role reaches
+every DokuLab status; the reader's none. Checked three ways:
+
+- rows 109 to 127 of the table above: claim, block and resume allowed on an assigned work package and refused on one
+  not assigned to the worker, and other transitions from those statuses refused (rows 36 to 38 hold Review);
+- that no other transition is saved: `make openproject-admin-plan` compares each workflow's matrix with the file
+  (a `DIFFERENT` line otherwise), and `tests/openproject-structure.py` tries every pair of statuses against the fake;
+- for each workflow the eight types use (the administration plan names them: `workflow #<id> (<types>)/…`), repeat the
+  worker's four transitions on one scratch work package of a type that uses it: 200 each.
+
+An instance that holds the earlier single transition shows `DIFFERENT` in the administration plan; apply it with
+`OPENPROJECT_ADMIN_CORRECT=workflows`, then run `make openproject-structure-checks`.
 
 ## MCP
 
@@ -698,8 +775,8 @@ unissued to every worker session throughout.
    subjects; as administrator, the time entries of the sandbox's work packages (`GET time_entries` filtered by work
    package, or each work package's `spentTime`): the baseline the lead cannot read.
 2. Run `make openproject-structure-checks` once, teed to `.local/`: three `MCP <role>: openproject_mcp 1.0.0,
-   protocol 2025-06-18, 25 tools` lines and no `MCP differs`. Expected: `checks: 108 row(s) (48 API v3, 60 MCP):
-   103 passed, 0 unconfirmed, 5 recorded, 0 unexpected`, `not a full pass: 0 unconfirmed; recorded, to be read:
+   protocol 2025-06-18, 25 tools` lines and no `MCP differs`. Expected: `checks: 127 row(s) (67 API v3, 60 MCP):
+   122 passed, 0 unconfirmed, 5 recorded, 0 unexpected`, `not a full pass: 0 unconfirmed; recorded, to be read:
    row(s) 78, 79, 81, 86, 93`, exit 0. Exit 0 is not the decision. Among the API v3 lines, as read on 2026-12-07:
    `ok   29 worker POST work_packages/{other}/relations (relate (not its own)): 422 (The selected work package
    cannot be added …), relations unchanged`, `ok   32 … 403 (<message>), comment.raw unchanged`,
@@ -720,7 +797,7 @@ unissued to every worker session throughout.
    `spentTime` PT0S, or none returned).
 5. If a refused row wrote anything: stop, keep the token unissued, record the row, form, message and journal; as
    administrator delete or revert what it wrote; fix the role, apply, rerun from step 1.
-6. As administrator, delete the four sandbox work packages, the three in `homelab-iac` and any work package a `FAIL`
+6. As administrator, delete the four sandbox work packages, the five in `homelab-iac` and any work package a `FAIL`
    line names.
 7. The decision to give worker sessions the token needs: 0 unexpected and 0 unconfirmed; rows 73 and 90 confirmed;
    rows 79 and 93 confirmed by the administrator's time-entry read; and the lead's explicit decision about the shared
@@ -963,7 +1040,10 @@ F. Workflows (Administration → Work packages → Workflows → <workflow> → 
 F1. Each type uses a named workflow (Types → <type> → Workflow names it and links "Edit"; several types may share one: the types of step C reuse the first one in use). Do F2 to F6 in every workflow used by "Task", "Feature", "Bug", "Technical Debt", "Infrastructure Change", "Security Finding", "Operational Verification", "Architecture Decision".
 F2. Role "DokuLab Lead", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
 F3. Role "DokuLab Worker": check only these transitions; Save:
+     - Ready → Implementation (tab User is assignee)
      - Implementation → Review (tab User is assignee)
+     - Implementation → Blocked (tab User is assignee)
+     - Blocked → Implementation (tab User is assignee)
 F4. Role "DokuLab Reader": no transition in any workflow (leave every box unchecked).
 F5. Role "DokuLab Migration", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.
 F6. Role "DokuLab Operator", statuses: add every DokuLab status: check every transition between the 12 DokuLab statuses (tab Default) and none on the other tabs; Save.

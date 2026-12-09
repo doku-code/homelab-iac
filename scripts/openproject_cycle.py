@@ -2,8 +2,8 @@
 
     openproject-structure.py cycle [--prefix scratch-]                       # make openproject-cycle (read-only)
     openproject-structure.py ack --ids "501 502" [--prefix scratch-]         # make openproject-ack IDS="501 502"
-    openproject-structure.py assign --wp 123 --session SLUG [--repo R] [--branch B] [--prefix scratch-]
-    openproject-structure.py release --wp 123 --session SLUG --status Ready [--prefix scratch-]
+    openproject-structure.py assign --wp 123 [--session SLUG [--repo R] [--branch B]] [--prefix scratch-]
+    openproject-structure.py release --wp 123 [--session SLUG] --status Ready [--prefix scratch-]
     openproject-structure.py notifications [--apply]                         # the lead's own notification settings
 
 Every command runs as the lead's service account (OPENPROJECT_LEAD_TOKEN): an administrator, or an account whose login
@@ -31,6 +31,10 @@ notifications (GET /api/v3/notifications, `readIAN = f`) are what the others did
   2026-12-07), so the line before the PATCH leaves the compare-and-set intact. Anything that fails after the line is
   posted stops with WRITTEN (exit 4), says what is written and the next command: a line without an assignment blocks
   any other assignment (fails closed) and `release` undoes it.
+  Without a session (the project-agent form): the same selection, line check and order, but the line is
+  `dokulab-cycle: assign project-agent` and the PATCH sets the worker account (the project agents' pool account) with
+  the status Ready: the agent claims it itself (Ready to Implementation). REPO and BRANCH are refused. `release`
+  without a session undoes it, with the line `dokulab-cycle: release project-agent`.
 - `release`: for the session named in the lead's newest assignment line. If the work package is assigned: one PATCH
   (never repeated) clears the assignee and sets the status given, one of RELEASE statuses (Ready, Backlog, Blocked as
   structure.yaml names them; Review and Done are a status change of the assigned work package, not a release). Then the
@@ -104,8 +108,9 @@ STATE_FORMAT = "homelab-iac-openproject-cycle/2"
 TERMS = ("queries", "assignment pages", "notifications", "activities", "memberships")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 BRANCH = re.compile(r"^[a-z0-9][a-z0-9./-]{0,99}$")
-LINE = re.compile(r"dokulab-cycle: (assign|release) session=([a-z0-9][a-z0-9-]{0,62})"
-                  r"(?: repo=([a-z0-9][a-z0-9-]{0,62}) branch=([a-z0-9][a-z0-9./-]{0,99}))?")
+LINE = re.compile(r"dokulab-cycle: (assign|release) (?:project-agent|session=([a-z0-9][a-z0-9-]{0,62})"
+                  r"(?: repo=([a-z0-9][a-z0-9-]{0,62}) branch=([a-z0-9][a-z0-9./-]{0,99}))?)")
+POOL = "project-agent"     # what a line without a session names (its `session` is None)
 
 
 def now() -> datetime.datetime:   # the tests replace it
@@ -173,9 +178,18 @@ def open_assigns(acts: list[dict], me_id) -> list[dict]:
 
 def concurrent_text(lines: list[dict]) -> str:
     return (f"concurrent assignment: {len(lines)} lead assign lines since the last release ("
-            + ", ".join(f"{x['session']} #{x['activity']}" for x in lines) + "): do not release; one session holds the "
+            + ", ".join(f"{x['session'] or POOL} #{x['activity']}" for x in lines) + "): do not release; one session holds the "
             "work package, the other must not start: read its activities and assignee, stop the other session, and "
             "release only the session that holds it once its work is done")
+
+
+def who(session: str | None) -> str:
+    return f"session {session}" if session else "the project agents"
+
+
+def argument(session: str | None) -> str:
+    """The SESSION= of a make command, none for a project-agent assignment."""
+    return f" SESSION={session}" if session else ""
 
 
 def holder(acts: list[dict], me_id) -> dict | None:
@@ -404,8 +418,9 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
         if len(open_assigns(found, me_id)) > 1:
             problems.append(f"#{row['id']}: {concurrent_text(open_assigns(found, me_id))}")
         elif line and line["kind"] == "assign":
-            problems.append(f"#{row['id']}: session line {line['session']} without an assignment (activity "
-                            f"#{line['activity']}): {release} WP={row['id']} SESSION={line['session']} STATUS=Ready")
+            kind = f"session line {line['session']}" if line["session"] else f"{POOL} line"
+            problems.append(f"#{row['id']}: {kind} without an assignment (activity "
+                            f"#{line['activity']}): {release} WP={row['id']}{argument(line['session'])} STATUS=Ready")
     unread_activities = {_num((n.get("_links") or {}).get("activity")) for n in notifications}
     state = load_state(path, notes)
     print(f"active assignments: query #{rd.shown(query.get('id'))} {rd.shown(query.get('name'))}: {len(active)}", file=out)
@@ -425,7 +440,9 @@ def cycle(client: op.Client, config: dict, out, prefix: str | None = None) -> in
         line = holder(found, me_id)
         if len(open_assigns(found, me_id)) > 1:
             problems.append(f"#{wid}: {concurrent_text(open_assigns(found, me_id))}")
-        if line and line["kind"] == "assign":
+        if line and line["kind"] == "assign" and not line["session"]:
+            print(f"{head}\n    {POOL} since activity #{line['activity']}", file=out)
+        elif line and line["kind"] == "assign":
             print(f"{head}\n    session {line['session']} ({line['repo']} {line['branch']}) since activity #{line['activity']}", file=out)
             sessions.setdefault(line["session"], []).append(wid)
         else:
@@ -576,7 +593,7 @@ def _newest_line(client: op.Client, wid: int, me_id: int) -> dict | None:
     return holder(activities(client, wid), me_id)
 
 
-def _same(line: dict | None, kind: str, session: str, previous: dict | None, repo=None, branch=None) -> bool:
+def _same(line: dict | None, kind: str, session: str | None, previous: dict | None, repo=None, branch=None) -> bool:
     """`line` is a new line of this kind and session (and repository and branch)."""
     return bool(line and line["kind"] == kind and line["session"] == session and line["repo"] == repo
                 and line["branch"] == branch and line["activity"] != (previous or {}).get("activity"))
@@ -585,9 +602,7 @@ def _same(line: dict | None, kind: str, session: str, previous: dict | None, rep
 def _post_line(client: op.Client, wid: int, me_id: int, text: str, previous: dict | None, after_write: str | None):
     """Post the line and read it back. `after_write`: what is already written (None: nothing), for the message.
     Returns the line read back and its activity id from the POST's answer (None when the answer was lost)."""
-    kind, session = text.split()[1], text.split("session=")[1].split()[0]
-    repo = text.split("repo=")[1].split()[0] if " repo=" in text else None
-    branch = text.split("branch=")[1] if " branch=" in text else None
+    kind, session, repo, branch = LINE.fullmatch(text).groups()
     written = f"{after_write}; " if after_write else ""
     mine = None
     try:
@@ -664,16 +679,18 @@ def _concurrent(client: op.Client, wid: int, me_id: int, mine) -> str | None:
     return None
 
 
-def assign(client: op.Client, config: dict, wid: int, session: str, out, repo: str | None = None,
+def assign(client: op.Client, config: dict, wid: int, session: str | None, out, repo: str | None = None,
            branch: str | None = None, prefix: str | None = None) -> int:
     with _locked():
         return _assign(client, config, wid, session, out, repo, branch, prefix)
 
 
-def _assign(client: op.Client, config: dict, wid: int, session: str, out, repo: str | None, branch: str | None,
+def _assign(client: op.Client, config: dict, wid: int, session: str | None, out, repo: str | None, branch: str | None,
             prefix: str | None) -> int:
-    if not SLUG.match(session or ""):
+    if session is not None and not SLUG.match(session):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
+    if session is None and (repo is not None or branch is not None):
+        raise Refused("REPO and BRANCH belong to a session's assignment: give SESSION=, or neither")
     if branch is not None and (not BRANCH.match(branch) or ".." in branch):
         raise Refused("BRANCH: lower-case letters, digits, '.', '/' and '-'")
     if repo is not None and not SLUG.match(repo):
@@ -691,24 +708,28 @@ def _assign(client: op.Client, config: dict, wid: int, session: str, out, repo: 
                       "nothing written")
     previous = _newest_line(client, wid, me_id)
     if previous and previous["kind"] == "assign":
-        raise Refused(f"#{wid} carries the lead's assignment line for session {previous['session']} (activity "
+        raise Refused(f"#{wid} carries the lead's assignment line for {who(previous['session'])} (activity "
                       f"#{previous['activity']}) without a later release: release it first (no duplicate execution)")
     actors = Actors({"id": me_id}, config, client.collection("memberships"))
     worker = actors.account("worker")
     if worker is None:
         raise Refused("the worker account is not the only holder of the worker role in the memberships the lead sees")
-    repository = _repository_key(config, row["project"], repo)
-    branch = branch or f"task/{(row['task'] if row['task'] != '-' else f'wp-{wid}').lower()}"
-    if not BRANCH.match(branch) or ".." in branch:
-        raise Refused(f"BRANCH {branch!r} (from the task identifier): give BRANCH=")
-    text = f"dokulab-cycle: assign session={session} repo={repository} branch={branch}"
+    if session:
+        repository = _repository_key(config, row["project"], repo)
+        branch = branch or f"task/{(row['task'] if row['task'] != '-' else f'wp-{wid}').lower()}"
+        if not BRANCH.match(branch) or ".." in branch:
+            raise Refused(f"BRANCH {branch!r} (from the task identifier): give BRANCH=")
+        text = f"dokulab-cycle: assign session={session} repo={repository} branch={branch}"
+        target = config["status_mapping"]["by_stage"]["implementation"]
+    else:
+        text = f"dokulab-cycle: assign {POOL}"
+        target = config["status_mapping"]["ready"]
     if not LINE.fullmatch(text):
         raise Refused(f"the assignment line {text!r} does not parse")
     _line_comment(text)                       # refused here, before anything is written, if gfm() changes it
-    implementation = config["status_mapping"]["by_stage"]["implementation"]
-    status = _status_id(client, implementation)
-    release = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
-               f"SESSION={session} STATUS=Ready")
+    status = _status_id(client, target)
+    release = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid}"
+               f"{argument(session)} STATUS=Ready")
     # 1. the line: a comment leaves lockVersion as it is (read live 2026-12-07), so the selection's still holds
     _, mine = _post_line(client, wid, me_id, text, previous, None)
     # 2. one compare-and-set with the selection's lockVersion: any change since the query read it refuses
@@ -730,8 +751,8 @@ def _assign(client: op.Client, config: dict, wid: int, session: str, out, repo: 
         raise Written(f"#{wid}: line posted and assignment sent, not read back ({rd.shown(error)}): make openproject-cycle")
     links = after.get("_links") or {}
     if _num(links.get("assignee")) != worker or _num(links.get("status")) != status:
-        raise Written(f"#{wid}: line posted, read back without the worker account or {implementation}: {release}")
-    print(f"assigned #{wid} to the worker account #{worker}: {implementation}; {text}", file=out)
+        raise Written(f"#{wid}: line posted, read back without the worker account or {target}: {release}")
+    print(f"assigned #{wid} to the worker account #{worker}: {target}; {text}", file=out)
     return 0
 
 
@@ -752,15 +773,15 @@ def release_statuses(config: dict) -> list[str]:
     return [mapping["ready"], mapping["not_ready"], mapping["by_status"]["blocked"]]
 
 
-def release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out,
+def release(client: op.Client, config: dict, wid: int, session: str | None, status_name: str, out,
             prefix: str | None = None) -> int:
     with _locked():
         return _release(client, config, wid, session, status_name, out, prefix)
 
 
-def _release(client: op.Client, config: dict, wid: int, session: str, status_name: str, out,
+def _release(client: op.Client, config: dict, wid: int, session: str | None, status_name: str, out,
              prefix: str | None) -> int:
-    if not SLUG.match(session or ""):
+    if session is not None and not SLUG.match(session):
         raise Refused("SESSION: lower-case letters, digits and '-', at most 63")
     allowed = release_statuses(config)
     if status_name not in allowed:
@@ -775,11 +796,11 @@ def _release(client: op.Client, config: dict, wid: int, session: str, status_nam
                       "(OPENPROJECT_PREFIX); nothing written")
     previous = _newest_line(client, wid, me_id)
     if not previous or previous["kind"] != "assign" or previous["session"] != session:
-        held = f"session {previous['session']}" if previous and previous["kind"] == "assign" else "no session"
-        raise Refused(f"#{wid} is not held by session {session} ({held}); nothing written")
-    again = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid} "
-             f"SESSION={session} STATUS={status_name}")
-    text = f"dokulab-cycle: release session={session}"
+        held = who(previous["session"]) if previous and previous["kind"] == "assign" else "no session"
+        raise Refused(f"#{wid} is not held by {who(session)} ({held}); nothing written")
+    again = (f"make openproject-release{f' OPENPROJECT_PREFIX={prefix}' if prefix else ''} WP={wid}"
+             f"{argument(session)} STATUS={status_name}")
+    text = f"dokulab-cycle: release {f'session={session}' if session else POOL}"
     _line_comment(text)                       # refused here, before the PATCH, if gfm() changes it
     assigned = _num((wp.get("_links") or {}).get("assignee")) is not None
     done = None
@@ -809,9 +830,9 @@ def _release(client: op.Client, config: dict, wid: int, session: str, status_nam
                           f"({rd.shown(error)}): make openproject-cycle") from None
         if _num((after.get("_links") or {}).get("assignee")) is not None:
             raise Written(f"#{wid}: release line posted, read back still assigned: make openproject-cycle")
-        print(f"released #{wid} from session {session}: {status_name}; {text}", file=out)
+        print(f"released #{wid} from {who(session)}: {status_name}; {text}", file=out)
     else:
-        print(f"released #{wid} from session {session}: it was not assigned, only the line posted; {text}", file=out)
+        print(f"released #{wid} from {who(session)}: it was not assigned, only the line posted; {text}", file=out)
     return 0
 
 

@@ -158,8 +158,8 @@ roles:
     # instance administrator's, through openproject-structure apply); delete_work_packages, import_work_packages
     # (irreversible or bulk: the administrator's); share_work_packages (no outside sharing); the internal-comment
     # permissions (possibly an Enterprise feature: not verified); news, forums and repository (modules not used).
-  # worker: read, comment, attach files, change the status of work assigned to it along its workflow
-  # (Implementation → Review only); no edit_work_packages (so no priority, subject, description, target version or
+  # worker: read, comment, attach files, change the status of work assigned to it along its workflow (claim,
+  # block, resume, request review: `workflows.worker`); no edit_work_packages (so no priority, subject, description, target version or
   # assignee change), no delete, no member, query, board or version management. No add_work_packages: on 18.0.1
   # (live permission checks, 2026-12-07) a work package is created in any status of its type, the role's workflow
   # not applied (the worker created one in Done; its form validated Done and Ready while listing only Backlog as
@@ -227,7 +227,12 @@ workflows:
   migration: all
   operator: all   # TASK-097: as the lead's
   worker:
+    # the project agent's lifecycle (docs/guides/agent-worker-rules.md): claim, review request, block, resume.
+    # Into Ready, out of Review, Done and Cancelled stay with the lead and the operator.
+    - {from: Ready, to: Implementation, assignee: true}
     - {from: Implementation, to: Review, assignee: true}
+    - {from: Implementation, to: Blocked, assignee: true}
+    - {from: Blocked, to: Implementation, assignee: true}
   reader: []
 
 # Work package custom fields, on every type above and in every project (is_for_all).

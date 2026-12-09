@@ -271,3 +271,45 @@ rows:
      args: '{"id": {mother}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}}'}
   - {role: lead, tool: update_work_package, expect: [ok], status: Cancelled, why: Backlog → Cancelled (the relation target),
      args: '{"id": {third}, "data": {"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}}'}
+  # the project agent's lifecycle (appended so the row numbers above stay): claim, block, resume on its own work
+  # package; the same three refused on one not assigned to it, and other transitions refused on its own
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: life, expect: [201], status: Backlog,
+     why: lifecycle, assigned to the worker,
+     body: '{"subject": "permission check (lifecycle, assigned to the worker)", "_links": {"type": {"href": "{type:Task}"}, "assignee": {"href": "{user:dokulab-worker}"}}}'}
+  - {role: lead, method: POST, path: "projects/{project}/work_packages", save: lifeother, expect: [201], status: Backlog,
+     why: lifecycle, not the worker''s,
+     body: '{"subject": "permission check (lifecycle, not the worker''s)", "_links": {"type": {"href": "{type:Task}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{life}", expect: [200], why: Backlog → Ready (the lifecycle's own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{lifeother}", expect: [200], why: Backlog → Ready (the other),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [422], why: Ready → Review (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{lifeother}", expect: [422], why: Ready → Implementation (not its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [200], why: Ready → Implementation (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [422], why: Implementation → Ready (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [422], why: Implementation → Done (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Done}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{lifeother}", expect: [200], why: Ready → Implementation (the other),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{lifeother}", expect: [422], why: Implementation → Blocked (not its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Blocked}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [200], why: Implementation → Blocked (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Blocked}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [422], why: Blocked → Ready (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Ready}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [422], why: Blocked → Review (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Review}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{lifeother}", expect: [200], why: Implementation → Blocked (the other),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Blocked}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{lifeother}", expect: [422], why: Blocked → Implementation (not its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: worker, method: PATCH, path: "work_packages/{life}", expect: [200], why: Blocked → Implementation (its own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Implementation}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{life}", expect: [200], why: Implementation → Cancelled (the lifecycle's own),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}
+  - {role: lead, method: PATCH, path: "work_packages/{lifeother}", expect: [200], why: Blocked → Cancelled (the other),
+     body: '{"lockVersion": {lv}, "_links": {"status": {"href": "{status:Cancelled}"}}}'}
