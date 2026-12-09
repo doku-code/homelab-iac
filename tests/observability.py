@@ -1243,8 +1243,8 @@ def dashboard_folders():
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
     assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
-    # No refresh faster than what it reads is collected: the switch every 15 s (30 s is fine), everything else 60 s.
-    assert all(board["refresh"] == ("30s" if name == "switch" else "1m") for name, board in boards.items())
+    # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
+    assert all(board["refresh"] == "1m" for board in boards.values())
     provider = yaml.safe_load(render_vm("dashboards.yml.j2"))["providers"]
     assert len(provider) == 1 and "folder" not in provider[0] and "folderUid" not in provider[0], "folders come from the files"
     assert provider[0]["options"] == {"path": "/var/lib/grafana/dashboards/homelab", "foldersFromFilesStructure": True}
