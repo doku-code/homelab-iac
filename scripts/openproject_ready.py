@@ -25,8 +25,7 @@ What it cannot see: a relation to a work package the lead may not view is absent
 reads as none. The lead is a member of every project of the hierarchy (structure.yaml `members`), which keeps that
 case out of the hierarchy.
 
-What it does not decide: who takes the work (assignment), review, and nothing about the Git task records, which stay
-the program's source of selection (`make program-board`) until the ownership transition.
+What it does not decide: who takes the work (assignment), review, and nothing about the Git task records.
 
 Output: one line per candidate, most important first (the query's order: priority, then id): state, work package
 id, task identifier (the query's "Task identifier" column), type, priority, project, target versions, subject
