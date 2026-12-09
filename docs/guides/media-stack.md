@@ -232,14 +232,15 @@ logs and limits by the client's address instead of the proxy's. The setting take
 ## Backup and restore
 
 `make media-backup` writes `media-<time>.tar.zst` under `.local/media-backups`: Jellyfin's databases (consistent
-copies) and configuration, Seerr's settings, and a dump of each of the seven PostgreSQL databases. It is run by
-hand: the platform's backups are still to come (M012).
+copies) and configuration, and Seerr's settings. It is run by hand. The seven PostgreSQL databases are in the
+shared cluster's backups ([PostgreSQL backups](postgresql-backups.md)), not in this archive.
 
 - A lost container: rebuild it (`media-apply`, `media-configure`, `media-mounts`); Radarr, Sonarr, Prowlarr and
   Seerr find their state in PostgreSQL again.
 - Jellyfin: stop it, unpack `jellyfin.tar` over `/etc/jellyfin` and `/var/lib/jellyfin` (the `*.db.copy` files
   replace `data/*.db`), start it.
-- A database: `pg_restore -h 192.168.0.60 -U <app> -d <database> --clean <file>.dump` from the app's container.
+- A database: from the cluster's backups ([PostgreSQL backups](postgresql-backups.md)); the archives made before
+  2026-12-09 also hold a dump of each (`pg_restore … <file>.dump`, with a PostgreSQL 17 client).
 
 ## Pulsarr
 

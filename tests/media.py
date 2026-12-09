@@ -397,7 +397,7 @@ def test_make_guards():
         result = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env=env)
         assert result.returncode != 0 and "APPROVED=yes" in result.stderr, target
     backup = (ROOT / "scripts/media-backup.sh").read_text()
-    assert backup.count("pg_dump") == 2 and "sqlite3" in backup and "PGSSLMODE=require" in backup
+    assert "pg_dump" not in backup and "sqlite3" in backup and "settings.json" in backup, "the databases are in the cluster's backups"
     assert not (ROOT / "ansible/roles/media_stack").exists(), "the Compose role is gone with the VM's stack"
 
 
