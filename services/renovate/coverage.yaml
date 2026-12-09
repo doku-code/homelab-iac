@@ -381,12 +381,6 @@ components:
   pin: '^tailscale_version: "(?P<version>[^"]+)"$'
   class: intentionally pinned
   reason: a Debian package of Tailscale's apt repository; OS patching (TASK-132)
-- component: Garage (role for VM guests)
-  runs: no host
-  file: ansible/roles/garage/defaults/main.yml
-  pin: '^garage_version: "(?P<version>[^"]+)"$'
-  class: intentionally pinned
-  reason: no host in the inventory runs the role; Garage runs as the TrueNAS app (below)
 - component: Jellyfin
   runs: LXC media (apt)
   file: ansible/vars/media.yml
@@ -668,13 +662,12 @@ components:
   pin: 'Flux Version: (?P<version>\S+)'
   dep: fluxcd/flux2
 # --- deleted guests ----------------------------------------------------------------------------------------------
-- component: Legacy Compose files (monitoring VM 208, Windmill CT210)
-  runs: guests that are gone
+- component: Legacy Compose file (monitoring VM 208)
+  runs: a guest that is gone
   file: services/monitoring/compose.yml
   pin: 'image: prom/prometheus:(?P<version>[^@\s]+)'
   dep: [prom/prometheus, grafana/grafana, quay.io/prometheus/node-exporter, prompve/prometheus-pve-exporter, prom/alertmanager,
-        prom/graphite-exporter, postgres, ghcr.io/windmill-labs/windmill]
-  covers: [services/windmill/compose.yml]
+        prom/graphite-exporter]
   class: intentionally pinned
   reason: nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired
 

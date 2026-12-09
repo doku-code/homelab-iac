@@ -1,4 +1,4 @@
-"""Offline checks only; validate isolation, persistence and initial-plan guard."""
+"""Offline checks only: the initial-plan guard and the deployment check."""
 import copy
 import io
 import json
@@ -7,7 +7,6 @@ import runpy
 import unittest
 from unittest.mock import patch
 
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 guard = runpy.run_path(str(ROOT / "scripts/windmill-plan.py"))["guard_plan"]
@@ -15,21 +14,6 @@ verify = runpy.run_path(str(ROOT / "services/windmill/verify.py"))["main"]
 
 
 class WindmillTests(unittest.TestCase):
-    def test_private_service(self):
-        compose = yaml.safe_load((ROOT / "services/windmill/compose.yml").read_text())
-        services = compose["services"]
-        self.assertEqual(set(services), {"server", "worker", "db"})
-        self.assertEqual(services["server"]["ports"], ["127.0.0.1:8000:8000"])
-        self.assertNotIn("ports", services["worker"])
-        self.assertNotIn("ports", services["db"])
-        self.assertEqual(services["db"]["volumes"], ["db_data:/var/lib/postgresql"])
-        self.assertTrue(compose["volumes"]["db_data"]["external"])
-        self.assertEqual(services["worker"]["environment"]["WORKER_GROUP"], "default")
-        for service in services.values():
-            self.assertIn("@sha256:", service["image"])
-            self.assertFalse(service.get("privileged"))
-            self.assertNotIn("docker.sock", str(service))
-
     def test_new_resource_only(self):
         allocation = {"ctid": 9999}
         change = {"address": "proxmox_virtual_environment_container.windmill",

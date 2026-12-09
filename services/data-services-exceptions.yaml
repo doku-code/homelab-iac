@@ -33,14 +33,6 @@ exceptions:
       Phase's job queue and cache on mgmt-secrets-01, bound to the loopback. The secret store must survive a k3s
       outage (ADR-020), so it cannot depend on a central cache in the cluster.
     task: ADR-023
-  - service: windmill
-    component: postgresql
-    reason: services/windmill/compose.yml describes the deleted CT210 (Windmill runs in k3s on the shared PostgreSQL); kept only because a CI step and tests/windmill.py still read it
-    task: TASK-075
-  - service: tfstate
-    component: postgresql
-    reason: ansible/roles/tfstate installs PostgreSQL 17 for the old OpenTofu pg backend on CT300, deleted before 2026-11-24; OpenTofu state is local on the workstation now (handoff); kept only because tests/tfstate-backups.py and the Makefile still read it
-    task: TASK-075
   - service: forgejo
     component: postgresql
     reason: the TrueNAS catalog app's bundled PostgreSQL (fast-pool/apps/forgejo/postgres since 2026-12-06, one disk, not backed up); against ADR-012 (no live PostgreSQL on TrueNAS) until Forgejo's database moves

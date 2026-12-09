@@ -823,20 +823,6 @@
   {
    "app": null,
    "class": "intentionally pinned",
-   "component": "Garage (role for VM guests)",
-   "constraint": false,
-   "deps": [],
-   "desired": "2.4.1",
-   "files": [
-    "ansible/roles/garage/defaults/main.yml"
-   ],
-   "id": "garage-role-for-vm-guests",
-   "image": null,
-   "risk": "ordinary"
-  },
-  {
-   "app": null,
-   "class": "intentionally pinned",
    "component": "Jellyfin",
    "constraint": false,
    "deps": [],
@@ -1424,7 +1410,7 @@
   {
    "app": null,
    "class": "intentionally pinned",
-   "component": "Legacy Compose files (monitoring VM 208, Windmill CT210)",
+   "component": "Legacy Compose file (monitoring VM 208)",
    "constraint": false,
    "deps": [
     "prom/prometheus",
@@ -1432,16 +1418,13 @@
     "quay.io/prometheus/node-exporter",
     "prompve/prometheus-pve-exporter",
     "prom/alertmanager",
-    "prom/graphite-exporter",
-    "postgres",
-    "ghcr.io/windmill-labs/windmill"
+    "prom/graphite-exporter"
    ],
    "desired": "v3.14.0",
    "files": [
-    "services/monitoring/compose.yml",
-    "services/windmill/compose.yml"
+    "services/monitoring/compose.yml"
    ],
-   "id": "legacy-compose-files-monitoring-vm-208-windmill-ct210",
+   "id": "legacy-compose-file-monitoring-vm-208",
    "image": null,
    "risk": "ordinary"
   }

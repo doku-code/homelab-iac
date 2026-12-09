@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [guide, patching, operations, observability]
 topics: [unattended-upgrades, reboot-required, kernel, maintenance-window, patch-management, apt]
 source_paths: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, services/observability/alerts.yml, tests/os-patching.py]
@@ -278,9 +278,6 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
      `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
    - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
      `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
-   - `garage.yml` (192.168.0.29) and `tfstate.yml` (192.168.0.30), used by `make garage-configure` and
-     `tfstate-configure` (no approval variable). The containers are gone and no current root or role assigns
-     those addresses.
    Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
    2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
    current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.

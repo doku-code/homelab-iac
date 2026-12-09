@@ -273,7 +273,6 @@ def main():
     assert "-backend=false -input=false -lockfile=readonly" in source
     for root in sorted((ROOT / "terraform").glob("*/*/versions.tf")):
         assert str(root.parent.relative_to(ROOT)) in source, root.parent
-    assert "tests/tfstate-backups.py" in source
     assert "tests/runner-connections.py" in source
 
     # Wiki publication: same main-only gate and runner; only the job's own token, only in the publish step.

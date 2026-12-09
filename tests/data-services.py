@@ -414,11 +414,11 @@ def main():
         print("FAIL: data-service policy (ADR-023)\n  " + "\n  ".join(failures))
         sys.exit(1)
     # The audit's findings (TASK-069): a change to the scanner that stops seeing one fails here.
-    expected = {("argocd", "redis"), ("netbox", "redis"), ("openproject", "memcached"), ("phase_console", "redis"), ("windmill", "postgresql"),
-                ("tfstate", "postgresql"), ("patroni_postgresql", "postgresql"), ("patroni_postgresql", "etcd")}
+    expected = {("argocd", "redis"), ("netbox", "redis"), ("openproject", "memcached"), ("phase_console", "redis"),
+                ("patroni_postgresql", "postgresql"), ("patroni_postgresql", "etcd")}
     assert expected <= set(scan.findings), sorted(expected - set(scan.findings))
     assert {service for service, component in scan.findings if component == "postgresql"} == {
-        "patroni_postgresql", "windmill", "tfstate"}, "only the shared cluster, and two retired definitions (TASK-075), run PostgreSQL"
+        "patroni_postgresql"}, "only the shared cluster runs PostgreSQL (the retired definitions left with TASK-075)"
     # Plane and its bundled Silo, Valkey and RabbitMQ are decommissioned (TASK-126): none is found, none is excepted.
     assert not any(service == "plane" for service, _ in scan.findings), "Plane's bundled data services are gone"
     assert not any(e["service"] == "plane" for e in exceptions)
