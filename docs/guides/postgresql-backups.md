@@ -16,7 +16,7 @@ related: [TASK-070, ADR-015, ADR-023, ADR-024, ADR-004, ADR-012, ARCH-backup-and
 # PostgreSQL backups
 
 The shared cluster `doku-pg` (pg-01..03, Patroni, [ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md))
-holds the databases of Phase, Authentik, Vaultwarden, NetBox, Windmill, Grafana, Plane, the wiki and the media tools.
+holds the databases of Phase, Authentik, Vaultwarden, NetBox, Windmill, Grafana, OpenProject, the wiki and the media tools.
 This page is how they are backed up natively (application-consistent, point in time), where the key lives, how a
 restore is proven, and the steps the lead runs. Where it sits among the other backups: [backup and recovery](../architecture/backup-and-recovery.md).
 Tool reference: [pgBackRest 2.60 on Garage](../reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md).

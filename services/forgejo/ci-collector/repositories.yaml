@@ -7,7 +7,6 @@ repositories:
   - {name: Homelab/homelab-iac, public: true}
   - {name: doku-automation/doku-secrets-sdk, public: true}
   - {name: doku-automation/doku-netbox-sdk, public: true}
-  - {name: doku-automation/doku-plane-sdk, public: true}
   - {name: doku-automation/doku-tofu-modules, public: true}
   - {name: doku-automation/doku-ansible-collection, public: true}
   - {name: doku-platform/renovate-config, public: true}

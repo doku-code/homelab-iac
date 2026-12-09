@@ -212,11 +212,6 @@ def exported_tree():
     # Only the records kept on Forgejo are checked here. Not covered: any other repository file a document links to
     # (rewrite_links checks it exists), so a linked file added or removed later shows until the next export.
     assert read <= set(export.TRIGGERS), "the records kept on Forgejo (titles in Related lines, link targets) start the export"
-    # The Wiki.js links that Plane and OpenProject descriptions carry lead to pages the export writes.
-    content = load("plane_content", "scripts/plane_content.py")
-    assert content.WIKI_TREES == tuple(f"{t}/" for t in export.TREES) and content.WIKI_EXCLUDED == export.EXCLUDED_FILES
-    assert content.wiki_url("https://w", "docs/guides/wiki.md") == "https://w/docs/guides/wiki"
-    assert not [p for p in ("tasks/TASK-001-x.md", "milestones/M001-x.md", "docs/dashboard.md", "docs/archive/x.md") if content.wiki_url("https://w", p)]
     assert all(t.endswith("/**") or (ROOT / t).is_file() for t in export.TRIGGERS), "every trigger names a file that exists"
     source = (ROOT / "scripts/wiki-export.py").read_text()
     assert "GIT_CONFIG_VALUE_0" in source and "--force" not in source, "the token travels in the environment; history is kept"

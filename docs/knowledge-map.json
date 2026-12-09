@@ -351,6 +351,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-postgresql-backups",
           "field": "related"
         },
@@ -2849,6 +2853,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-wiki",
           "field": "related"
         },
@@ -3404,6 +3412,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        },
+        {
           "from": "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
           "field": "related"
         },
@@ -3643,6 +3655,10 @@
         },
         {
           "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane-decommissioning",
           "field": "related"
         }
       ]
@@ -4887,9 +4903,7 @@
       ],
       "applies_to": [],
       "source_paths": [
-        "scripts/agent-worker.sh",
-        "scripts/plane-task.py",
-        "services/plane/projects.yaml"
+        "scripts/agent-worker.sh"
       ],
       "last_verified": null,
       "review_after": null,
@@ -4925,9 +4939,7 @@
           "TASK-097"
         ],
         "source_paths": [
-          "scripts/agent-worker.sh",
-          "scripts/plane-task.py",
-          "services/plane/projects.yaml"
+          "scripts/agent-worker.sh"
         ]
       },
       "backrefs": [
@@ -5318,9 +5330,6 @@
         "scripts/agent-worker.sh",
         "ansible/roles/agent_worker",
         "scripts/program-board.py",
-        "scripts/plane-board.py",
-        "scripts/plane-task.py",
-        "scripts/plane_broker.py",
         "scripts/openproject_ready.py",
         "scripts/openproject_cycle.py",
         "scripts/openproject-export.py",
@@ -5389,9 +5398,6 @@
           "scripts/agent-worker.sh",
           "ansible/roles/agent_worker",
           "scripts/program-board.py",
-          "scripts/plane-board.py",
-          "scripts/plane-task.py",
-          "scripts/plane_broker.py",
           "scripts/openproject_ready.py",
           "scripts/openproject_cycle.py",
           "scripts/openproject-export.py",
@@ -6592,15 +6598,10 @@
       ],
       "applies_to": [],
       "source_paths": [
-        "services/plane/projects.yaml",
         "scripts/openproject-export.py",
-        "scripts/plane-sync.py",
-        "scripts/plane-task.py",
         "scripts/agent-worker.sh",
         "scripts/openproject_cycle.py",
-        "scripts/openproject-migrate.py",
-        "scripts/openproject-admin.py",
-        "tests/fixtures/plane_writes.py"
+        "scripts/openproject-admin.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -6654,15 +6655,10 @@
           "GUIDE-engineering-orchestration"
         ],
         "source_paths": [
-          "services/plane/projects.yaml",
           "scripts/openproject-export.py",
-          "scripts/plane-sync.py",
-          "scripts/plane-task.py",
           "scripts/agent-worker.sh",
           "scripts/openproject_cycle.py",
-          "scripts/openproject-migrate.py",
-          "scripts/openproject-admin.py",
-          "tests/fixtures/plane_writes.py"
+          "scripts/openproject-admin.py"
         ]
       },
       "backrefs": [
@@ -6677,6 +6673,10 @@
         {
           "from": "GUIDE-handoff",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
         }
       ]
     },
@@ -6685,7 +6685,7 @@
       "title": "Migrating the task records into OpenProject",
       "summary": "scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.",
       "importance": 3,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [
         "openproject",
         "plane",
@@ -6696,18 +6696,15 @@
       ],
       "applies_to": [],
       "source_paths": [
-        "scripts/openproject-migrate.py",
-        "scripts/plane_content.py",
         "scripts/openproject_api.py",
         "scripts/openproject_config.py",
         "services/openproject/structure.yaml",
-        "tests/openproject-migrate.py",
         "tests/fixtures/openproject"
       ],
       "last_verified": null,
       "review_after": null,
       "type": "guide",
-      "status": "current",
+      "status": "archived",
       "path": "docs/guides/openproject-migration.md",
       "tags": [
         "guide",
@@ -6747,12 +6744,9 @@
           "ARCH-dokulab-program"
         ],
         "source_paths": [
-          "scripts/openproject-migrate.py",
-          "scripts/plane_content.py",
           "scripts/openproject_api.py",
           "scripts/openproject_config.py",
           "services/openproject/structure.yaml",
-          "tests/openproject-migrate.py",
           "tests/fixtures/openproject"
         ]
       },
@@ -6984,7 +6978,7 @@
       "title": "Plane Community Edition on k3s: deployment, sign-in, backups and operation",
       "summary": "Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.",
       "importance": 3,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [
         "plane",
         "project-management",
@@ -7006,39 +7000,15 @@
       ],
       "applies_to": [],
       "source_paths": [
-        "services/plane",
-        "services/plane/object-store.yaml",
-        "services/plane/mirror/cronjob.yaml",
-        "services/plane/mirror/verify.yaml",
-        "scripts/plane-objects.py",
-        "tests/plane-objects.py",
-        "services/plane/projects.yaml",
-        "services/plane/broker",
-        "scripts/plane-sync.py",
-        "scripts/plane_api.py",
-        "scripts/plane_projects.py",
-        "scripts/plane_broker.py",
-        "scripts/plane-board.py",
-        "scripts/plane-task.py",
         "scripts/agent-worker.sh",
         "windmill/f/plane",
-        "tests/plane-sync.py",
-        "tests/plane-orchestration.py",
-        "tests/plane-broker.py",
-        "services/plane/access.yaml",
-        "services/plane/redirects.yaml",
-        "services/plane/patches/signup.yaml",
-        "services/argocd/apps/plane.yaml",
         "ansible/vars/postgresql-apps.yml",
-        "ansible/vars/dns.yml",
-        "tests/plane.py",
-        "services/plane/migration.yaml",
-        "scripts/plane_web.py"
+        "ansible/vars/dns.yml"
       ],
       "last_verified": null,
       "review_after": null,
       "type": "guide",
-      "status": "current",
+      "status": "archived",
       "path": "docs/guides/plane.md",
       "tags": [
         "guide",
@@ -7114,34 +7084,10 @@
           "ARCH-dokulab-program"
         ],
         "source_paths": [
-          "services/plane",
-          "services/plane/object-store.yaml",
-          "services/plane/mirror/cronjob.yaml",
-          "services/plane/mirror/verify.yaml",
-          "scripts/plane-objects.py",
-          "tests/plane-objects.py",
-          "services/plane/projects.yaml",
-          "services/plane/broker",
-          "scripts/plane-sync.py",
-          "scripts/plane_api.py",
-          "scripts/plane_projects.py",
-          "scripts/plane_broker.py",
-          "scripts/plane-board.py",
-          "scripts/plane-task.py",
           "scripts/agent-worker.sh",
           "windmill/f/plane",
-          "tests/plane-sync.py",
-          "tests/plane-orchestration.py",
-          "tests/plane-broker.py",
-          "services/plane/access.yaml",
-          "services/plane/redirects.yaml",
-          "services/plane/patches/signup.yaml",
-          "services/argocd/apps/plane.yaml",
           "ansible/vars/postgresql-apps.yml",
-          "ansible/vars/dns.yml",
-          "tests/plane.py",
-          "services/plane/migration.yaml",
-          "scripts/plane_web.py"
+          "ansible/vars/dns.yml"
         ]
       },
       "backrefs": [
@@ -7178,6 +7124,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        },
+        {
           "from": "TASK-063",
           "field": "related"
         },
@@ -7186,6 +7136,60 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-plane-decommissioning",
+      "title": "Plane decommissioning: what was removed, the recovery archive, how to restore",
+      "summary": "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the four live steps after the removal is merged",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "plane-retirement",
+        "recovery-archive",
+        "doku-plane-sdk"
+      ],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/plane-decommissioning.md",
+      "tags": [
+        "guide",
+        "plane",
+        "decommissioning",
+        "recovery",
+        "openproject"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Plane decommissioning: what was removed, the recovery archive, how to restore",
+        "Destroyed live, 2026-12-09 01:28Z to 01:50Z (the lead)",
+        "The recovery archive",
+        "Restoring the database",
+        "What stays on purpose",
+        "After the merge (the lead's four live steps)"
+      ],
+      "relations": {
+        "related": [
+          "TASK-126",
+          "TASK-097",
+          "TASK-071",
+          "ADR-030",
+          "ADR-027",
+          "ADR-022",
+          "ADR-004",
+          "GUIDE-plane",
+          "GUIDE-openproject-cutover-runbook"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-postgresql-backups",
@@ -12700,7 +12704,6 @@
           "scripts/openproject-structure.py",
           "services/openproject/structure.yaml",
           "scripts/openproject_checklist.py",
-          "scripts/openproject-migrate.py",
           "services/openproject/permissions-18.0.1.yaml",
           "tests/fixtures/openproject/fake_openproject.py",
           "scripts/openproject_mcp.py"
@@ -12791,14 +12794,14 @@
       "title": "Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API",
       "summary": "Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses",
       "importance": 3,
-      "lifecycle": "active",
+      "lifecycle": "archived",
       "topics": [],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
       "review_after": null,
       "type": "library-reference",
-      "status": "current",
+      "status": "archived",
       "path": "docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md",
       "tags": [
         "reference",
@@ -12835,10 +12838,6 @@
           "M023"
         ],
         "related_implementations": [
-          "services/plane/object-store.yaml",
-          "scripts/plane-objects.py",
-          "services/plane/patches/minio.yaml",
-          "services/plane/mirror/cronjob.yaml",
           "services/garage/buckets.yaml"
         ]
       },
@@ -13351,9 +13350,6 @@
           "TASK-056"
         ],
         "related_implementations": [
-          "windmill/f/plane/reconcile.py",
-          "scripts/plane-sync.py",
-          "scripts/plane_broker.py",
           "services/observability/alerts.yml"
         ]
       },
@@ -18681,6 +18677,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        },
+        {
           "from": "M023",
           "field": "related_tasks"
         },
@@ -20362,6 +20362,10 @@
         },
         {
           "from": "GUIDE-openproject-cutover-runbook",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-plane-decommissioning",
           "field": "related"
         },
         {
@@ -22252,7 +22256,12 @@
           "M025"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-plane-decommissioning",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-127",
@@ -22846,6 +22855,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-plane",
+      "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -23322,6 +23332,9 @@
     "decisions": [
       "GUIDE-map-decisions"
     ],
+    "decommissioning": [
+      "GUIDE-plane-decommissioning"
+    ],
     "dependencies": [
       "GUIDE-map-dependencies",
       "TASK-003"
@@ -23483,6 +23496,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-plane",
+      "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
@@ -23776,6 +23790,7 @@
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
+      "GUIDE-plane-decommissioning",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -23890,6 +23905,7 @@
       "ARCH-dokulab-program",
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-plane",
+      "GUIDE-plane-decommissioning",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-plane-external-s3-garage",
@@ -24041,6 +24057,7 @@
       "ADR-020",
       "ADR-024",
       "ARCH-backup-and-recovery",
+      "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M015",

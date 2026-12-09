@@ -9,7 +9,7 @@ docs/guides/openproject-structure.md), and the rules that place a task record in
   YAML), never a blanket Backlog; a status that contradicts its stage is a MappingError.
 - record_problems(config, tasks) and registry_problems(config, root): what tests/openproject-structure.py and the
   plan check before anything is written.
-Used by scripts/openproject-structure.py and scripts/openproject-migrate.py (TASK-095). Standard library and PyYAML.
+Used by scripts/openproject-structure.py (and by TASK-095's migration tool, retired with Plane: TASK-126).
 """
 from __future__ import annotations
 

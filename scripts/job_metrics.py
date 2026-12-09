@@ -4,11 +4,11 @@ Workstation jobs push `homelab_job_*{job, instance}` in Prometheus text format t
 infra-observability-01 (its firewall admits the workstation); vmalert's group `automation`
 (services/observability/alerts.yml, AutomationJobStale) alerts through Alertmanager. No credential.
 
-Users: scripts/job-success-metric.py (timer units' ExecStartPost), scripts/plane_broker.py (the broker timer's status),
+Users: scripts/job-success-metric.py (timer units' ExecStartPost),
 scripts/merge-gate-report.py (the merge gate's run report; lead-integrate.sh copies this file beside it, so a change
-here is a gate change), scripts/disposable-vm.py (its queries use VICTORIAMETRICS_URL). Windmill's f/plane/reconcile and f/wiki/freshness run
-in Windmill, without this repository on their path: they keep their own push, and tests/shared-clients.py checks that
-their address is IMPORT_URL.
+here is a gate change), scripts/disposable-vm.py (its queries use VICTORIAMETRICS_URL). Windmill's f/wiki/freshness runs
+in Windmill, without this repository on its path: it keeps its own push, and tests/shared-clients.py checks that its
+address is IMPORT_URL.
 """
 from __future__ import annotations
 

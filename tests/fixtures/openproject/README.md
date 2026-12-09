@@ -1,7 +1,7 @@
 # OpenProject API v3 test fixtures (TASK-094, TASK-095)
 
 - `api-v3-reduced.yml`: the paths and methods of OpenProject's API v3 that `scripts/openproject_api.py`,
-  `scripts/openproject-structure.py` and `scripts/openproject-migrate.py` call, with each operation's id and
+  `scripts/openproject-structure.py` and the retired `scripts/openproject-migrate.py` call, with each operation's id and
   summary. **Source**: `opf/openproject` at tag `v18.0.1`, `docs/api/apiv3/openapi-spec.yml` (its SHA-256 is in
   the file) and the `paths/*.yml` each entry references. **Reduction**: `reduce-spec.py` keeps only the listed paths
   and, for each, the methods with `operationId` and `summary`; schemas, examples and descriptions are left out.

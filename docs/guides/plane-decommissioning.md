@@ -1,0 +1,81 @@
+---
+id: GUIDE-plane-decommissioning
+title: "Plane decommissioning: what was removed, the recovery archive, how to restore"
+summary: "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the four live steps after the removal is merged"
+type: guide
+status: current
+importance: 3
+created: 2026-12-08
+updated: 2026-12-09
+tags: [guide, plane, decommissioning, recovery, openproject]
+topics: [plane-retirement, recovery-archive, doku-plane-sdk]
+related: [TASK-126, TASK-097, TASK-071, ADR-030, ADR-027, ADR-022, ADR-004, GUIDE-plane, GUIDE-openproject-cutover-runbook]
+---
+
+# Plane decommissioning: what was removed, the recovery archive, how to restore
+
+The operator retired Plane on 2026-12-08 (TASK-126, its work package in OpenProject); OpenProject is the one backlog
+since the cutover ([ADR-030](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)).
+This page is the record. How Plane ran: the archived [Plane guide](plane.md).
+
+## Destroyed live, 2026-12-09 01:28Z to 01:50Z (the lead)
+
+After every Plane workload was scaled to zero and the archive below was taken and restore-tested:
+
+- Argo CD application `plane`; namespace `plane` (49 objects, the Valkey and RabbitMQ volumes, the Secrets); the
+  retained MinIO volume object and its directory `/srv/k3s/plane` on storage-01.
+- On the shared PostgreSQL: `DROP DATABASE plane`, `DROP ROLE plane` (the cluster, the group `app` and the backups
+  untouched).
+- Garage: bucket `plane-uploads` (0 objects) and its three keys.
+- Windmill: schedule `f/plane/reconcile_every_15min`, script `f/plane/reconcile`, variable `f/plane/api_key`.
+- Workstation: the broker timer disabled, its two unit files removed.
+
+The repository's side (deployment, integrations, engineering code, the worker interface, the migration tool) left in
+the same integration as this page.
+
+## The recovery archive
+
+`.local/recovery/plane-archive-20261209T013037Z.tar.age` on the lead's workstation (22 MB), beside the recovery
+bundle; encrypted with `age` to `keys/operator-recovery.age.pub`; SHA-256 beginning `16cd5850`. Kept with its checksum
+like the bundle; never deleted without a new decision. Contents:
+
+- `database/`: `pg_dump -Fc` of `plane`, restored into a disposable PostgreSQL before anything was destroyed, with
+  equal counts (112 issues, 656 activities, 81 relations);
+- `objects/`: the uploads bucket, 0 objects (the database counts 0 file assets);
+- `export/`: the last Plane export; `sync/`: the synchronization state;
+- `keys/plane.env`: Plane's two secret keys (the settings in the database are encrypted with them);
+- `ARCHIVE.txt`, `SHA256SUMS`.
+
+## Restoring the database
+
+```sh
+sha256sum plane-archive-20261209T013037Z.tar.age             # begins 16cd5850
+age -d -i <the operator's recovery identity> plane-archive-20261209T013037Z.tar.age > plane-archive.tar
+tar xf plane-archive.tar && cd plane-archive-*/ && sha256sum -c SHA256SUMS
+createdb plane
+pg_restore --no-owner -d plane database/*.dump
+```
+
+A running Plane needs v1.5.1 with chart plane-ce 1.9.2 from Git history and the keys of `keys/plane.env`.
+
+## What stays on purpose
+
+The published `doku-plane` package versions (0.1.0 to 0.3.0) and the SDK's releases; Git history; ADR-022, ADR-027 and
+ADR-030; the archived [Plane guide](plane.md); `services/openproject/migration-decisions.yaml` and the migration
+manifest's checksum (`services/openproject/migration-manifest.sha256`); the shared PostgreSQL's own backups, which age
+out by their retention.
+
+## After the merge (the lead's four live steps)
+
+1. The DNS answer `plane.doku-lab.net`: `make dns-configure-plan`, then `make dns-configure`.
+2. The relay directory `/srv/plane-relay`: `make agent-worker-configure` (the role removes it and the broker's unit
+   files by literal path).
+3. The store's Plane keys: every key of `/plane`, `PG_APP_PLANE_PASSWORD` in `/postgresql`, the two admin keys of
+   `plane-uploads` in `/garage` (the two secret keys are in the archive).
+4. The SDK repository `doku-automation/doku-plane-sdk` archived on Forgejo (README notice first); releases and package
+   versions kept.
+
+Left on purpose until later: the log redaction's drop stage for Plane's `process_logs` lines (removing it moves the
+redaction fingerprint; it leaves with the next redaction change), and the `job!~"plane-broker|plane-reconcile"`
+exclusion of the `automation` alerts (until 2026-12-16 the two jobs' last series are still inside `last_over_time[7d]`,
+and AutomationJobStale would fire for them).

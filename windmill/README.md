@@ -10,8 +10,6 @@ Scripts and flows of the Windmill workspace `homelab`, kept in Git and published
   package registry on `git.doku-lab.net` (the pin in the script equals `requirements-doku.txt`, `tests/windmill-netbox.py`).
   They need Forgejo's registry before they read NetBox and fail with a message naming it when it is unreachable.
   Windmill is never a recovery path (ADR-005): nothing that repairs the platform depends on these scripts.
-- `f/plane/reconcile` reconciles the Plane project of the program tasks with `tasks/` of the public repository's
-  `main` (scripts/plane-sync.py reconcile); its key is the workspace variable `f/plane/api_key` (Phase `/plane`,
-  `PLANE_API_KEY`, written by `make windmill-bootstrap`). Schedules live beside their script as
-  `<name>.schedule.yaml` and are published by `make windmill-push` with the `enabled` their file states
-  (docs/guides/plane.md "Scheduled reconciliation").
+- Schedules live beside their script as `<name>.schedule.yaml` and are published by `make windmill-push` with the
+  `enabled` their file states. `make windmill-push` never deletes: a script or schedule removed here stays in Windmill
+  until it is deleted there by hand (Plane's `f/plane/*` was deleted there on 2026-12-09: docs/guides/plane-decommissioning.md).

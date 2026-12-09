@@ -10,7 +10,8 @@
                                                        of the pinned hashes
 
 The sdist is read, never built or installed: pip cannot download an sdist without preparing it, and its build
-backend is not on the DokuLab index. Used by `make plane-contract-check` (the SDK's fake Plane, tests/fakeplane.py).
+backend is not on the DokuLab index. Its one user, the Plane adapter's contract test, left with Plane (TASK-126); kept
+for the next package whose consumer test needs the release's own fake.
 """
 from __future__ import annotations
 

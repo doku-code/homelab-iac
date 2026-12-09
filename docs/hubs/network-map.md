@@ -60,7 +60,6 @@ is the file that names the host for Traefik.
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |
 | `phase.doku-lab.net` | 192.168.0.21 |  |  |
-| `plane.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/plane/values.yaml`](../../services/plane/values.yaml) |
 | `plex.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-compute.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-core.doku-lab.net` | 192.168.0.21 |  |  |

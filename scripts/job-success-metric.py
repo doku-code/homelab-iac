@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Push one successful run of a workstation timer to VictoriaMetrics, in the pattern of the Plane broker
-(docs/guides/plane.md "Failure visibility"): `homelab_job_last_success_timestamp_seconds{job, instance}`, which
+"""Push one successful run of a workstation timer to VictoriaMetrics through scripts/job_metrics.py (the shared
+helper; its docstring says what is pushed and why): `homelab_job_last_success_timestamp_seconds{job, instance}`, which
 vmalert's AutomationJobStale (services/observability/alerts.yml, group `automation`) watches. A unit calls it as
 `ExecStartPost=-`, so it runs only after a successful run and a failed push never fails the unit.
 

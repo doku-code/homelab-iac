@@ -66,7 +66,6 @@ adguard_rewrites:
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/]}
   - {domain: argocd.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/version]}
   - {domain: windmill.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/version]}
-  - {domain: plane.doku-lab.net, answer: 192.168.0.45, access: retired, reason: "decommissioning (TASK-126): OpenProject replaced it; the route stays until then"}
   - {domain: openproject.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/v3/]}
   - {domain: auth.doku-lab.net, answer: 192.168.0.21, access: sign-in, machine: [/-/health/ready/, /application/o/grafana/.well-known/openid-configuration]}
   - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-management}

@@ -1,5 +1,5 @@
 # The shared text corpus (TASK-095 review round 5, decision B): every adversarial input of review rounds 2 to 5
-# and a handful of benign ones. Two uses: offline, tests/openproject-migrate.py checks gfm() against rule A on each
+# and a handful of benign ones. Two uses: offline, tests/openproject-text.py checks gfm() against rule A on each
 # entry (adversarial: no unescaped form outside what rule A protects; benign: exactly `expected`, so the cosmetic
 # cost is visible here); live, `make openproject-text-check` writes gfm(source) of each entry to a work package in
 # the scratch project and judges what OpenProject rendered (docs/guides/openproject-migration.md).

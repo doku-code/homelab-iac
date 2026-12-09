@@ -9,11 +9,15 @@ created: 2026-12-07
 updated: 2026-12-08
 tags: [guide, openproject, plane, cutover, orchestration]
 topics: [cutover, rollback, openproject-export, plane-sync, freeze]
-source_paths: [services/plane/projects.yaml, scripts/openproject-export.py, scripts/plane-sync.py, scripts/plane-task.py, scripts/agent-worker.sh, scripts/openproject_cycle.py, scripts/openproject-migrate.py, scripts/openproject-admin.py, tests/fixtures/plane_writes.py]
+source_paths: [scripts/openproject-export.py, scripts/agent-worker.sh, scripts/openproject_cycle.py, scripts/openproject-admin.py]
 related: [ADR-030, ADR-027, ADR-022, TASK-097, GUIDE-openproject-migration, GUIDE-plane, GUIDE-engineering-orchestration]
 ---
 
 # OpenProject cutover runbook
+
+> **After Plane's decommissioning (TASK-126)** the Plane steps below are history: the Make targets, scripts and
+> switch they name (plane-sync, plane-export, plane-task, `services/plane/projects.yaml`, the migration tool) are
+> removed. The rest (OpenProject's cycle, the records after the cutover) stays current.
 
 The lead's procedure for [TASK-097](../../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md):
 the operator's cutover order (TASK-097, Context) as commands, the rollback (acceptance criterion 2) and the proof that

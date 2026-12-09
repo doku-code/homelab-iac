@@ -883,7 +883,7 @@ SDK_UPLOAD_VENV := .local/sdk-upload-venv
 
 .PHONY: sdk-release-upload
 sdk-release-upload:
-	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-plane-sdk|doku-engineering) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk or doku-engineering" >&2; exit 1;; esac
+	@case "$(SDK)" in doku-secrets-sdk|doku-netbox-sdk|doku-engineering) ;; *) echo "Set SDK=doku-secrets-sdk, doku-netbox-sdk or doku-engineering" >&2; exit 1;; esac
 	@[[ "$(TAG)" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$ ]] || { echo "Set TAG=vMAJOR.MINOR.PATCH" >&2; exit 1; }
 	@case "$(SDK_RELEASE_UPLOAD_APPROVED)" in yes|"") ;; *) echo "SDK_RELEASE_UPLOAD_APPROVED is yes or unset (a plan)" >&2; exit 1;; esac
 	@if [ "$(SDK_RELEASE_UPLOAD_APPROVED)" = yes ]; then \
@@ -1148,203 +1148,6 @@ disposable-vm-down:
 # Read-only: the leases NetBox holds and the lease directories on this workstation.
 disposable-vm-list:
 	$(DOKU_SECRETS) run /netbox -- $(DISPOSABLE_VM) list
-
-# ─────────────────────────────────────────────
-# Program tasks in Plane (TASK-056): scripts/plane-sync.py derives the desired Plane document from tasks/ and
-# milestones/ (states, milestone modules, items) and reconciles project HOMEL through the doku-plane SDK
-# (scripts/plane_api.py, the only module that calls it). PLANE_OWNERSHIP=git (default until ADR-022's switch) sets
-# state and priority from Git as before; plane guards the state and sets the priority only at creation.
-# scripts/plane-board.py reads the board against the worker sessions; scripts/plane-task.py sends the
-# orchestration events. PLANE_API_KEY comes from Phase /plane through doku-secrets, in the environment only.
-# Local runs are serialised by a lock and refused while the Windmill schedule is enabled.
-# The cutover switch is `writes:` in services/plane/projects.yaml, not a Make variable (the broker's timer and the
-# Windmill script run without Make): disabled, the plans say so and every writer below refuses (TASK-097).
-# Guide: docs/guides/plane.md "Program tasks in Plane".
-# ─────────────────────────────────────────────
-PLANE_SYNC := $(VENV)/bin/python scripts/plane-sync.py
-PLANE_BOARD := $(VENV)/bin/python scripts/plane-board.py
-PLANE_TASK := $(VENV)/bin/python scripts/plane-task.py
-# := not ?=: a value left exported in the shell must not retarget a run (doku-plane itself reads PLANE_URL and
-# PLANE_WORKSPACE); a command-line override (make … PLANE_PROJECT=X) still applies.
-PLANE_URL := https://plane.doku-lab.net
-PLANE_WORKSPACE := homelab-iac
-PLANE_PROJECT := HOMEL
-# Fixed forever after the first apply: it is how the sync recognises its items (namespaced by repository).
-PLANE_SYNC_SOURCE := homelab-iac/tasks
-# Who owns state and priority (ADR-022): git until the switch, then plane. := for the same reason as the targets.
-PLANE_OWNERSHIP := git
-PLANE_SYNC_REPORT := .local/plane-sync/report.json
-# plane-sync-items writes here, never a file a locked run is reading.
-PLANE_SYNC_PREVIEW := .local/plane-sync/preview.json
-PLANE_SYNC_LOCK := .local/plane-sync.lock
-PLANE_SYNC_LOCK_WAIT ?= 300
-# Operator input reaches the recipes only as quoted environment variables, checked whole by bash before use.
-export PLANE_URL PLANE_WORKSPACE PLANE_PROJECT PLANE_OWNERSHIP PLANE_SYNC_LOCK PLANE_SYNC_LOCK_WAIT PLANE_SYNC_LOCAL
-PLANE_SYNC_FLAGS := --url "$$PLANE_URL" --workspace "$$PLANE_WORKSPACE" --project "$$PLANE_PROJECT" \
-	--source $(PLANE_SYNC_SOURCE) --ownership "$$PLANE_OWNERSHIP" --report $(PLANE_SYNC_REPORT)
-define PLANE_INPUT_CHECK
-	@[[ "$$PLANE_URL" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$$ ]] || { echo "PLANE_URL is https://<host>, without a path" >&2; exit 1; }
-	@[[ "$$PLANE_WORKSPACE" =~ ^[a-z0-9][a-z0-9_-]{0,47}$$ ]] || { echo "PLANE_WORKSPACE is a workspace slug" >&2; exit 1; }
-	@[[ "$$PLANE_PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$$ ]] || { echo "PLANE_PROJECT is a project identifier, e.g. HOMEL" >&2; exit 1; }
-	@[[ "$$PLANE_OWNERSHIP" =~ ^(git|plane)$$ ]] || { echo "PLANE_OWNERSHIP is git or plane" >&2; exit 1; }
-	@[[ "$$PLANE_SYNC_LOCK_WAIT" =~ ^[0-9]{1,4}$$ ]] || { echo "PLANE_SYNC_LOCK_WAIT is seconds" >&2; exit 1; }
-endef
-# $(1): empty (dry run) or --apply; $(2): the store paths. The script takes the writer lock PLANE_SYNC_LOCK itself (scripts/plane_lock.py,
-# shared with plane-task.py and the broker), waiting PLANE_SYNC_LOCK_WAIT seconds.
-define PLANE_SYNC_RUN
-	$(PLANE_INPUT_CHECK)
-	@mkdir -p $(dir $(PLANE_SYNC_REPORT))
-	$(DOKU_SECRETS) run $(2) -- $(PLANE_SYNC) $(or $(3),reconcile) $(1) $(PLANE_SYNC_FLAGS) $(4)
-endef
-
-.PHONY: plane-sync-check plane-contract-check plane-sync-items plane-sync-plan plane-sync-apply plane-board plane-task-replay \
-	plane-broker plane-broker-install plane-trusted-ids plane-cycle plane-queue plane-views-checklist plane-views-plan \
-	plane-views-apply plane-pages plane-pages-plan plane-pages-apply plane-migrate-plan plane-migrate-apply plane-export
-
-# Offline only: mapping, state table, determinism, the SDK adapter against a fake SDK, events, board drift, Make
-# guards; nothing contacted.
-plane-sync-check:
-	$(VENV)/bin/python tests/plane-sync.py
-	$(VENV)/bin/python tests/plane-orchestration.py
-	$(VENV)/bin/python tests/plane-broker.py
-	$(VENV)/bin/python tests/plane-views.py
-
-# Contract: scripts/plane_api.py and plane_broker.py against the pinned doku-plane release (requirements-doku.txt,
-# --require-hashes) in .local/plane-contract/venv, with the SDK's own fake Plane (tests/fakeplane.py, read from the
-# pinned sdist, hash checked) on a loopback port. Reads the DokuLab index (anonymous) and the public one (nh3 and
-# lxml at the versions Plane pins, PyYAML); offline with DOKU_PLANE_DIST=<a directory with the release's wheel and
-# sdist> (the hashes are checked all the same). The public dependencies are hash-pinned too
-# (tests/requirements-plane-contract.txt). Nothing else is contacted.
-DOKU_PLANE_DIST ?=
-PLANE_CONTRACT_DIR := .local/plane-contract
-PLANE_CONTRACT_VENV := $(PLANE_CONTRACT_DIR)/venv
-plane-contract-check:
-	rm -rf $(PLANE_CONTRACT_DIR) && mkdir -p $(PLANE_CONTRACT_DIR)
-	python3 scripts/doku-pin.py requirement doku-plane > $(PLANE_CONTRACT_DIR)/requirements.txt
-	python3 scripts/doku-pin.py sdist-member doku-plane tests/fakeplane.py $(PLANE_CONTRACT_DIR)/fake \
-	  $(if $(DOKU_PLANE_DIST),--dist "$(DOKU_PLANE_DIST)")
-	"$(CONTROLLER_PYTHON)" -m venv $(PLANE_CONTRACT_VENV)
-	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
-	  $(if $(DOKU_PLANE_DIST),--no-index --find-links "$(DOKU_PLANE_DIST)") -r $(PLANE_CONTRACT_DIR)/requirements.txt
-	$(PLANE_CONTRACT_VENV)/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps \
-	  -r tests/requirements-plane-contract.txt
-	PLANE_CONTRACT_REQUIRED=yes DOKU_PLANE_FAKEPLANE="$(CURDIR)/$(PLANE_CONTRACT_DIR)/fake" \
-	  $(PLANE_CONTRACT_VENV)/bin/python tests/plane-contract.py
-
-# Offline: write a preview of the desired document (no lock); prints the counts and the state distribution.
-plane-sync-items:
-	@mkdir -p $(dir $(PLANE_SYNC_PREVIEW))
-	$(PLANE_SYNC) --output $(PLANE_SYNC_PREVIEW)
-
-# Read-only against Plane: the reconciliation's operations, drift and conflicts, as JSON (also in the report file).
-plane-sync-plan:
-	$(call PLANE_SYNC_RUN,,/plane)
-
-plane-sync-apply:
-	@test "$(PLANE_SYNC_APPROVED)" = yes || (echo "Writing the program tasks to Plane needs PLANE_SYNC_APPROVED=yes (look at plane-sync-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,--apply,/plane $(if $(filter 1,$(PLANE_SYNC_LOCAL)),,/windmill))
-
-# The board against scripts/agent-worker.sh list (ready work, in flight, worker reports, unblocked, drift), after a
-# broker run (relays the worker outboxes, delivers messages, exports the mirror). Exit 3 on drift.
-# Board, broker and events use the fixed targets of scripts/plane-sync.py (no overrides).
-plane-board:
-	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD)
-
-# Read-only: every work item of our projects (fields, description, comments with author and date, relations) to
-# .local/plane-export/plane-export-<UTC>.md and .json, readable without Plane (TASK-087). Not a backup: Plane's
-# database and uploads are TASK-070's.
-plane-export:
-	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane-export.py --url $(PLANE_URL) --workspace $(PLANE_WORKSPACE) \
-	  --project $(PLANE_PROJECT)
-
-# Send the orchestration events queued while Plane was unreachable (each is compare-and-set, applied once).
-plane-task-replay:
-	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" replay
-
-# Read-only: the key's own Plane user id (automation) and the workspace members (id, display name), to record in
-# services/plane/projects.yaml trusted_authors. Ids are configuration, not secrets.
-plane-trusted-ids:
-	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" members
-
-# The Plane-first cycle (read-only): actionable work by priority and dependencies, assignments against the live
-# sessions, free slots (PLANE_CYCLE_SLOTS, default 4) and suggestions, items filed in Plane, blockers and worker
-# requests, trusted authors' comments and the changes people made in Plane since the last cycle (PLANE_CYCLE_SINCE,
-# an ISO time; default the previous cycle's, .local/plane-orchestration/cycle.json). Guide: plane.md "Cycle".
-PLANE_CYCLE_SINCE ?=
-plane-cycle:
-	@[[ -z "$(PLANE_CYCLE_SINCE)" || "$(PLANE_CYCLE_SINCE)" =~ ^[0-9T:.+Z-]{10,32}$$ ]] || { echo "PLANE_CYCLE_SINCE is an ISO time" >&2; exit 1; }
-	$(DOKU_SECRETS) run /plane -- $(PLANE_BOARD) --cycle $(if $(PLANE_CYCLE_SINCE),--since "$(PLANE_CYCLE_SINCE)")
-
-# Read-only: one scheduling view of services/plane/views.yaml over every project's live board (VIEW=<key>; no VIEW
-# lists them; PROJECT=<identifier> narrows to one project). No saved view in Plane is needed.
-VIEW ?=
-PROJECT ?=
-plane-queue:
-	@[[ -z "$(VIEW)" || "$(VIEW)" =~ ^[a-z0-9-]{1,48}$$ ]] || { echo "VIEW is a view key (make plane-queue)" >&2; exit 1; }
-	@[[ -z "$(PROJECT)" || "$(PROJECT)" =~ ^[A-Z0-9]{1,12}$$ ]] || { echo "PROJECT is a project identifier" >&2; exit 1; }
-	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" queue $(VIEW) $(if $(PROJECT),--project $(PROJECT))
-
-# Offline: the exact filters of the ten views, to create them by hand in Plane.
-plane-views-checklist:
-	$(VENV)/bin/python scripts/plane_views.py checklist
-
-# Optional (scripts/plane_web.py, Plane 1.5.1 only): the saved views through the web application's API, signed in as
-# the automation account (PLANE_AUTOMATION_EMAIL/PASSWORD from /plane). Creates and updates only its own views;
-# PLANE_VIEWS_REMOVE=yes deletes them (only them).
-PLANE_VIEWS_REMOVE ?=
-plane-views-plan:
-	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
-
-plane-views-apply:
-	@test "$(PLANE_VIEWS_APPROVED)" = yes || (echo "Writing saved views to Plane needs PLANE_VIEWS_APPROVED=yes (look at plane-views-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py views --apply $(if $(filter yes,$(PLANE_VIEWS_REMOVE)),--remove)
-
-# Offline: the program and repository pages from the documents into .local/plane-pages (and the list to paste).
-plane-pages:
-	$(VENV)/bin/python scripts/plane-pages.py --list
-
-# Optional (scripts/plane_web.py): publish the generated pages; updates only pages carrying its marker, never deletes.
-# PLANE_PAGES_ONLY="HOMEL/handbook": only those pages (the single-page canary of the first live apply);
-# PLANE_PAGES_UPDATE=yes: also replace the content of our changed pages (held otherwise; plane.md "Pages").
-PLANE_WEB_PAGES_FLAGS = $(foreach page,$(PLANE_PAGES_ONLY),--only $(page)) $(if $(filter yes,$(PLANE_PAGES_UPDATE)),--update)
-plane-pages-plan: plane-pages
-	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages $(PLANE_WEB_PAGES_FLAGS)
-
-plane-pages-apply: plane-pages
-	@test "$(PLANE_PAGES_APPROVED)" = yes || (echo "Publishing pages to Plane needs PLANE_PAGES_APPROVED=yes (look at plane-pages-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /plane -- $(VENV)/bin/python scripts/plane_web.py pages --apply $(PLANE_WEB_PAGES_FLAGS)
-
-# The migration of the items created in the program project before the routing (plane.md "Migration"): plan, then
-# apply; appends to services/plane/migration.yaml (commit it). Never deletes: the old item is cancelled and linked.
-# The apply asks Windmill once, at its start: the schedule disabled or absent (404) and no queued or running
-# reconcile job; no override (PLANE_SYNC_LOCAL=1 does not apply), so the Windmill token is always provided.
-PLANE_MIGRATE_REPORT := .local/plane-sync/migrate.json
-plane-migrate-plan:
-	$(call PLANE_SYNC_RUN,,/plane,migrate,--report $(PLANE_MIGRATE_REPORT))
-
-plane-migrate-apply:
-	@test "$(PLANE_MIGRATE_APPROVED)" = yes || (echo "Moving items between Plane projects needs PLANE_MIGRATE_APPROVED=yes (look at plane-migrate-plan first)" >&2; exit 1)
-	$(call PLANE_SYNC_RUN,--apply,/plane /windmill,migrate,--report $(PLANE_MIGRATE_REPORT))
-
-# One broker run now (the systemd user timer runs it every two minutes). Exit 5: another run holds the lock.
-plane-broker:
-	$(PLANE_TASK) --secrets "$(DOKU_SECRETS)" broker
-
-# Installs the broker's systemd user timer on this (the lead's) account: the unit files of services/plane/broker
-# with this checkout's path, then daemon-reload and enable --now. Additive and reversible (guide: "Broker").
-PLANE_BROKER_UNITS := services/plane/broker
-SYSTEMD_USER_DIR ?= $(HOME)/.config/systemd/user
-SYSTEMCTL_USER ?= systemctl --user
-AGENT_WORKER_USER ?= claude-worker
-# The PATH of the broker's unit: where this account keeps the secret store's CLI, then the system directories.
-PLANE_BROKER_PATH ?= $(HOME)/.local/share/mise/shims:$(HOME)/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-plane-broker-install:
-	@test "$$(id -un)" != "$(AGENT_WORKER_USER)" || { echo "The broker runs on the lead's account, never the worker's" >&2; exit 1; }
-	@mkdir -p $(SYSTEMD_USER_DIR)
-	@for unit in plane-broker.service plane-broker.timer; do \
-	  sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@DOKU_SECRETS@|$(DOKU_SECRETS)|g' -e 's|@TOOLS_PATH@|$(PLANE_BROKER_PATH)|g' $(PLANE_BROKER_UNITS)/$$unit > $(SYSTEMD_USER_DIR)/$$unit; done
-	$(SYSTEMCTL_USER) daemon-reload
-	$(SYSTEMCTL_USER) enable --now plane-broker.timer
 
 # ─────────────────────────────────────────────
 # k3s cluster on doku-lab (M004, ADR-011, OpenTofu + Ansible)
@@ -3141,24 +2944,8 @@ openproject-admin-scratch-archive-apply:
 	@[[ "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "Only a scratch hierarchy is archived: OPENPROJECT_PREFIX=scratch-" >&2; exit 1; }
 	$(DOKU_SECRETS) run /openproject -- env OPENPROJECT_SCRATCH_ARCHIVE_APPROVED=$(OPENPROJECT_SCRATCH_ARCHIVE_APPROVED) $(OPENPROJECT_ADMIN) scratch-archive-apply --prefix $(OPENPROJECT_PREFIX)
 
-# The migration of the task records (TASK-095, docs/guides/openproject-migration.md). OPENPROJECT_EXPORT: the newest
-# .local/plane-export/plane-export-*.json (make plane-export); OPENPROJECT_ATTACHMENTS: an attachments manifest, if any;
 # OPENPROJECT_PREFIX=scratch-: the scratch hierarchy (make openproject-structure-apply with the same prefix first).
-# Plan writes .local/openproject/<real|scratch>/manifest.json; verify compares OpenProject with it (exit 2: differences).
-# Runs as the non-administrator service account dokulab-migration: its token is OPENPROJECT_MIGRATION_TOKEN in the
-# secret store at /openproject-migration (never the administrator token; the tool refuses an administrator).
-OPENPROJECT_EXPORT ?= $(lastword $(sort $(wildcard .local/plane-export/plane-export-*.json)))
-OPENPROJECT_ATTACHMENTS ?=
 OPENPROJECT_PREFIX ?=
-OPENPROJECT_MIGRATE_FLAGS ?=
-OPENPROJECT_MIGRATE = env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-migrate.py
-# The export is required (the same file for plan, apply and verify); OPENPROJECT_NO_PLANE_EXPORT=yes only for a scratch run.
-OPENPROJECT_NO_PLANE_EXPORT ?=
-# OPENPROJECT_DECISIONS: a decisions file other than services/openproject/migration-decisions.yaml (scratch run only).
-OPENPROJECT_DECISIONS ?=
-OPENPROJECT_MIGRATE_SOURCES = $(if $(OPENPROJECT_NO_PLANE_EXPORT),--no-plane-export,$(if $(OPENPROJECT_EXPORT),--export $(OPENPROJECT_EXPORT))) \
-  $(if $(OPENPROJECT_ATTACHMENTS),--attachments $(OPENPROJECT_ATTACHMENTS)) $(if $(OPENPROJECT_PREFIX),--prefix $(OPENPROJECT_PREFIX),--plane-sync-report $(PLANE_SYNC_REPORT)) \
-  $(if $(OPENPROJECT_DECISIONS),--decisions $(OPENPROJECT_DECISIONS))
 
 # The permission table (docs/guides/openproject-structure.md "Permission checks"), as the three non-administrator
 # role accounts: OPENPROJECT_LEAD_TOKEN at /openproject-lead, OPENPROJECT_WORKER_TOKEN and OPENPROJECT_READER_TOKEN
@@ -3220,25 +3007,7 @@ openproject-notifications-apply:
 	@test "$(OPENPROJECT_NOTIFICATIONS_APPROVED)" = yes || (echo "Writing the lead's notification settings needs OPENPROJECT_NOTIFICATIONS_APPROVED=yes (look at openproject-notifications-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) notifications --apply
 
-.PHONY: openproject-migrate-check openproject-migrate-plan openproject-migrate-apply openproject-migrate-verify
-
-openproject-migrate-check:
-	$(VENV)/bin/python tests/openproject-migrate.py
-
-openproject-migrate-plan:
-	@[[ -z "$(OPENPROJECT_PREFIX)" || "$(OPENPROJECT_PREFIX)" =~ ^[a-z][a-z0-9]{0,15}-$$ ]] || { echo "OPENPROJECT_PREFIX is like scratch-" >&2; exit 1; }
-	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) plan $(OPENPROJECT_MIGRATE_SOURCES)
-
-# OPENPROJECT_MIGRATE_FLAGS: --limit N (a checkpoint). Differences with Plane are decided in
-# services/openproject/migration-decisions.yaml, never by a flag.
-openproject-migrate-apply:
-	@test "$(OPENPROJECT_MIGRATE_APPROVED)" = yes || (echo "Writing the task records to OpenProject needs OPENPROJECT_MIGRATE_APPROVED=yes (look at openproject-migrate-plan first)" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) apply $(OPENPROJECT_MIGRATE_SOURCES) $(OPENPROJECT_MIGRATE_FLAGS)
-
-openproject-migrate-verify:
-	$(DOKU_SECRETS) run /openproject-migration -- $(OPENPROJECT_MIGRATE) verify $(OPENPROJECT_MIGRATE_SOURCES)
-
-# The durable export of the work packages (TASK-097; it replaces make plane-export from the cutover), read-only:
+# The durable export of the work packages (TASK-097; it replaced Plane's export at the cutover), read-only:
 # the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'
 # digests, to .local/openproject-export/openproject-export-<UTC>.json and .md. As the lead (OPENPROJECT_LEAD_TOKEN at
 # /openproject-lead), or OPENPROJECT_EXPORT_ROLE=reader (OPENPROJECT_READER_TOKEN at /openproject-checks); never the
@@ -3252,163 +3021,6 @@ openproject-export-check:
 openproject-export:
 	@[[ "$(OPENPROJECT_EXPORT_ROLE)" =~ ^(lead|reader)$$ ]] || { echo "OPENPROJECT_EXPORT_ROLE is lead or reader" >&2; exit 1; }
 	$(DOKU_SECRETS) run $(OPENPROJECT_EXPORT_STORE) -- env OPENPROJECT_URL=$(OPENPROJECT_URL) $(VENV)/bin/python scripts/openproject-export.py --as $(OPENPROJECT_EXPORT_ROLE)$(OPENPROJECT_CYCLE_PREFIX)
-
-# ─────────────────────────────────────────────
-# Plane Community Edition (TASK-055): project and work tracking on k3s (services/plane), official chart plane-ce
-# rendered by kustomize with patches, shared PostgreSQL, bundled Valkey, RabbitMQ and MinIO. Installed and kept
-# in sync by Argo CD (services/argocd/apps/plane.yaml). Local Plane accounts only: single sign-on is not in the
-# Community Edition (exception to ADR-017, docs/guides/plane.md).
-# ─────────────────────────────────────────────
-
-# renovate: datasource=helm depName=plane-ce registryUrl=https://helm.plane.so
-PLANE_CHART_VERSION := 1.9.2
-PLANE_REPO := https://helm.plane.so
-PLANE_SECRET_INPUTS := PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD
-# Not secret: names inside the namespace, the same as the chart's.
-PLANE_REDIS_URL := redis://plane-redis.plane.svc.cluster.local:6379/
-PLANE_RABBITMQ_HOST := plane-rabbitmq.plane.svc.cluster.local
-PLANE_DATABASE_HOST := 192.168.0.60:5432
-
-.PHONY: plane-check plane-secrets-init plane-secrets plane-deploy
-
-# No cluster and no secret store: needs helm, kubectl (its kustomize) and the download of the pinned chart from
-# helm.plane.so; renders the kustomization and runs plane-secrets against a stand-in kubectl.
-plane-check:
-	$(VENV)/bin/python tests/plane.py
-
-# Generates the values the store does not hold yet (never replaces one, never prints one). The keys are hexadecimal,
-# so they go into connection strings as they are.
-plane-secrets-init:
-	@test "$(PLANE_SECRETS_INIT_APPROVED)" = yes || (echo "Approve the creation of the missing Plane secrets with PLANE_SECRETS_INIT_APPROVED=yes" >&2; exit 1)
-	scripts/ensure-secrets.py /postgresql PG_APP_PLANE_PASSWORD
-	scripts/ensure-secrets.py /plane PLANE_SECRET_KEY PLANE_LIVE_SERVER_SECRET_KEY PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD
-
-# Writes the Secrets the chart is told to use (services/plane/values.yaml, external_secrets) from the environment
-# only; nothing is printed. The database URL is assembled here: role and database `plane` on the shared
-# PostgreSQL, encrypted (sslmode=require). Object storage (TASK-071, services/plane/object-store.yaml):
-# plane-doc-store always, exactly as before (the bundled MinIO: MinIO, its bucket Job and, on MinIO, Plane read it);
-# plane-garage-store (Plane on Garage, Plane's own key) and plane-objects-mirror (the mirror's read-only key) when
-# their keys are in /plane (written by garage-buckets-apply). While values.yaml points Plane at plane-garage-store both
-# are required, and nothing is applied without them.
-#   scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes
-plane-secrets:
-	@test "$(PLANE_SECRETS_APPROVED)" = yes || (echo "Approve writing the Plane Secrets with PLANE_SECRETS_APPROVED=yes" >&2; exit 1)
-	@for v in $(PLANE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /plane and /postgresql; make plane-secrets-init creates what is missing)" >&2; exit 1; }; done
-	@safe='^[A-Za-z0-9._~-]+$$'; for v in PLANE_MINIO_ROOT_PASSWORD PLANE_RABBITMQ_PASSWORD PG_APP_PLANE_PASSWORD; do \
-	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v goes into a URL: letters, digits and . _ ~ - only (plane-secrets-init generates such values)" >&2; exit 1; }; done
-	@set -euo pipefail; position="$$($(PLANE_OBJECTS) store)"; \
-	  for v in PLANE_UPLOADS_ACCESS_KEY_ID PLANE_UPLOADS_SECRET_ACCESS_KEY PLANE_UPLOADS_READ_ACCESS_KEY_ID PLANE_UPLOADS_READ_SECRET_ACCESS_KEY; do \
-	    case "$$position" in garage*) test -n "$${!v:-}" || { echo "Plane uses Garage (services/plane/values.yaml): set $$v (/plane, garage-buckets-apply)" >&2; exit 1; };; esac; done
-	@kubectl --context doku-lab create namespace plane --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
-	@set -euo pipefail; k="kubectl --context doku-lab -n plane"; written=""; \
-	  doc_store="$$($(PLANE_OBJECTS) secret-env plane-doc-store)"; garage=""; mirror=""; \
-	  if [ -n "$${PLANE_UPLOADS_ACCESS_KEY_ID:-}" ]; then garage="$$($(PLANE_OBJECTS) secret-env plane-garage-store)"; fi; \
-	  if [ -n "$${PLANE_UPLOADS_READ_ACCESS_KEY_ID:-}" ]; then mirror="$$($(PLANE_OBJECTS) secret-env plane-objects-mirror)"; fi; \
-	  $$k create secret generic plane-app-keys --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'SECRET_KEY=%s\nLIVE_SERVER_SECRET_KEY=%s\n' "$$PLANE_SECRET_KEY" "$$PLANE_LIVE_SERVER_SECRET_KEY") \
-	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-app-env --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'DATABASE_URL=postgresql://plane:%s@$(PLANE_DATABASE_HOST)/plane?sslmode=require\nREDIS_URL=$(PLANE_REDIS_URL)\nAMQP_URL=amqp://plane:%s@$(PLANE_RABBITMQ_HOST):5672/\n' \
-	      "$$PG_APP_PLANE_PASSWORD" "$$PLANE_RABBITMQ_PASSWORD") \
-	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-live-env --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'REDIS_URL=$(PLANE_REDIS_URL)\n') \
-	    | $$k apply -f - >/dev/null; \
-	  $$k create secret generic plane-doc-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$doc_store") \
-	    | $$k apply -f - >/dev/null; \
-	  if [ -n "$$garage" ]; then written="$$written plane-garage-store"; \
-	    $$k create secret generic plane-garage-store --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$garage") \
-	      | $$k apply -f - >/dev/null; fi; \
-	  if [ -n "$$mirror" ]; then written="$$written plane-objects-mirror"; \
-	    $$k create secret generic plane-objects-mirror --dry-run=client -o yaml --from-env-file=<(printf '%s\n' "$$mirror") \
-	      | $$k apply -f - >/dev/null; fi; \
-	  $$k create secret generic plane-rabbitmq --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'RABBITMQ_DEFAULT_USER=plane\nRABBITMQ_DEFAULT_PASS=%s\n' "$$PLANE_RABBITMQ_PASSWORD") \
-	    | $$k apply -f - >/dev/null; \
-	  echo "secrets plane-app-keys plane-app-env plane-live-env plane-doc-store plane-rabbitmq$$written applied; Plane's object store: $$($(PLANE_OBJECTS) store)"
-
-# Writes the Secrets, then hands Plane to Argo CD and waits until it is in sync and healthy. The database and its
-# role must exist first (`make postgresql-configure` with PG_APP_PLANE_PASSWORD in the environment).
-#   scripts/secrets.py run /plane /postgresql -- make plane-deploy PLANE_DEPLOY_APPROVED=yes
-plane-deploy:
-	@test "$(PLANE_DEPLOY_APPROVED)" = yes || (echo "Approve the Plane deployment with PLANE_DEPLOY_APPROVED=yes" >&2; exit 1)
-	@$(MAKE) --no-print-directory plane-secrets PLANE_SECRETS_APPROVED=yes
-	kubectl --context doku-lab apply -f services/argocd/apps/plane.yaml
-	$(call ARGOCD_WAIT,plane)
-
-# Plane's attachments between the bundled MinIO and Garage (TASK-071, docs/guides/plane.md "Object storage"):
-# scripts/plane-objects.py with the two stores of services/plane/object-store.yaml. The source is only read (GET and
-# HEAD); nothing is deleted on either side; copy skips what is already identical, so it resumes; verify reads both
-# sides and compares size, SHA-256 and Content-Type, exit 1 on any difference. copy and verify write a report under
-# .local/plane-objects/ (mode 0600). Each command prints its direction and both endpoints first. MinIO is reached
-# through a port-forward:
-#   kubectl --context doku-lab -n plane port-forward svc/plane-minio 9000         (in another shell)
-#   scripts/secrets.py run /plane -- make plane-objects-plan
-#   scripts/secrets.py run /plane -- make plane-objects-copy PLANE_OBJECTS_APPROVED=yes [PLANE_OBJECTS_MISSING_ONLY=yes]
-#     (PLANE_OBJECTS_MISSING_ONLY=yes: only what the destination lacks, for the catch-up towards the live store;
-#      PLANE_OBJECTS_RECHECK=yes: read both sides of same-size objects, to repair what a verify found damaged;
-#      a copy into the store Plane uses, as the working tree's values.yaml names it, is refused unless missing-only or
-#      PLANE_OBJECTS_OVERWRITE_LIVE=yes, which, like the direction, counts only on make's command line)
-#   scripts/secrets.py run /plane -- make plane-objects-verify
-#   scripts/secrets.py run /garage -- make plane-objects-cors-plan
-#   scripts/secrets.py run /garage -- make plane-objects-cors PLANE_OBJECTS_CORS_APPROVED=yes
-# The direction is to-garage unless make's command line says otherwise (the rollback: PLANE_OBJECTS_DIRECTION=to-minio
-# after the target name). A PLANE_OBJECTS_DIRECTION in the environment stops the target: a value left exported must
-# never choose a direction.
-PLANE_OBJECTS := $(VENV)/bin/python scripts/plane-objects.py
-PLANE_OBJECTS_DIRECTION_ARG = $(if $(filter command line,$(origin PLANE_OBJECTS_DIRECTION)),$(PLANE_OBJECTS_DIRECTION),$(if $(filter undefined,$(origin PLANE_OBJECTS_DIRECTION)),to-garage,FROM-ENVIRONMENT))
-PLANE_OBJECTS_DIRECTION_CHECK = @test "$(PLANE_OBJECTS_DIRECTION_ARG)" != FROM-ENVIRONMENT || { echo "PLANE_OBJECTS_DIRECTION is set in the environment: unset it; give the direction on make's command line (make $@ PLANE_OBJECTS_DIRECTION=to-minio)" >&2; exit 1; }
-PLANE_OBJECTS_OVERWRITE_CHECK = @test "$(filter-out undefined command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE))" = "" || { echo "PLANE_OBJECTS_OVERWRITE_LIVE is set in the environment: unset it; give it on make's command line (make $@ PLANE_OBJECTS_OVERWRITE_LIVE=yes)" >&2; exit 1; }
-PLANE_OBJECTS_FLAGS = --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"$(if $(filter yes,$(PLANE_OBJECTS_MISSING_ONLY)), --missing-only)$(if $(filter yes,$(PLANE_OBJECTS_RECHECK)), --recheck)$(if $(and $(filter command line,$(origin PLANE_OBJECTS_OVERWRITE_LIVE)),$(filter yes,$(PLANE_OBJECTS_OVERWRITE_LIVE))), --overwrite-live)
-# The key names each Secret about Plane's object store must hold (scripts/plane-objects.py secret-env writes them;
-# tests/plane-objects.py checks the two lists agree): plane-objects-secrets-check compares names, never values.
-PLANE_OBJECTS_SECRET_KEYS = plane-doc-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,MINIO_ROOT_USER,MINIO_ROOT_PASSWORD,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL \
-  plane-garage-store:FILE_SIZE_LIMIT,AWS_S3_BUCKET_NAME,USE_MINIO,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_S3_ENDPOINT_URL,AWS_REGION \
-  plane-objects-mirror:PLANE_UPLOADS_READ_ACCESS_KEY_ID,PLANE_UPLOADS_READ_SECRET_ACCESS_KEY
-.PHONY: plane-objects-check plane-objects-plan plane-objects-copy plane-objects-verify plane-objects-cors-plan plane-objects-cors \
-  plane-objects-secrets-check plane-objects-mirror-files
-
-plane-objects-check:
-	$(VENV)/bin/python tests/plane-objects.py
-
-plane-objects-plan:
-	$(PLANE_OBJECTS_DIRECTION_CHECK)
-	@$(PLANE_OBJECTS) plan --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
-
-plane-objects-copy:
-	@test "$(PLANE_OBJECTS_APPROVED)" = yes || (echo "Read 'make plane-objects-plan' first, then approve the copy with PLANE_OBJECTS_APPROVED=yes" >&2; exit 1)
-	$(PLANE_OBJECTS_DIRECTION_CHECK)
-	$(PLANE_OBJECTS_OVERWRITE_CHECK)
-	@PLANE_OBJECTS_APPROVED=yes $(PLANE_OBJECTS) copy $(PLANE_OBJECTS_FLAGS)
-
-plane-objects-verify:
-	$(PLANE_OBJECTS_DIRECTION_CHECK)
-	@$(PLANE_OBJECTS) verify --direction "$(PLANE_OBJECTS_DIRECTION_ARG)"
-
-plane-objects-cors-plan:
-	@$(PLANE_OBJECTS) cors-plan; rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
-
-plane-objects-cors:
-	@test "$(PLANE_OBJECTS_CORS_APPROVED)" = yes || (echo "Read 'make plane-objects-cors-plan' first, then approve with PLANE_OBJECTS_CORS_APPROVED=yes" >&2; exit 1)
-	@PLANE_OBJECTS_CORS_APPROVED=yes $(PLANE_OBJECTS) cors
-
-# Read-only: the Secrets the switch to Garage and the two CronJobs read exist in the namespace and hold every expected
-# key (step 9's precondition). A go-template lists the key names of each; no value is ever read out.
-plane-objects-secrets-check:
-	@missing=0; for entry in $(PLANE_OBJECTS_SECRET_KEYS); do \
-	  secret=$${entry%%:*}; \
-	  names=$$(kubectl --context doku-lab -n plane get secret "$$secret" -o go-template='{{range $$name, $$_ := .data}}{{$$name}} {{end}}') \
-	    || { missing=1; continue; }; \
-	  echo "secret/$$secret: $$names"; \
-	  for name in $$(echo "$${entry#*:}" | tr , ' '); do \
-	    case " $$names " in *" $$name "*) ;; *) echo "secret/$$secret has no key $$name" >&2; missing=1;; esac; \
-	  done; \
-	done; \
-	test $$missing -eq 0 || { echo "Missing: run 'scripts/secrets.py run /plane /postgresql -- make plane-secrets PLANE_SECRETS_APPROVED=yes' after garage-buckets-apply" >&2; exit 1; }
-
-# The mirror's scripts are copies under services/plane/mirror (kustomize reads only below services/plane).
-plane-objects-mirror-files:
-	cp scripts/plane-objects.py scripts/garage-selftest.py services/plane/mirror/
 
 # ─────────────────────────────────────────────
 # OpenProject Community Edition (TASK-092): project and work management on k3s (services/openproject), official chart
@@ -3713,7 +3325,7 @@ windmill-deploy:
 
 # Once after the first deployment: replaces the built-in administrator password, creates the workspace and the
 # automation token (stored at /windmill, never printed) and gives the workspace its read-only NetBox access.
-#   scripts/secrets.py run /windmill /netbox /plane -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
+#   scripts/secrets.py run /windmill /netbox -- make windmill-bootstrap WINDMILL_BOOTSTRAP_APPROVED=yes
 windmill-bootstrap:
 	@test "$(WINDMILL_BOOTSTRAP_APPROVED)" = yes || (echo "Approve the Windmill bootstrap with WINDMILL_BOOTSTRAP_APPROVED=yes" >&2; exit 1)
 	$(WINDMILL_ADMIN) bootstrap

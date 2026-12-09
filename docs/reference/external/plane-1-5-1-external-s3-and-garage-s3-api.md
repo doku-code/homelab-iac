@@ -3,7 +3,7 @@ id: REF-plane-external-s3-garage
 title: Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API
 summary: Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses
 type: library-reference
-status: current
+status: archived
 importance: 3
 technology: Plane Community Edition (Django, boto3), Helm chart plane-ce, Garage S3 API
 version: "Plane v1.5.1 (boto3 1.34.96), chart plane-ce 1.9.2, Garage v2.6.0"
@@ -11,14 +11,18 @@ source: https://github.com/makeplane/plane/blob/v1.5.1/apps/api/plane/settings/s
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-08
 tags: [reference, external, plane, garage, s3, minio]
 related_tasks: [TASK-071, TASK-068, TASK-055]
 related_milestones: [M023]
-related_implementations: [services/plane/object-store.yaml, scripts/plane-objects.py, services/plane/patches/minio.yaml, services/plane/mirror/cronjob.yaml, services/garage/buckets.yaml]
+related_implementations: [services/garage/buckets.yaml]
 ---
 
 # Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API
+
+> **Archived (TASK-126).** Plane is decommissioned and its object store with it
+> ([Plane's decommissioning](../../guides/plane-decommissioning.md)); the Garage facts below still describe Garage's
+> S3 API at v2.6.0.
 
 Labels: [verified: source] read in the named source; [observed: project] seen in this repository's own run;
 [inferred]; [unverified].

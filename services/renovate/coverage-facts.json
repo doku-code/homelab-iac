@@ -207,12 +207,6 @@
     "manager": "helm-values"
    },
    {
-    "currentValue": "1.37.0",
-    "depName": "docker.io/library/busybox",
-    "file": "services/plane/values.yaml",
-    "manager": "helm-values"
-   },
-   {
     "currentValue": "discovery.k8s.io/v1",
     "depName": "EndpointSlice",
     "file": "services/authentik/access.yaml",
@@ -351,84 +345,6 @@
     "manager": "kubernetes"
    },
    {
-    "currentValue": "networking.k8s.io/v1",
-    "depName": "NetworkPolicy",
-    "file": "services/plane/access.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "networking.k8s.io/v1",
-    "depName": "NetworkPolicy",
-    "file": "services/plane/access.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "networking.k8s.io/v1",
-    "depName": "NetworkPolicy",
-    "file": "services/plane/access.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "networking.k8s.io/v1",
-    "depName": "NetworkPolicy",
-    "file": "services/plane/access.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "networking.k8s.io/v1",
-    "depName": "NetworkPolicy",
-    "file": "services/plane/access.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
-    "depName": "python",
-    "file": "services/plane/mirror/cronjob.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "batch/v1",
-    "depName": "CronJob",
-    "file": "services/plane/mirror/cronjob.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
-    "depName": "python",
-    "file": "services/plane/mirror/verify.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "batch/v1",
-    "depName": "CronJob",
-    "file": "services/plane/mirror/verify.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "apps/v1",
-    "depName": "StatefulSet",
-    "file": "services/plane/patches/minio.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "apps/v1",
-    "depName": "StatefulSet",
-    "file": "services/plane/patches/rabbitmq.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "apps/v1",
-    "depName": "StatefulSet",
-    "file": "services/plane/patches/redis.yaml",
-    "manager": "kubernetes"
-   },
-   {
-    "currentValue": "apps/v1",
-    "depName": "Deployment",
-    "file": "services/plane/patches/web-caddyfile.yaml",
-    "manager": "kubernetes"
-   },
-   {
     "currentValue": "45.14.1@sha256:31c4c39e707401b3ae8ac0e895040f551bb986c142221de2c472f891a95ce7a7",
     "depName": "ghcr.io/renovatebot/renovate",
     "file": "services/renovate/cronjob.yaml",
@@ -445,12 +361,6 @@
     "depName": "StorageClass",
     "file": "services/storage/storageclass.yaml",
     "manager": "kubernetes"
-   },
-   {
-    "currentValue": "1.9.2",
-    "depName": "plane-ce",
-    "file": "services/plane/kustomization.yaml",
-    "manager": "kustomize"
    },
    {
     "currentValue": "==14.4.0",
@@ -717,15 +627,6 @@
     "updates": [
      "15.0.1 (patch)"
     ]
-   },
-   {
-    "currentValue": "1.9.2",
-    "datasource": "helm",
-    "depName": "plane-ce",
-    "file": "Makefile",
-    "manager": "regex",
-    "skip": "",
-    "updates": []
    },
    {
     "currentValue": "4.0.324",
@@ -1116,15 +1017,6 @@
     "updates": []
    },
    {
-    "currentValue": "==0.3.0",
-    "datasource": "pypi",
-    "depName": "doku-plane",
-    "file": "requirements-doku.txt",
-    "manager": "pip_requirements",
-    "skip": "disabled",
-    "updates": []
-   },
-   {
     "currentValue": "==0.1.0",
     "datasource": "pypi",
     "depName": "doku-secrets",
@@ -1403,48 +1295,6 @@
     "manager": "helm-values",
     "skip": "",
     "updates": []
-   },
-   {
-    "currentValue": "1.9.2",
-    "datasource": "helm",
-    "depName": "plane-ce",
-    "file": "services/plane/kustomization.yaml",
-    "manager": "kustomize",
-    "skip": "",
-    "updates": []
-   },
-   {
-    "currentValue": "3.13.18-alpine",
-    "datasource": "docker",
-    "depName": "python",
-    "file": "services/plane/mirror/cronjob.yaml",
-    "manager": "kubernetes",
-    "skip": "",
-    "updates": [
-     "3.15.2-alpine (minor)"
-    ]
-   },
-   {
-    "currentValue": "3.13.18-alpine",
-    "datasource": "docker",
-    "depName": "python",
-    "file": "services/plane/mirror/verify.yaml",
-    "manager": "kubernetes",
-    "skip": "",
-    "updates": [
-     "3.15.2-alpine (minor)"
-    ]
-   },
-   {
-    "currentValue": "1.37.0",
-    "datasource": "docker",
-    "depName": "docker.io/library/busybox",
-    "file": "services/plane/values.yaml",
-    "manager": "helm-values",
-    "skip": "",
-    "updates": [
-     "1.38.0 (minor)"
-    ]
    },
    {
     "currentValue": "45.14.1",
@@ -1858,31 +1708,6 @@
   "as_of": "2026-12-08T03:36Z",
   "images": [
    {
-    "namespace": "plane",
-    "repository": "artifacts.plane.so/makeplane/plane-admin",
-    "version": "v1.5.1"
-   },
-   {
-    "namespace": "plane",
-    "repository": "artifacts.plane.so/makeplane/plane-backend",
-    "version": "v1.5.1"
-   },
-   {
-    "namespace": "plane",
-    "repository": "artifacts.plane.so/makeplane/plane-frontend",
-    "version": "v1.5.1"
-   },
-   {
-    "namespace": "plane",
-    "repository": "artifacts.plane.so/makeplane/plane-live",
-    "version": "v1.5.1"
-   },
-   {
-    "namespace": "plane",
-    "repository": "artifacts.plane.so/makeplane/plane-space",
-    "version": "v1.5.1"
-   },
-   {
     "namespace": "monitoring",
     "repository": "docker.io/grafana/alloy",
     "version": "v1.22.0"
@@ -1908,19 +1733,9 @@
     "version": "3.13.18-alpine3.24"
    },
    {
-    "namespace": "plane",
-    "repository": "docker.io/library/rabbitmq",
-    "version": "3.13.6-management-alpine"
-   },
-   {
     "namespace": "openproject",
     "repository": "docker.io/openproject/openproject",
     "version": "sha256:8dc8ce665d08"
-   },
-   {
-    "namespace": "plane",
-    "repository": "docker.io/pgsty/silo",
-    "version": "RELEASE.2026-09-16T00-00-00Z"
    },
    {
     "namespace": "kube-system",
@@ -1951,11 +1766,6 @@
     "namespace": "kube-system",
     "repository": "docker.io/rancher/mirrored-metrics-server",
     "version": "v0.9.0"
-   },
-   {
-    "namespace": "plane",
-    "repository": "docker.io/valkey/valkey",
-    "version": "7.2.11-alpine"
    },
    {
     "namespace": "netbox",

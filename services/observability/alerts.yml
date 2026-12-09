@@ -518,53 +518,6 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "No metrics from {{ $labels.job }} for 5 minutes: the Kubernetes alerts built on it cannot fire (docs/guides/alerts.md)"}
-      # Plane's second copy (TASK-071): the hourly Garage -> MinIO mirror (services/plane/mirror/cronjob.yaml). A run
-      # that fails (copy or final verify), and, while it is enabled, a last success older than two runs (two hours,
-      # held 30 minutes) or none at all for two hours. kube-state-metrics' CronJob and Job series. Both CronJobs
-      # exist in either position from integration on: their series missing for an hour (CronJob deleted,
-      # kube-state-metrics not scraped, allow-list regressed) is an alert of its own, or every other rule is silent.
-      - alert: PlaneObjectsMirrorFailed
-        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-mirror-.+"} > 0'
-        for: 1m
-        labels: {severity: warning}
-        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) failed in {{ $labels.job_name }}: an upload may have one copy only"}
-      - alert: PlaneObjectsMirrorStale
-        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"} > 7200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
-        for: 30m
-        labels: {severity: warning}
-        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) last succeeded {{ $value | humanizeDuration }} ago: uploads since have one copy only"}
-      - alert: PlaneObjectsMirrorNeverSucceeded
-        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-mirror"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"} == 0)'
-        for: 2h
-        labels: {severity: warning}
-        annotations: {summary: "Plane's attachment mirror (Garage to MinIO) is enabled and has never succeeded: Plane's attachments have one copy only"}
-      - alert: PlaneObjectsMirrorUnobserved
-        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-mirror"})'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "No series of the CronJob plane/plane-objects-mirror: it is gone or kube-state-metrics does not report it, and the mirror's alerts cannot fire"}
-      # The weekly full read of both copies (services/plane/mirror/verify.yaml): a run that fails, and, while it is
-      # enabled, a last success older than eight days or none at all for eight days (vmalert restarts reset `for`).
-      - alert: PlaneObjectsVerifyFailed
-        expr: 'kube_job_status_failed{namespace="plane", job_name=~"plane-objects-verify-.+"} > 0'
-        for: 1m
-        labels: {severity: warning}
-        annotations: {summary: "The weekly verify of Plane's attachment mirror failed in {{ $labels.job_name }}: MinIO's copy differs from Garage (repair: docs/guides/plane.md)"}
-      - alert: PlaneObjectsVerifyStale
-        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"} > 691200) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "The weekly verify of Plane's attachment mirror last succeeded {{ $value | humanizeDuration }} ago"}
-      - alert: PlaneObjectsVerifyNeverSucceeded
-        expr: 'absent(kube_cronjob_status_last_successful_time{namespace="plane", cronjob="plane-objects-verify"}) and on() (kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"} == 0)'
-        for: 8d
-        labels: {severity: warning}
-        annotations: {summary: "The weekly verify of Plane's attachment mirror is enabled and has not succeeded in eight days"}
-      - alert: PlaneObjectsVerifyUnobserved
-        expr: 'absent(kube_cronjob_spec_suspend{namespace="plane", cronjob="plane-objects-verify"})'
-        for: 1h
-        labels: {severity: warning}
-        annotations: {summary: "No series of the CronJob plane/plane-objects-verify: it is gone or kube-state-metrics does not report it, and the verify's alerts cannot fire"}
       # OpenProject (TASK-092): the web interface is the probe "openproject" (ServiceNotAnswering). What the probe cannot
       # see: the background worker (in-app notifications, exports, attachment processing) stopped while the pages answer,
       # and a seeder run (migrations at each sync) that failed.
@@ -752,10 +705,6 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
-  # Scheduled automation outside Prometheus' reach: the Plane worker broker (systemd user timer on mgmt-control-01,
-  # every 2 minutes) and the Windmill reconciliation f/plane/reconcile (every 15 minutes) push their status to
-  # VictoriaMetrics after each run (homelab_job_*, docs/guides/plane.md "Failure visibility"). last_over_time keeps a
-  # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
   # The documentation portal (TASK-088). The export's lag behind main is the job wiki-publication of the group
   # `automation` below (windmill/f/wiki/freshness). Here: the wiki itself holds what the export published.
   - name: wiki
@@ -777,15 +726,20 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The wiki's metrics endpoint is not scraped: the page-count alert is blind (make wiki-configure turns the endpoint on; check its anonymous access)"}
+  # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
+  # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
+  # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
+  # plane-broker and plane-reconcile left with Plane (TASK-126): their last series would keep both rules firing for a
+  # week, so the rules leave the two names out (a job never pushes under them again).
   - name: automation
     rules:
       - alert: AutomationJobFailing
-        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures[1h])) >= 3'
+        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures{job!~"plane-broker|plane-reconcile"}[1h])) >= 3'
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} failed {{ $value }} runs in a row"}
       - alert: AutomationJobStale
-        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds[7d])) > 1800'
+        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds{job!~"plane-broker|plane-reconcile"}[7d])) > 1800'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}

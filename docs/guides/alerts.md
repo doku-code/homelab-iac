@@ -22,7 +22,7 @@ one message per alert name and severity (`group_by`), a critical one again every
 once a day ([CI runners](ci-runners.md)). `tests/observability.py`
 checks each rule's shape, that every series a rule reads is collected, and the inhibitions. This page covers the
 rules added after the outage of 2026-12-07; the others are described with their service
-([PostgreSQL backups](postgresql-backups.md), [Plane](plane.md), [wiki](wiki.md),
+([PostgreSQL backups](postgresql-backups.md), [wiki](wiki.md),
 [TrueNAS](truenas-metrics-alerts-and-apps-as-files.md), [name resolution](name-resolution-on-guests.md)).
 
 ## The outage of 2026-12-07 and what was missing
@@ -210,14 +210,6 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `WorkloadReplicasUnavailable` | no |
 | `KubernetesMemoryNotN1` | no |
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
-| `PlaneObjectsMirrorFailed` | no |
-| `PlaneObjectsMirrorStale` | no |
-| `PlaneObjectsMirrorNeverSucceeded` | no |
-| `PlaneObjectsMirrorUnobserved` | fires after an hour (its series is absent) |
-| `PlaneObjectsVerifyFailed` | no |
-| `PlaneObjectsVerifyStale` | no |
-| `PlaneObjectsVerifyNeverSucceeded` | no |
-| `PlaneObjectsVerifyUnobserved` | fires after an hour |
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
 | `VolumeAlmostFull` | yes (kubelet) |
@@ -233,11 +225,12 @@ fires for each source.
 ## Other gaps read during the review
 
 - **AutomationJobStale** (`time() - last success > 30 minutes`, last success over seven days) covers the jobs that
-  push: `plane-broker`, `plane-reconcile`, `wiki-publication` (status and success) and `netbox-autosync` (success
+  push: `wiki-publication` (status and success) and `netbox-autosync` (success
   only, from the unit's `ExecStartPost`: a failed run pushes nothing and shows as stale after 30 minutes, two missed
   runs of the 15-minute timer). A job that never ran has no series, and one silent for seven days leaves the window:
   `AutomationJobUnobserved` names the jobs expected to report (the NetBox sync and the wiki publication) and fires in
-  both cases. The Plane jobs are not in it while Plane is being replaced.
+  both cases. Plane's `plane-broker` and `plane-reconcile` left with Plane (TASK-126): `AutomationJobStale` and
+  `AutomationJobFailing` leave the two names out, so their last series cannot keep the rules firing for a week.
 - **PostgreSQL backups and a failover.** The `PostgreSQLBackup*` and `PostgreSQLWAL*` rules take the newest value
   over the members, and only the primary reports archiving (a standby writes no archiver series), so a new archiving
   member or timeline makes none of them fire falsely; after a failover the new primary has no archiver series until

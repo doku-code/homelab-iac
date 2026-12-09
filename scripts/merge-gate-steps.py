@@ -97,12 +97,13 @@ GATE_NETWORK = {
     "inaccessible": ("-/run/dbus", "-/run/cups", "-/run/docker.sock", "-/run/containerd", "-/run/snapd.socket",
                      "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user",
                      "-/run/systemd/resolve/io.systemd.Resolve", "-/run/systemd/resolve/io.systemd.Resolve.Monitor",
-                     "-/srv/agent-work", "-/srv/plane-relay", "-/srv/agent-review"),
+                     "-/srv/agent-work", "-/srv/agent-review"),
 }
 EDGE_LIMIT = ("every name and port on the edge pair's shared address is reachable from the steps unit "
               "(IPAddressAllow= is per address)")
-# Checks (not machine setup) in SKIPS: each is skipped only because the steps unit has no loopback.
-LOOPBACK_SKIPS = {("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release")}
+# Checks (not machine setup) in SKIPS: each is skipped only because the steps unit has no loopback. None since the
+# Plane adapter's contract test left with Plane (TASK-126).
+LOOPBACK_SKIPS: set[tuple[str, str]] = set()
 # The steps unit tells the steps it has no loopback (--unit-network sets it in the unit's environment): tests that
 # start a local server for one case skip that case, and say so, when it is set.
 NO_LOOPBACK_ENV = "MERGE_GATE_NO_LOOPBACK"
@@ -253,12 +254,6 @@ SKIPS = {
     ("validate.yml", "Install pinned kubectl for offline Kustomize rendering",
      "97f16f677f97f5dab7c16ab5a550e2d4aee8dbcfdf316b0e6a8a6fe479407fea"): (
         "installs kubectl into /usr/local/bin; the gate uses the role's verified copy", ("kubectl",)),
-    # The one check the gate does not run: the SDK's fake Plane listens on a loopback port, and the steps unit denies
-    # localhost (a candidate must not reach the workstation's loopback listeners); CI runs it on the push to main.
-    ("validate.yml", "Contract test of the Plane adapter against the pinned doku-plane release",
-     "ad6ee09b639eb88d281e195de9ba8411f7a348cfdc8eeaef1fd7a0dc47a08bd5"): (
-        "needs a loopback port (the SDK's fake Plane), which the steps unit denies; CI runs it on the push to main and "
-        "the lead can run `make plane-contract-check` in the main checkout", ()),
     ("harness-docs-validate.yml", "Check out repository",
      "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"): (_CHECKOUT, ()),
     ("harness-docs-validate.yml", "Install Python",

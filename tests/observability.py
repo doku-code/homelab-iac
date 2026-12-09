@@ -1478,19 +1478,12 @@ def charts_and_collectors():
         else:
             assert any(re.fullmatch(regex, name) for regex in kubelet_keep), f"{name} is dropped by the kubelet allow-lists"
     assert all(panel["datasource"]["uid"] in ("prometheus", "loki") for panel in dashboard["panels"] if panel["type"] != "row")
-    # Plane's mirror and its weekly verify (TASK-071): a failed run, staleness, never a success, and the series of each
-    # CronJob missing for an hour (else every other rule is silent); all from series the kube-state-metrics allow-list keeps.
-    plane = {r["alert"]: r for r in rules if r["alert"].startswith("PlaneObjects")}
-    assert sorted(plane) == sorted(f"PlaneObjects{job}{kind}" for job in ("Mirror", "Verify")
-                                   for kind in ("Failed", "Stale", "NeverSucceeded", "Unobserved")), sorted(plane)
-    for job, cronjob in (("Mirror", "plane-objects-mirror"), ("Verify", "plane-objects-verify")):
-        unobserved = plane[f"PlaneObjects{job}Unobserved"]
-        assert unobserved["expr"] == f'absent(kube_cronjob_spec_suspend{{namespace="plane", cronjob="{cronjob}"}})' and unobserved["for"] == "1h"
-        assert f'job_name=~"{cronjob}-.+"' in plane[f"PlaneObjects{job}Failed"]["expr"]
-    assert "> 691200)" in plane["PlaneObjectsVerifyStale"]["expr"] and plane["PlaneObjectsVerifyNeverSucceeded"]["for"] == "8d"
-    plane_metrics = {m for r in plane.values() for m in re.findall(r"\bkube_[a-z_]+", r["expr"])}
-    assert plane_metrics == {"kube_job_status_failed", "kube_cronjob_status_last_successful_time", "kube_cronjob_spec_suspend"}
-    assert plane_metrics <= ksm_allowed, sorted(plane_metrics - ksm_allowed)
+    # Plane's mirror alerts left with Plane (TASK-126): no rule names its namespace any more.
+    assert not [r["alert"] for r in rules if r["alert"].startswith("Plane") or 'namespace="plane"' in r["expr"]]
+    # The two retired jobs cannot keep the automation rules firing for the week their last series stays visible.
+    for name in ("AutomationJobFailing", "AutomationJobStale"):
+        (expr,) = [r["expr"] for r in rules if r["alert"] == name]
+        assert '{job!~"plane-broker|plane-reconcile"}' in expr, (name, expr)
     # The Proxmox hosts: the agent adds the hardware sensors there and nowhere else; the dashboard and the four
     # rules only ask for what those collectors give, and the ingest route lets the five hosts in.
     assert defaults["alloy_agent_hardware"] is False and defaults["alloy_agent_hardware_collectors"] == ["hwmon"]

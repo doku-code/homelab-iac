@@ -299,28 +299,12 @@ def check_fetch():
         install_stubs(stubs)
         area = tmp / "area"
         area.mkdir()
-        # prepare needs the Plane relay as the role makes it: a copy of the helper with its two fixed relay lines
-        # pointed at a temporary relay owned by the test's uid (as tests/plane-broker.py does).
-        relay = tmp / "relay"
-        for path, mode in ((relay, 0o755), (relay / "spool", 0o2750), (relay / "mirror", 0o2750)):
-            path.mkdir()
-            os.chmod(path, mode)
-        (relay / "lead-uid").write_text(f"{os.getuid()}\n")
-        os.chmod(relay / "lead-uid", 0o644)
+        # A copy of the helper (Plane's relay left with Plane, TASK-126: prepare needs nothing outside the work area).
         script = tmp / "scripts/agent-worker.sh"
         script.parent.mkdir()
         original = (ROOT / "scripts/agent-worker.sh").read_text()
-        # The copy reads the cutover switch beside itself (TASK-097). The rows below test the Plane interface prepare
-        # creates while Plane takes writes: the copy's switch says so, whatever the committed file says (disabled since
-        # the cutover; with the committed copy these rows failed the first gate of that one-line change). The other
-        # value has its own rows at the end.
-        (tmp / "services/plane").mkdir(parents=True)
-        assert sum(line.startswith("writes:") for line in (ROOT / "services/plane/projects.yaml").read_text().splitlines()) == 1
-        switch = tmp / "services/plane/projects.yaml"
-        switch.write_text("writes: enabled\n")
-        fixed = "\nRELAY=/srv/plane-relay\nRELAY_OWNER=0\n"
-        assert fixed in original
-        script.write_text(original.replace(fixed, f"\nRELAY={relay}\nRELAY_OWNER={os.getuid()}\n"))
+        assert not [w for w in ("plane-relay", "plane_event", "plane-task", ".plane/", "projects.yaml") if w in original]
+        script.write_text(original)
         script.chmod(0o755)
         group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
         env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
@@ -354,8 +338,10 @@ def check_fetch():
         result = helper("prepare", "one", str(lead))
         assert result.returncode == 0, result
         clone = area / "one"
-        assert (clone / ".plane/slug").read_text() == "one\n" and (relay / "spool/one").is_dir()
-        assert git("status", "--porcelain", cwd=clone) == "", ".plane/ is excluded in the clone"
+        assert not (clone / ".plane").exists() and git("status", "--porcelain", cwd=clone) == ""
+        for args in (("start", "one", "brief", "--task", "TASK-1"), ("remove", "one", "--task=TASK-1")):
+            result = helper(*args)
+            assert result.returncode == 2 and "--task left with Plane" in result.stderr and clone.is_dir(), result
         assert git("remote", cwd=clone) == "" and git("config", "core.sharedRepository", cwd=clone) == "group"
         (clone / "b.txt").write_text("b\n")
         git("add", "-A", cwd=clone)
@@ -420,16 +406,12 @@ def check_fetch():
         assert git("rev-parse", "refs/remotes/worker/one", cwd=lead) == worker_head
         (tmp / "junk").unlink()
         check_lead_writes(script, env, area, lead, tmp)
-        # After the cutover (`writes: disabled`, and any value that is not exactly `enabled`: fail closed): prepare makes
-        # the clone and no Plane interface: no slug file, no spool directory, and it does not need the relay.
-        for value, slug in (("writes: disabled\n", "after-cutover"), ("writes: 'enabled'\n", "quoted"), ("", "absent")):
-            switch.write_text(value)
-            result = helper("prepare", slug, str(lead))
-            assert result.returncode == 0, (value, result)
-            assert (area / slug / ".git").is_dir() and not (area / slug / ".plane").exists(), value
-            assert not (relay / "spool" / slug).exists(), value
-            assert ".plane" not in (area / slug / ".git/info/exclude").read_text(), value
-        switch.write_text("writes: enabled\n")
+        # Plane is decommissioned (TASK-126): prepare makes the clone and no Plane interface (no slug file, nothing
+        # Plane's in the clone's exclude list).
+        result = helper("prepare", "no-plane", str(lead))
+        assert result.returncode == 0, result
+        assert (area / "no-plane" / ".git").is_dir() and not (area / "no-plane" / ".plane").exists()
+        assert ".plane" not in (area / "no-plane" / ".git/info/exclude").read_text()
 
 
 def check_lead_writes(script, env, area, lead, tmp):
@@ -518,16 +500,19 @@ def check_role_check_mode():
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
     assert "agent_worker_account_exists" in tasks["Require no privileged group and no sudo right"]["when"]
     assert "agent_worker_account_exists" in tasks["Find the worker's declared tools that are not installed yet"]["when"]
-    # The Plane relay (TASK-056): its lookup is a read that runs in check mode, before the task that consumes it; the
-    # relay's file and copy tasks are check-mode aware themselves and stay unguarded, so --check reports them.
-    names = [t["name"] for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())]
-    relay_read, relay_uid = "Look up the lead's uid for the Plane relay", "Record the lead's uid in the Plane relay"
-    assert relay_read in seen and names.index(relay_read) < names.index(relay_uid)
-    for name in (relay_uid, "Create the Plane relay root (root's, outside the work area)",
-                 "Create the Plane spool root and mirror (the lead's, closed to the workers)"):
-        assert "when" not in tasks[name] and "check_mode" not in tasks[name], name
-    # The gate's tasks come after the relay: their getent lookups replace getent_passwd, which the relay consumes.
-    assert names.index(relay_uid) < names.index("Set up the merge gate's account, directories and pinned tools (TASK-064)")
+    # Plane's relay and broker units left with Plane (TASK-126): the role only removes them, one fixed path each, and
+    # creates nothing of Plane's any more.
+    removals = {"Remove the lead's Plane broker units (the timer was stopped by hand first)":
+                [f"/home/{{{{ agent_worker_lead }}}}/.config/systemd/user/{{{{ item }}}}"],
+                "Remove the Plane relay (spool, mirror, lead-uid)": ["/srv/plane-relay"],
+                "Remove the former Plane spool and mirror from the work area": ["{{ agent_worker_root }}/{{ item }}"]}
+    for name, (path,) in removals.items():
+        assert tasks[name]["ansible.builtin.file"] == {"path": path, "state": "absent"}, name
+    assert tasks["Remove the lead's Plane broker units (the timer was stopped by hand first)"]["loop"] == [
+        "timers.target.wants/plane-broker.timer", "plane-broker.timer", "plane-broker.service"]
+    assert "agent_worker_relay_root" not in (ROLE / "defaults/main.yml").read_text(), "the relay's path is a literal"
+    plane_tasks = [n for n in tasks if "plane" in n.lower() or "relay" in n.lower()]
+    assert sorted(plane_tasks) == sorted(removals), plane_tasks
 
 
 def check_budget():

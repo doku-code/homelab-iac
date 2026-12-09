@@ -4,28 +4,16 @@
 # as the worker and never the other way round.
 #
 #   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
-#   agent-worker.sh start <slug> <brief-file> [--task TASK-x]  start a background Claude session there
+#   agent-worker.sh start <slug> <brief-file>                  start a background Claude session there
 #   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
 #   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
 #   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
 #                                                              (through a bundle the worker writes: the lead's git
 #                                                              never reads a clone)
-#   agent-worker.sh stop <slug> | remove <slug> [--task TASK-x]  stop the session / delete the clone (the spool stays)
+#   agent-worker.sh stop <slug> | remove <slug>                stop the session / delete the clone
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
 #                                                              executable option, does not parse, or .git is a file
-#
-# With --task, start reports `assign` and stop/remove report `release` to Plane (scripts/plane-task.py, key from
-# Phase /plane through doku-secrets). A Plane failure never fails the worker command: the event is queued in
-# .local/plane-sync/pending.jsonl and a warning is printed.
-#
-# prepare also creates the Plane worker interface (docs/guides/plane.md "Worker operations"): the slug's directory
-# /srv/plane-relay/spool/<slug>/ (the lead's, group agent-work, 2770: the worker appends its outbox, the lead's broker
-# publishes inbox, rejected and status 0640) and <clone>/.plane/slug (git-ignored), from which the worker's commands
-# learn the slug. The relay lives outside the work area and only the agent_worker role creates it: the relay root
-# root's 0755 with lead-uid (the lead's uid), the spool root and the mirror the lead's, 2750 in the work group.
-# prepare refuses any other layout before it clones anything. With services/plane/projects.yaml `writes: disabled`
-# (the cutover to OpenProject, TASK-097) prepare creates no Plane interface and checks no relay.
 #
 # Every command run as the worker runs in a scope of the slice dokulab-workers.slice (TASK-118: the workstation's
 # execution budget, its CPU quota, weights and memory from the agent_worker role): `sudo -n systemd-run --scope
@@ -33,8 +21,6 @@
 # with one line naming the role (no silent run outside the budget); probe also checks that a worker command's cgroup is
 # inside the slice, and so is every running process of the worker's (its sessions).
 set -euo pipefail
-# Nothing this script starts needs the Plane key or an event spec (plane_event fetches the key itself).
-unset PLANE_API_KEY PLANE_TASK_SPEC PLANE_TASK_CHILD
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
 ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
@@ -47,11 +33,6 @@ SLICE=${AGENT_WORKER_SLICE:-dokulab-workers.slice}
 SLICE_CGROUP="" _part=""
 for _word in $(tr '-' ' ' <<<"${SLICE%.slice}"); do _part+=${_part:+-}$_word; SLICE_CGROUP+="/$_part.slice"; done
 unset _part _word
-# The Plane relay: fixed, never from the environment (tests/plane-broker.py runs a copy with these two lines changed).
-RELAY=/srv/plane-relay
-RELAY_OWNER=0
-SPOOL=$RELAY/spool
-MIRROR=$RELAY/mirror
 umask 007
 # A lead session started before it joined the work group does not have it yet: re-run with it.
 if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
@@ -173,64 +154,21 @@ rows = [r for r in json.load(sys.stdin) if r.get("name") == name]
 print(rows[-1]["sessionId"] if rows else "")' "$1"
 }
 
-# plane_writes: enabled or disabled, the cutover switch (TASK-097, ADR-030) of services/plane/projects.yaml (the file
-# PLANE_PROJECTS_CONFIG names in the offline tests). After the cutover a worker gets no Plane interface: its assignment
-# is the lead's brief, its report goes to the lead (docs/guides/agent-worker-rules.md).
-# Fail closed: only exactly one line `writes: enabled` is enabled; any other value (quoted, commented, misspelled),
-# no line or two lines count as disabled.
-plane_writes() {
-  local config=${PLANE_PROJECTS_CONFIG:-$REPO/services/plane/projects.yaml} lines
-  [[ -f $config && -r $config ]] || die "$config cannot be read"
-  lines=$(grep -cE '^writes:' "$config" || true)
-  if [[ $lines == 1 ]] && grep -qE '^writes:[[:space:]]*enabled[[:space:]]*$' "$config"; then echo enabled; else echo disabled; fi
-}
-
-# plane_event <event> <TASK> [args]: report an orchestration event to Plane; never fails the caller.
-plane_event() {
-  local py=${PLANE_TASK_PYTHON:-$REPO/.venv/bin/python} rc=0
-  local secrets=${DOKU_SECRETS:-$REPO/.venv/bin/doku-secrets --config $REPO/doku-secrets.toml --store-file $REPO/.local/secret-store}
-  "$py" "$REPO/scripts/plane-task.py" --secrets "$secrets" "$@" >/dev/null || rc=$?
-  if [[ $rc -ne 0 ]]; then
-    echo "agent-worker: warning: Plane event '$1 $2' not applied (plane-task exit $rc); the worker command is unaffected" >&2
-  fi
-  return 0
-}
-
 cmd=${1:-}; shift || true
-TASK=""
-if [[ $cmd =~ ^(start|stop|remove)$ ]]; then
-  rest=()
-  while (($#)); do
-    case $1 in
-      --task) TASK=${2:-}; shift 2 || shift ;;
-      --task=*) TASK=${1#--task=}; shift ;;
-      *) rest+=("$1"); shift ;;
-    esac
-  done
-  set -- ${rest[@]+"${rest[@]}"}
-  [[ -z $TASK || $TASK =~ ^TASK-[0-9]+$ ]] || die "--task needs a task id (TASK-<n>), not '$TASK'"
-fi
+# --task reported events to Plane, which is decommissioned (TASK-126): refused, so a stale call does not pass it on
+# as a slug or a brief.
+for _arg in "$@"; do
+  [[ ! $cmd =~ ^(start|stop|remove)$ || ( $_arg != --task && $_arg != --task=* ) ]] || die "--task left with Plane (TASK-126): the work package's assignment is the lead's comment in OpenProject"
+done
+unset _arg
 [[ ! $cmd =~ ^(start|send|list|wait|logs|fetch|stop|remove|probe)$ ]] || need_slice
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"
-    plane=$(plane_writes)
-    # The relay as the agent_worker role makes it, or nothing: the root root's 0755 with lead-uid naming this account;
-    # the spool root and the mirror the lead's, 2750 in the work group; no link anywhere (the broker refuses them too).
-    [[ $plane == disabled ]] || [[ ! -L $RELAY && -d $RELAY && $(stat -c '%u %a' "$RELAY") == "$RELAY_OWNER 755" ]] \
-      || die "$RELAY must be root's directory with mode 0755, not a link (apply the agent_worker role)"
-    [[ $plane == disabled ]] || [[ ! -L $RELAY/lead-uid && -f $RELAY/lead-uid && $(stat -c '%u %a' "$RELAY/lead-uid") == "$RELAY_OWNER 644" \
-       && $(cat "$RELAY/lead-uid") == "$(id -u)" ]] \
-      || die "$RELAY/lead-uid must be root's, mode 0644, naming this account's uid $(id -u) (apply the agent_worker role)"
-    for root in "$SPOOL" "$MIRROR"; do
-      [[ $plane == disabled ]] && break
-      [[ ! -L $root && -d $root && -O $root && $(stat -c '%a %G' "$root") == "2750 $GROUP" ]] \
-        || die "$root must be the lead's directory, group $GROUP, mode 2750, not a link (apply the agent_worker role)"
-    done
     # mkdir is atomic and refuses an existing entry, a symlink included: nothing a worker pre-created in the work area
-    # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call and the
-    # Plane interface are done; only then is it shared with the group. The clone points at the lead's checkout; the
+    # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call is
+    # done; only then is it shared with the group. The clone points at the lead's checkout; the
     # worker cannot read it, and must not push anywhere: no origin.
     mkdir -m 0700 -- "$dir" 2>/dev/null || die "$dir exists or cannot be created: refusing"
     short=$(umask 077
@@ -238,15 +176,7 @@ case "$cmd" in
             lead_git -C "$dir" checkout --quiet -b "task/$slug" "$base"
             lead_git -C "$dir" remote remove origin
             lead_git -C "$dir" config core.sharedRepository group
-            # The Plane worker interface: the slug for the worker's commands, git-ignored in the clone (none after
-            # the cutover).
-            if [[ $plane == enabled ]]; then
-              mkdir "$dir/.plane"; printf '%s\n' "$slug" > "$dir/.plane/slug"
-              printf '.plane/\n' >> "$dir/.git/info/exclude"
-            fi
             lead_git -C "$dir" rev-parse --short HEAD)
-    # The spool (the worker's outbox, the broker's inbox) outlives the clone.
-    [[ $plane == disabled || -d $SPOOL/$slug ]] || install -d -m 2770 -g "$GROUP" "$SPOOL/$slug"
     # Share the clone: the contents while the top is still 0700 (no other account can enter it, so nothing changes
     # under the walk; links are never followed), then the top directory itself, last.
     find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +
@@ -263,13 +193,6 @@ case "$cmd" in
     # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
     (( $(wc -c < "$brief") < 120000 )) || die "$brief is larger than 120 kB: a brief is passed as one argument; shorten it or point to a file in the clone"
     as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$slug' --permission-mode auto \"\$brief\" </dev/null" < "$brief"
-    if [[ -n $TASK ]]; then
-      # The branch comes from the worker's git (the lead's never reads a clone) and is only reported if it is a
-      # plain branch name; anything else reports the branch prepare created.
-      branch=$(worker_git -C "$dir" branch --show-current 2>/dev/null || true)
-      [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] || branch="task/$slug"
-      plane_event assign "$TASK" --agent "$slug" --branch "$branch"
-    fi
     ;;
   send)
     slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
@@ -350,7 +273,6 @@ case "$cmd" in
   stop|remove)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
-    # remove keeps the slug's spool (outbox, relayed, rejected, inbox): the record of what the worker reported.
     if [[ $cmd == remove ]]; then
       dir=$ROOT/$slug
       if [[ -d $dir && ! -L $dir ]]; then
@@ -362,7 +284,6 @@ case "$cmd" in
       # Files of the former start/send, if any: unlink only, never followed.
       rm -f -- "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md" 2>/dev/null || true
     fi
-    if [[ -n $TASK ]]; then plane_event release "$TASK" --agent "$slug"; fi
     ;;
   probe)
     fails=0

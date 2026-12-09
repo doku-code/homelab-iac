@@ -7,7 +7,7 @@
   store-key <key>    write an existing key's secret to its store path again (after a failed write, or a new store)
 
 A bucket that declares `quota` or `cors` gets exactly that setting through UpdateBucket (TASK-092); a bucket that
-declares neither is never updated, whatever Garage holds for it (Plane's CORS rule is put by plane-objects.py).
+declares neither is never updated, whatever Garage holds for it.
 
 Never deletes a bucket or a key, never revokes a permission, never changes a layout that exists: those are listed
 as "left alone" and done by hand (docs/guides/garage.md). Secrets are never printed.
@@ -85,7 +85,7 @@ def load(path=CONFIG):
         if not KEY_NAME.fullmatch(name):
             problems.append(f"key {name}: lower-case letters, digits and '-' only")
         if not STORE_PATH.fullmatch(str((key or {}).get("store"))):
-            problems.append(f"key {name}: store must be a store path such as /plane")
+            problems.append(f"key {name}: store must be a store path such as /openproject")
     for name, bucket in buckets.items():
         if not BUCKET_NAME.fullmatch(name) or ".." in name:
             problems.append(f"bucket {name}: not a valid bucket name")

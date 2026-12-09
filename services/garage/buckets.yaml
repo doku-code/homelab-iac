@@ -24,15 +24,11 @@ keys:
   # that key A is refused on bucket B.
   garage-selftest-a: {store: /garage-selftest}
   garage-selftest-b: {store: /garage-selftest}
-  # Plane's attachments and uploads (TASK-071), three keys on the one bucket plane-uploads, none of them with another
-  # grant. No runtime key is owner: an owner key can change the bucket's CORS, website and lifecycle settings and
-  # delete the bucket once empty, and a lifecycle rule is a second way to delete every object.
-  #   plane-uploads        Plane's own (api, worker, beat-worker; the migration's writes): read, write
-  #   plane-uploads-read   the mirror to MinIO, the migration's reads and the backups: read
-  #   plane-uploads-admin  the CORS rule only (`make plane-objects-cors`), in /garage, never in a workload: owner
-  plane-uploads: {store: /plane}
-  plane-uploads-read: {store: /plane}
-  plane-uploads-admin: {store: /garage}
+  # No runtime key is owner: an owner key can change a bucket's CORS, website and lifecycle settings and delete the
+  # bucket once empty, and a lifecycle rule is a second way to delete every object. An admin key `<bucket>-admin`
+  # (owner alone, in /garage, never in a workload) is the only exception (docs/guides/garage.md).
+  # Plane's bucket plane-uploads and its keys plane-uploads, -read and -admin left this file with Plane (TASK-126): the
+  # tool never deletes, so Garage keeps them ("left alone") until the decommissioning's step D6 removes them by hand.
   # OpenProject's attachments (TASK-092): one key, read and write on its bucket, nothing else. The bucket's CORS rule
   # and quota are set through the admin API (below), so no owner key exists for it.
   openproject-attachments: {store: /openproject}
@@ -52,13 +48,6 @@ buckets:
   garage-selftest-b:
     grants:
       garage-selftest-b: [read, write]
-  # Plane (TASK-071, docs/guides/plane.md "Object storage"). Final before the first apply: garage-buckets.py never
-  # revokes a permission, so a grant given here stays until someone removes it by hand.
-  plane-uploads:
-    grants:
-      plane-uploads: [read, write]
-      plane-uploads-read: [read]
-      plane-uploads-admin: [owner]
   # OpenProject (TASK-092, docs/guides/openproject.md). Objects under uploads/; downloads are presigned URLs the
   # browser opens at s3.doku-lab.net, hence the CORS rule: GET and HEAD, from OpenProject's own origin only (uploads
   # go through OpenProject, direct uploads are off). Quota 20 GiB (TASK-092): attachments of a few people and the

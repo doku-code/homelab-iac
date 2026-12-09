@@ -3,7 +3,7 @@
 (scripts/job_metrics.py), offline against loopback HTTP servers.
 
 The callers keep their own tests (tests/netbox.py, disposable-vm.py, mgmt-control.py, pbs.py, media-audit.py,
-ci-runner.py, plane-broker.py); this file covers the shared modules, the two callers that wrap the reader's errors, and
+ci-runner.py); this file covers the shared modules, the two callers that wrap the reader's errors, and
 that VictoriaMetrics' address has one definition. tests/collection-adoption.py stops new copies from appearing.
 
 The merge gate's steps unit denies loopback: there the checks without a listener still run (the reader's code,
@@ -222,17 +222,16 @@ def metrics():
 
 
 def one_address():
-    """VictoriaMetrics' address is written once in scripts/; Windmill's two scripts carry a copy that must equal it."""
+    """VictoriaMetrics' address is written once in scripts/; Windmill's script carries a copy that must equal it."""
     literal = job_metrics.VICTORIAMETRICS_URL.removeprefix("http://")
     holders = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if literal in p.read_text())
     assert holders == ["job_metrics.py"], holders
-    for script in ("windmill/f/plane/reconcile.py", "windmill/f/wiki/freshness.py"):
+    for script in ("windmill/f/wiki/freshness.py",):
         tree = ast.parse((ROOT / script).read_text())
         (value,) = [node.value.value for node in tree.body if isinstance(node, ast.Assign)
                     and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["METRICS_URL"]]
         assert value == job_metrics.IMPORT_URL, script
     assert "job_metrics.VICTORIAMETRICS_URL" in (ROOT / "scripts/disposable-vm.py").read_text()
-    assert load("plane_broker_shared", "scripts/plane_broker.py").METRICS_URL == job_metrics.IMPORT_URL
 
 
 def main():

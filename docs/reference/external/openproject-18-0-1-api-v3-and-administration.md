@@ -11,12 +11,12 @@ source: https://github.com/opf/openproject/tree/v18.0.1/docs/api/apiv3
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 tags: [reference, external, openproject, api]
 related: [GUIDE-openproject-structure, ADR-022, ARCH-dokulab-program]
 related_tasks: []
 related_milestones: []
-related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, scripts/openproject_checklist.py, scripts/openproject-migrate.py, services/openproject/permissions-18.0.1.yaml, tests/fixtures/openproject/fake_openproject.py, scripts/openproject_mcp.py]
+related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, scripts/openproject_checklist.py, services/openproject/permissions-18.0.1.yaml, tests/fixtures/openproject/fake_openproject.py, scripts/openproject_mcp.py]
 ---
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration

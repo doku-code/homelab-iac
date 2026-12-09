@@ -68,7 +68,6 @@ PINS = {
     "cert-manager": ("INGRESS_CERT_MANAGER_REPO", "INGRESS_CERT_MANAGER_CHART"),
     "csi-driver-nfs": ("STORAGE_CSI_REPO", "STORAGE_CSI_CHART_VERSION"),
     "windmill": ("WINDMILL_K3S_REPO", "WINDMILL_K3S_CHART_VERSION"),
-    "plane": ("PLANE_REPO", "PLANE_CHART_VERSION"),
     "openproject": ("OPENPROJECT_REPO", "OPENPROJECT_CHART_VERSION"),
 }
 
@@ -123,7 +122,7 @@ def access_and_applications(registries):
     assert registries is None or oci == registries, "every OCI chart registry of a project is declared to Argo CD"
 
     applications = sorted((DIR / "apps").glob("*.yaml"))
-    assert {p.stem for p in applications} == {"netbox", "headlamp", "monitoring", "ingress", "storage", "windmill", "authentik", "homepage", "wiki", "plane", "renovate", "openproject", "scheduling"}
+    assert {p.stem for p in applications} == {"netbox", "headlamp", "monitoring", "ingress", "storage", "windmill", "authentik", "homepage", "wiki", "renovate", "openproject", "scheduling"}
     used_repos, used_namespaces = set(), set()
     for path in applications:
         (application,) = [d for d in yaml.safe_load_all(path.read_text()) if d]

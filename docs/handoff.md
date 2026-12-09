@@ -22,7 +22,7 @@ Update this page when the current work changes; Git keeps the history.
 [runbook](guides/openproject-cutover-runbook.md)): the lead starts from `make openproject-cycle`
 ([orchestration guide](guides/engineering-orchestration.md#the-cycle-on-openproject)). The records in `tasks/` and
 `milestones/` are history: `harness status`, injected at session start, shows them as they stood at the cutover.
-Plane is kept but takes no writes.
+Plane is decommissioned ([TASK-126](guides/plane-decommissioning.md)).
 
 ## How we work (operator preference)
 
@@ -110,8 +110,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 
 - **M025, the cutover to OpenProject** ([TASK-097](../tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)):
   the work packages, their state and the next work are in OpenProject. Still to do there: the demonstration with two
-  workers ([checklist](guides/openproject-cutover-runbook.md#the-demonstration-checklist-acceptance-criterion-3)) and
-  Plane's retirement (TASK-098). Rollback: [runbook](guides/openproject-cutover-runbook.md#rollback).
+  workers ([checklist](guides/openproject-cutover-runbook.md#the-demonstration-checklist-acceptance-criterion-3)); Plane is
+  decommissioned (2026-12-09, [record](guides/plane-decommissioning.md), TASK-126).
 
 - **M001 completed** 2026-11-17: Thincast two-stage login confirmed by the operator (TASK-009).
 - **M002 completed**: cluster formed by the operator, audited read-only.

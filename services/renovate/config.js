@@ -16,7 +16,6 @@ module.exports = {
     'Homelab/homelab-iac',
     'doku-automation/doku-secrets-sdk',
     'doku-automation/doku-netbox-sdk',
-    'doku-automation/doku-plane-sdk',
     'doku-platform/renovate-config',
   ],
   onboarding: true,

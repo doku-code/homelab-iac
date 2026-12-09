@@ -3,7 +3,7 @@
 # network, DNS, Traefik, kube-vip and the storage drivers keep.
 #
 # doku-medium is the cluster's default: a pod created without a class gets it (Kubernetes has no per-namespace
-# default). That is how the charts without a priorityClassName value run (OpenProject, Windmill, Wiki.js, Plane), and
+# default). That is how the charts without a priorityClassName value run (OpenProject, Windmill, Wiki.js), and
 # k3s' own helper pods too; without a default they would get 0, below doku-low, and be preempted first. The default
 # applies to pods created after this class exists. tests/k3s-cluster.py holds the list of who names which class.
 #
@@ -26,7 +26,7 @@ value: 10000
 globalDefault: true
 description: >-
   Named by NetBox, Homepage, the in-cluster monitoring and Hubble; the default of every pod that names no class
-  (OpenProject, Windmill, Wiki.js, Plane's chart, k3s' helper pods). May preempt the lowest class.
+  (OpenProject, Windmill, Wiki.js, k3s' helper pods). May preempt the lowest class.
 ---
 # preemptionPolicy Never: a pending pod of this class waits for room and never pushes another pod out.
 apiVersion: scheduling.k8s.io/v1
@@ -37,5 +37,5 @@ value: 1000
 globalDefault: false
 preemptionPolicy: Never
 description: >-
-  Named by the Renovate jobs, Headlamp and Plane's mirror CronJobs: what can wait. Never preempts; evicted before
+  Named by the Renovate jobs and Headlamp: what can wait. Never preempts; evicted before
   the other two classes under memory pressure.
