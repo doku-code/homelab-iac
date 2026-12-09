@@ -1120,7 +1120,11 @@ def make_guards():
         assert refused.returncode != 0 and secret in refused.stderr, (target, refused.stderr)
     # Publication: its registration is required only when it is turned on; anything but enabled|disabled is refused.
     no_publish = {**clean, **{k: v for k, v in synthetic(ALL).items() if k not in PUBLISH}}
+    # With the interim placement (the default) publication is refused outright: public registrations are on the runner.
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=enabled"],
+                             cwd=ROOT, capture_output=True, text=True, env=no_publish)
+    assert refused.returncode != 0 and "No publication beside the public registrations" in refused.stderr, refused.stderr
+    refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=enabled", "CI_RUNNER_INTERIM=no"],
                              cwd=ROOT, capture_output=True, text=True, env=no_publish)
     assert refused.returncode != 0 and "PUBLISH_HOMELAB_IAC_CONNECTION_UUID" in refused.stderr and "/forgejo-runner/publish" in refused.stderr, refused.stderr
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=yes"],
