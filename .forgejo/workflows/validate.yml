@@ -432,12 +432,11 @@ jobs:
           .venv/bin/python tests/headlamp.py
           .venv/bin/python tests/ingress.py
 
-      - name: Test the workstation and Tailscale helper scripts and the program board offline
+      - name: Test the workstation and Tailscale helper scripts offline
         run: |
           set -euo pipefail
           .venv/bin/python tests/tailscale-auth.py
           .venv/bin/python tests/workstation-headless.py
-          make program-board-check
 
       # TASK-134: a test file that no step runs, directly or through Make, fails here unless tests/test-coverage.py
       # lists it with the reason.

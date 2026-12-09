@@ -85,7 +85,6 @@ help:
 	@echo '  collections        install the pinned, checksum-verified doku.infra collection'
 	@echo '  install-hooks      install .githooks/pre-push: a push to main needs a merge-gate stamp'
 	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
-	@echo '  program-board      show the program board of tasks/'
 	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
 	@echo 'Cleaning up after it (lead only): make lead-cleanup (dry run; LEAD_CLEANUP_ARGS="workers" for the work area).'
@@ -2600,16 +2599,6 @@ forgejo-external-wiki-apply:
 	@test "$(FORGEJO_EXTERNAL_WIKI_APPROVED)" = yes || (echo "Read 'make forgejo-external-wiki-plan' first, then approve with FORGEJO_EXTERNAL_WIKI_APPROVED=yes" >&2; exit 1)
 	@test -n "$${FORGEJO_TOKEN:-}" || { echo "Set FORGEJO_TOKEN in the environment (a token with administration of the listed repositories)" >&2; exit 1; }
 	FORGEJO_EXTERNAL_WIKI_APPROVED=yes $(VENV)/bin/python scripts/forgejo-external-wiki.py apply
-
-# program-board lists the open tasks that carry a program block (owner repository, stage, agent, branch, pull
-# request, CI, blockers, authorization): the lead session's view of delegated work
-# (docs/guides/engineering-orchestration.md). Read-only; program-board-check validates the blocks.
-.PHONY: program-board program-board-check
-program-board:
-	$(VENV)/bin/python scripts/program-board.py
-
-program-board-check:
-	$(VENV)/bin/python tests/program-board.py
 
 # Generates the values the store does not hold yet (never replaces one, never prints one).
 wiki-secrets:
