@@ -555,7 +555,7 @@ def rules_behaviour(http, dns, by_host):
 # ── The board and the Homepage card ───────────────────────────────────────────────────────────────────────
 
 def board_and_card(by_host):
-    board = json.loads((OBS / "dashboards/accessibility.json").read_text())
+    board = json.loads((OBS / "dashboards/Applications/accessibility.json").read_text())
     assert board["uid"] == "accessibility" and board["title"].startswith("Accessibility")
     text = next(p for p in board["panels"] if p["type"] == "text")["options"]["content"]
     for host, n in by_host.items():
@@ -568,7 +568,7 @@ def board_and_card(by_host):
                 assert metric in ("probe_success", "probe_http_status_code", "probe_http_redirects", "probe_duration_seconds",
                                   "probe_ssl_earliest_cert_expiry"), metric
     # "As declared" over both kinds: green only at all of them, red below, red at 0 of 0 (no series).
-    stat = next(p for p in board["panels"] if p["title"] == "As declared (HTTP and DNS)")
+    stat = next(p for p in board["panels"] if p["title"] == "As declared")
     steps = stat["fieldConfig"]["defaults"]["thresholds"]["steps"]
 
     def colour(value):

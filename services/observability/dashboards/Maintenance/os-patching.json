@@ -1,6 +1,6 @@
 {
   "uid": "os-patching",
-  "title": "Operating-system patching",
+  "title": "OS patching",
   "tags": [
     "os-patching",
     "hosts"
@@ -50,7 +50,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "The report",
+      "title": "Report",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -299,7 +299,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Hosts needing a reboot",
+      "title": "Reboot needed",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -359,7 +359,7 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "Hosts with security upgrades pending",
+      "title": "Security pending",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -432,7 +432,7 @@
     {
       "id": 9,
       "type": "table",
-      "title": "Hosts: the last report of each (not collected: value cells empty)",
+      "title": "Hosts",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -443,7 +443,7 @@
         "x": 0,
         "y": 6
       },
-      "description": "OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. Ages are seconds since the time the host gave.",
+      "description": "The last report of each host. OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. Ages are seconds since the time the host gave.",
       "targets": [
         {
           "refId": "A",
@@ -786,7 +786,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Upgrades pending per host",
+      "title": "Upgrades pending",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -841,7 +841,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Security upgrades pending per host",
+      "title": "Security upgrades pending",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -896,7 +896,7 @@
     {
       "id": 13,
       "type": "timeseries",
-      "title": "Hosts needing a reboot, per class",
+      "title": "Reboot needed, per class",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -951,7 +951,7 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Hosts collected and not, per report",
+      "title": "Collected, per report",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

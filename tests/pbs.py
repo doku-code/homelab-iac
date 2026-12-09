@@ -2592,7 +2592,7 @@ def alerts():
         assert ran.returncode == code, (text, ran)
     # The backups dashboard (TASK-127) asks only for what the exporter has and the allow-list keeps, and for the
     # pgBackRest series the PostgreSQL backup rules already use (tests/postgresql-backup.py covers those).
-    board = json.loads((ROOT / "services/observability/dashboards/backups.json").read_text())
+    board = json.loads((ROOT / "services/observability/dashboards/Maintenance/backups.json").read_text())
     queries = [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]
     asked = {m for q in queries for m in re.findall(r"\bpbs_[a-z_]+", q)}
     assert asked and asked <= EXPORTER_METRICS and all(re.fullmatch(keep, m) for m in asked), sorted(asked)

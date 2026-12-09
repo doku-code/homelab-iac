@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Writes the per-platform Grafana dashboards of services/observability/dashboards from the short descriptions
-below, so that a panel is one line to add. The JSON files are committed; Argo CD hands them to Grafana.
+below, so that a panel is one line to add. The JSON files are committed, one subdirectory per Grafana folder
+(FOLDERS); the observability role copies them to the VM and Grafana's file provider makes each subdirectory a folder.
 
   scripts/grafana-dashboards.py          rewrite the files
   scripts/grafana-dashboards.py --check  fail when a file differs from what this script writes (tests)
 
-Hand-made dashboards (homelab-overview, switch, truenas, proxmox-hosts) are not touched.
+Hand-made dashboards (Overview/homelab-overview, Network/switch, Infrastructure/truenas, Infrastructure/proxmox-hosts)
+are not touched.
 """
 import importlib.util
 import json
@@ -130,9 +132,9 @@ def probe(name):
 
 
 def pfsense():
-    b = Board("pfsense", "pfSense and Internet", ["network", "pfsense"])
+    b = Board("pfsense", "Internet", ["network", "pfsense"])
     wan, lan, job = 'device="re0"', 'device="igc0"', 'job="pfsense"'
-    b.row("Is the Internet fine right now")
+    b.row("Now")
     b.stat("Time to reach the Internet", f"max(probe_duration_seconds{{job=~\"integrations/blackbox/internet-.+\"}})", "s", [("green", None), ("yellow", 0.15), ("red", 0.5)],
            description="A TCP connection to two public servers, every 15 s. Above half a second, pages feel slow and calls break up: the line is saturated or the provider has trouble.")
     b.stat("Internet reachable", "min(probe_success{job=~\"integrations/blackbox/internet-.+\"})", steps=GOOD_BAD, text="value")
@@ -144,15 +146,15 @@ def pfsense():
            description="The line is 400/50 Mbit/s. pfSense limits the upload to 46 Mbit/s so that the queue forms where it can be sorted (FQ-CoDel).")
     b.stat("Download now", f"rate(node_network_receive_bytes_total{{{job},{wan}}}[2m]) * 8", "bps")
     b.row("Latency")
-    b.graph("Time to reach the Internet and pfSense", [("probe_duration_seconds{job=~\"integrations/blackbox/(internet-.+|gateway-pfsense)\"}", "{{job}}")], "s", w=16,
+    b.graph("Round trip", [("probe_duration_seconds{job=~\"integrations/blackbox/(internet-.+|gateway-pfsense)\"}", "{{job}}")], "s", w=16,
             description="When the Internet lines rise and the pfSense line stays flat, the trouble is on the line, not in the house.")
     b.graph("DNS lookups", [("probe_duration_seconds{job=~\"integrations/blackbox/dns-.+\"}", "{{job}}")], "s", w=8)
     b.row("The line (WAN)")
     b.graph("Upload and download", [(f"rate(node_network_transmit_bytes_total{{{job},{wan}}}[2m]) * 8", "upload"),
                                     (f"rate(node_network_receive_bytes_total{{{job},{wan}}}[2m]) * 8", "download")], "bps", w=16)
-    b.graph("Errors and drops on the WAN port", [(f"rate(node_network_receive_errs_total{{{job},{wan}}}[5m]) + rate(node_network_transmit_errs_total{{{job},{wan}}}[5m])", "errors"),
-                                                 (f"rate(node_network_receive_drop_total{{{job},{wan}}}[5m]) + rate(node_network_transmit_drop_total{{{job},{wan}}}[5m])", "drops")], "pps", w=8)
-    b.row("pfSense itself")
+    b.graph("WAN errors and drops", [(f"rate(node_network_receive_errs_total{{{job},{wan}}}[5m]) + rate(node_network_transmit_errs_total{{{job},{wan}}}[5m])", "errors"),
+                                     (f"rate(node_network_receive_drop_total{{{job},{wan}}}[5m]) + rate(node_network_transmit_drop_total{{{job},{wan}}}[5m])", "drops")], "pps", w=8)
+    b.row("pfSense")
     b.graph("Processor in use", [(f'100 * (1 - avg(rate(node_cpu_seconds_total{{{job},mode="idle"}}[5m])))', "pfSense")], "percent", w=8, maximum=100)
     b.graph("Load average", [(f"node_load1{{{job}}}", "1 min"), (f"node_load5{{{job}}}", "5 min")], w=8)
     b.graph("LAN port", [(f"rate(node_network_transmit_bytes_total{{{job},{lan}}}[2m]) * 8", "to the LAN"),
@@ -171,10 +173,10 @@ def postgresql():
            [("green", None), ("yellow", 70), ("red", 90)])
     b.stat("Longest open transaction", "max(pg_stat_activity_max_tx_duration)", "s", [("green", None), ("yellow", 300), ("red", 3600)])
     b.row("Replication")
-    b.graph("How far each standby is behind", [("clamp_min(scalar(max(patroni_xlog_location and on(name) (patroni_primary == 1))) - (patroni_xlog_replayed_location and on(name) (patroni_primary == 0)), 0)", "{{name}}")], "bytes",
+    b.graph("Standby lag", [("clamp_min(scalar(max(patroni_xlog_location and on(name) (patroni_primary == 1))) - (patroni_xlog_replayed_location and on(name) (patroni_primary == 0)), 0)", "{{name}}")], "bytes",
             description="Bytes the leader has written and the standby has not replayed yet.")
     b.graph("Timeline", [("patroni_postgres_timeline", "{{name}}")], description="A step up is a failover or a promotion.")
-    b.row("Activity, on the leader")
+    b.row("Leader activity")
     leader = "* on(instance) group_left() (patroni_primary == 1)"
     b.graph("Connections per database", [(f"pg_stat_database_numbackends{{datname!~\"template.*|\"}} {leader}", "{{datname}}")], stack=True)
     b.graph("Transactions per second", [(f"rate(pg_stat_database_xact_commit{{datname!~\"template.*|\"}}[5m]) {leader}", "{{datname}}")], "ops", stack=True)
@@ -190,7 +192,7 @@ def postgresql():
 
 
 def kubernetes():
-    b = Board("kubernetes", "Kubernetes (k3s)", ["kubernetes", "k3s"], [("namespace", "Namespace", "label_values(kube_pod_info, namespace)")])
+    b = Board("kubernetes", "Kubernetes", ["kubernetes", "k3s"], [("namespace", "Namespace", "label_values(kube_pod_info, namespace)")])
     ns = 'namespace=~"$namespace"'
     b.row("Cluster")
     b.stat("Nodes ready", 'sum(kube_node_status_condition{condition="Ready",status="true"})', steps=[("red", None), ("yellow", 2), ("green", 3)])
@@ -198,15 +200,15 @@ def kubernetes():
     b.stat("Pods not running", f'sum(kube_pod_status_phase{{phase=~"Pending|Failed|Unknown",{ns}}}) or vector(0)', steps=BAD_GOOD)
     b.stat("Deployments short of replicas", f"count(kube_deployment_status_replicas_available{{{ns}}} < kube_deployment_spec_replicas{{{ns}}}) or vector(0)", steps=BAD_GOOD)
     b.stat("Restarts in 24 h", f"sum(increase(kube_pod_container_status_restarts_total{{{ns}}}[24h]))", steps=[("green", None), ("yellow", 5), ("red", 20)])
-    b.stat("Containers killed for memory, 24 h", f"sum(increase(container_oom_events_total{{{ns}}}[24h])) or vector(0)", steps=BAD_GOOD)
+    b.stat("OOM kills, 24 h", f"sum(increase(container_oom_events_total{{{ns}}}[24h])) or vector(0)", steps=BAD_GOOD)
     b.row("What uses the cluster")
     b.graph("Processor per namespace", [(f'sum by (namespace) (rate(container_cpu_usage_seconds_total{{{ns}}}[5m]))', "{{namespace}}")], "cores", stack=True,
             description="Cores in use. The three nodes have their own dashboard (Virtual machines).")
     b.graph("Memory per namespace", [(f"sum by (namespace) (container_memory_working_set_bytes{{{ns}}})", "{{namespace}}")], "bytes", stack=True)
-    b.graph("Processor, the ten busiest pods", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{{ns}}}[5m])))", "{{namespace}}/{{pod}}")], "cores")
-    b.graph("Memory, the ten largest pods", [(f"topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{{{ns}}}))", "{{namespace}}/{{pod}}")], "bytes")
+    b.graph("Processor, top 10 pods", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{{ns}}}[5m])))", "{{namespace}}/{{pod}}")], "cores")
+    b.graph("Memory, top 10 pods", [(f"topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{{{ns}}}))", "{{namespace}}/{{pod}}")], "bytes")
     b.row("Trouble")
-    b.graph("Restarts per pod (per hour)", [(f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{{{ns}}}[1h])) > 0", "{{namespace}}/{{pod}}")])
+    b.graph("Restarts per hour", [(f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{{{ns}}}[1h])) > 0", "{{namespace}}/{{pod}}")])
     b.graph("Containers waiting, by reason", [(f"sum by (namespace, pod, reason) (kube_pod_container_status_waiting_reason{{{ns}}}) > 0", "{{namespace}}/{{pod}} {{reason}}")],
             description="ImagePullBackOff, CrashLoopBackOff and the like. Empty is good.")
     b.graph("Processor throttled", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{{{ns}}}[5m])))", "{{namespace}}/{{pod}}")], "ops",
@@ -234,24 +236,25 @@ def machines():
     b.graph("Processor in use", [(f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="idle"}}[5m])))', "{{instance}}")], "percent", maximum=100)
     b.graph("Memory in use", [(f"100 * (1 - node_memory_MemAvailable_bytes{{{host}}} / node_memory_MemTotal_bytes{{{host}}})", "{{instance}}")], "percent", maximum=100)
     b.graph("Load average (1 min)", [(f"node_load1{{{host}}}", "{{instance}}")])
-    b.graph("Processor time stolen by the host", [(f'100 * avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="steal"}}[5m]))', "{{instance}}")], "percent",
+    b.graph("Processor steal", [(f'100 * avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="steal"}}[5m]))', "{{instance}}")], "percent",
             description="Time the VM wanted the processor and the Proxmox host gave it to another guest.")
     b.row("Disks")
     b.graph("Filesystems in use", [(f'100 * (1 - node_filesystem_avail_bytes{{{host},fstype!=""}} / node_filesystem_size_bytes{{{host},fstype!=""}})', "{{instance}} {{mountpoint}}")], "percent", maximum=100)
-    b.graph("Time the disk was busy", [(f"100 * rate(node_disk_io_time_seconds_total{{{host}}}[5m])", "{{instance}} {{device}}")], "percent", maximum=100)
+    b.graph("Disk busy", [(f"100 * rate(node_disk_io_time_seconds_total{{{host}}}[5m])", "{{instance}} {{device}}")], "percent", maximum=100)
     b.graph("Read and written", [(f"sum by (instance) (rate(node_disk_read_bytes_total{{{host}}}[5m]))", "{{instance}} read"),
                                  (f"sum by (instance) (rate(node_disk_written_bytes_total{{{host}}}[5m]))", "{{instance}} written")], "Bps")
-    b.graph("Time tasks waited for disk (pressure)", [(f"rate(node_pressure_io_waiting_seconds_total{{{host}}}[5m])", "{{instance}}")], "percentunit")
+    b.graph("Disk pressure", [(f"rate(node_pressure_io_waiting_seconds_total{{{host}}}[5m])", "{{instance}}")], "percentunit",
+            description="Share of time tasks waited for the disk (PSI io some).")
     b.row("Network")
     b.graph("Received", [(f"sum by (instance) (rate(node_network_receive_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
     b.graph("Sent", [(f"sum by (instance) (rate(node_network_transmit_bytes_total{{{host}}}[5m])) * 8", "{{instance}}")], "bps")
     # The operator's workstation (TASK-120): the lead, the workers and the merge gate share its 12 CPUs; what the alerts
     # CpuPressureHigh, CpuSaturated, SwapFilling and SwapNearlyFull read, whatever the Machine selection above.
     ws = 'job="integrations/unix",instance="mgmt-control-01"'
-    b.row("The workstation (mgmt-control-01)")
-    b.graph("Time a task waited for a CPU (pressure)", [(f"rate(node_pressure_cpu_waiting_seconds_total{{{ws}}}[5m])", "cpu")], "percentunit", w=6, maximum=1,
+    b.row("Workstation (mgmt-control-01)")
+    b.graph("CPU pressure", [(f"rate(node_pressure_cpu_waiting_seconds_total{{{ws}}}[5m])", "cpu")], "percentunit", w=6, maximum=1,
             description="PSI cpu some. CpuPressureHigh above 60 % for 30 minutes, CpuSaturated above 90 % for 15.")
-    b.graph("Time a task waited for memory (pressure)", [(f"rate(node_pressure_memory_waiting_seconds_total{{{ws}}}[5m])", "memory")], "percentunit", w=6, maximum=1,
+    b.graph("Memory pressure", [(f"rate(node_pressure_memory_waiting_seconds_total{{{ws}}}[5m])", "memory")], "percentunit", w=6, maximum=1,
             description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %.")
     b.graph("Swap in use", [(f"100 * (node_memory_SwapTotal_bytes{{{ws}}} - node_memory_SwapFree_bytes{{{ws}}}) / node_memory_SwapTotal_bytes{{{ws}}}", "swap")],
             "percent", w=6, maximum=100, description="SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.")
@@ -270,14 +273,14 @@ def services():
     b.stat("Availability, 24 h", f"100 * avg(avg_over_time(probe_success{{{web}}}[24h]))", "percent", [("red", None), ("yellow", 99), ("green", 99.9)], w=6)
     b.stat("Availability, 7 days", f"100 * avg(avg_over_time(probe_success{{{web}}}[7d]))", "percent", [("red", None), ("yellow", 99), ("green", 99.9)], w=6)
     b.row("Each service")
-    b.table("Answering now (1) or not (0), worst first", f'label_replace(probe_success{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', h=12, w=8,
-            steps=[("red", None), ("green", 1)], description="Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).")
-    b.table("Availability over 7 days, worst first", f'label_replace(100 * avg_over_time(probe_success{{{web}}}[7d]), "service", "$1", "job", "integrations/blackbox/(.+)")', "percent", h=12, w=8,
-            steps=[("red", None), ("yellow", 99), ("green", 99.9)])
-    b.table("Answer time now", f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "s", h=12, w=8,
+    b.table("Answering now", f'label_replace(probe_success{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', h=12, w=8,
+            steps=[("red", None), ("green", 1)], description="1 answering, 0 not, worst first. Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).")
+    b.table("7 days", f'label_replace(100 * avg_over_time(probe_success{{{web}}}[7d]), "service", "$1", "job", "integrations/blackbox/(.+)")', "percent", h=12, w=8,
+            steps=[("red", None), ("yellow", 99), ("green", 99.9)], description="Availability over 7 days, worst first.")
+    b.table("Answer time", f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "s", h=12, w=8,
             steps=[("green", None), ("yellow", 2), ("red", 5)])
     b.row("Over time")
-    b.graph("Services not answering", [(f'label_replace(probe_success{{{web}}} == 0, "service", "$1", "job", "integrations/blackbox/(.+)") + 1', "{{service}}")], w=24, h=7,
+    b.graph("Not answering", [(f'label_replace(probe_success{{{web}}} == 0, "service", "$1", "job", "integrations/blackbox/(.+)") + 1', "{{service}}")], w=24, h=7,
             description="A line appears only while a service does not answer.")
     b.graph("Answer time", [(f'label_replace(probe_duration_seconds{{{web}}}, "service", "$1", "job", "integrations/blackbox/(.+)")', "{{service}}")], "s", w=24, h=9)
     return b
@@ -290,30 +293,31 @@ def backups():
     b = Board("backups", "Backups", ["backups", "pbs", "pgbackrest"])
     pbs = 'job="pbs"'
     b.row("Proxmox Backup Server")
-    b.stat("Answering its exporter", f"max(pbs_up{{{pbs}}}) or vector(0)", steps=GOOD_BAD,
+    b.stat("Exporter up", f"max(pbs_up{{{pbs}}}) or vector(0)", steps=GOOD_BAD,
            description="0: the server, its API or the exporter does not answer (PBSDown after 10 minutes).")
     b.stat("Datastore in use", f"100 * pbs_used{{{pbs}}} / pbs_size{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)], legend="{{datastore}}")
     # A missing series is "No data", never a green 0: 0 only when the series exist and none is 0.
     b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or 0 * count(pbs_snapshot_vm_last_verify{{{pbs}}})", steps=BAD_GOOD,
            description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).")
-    b.stat("Oldest newest backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
+    b.stat("Oldest last backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
            [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).")
     b.stat("CPU", f"100 * pbs_host_cpu_usage{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 95)])
     b.stat("Memory", f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)],
            description="Used is total minus available, as PBS reads it.")
-    b.table("Each guest: last backup (age) and verification (1 ok, 0 not ok or not yet)",
+    b.table("Last backup per guest",
             f"time() - pbs_snapshot_vm_last_timestamp{{{pbs}}}", "s", h=10, w=16, descending=True,
-            steps=[("green", None), ("yellow", 93600), ("red", 129600)])
-    b.table("Newest backup verified ok (1) or not (0)", f"pbs_snapshot_vm_last_verify{{{pbs}}}", h=10, w=8, steps=[("red", None), ("green", 1)])
+            steps=[("green", None), ("yellow", 93600), ("red", 129600)], description="Age of each guest's newest backup, oldest first.")
+    b.table("Verified", f"pbs_snapshot_vm_last_verify{{{pbs}}}", h=10, w=8, steps=[("red", None), ("green", 1)],
+            description="Newest backup verified ok (1) or not, or not yet (0).")
     b.graph("Datastore", [(f"pbs_used{{{pbs}}}", "used {{datastore}}"), (f"pbs_size{{{pbs}}}", "size {{datastore}}")], "bytes", w=12,
             description="Garbage collection (Sundays 05:30) is the drop; prune alone frees nothing.")
     b.graph("Server", [(f"100 * pbs_host_cpu_usage{{{pbs}}}", "CPU"), (f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "memory"),
                        (f"100 * pbs_host_disk_used{{{pbs}}} / pbs_host_disk_total{{{pbs}}}", "system disk")], "percent", w=12, maximum=100)
     b.row("PostgreSQL (pgBackRest)")
-    b.stat("Last full or incremental backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s",
-           [("green", None), ("yellow", 93600), ("red", 129600)], w=6)
+    b.stat("Last backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], w=6, description="The last full or incremental backup.")
     b.stat("Repository readable", "max(pgbackrest_info_success) or vector(0)", steps=GOOD_BAD, w=6)
-    b.stat("Checksum errors in the last backup", "max(pgbackrest_backup_error_count)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
+    b.stat("Checksum errors", "max(pgbackrest_backup_error_count)", steps=BAD_GOOD, w=6, description="In the last backup. No data: no series from the members.")
     b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
     return b
 
@@ -321,11 +325,11 @@ def backups():
 def ci():
     """CI (TASK-112): what scripts/ci-collector.py pushes (one sample per finished run or job, at its end, so the
     *_over_time functions give exact percentiles and counts per window) and the merge gate's own push."""
-    b = Board("ci", "CI: Forgejo Actions and the merge gate", ["ci", "forgejo"],
+    b = Board("ci", "CI", ["ci", "forgejo"],
               [("repository", "Repository", "label_values(homelab_ci_collector_repository_ok, repository)")])
     r = 'repository=~"$repository"'
     b.row("Now")
-    b.stat("Jobs waiting for a runner", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), ("yellow", 1), ("red", 4)],
+    b.stat("Jobs waiting", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), ("yellow", 1), ("red", 4)],
            description="Jobs in status waiting (not blocked on their needs) of the collected repositories only, at the collector's last run "
                        "(every 5 minutes). Another repository's jobs on a shared label are not counted.")
     b.stat("Jobs running", "sum(last_over_time(homelab_ci_runner_jobs_running[10m]))")
@@ -339,84 +343,86 @@ def ci():
     b.stat("Collector last ran", "time() - max(last_over_time(homelab_ci_collector_last_run_timestamp_seconds[7d]))", "s",
            [("green", None), ("yellow", 900), ("red", 1800)], description="Over 30 minutes: CiCollectorNotRunning (make ci-collector-install).")
     b.row("Queue time")
-    b.graph("Run queue time, p90 per workflow (6 h windows)", [(f"quantile_over_time(0.9, homelab_ci_run_queue_seconds{{{r}}}[6h])", "{{repository}} {{workflow}}")], "s",
-            w=24, description="From a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not "
+    b.graph("Queue time, p90", [(f"quantile_over_time(0.9, homelab_ci_run_queue_seconds{{{r}}}[6h])", "{{repository}} {{workflow}}")], "s",
+            w=24, description="Per workflow, 6 h windows: from a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not "
             "say when a job began to wait; the waiting gauges under Runners show the queue.")
     b.row("Durations")
-    b.graph("Run duration, median per workflow (successful, 1 day windows)",
-            [(f'quantile_over_time(0.5, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s")
-    b.graph("Run duration, p90 per workflow (successful, 1 day windows)",
-            [(f'quantile_over_time(0.9, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s")
-    b.table("Slowest jobs, p90 over 7 days (successful)", f'topk(15, quantile_over_time(0.9, homelab_ci_job_duration_seconds{{conclusion="success",{r}}}[7d]))', "s",
-            steps=[("text", None), ("yellow", 300), ("red", 900)])
+    b.graph("Duration, median",
+            [(f'quantile_over_time(0.5, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s",
+            description="Successful runs per workflow, 1 day windows.")
+    b.graph("Duration, p90",
+            [(f'quantile_over_time(0.9, homelab_ci_run_duration_seconds{{conclusion="success",{r}}}[1d])', "{{repository}} {{workflow}}")], "s",
+            description="Successful runs per workflow, 1 day windows.")
+    b.table("Slowest jobs, p90", f'topk(15, quantile_over_time(0.9, homelab_ci_job_duration_seconds{{conclusion="success",{r}}}[7d]))', "s",
+            steps=[("text", None), ("yellow", 300), ("red", 900)], description="Successful jobs over 7 days.")
     b.row("Failures")
-    b.graph("Failure rate per workflow (1 day windows)",
+    b.graph("Failure rate",
             [(f'100 * (sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{conclusion="failure",{r}}}[1d])) or '
               f'0 * sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{{r}}}[1d]))) / '
               f'sum by (repository, workflow) (count_over_time(homelab_ci_run_conclusion{{conclusion=~"success|failure",{r}}}[1d]))', "{{repository}} {{workflow}}")],
-            "percent", maximum=100)
-    b.graph("Finished runs per day, by conclusion", [(f"sum by (conclusion) (count_over_time(homelab_ci_run_conclusion{{{r}}}[1d]))", "{{conclusion}}")], stack=True)
-    b.table("Jobs that failed, 7 days", f'sum by (repository, workflow, job) (count_over_time(homelab_ci_job_conclusion{{conclusion="failure",{r}}}[7d])) > 0',
+            "percent", maximum=100, description="Per workflow, 1 day windows.")
+    b.graph("Runs per day", [(f"sum by (conclusion) (count_over_time(homelab_ci_run_conclusion{{{r}}}[1d]))", "{{conclusion}}")], stack=True, description="Finished runs, by conclusion.")
+    b.table("Failed jobs, 7 days", f'sum by (repository, workflow, job) (count_over_time(homelab_ci_job_conclusion{{conclusion="failure",{r}}}[7d])) > 0',
             steps=[("text", None), ("yellow", 1), ("red", 3)])
     b.row("Runners")
     b.graph("Jobs running per label", [("last_over_time(homelab_ci_runner_jobs_running[10m])", "{{runner}}")], stack=True, w=8)
     b.graph("Jobs waiting per label", [("last_over_time(homelab_ci_runner_jobs_waiting[10m])", "{{runner}}")], stack=True, w=8)
-    b.graph("Saturation: share of time a job waited (1 h)", [("100 * avg_over_time((last_over_time(homelab_ci_runner_jobs_waiting[10m]) > bool 0)[1h:5m])", "{{runner}}")], "percent", w=8, maximum=100,
-            description="Share of the collector's samples in the hour with at least one job waiting on that label: every runner of the label was busy.")
-    b.row("The merge gate")
-    b.graph("Gate duration per integration", [('homelab_merge_gate_duration_seconds{job="merge-gate"}', "{{result}}")], "s", w=8)
-    b.graph("The ten slowest gate steps (1 day windows)", [('topk(10, max_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[1d]))', "{{workflow}}: {{job}}")], "s", w=16,
-            description="From the gate's reports in .local/merge-gate; job is the step's name.")
-    b.table("Gate steps: each step's latest duration within 7 days, slowest first", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
-            steps=[("text", None), ("yellow", 120), ("red", 300)])
+    b.graph("Saturation", [("100 * avg_over_time((last_over_time(homelab_ci_runner_jobs_waiting[10m]) > bool 0)[1h:5m])", "{{runner}}")], "percent", w=8, maximum=100,
+            description="Share of the collector's samples in each hour with at least one job waiting on that label: every runner of the label was busy.")
+    b.row("Merge gate")
+    b.graph("Gate duration", [('homelab_merge_gate_duration_seconds{job="merge-gate"}', "{{result}}")], "s", w=8)
+    b.graph("Slowest gate steps", [('topk(10, max_over_time(homelab_ci_gate_step_seconds{conclusion="success"}[1d]))', "{{workflow}}: {{job}}")], "s", w=16,
+            description="The ten slowest, 1 day windows, from the gate's reports in .local/merge-gate; job is the step's name.")
+    b.table("Gate steps", 'sort_desc(last_over_time(homelab_ci_gate_step_seconds[7d]))', "s", h=10,
+            steps=[("text", None), ("yellow", 120), ("red", 300)], description="Each step's latest duration within 7 days, slowest first.")
     # TASK-118: each gate unit's resources as the lead read them (the manager's CPU time and memory peak, the kernel's
     # throttling and process peak) and the budget the gate inside derived; one sample per unit at its end, so each
     # graph shows the last value of a day.
-    b.row("The merge gate's budget: each unit as the lead read it")
-    b.graph("CPU time per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_cpu_seconds[1d])", "{{job}}")], "s", w=8,
-            description="The service manager's CPU time of the unit (systemd-run's summary). Above the unit's wall time times its CPUs: "
+    b.row("Gate budget")
+    b.graph("CPU time", [("last_over_time(homelab_ci_gate_unit_cpu_seconds[1d])", "{{job}}")], "s", w=8,
+            description="Per unit, the last of a day. The service manager's CPU time of the unit (systemd-run's summary). Above the unit's wall time times its CPUs: "
                         "not possible; close to it: the quota was the limit.")
-    b.graph("Periods throttled by the CPU quota (last of a day)", [("100 * last_over_time(homelab_ci_gate_unit_throttled_ratio[1d])", "{{job}}")],
+    b.graph("Throttled periods", [("100 * last_over_time(homelab_ci_gate_unit_throttled_ratio[1d])", "{{job}}")],
             "percent", w=8, maximum=100,
-            description="cpu.stat nr_throttled / nr_periods of the unit's cgroup, read by the lead while it ran. Above 25 % the report "
+            description="Per unit, the last of a day: periods throttled by the CPU quota, cpu.stat nr_throttled / nr_periods of the unit's cgroup, read by the lead while it ran. Above 25 % the report "
                         "warns: the budget (CPUQuota of the merge-gate-* drop-in), not the candidate, set the pace.")
-    b.graph("Process peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_pids_peak[1d])", "{{job}} processes")],
-            "short", w=8, description="pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).")
-    b.graph("Memory peak per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_memory_peak_bytes[1d])", "{{job}}")], "bytes", w=8,
-            description="The service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).")
-    b.graph("The bound in force: CPUs granted, concurrent steps, workers per step", [
+    b.graph("Process peak", [("last_over_time(homelab_ci_gate_unit_pids_peak[1d])", "{{job}} processes")],
+            "short", w=8, description="Per unit, the last of a day: pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).")
+    b.graph("Memory peak", [("last_over_time(homelab_ci_gate_unit_memory_peak_bytes[1d])", "{{job}}")], "bytes", w=8,
+            description="Per unit, the last of a day: the service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).")
+    b.graph("Bound in force", [
         ("last_over_time(homelab_ci_gate_unit_cpus[1d])", "{{job}} CPUs"), ("last_over_time(homelab_ci_gate_unit_jobs[1d])", "{{job}} jobs"),
         ("last_over_time(homelab_ci_gate_unit_test_jobs[1d])", "{{job}} TEST_JOBS")], "short", w=8,
-        description="scripts/merge-gate-steps.py --cpu-budget on the unit's cgroup: CPUs from its cpu.max (else the processors), "
+        description="CPUs granted, concurrent steps, workers per step: scripts/merge-gate-steps.py --cpu-budget on the unit's cgroup: CPUs from its cpu.max (else the processors), "
                     "jobs at most 4 (MERGE_GATE_JOBS by hand), TEST_JOBS = CPUs / jobs, at least 1.")
-    b.graph("Throttled CPU-seconds per unit (last of a day)", [("last_over_time(homelab_ci_gate_unit_throttled_seconds[1d])", "{{job}}")], "s", w=8,
-            description="cpu.stat throttled_usec: summed over the CPUs the unit's processes waited on, so it can exceed the wall time.")
+    b.graph("Throttled CPU time", [("last_over_time(homelab_ci_gate_unit_throttled_seconds[1d])", "{{job}}")], "s", w=8,
+            description="Per unit, the last of a day: cpu.stat throttled_usec, summed over the CPUs the unit's processes waited on, so it can exceed the wall time.")
     # The windows of the regression warnings in services/observability/alerts.yml (CiGateStepSlower, CiWorkflowSlower,
     # CiQueueSlower): the median of the last day against the median of the 14 days before it.
-    b.row("Regressions: the last day against the 14 days before")
+    b.row("Regressions")
 
     def windows(series):
         return f"quantile_over_time(0.5, {series}[1d])", f"quantile_over_time(0.5, {series}[14d] offset 1d)"
 
     gate_recent, gate_base = windows('homelab_ci_gate_step_seconds{conclusion="success"}')
-    b.graph("Gate steps: median of the last day against the 14 days before (the eight slowest)",
+    b.graph("Gate steps against 14 days",
             [(f"{gate_recent} and topk(8, {gate_base})", "{{job}}: last day"), (f"topk(8, {gate_base})", "{{job}}: 14 days before")], "s", w=24, h=9,
-            description="CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 "
+            description="The eight slowest: the median of the last day against the 14 days before. CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 "
                         "and 10 successful runs, for 6 hours. One slow run moves neither median.")
     run_recent, run_base = windows(f'homelab_ci_run_duration_seconds{{conclusion="success",{r}}}')
-    b.graph("Successful runs: median of the last day against the 14 days before",
+    b.graph("Runs against 14 days",
             [(f"{run_recent} and topk(8, {run_base})", "{{repository}} {{workflow}}: last day"),
              (f"topk(8, {run_base})", "{{repository}} {{workflow}}: 14 days before")], "s",
-            description="CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.")
+            description="Successful runs: the median of the last day against the 14 days before. CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.")
     queue_recent, queue_base = windows(f"homelab_ci_run_queue_seconds{{{r}}}")
-    b.graph("Queue time: median of the last day against the 14 days before",
+    b.graph("Queue time against 14 days",
             [(queue_recent, "{{repository}} {{workflow}}: last day"), (queue_base, "{{repository}} {{workflow}}: 14 days before")], "s",
-            description="CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.")
-    b.table("Gate steps now: the last day's median divided by the 14 days before's (enough runs in both)",
+            description="The median of the last day against the 14 days before. CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.")
+    b.table("Gate step ratio",
             f'sort_desc({gate_recent} / {gate_base} and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[1d]) >= 5 '
             f'and count_over_time(homelab_ci_gate_step_seconds{{conclusion="success"}}[14d] offset 1d) >= 10)', "none", h=8,
             steps=[("text", None), ("yellow", 1.5)], descending=True,
-            description="Most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.")
+            description="The last day's median divided by the 14 days before's, enough runs in both; most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.")
     return b
 
 
@@ -426,7 +432,7 @@ def versions():
     container (services/renovate/versions.py) once per run, so every query looks back with last_over_time (12 h: two
     schedules and a margin); the running tag is kube-state-metrics' kube_pod_container_info, only for the components whose
     pin is an image tag in a k3s manifest (homelab_renovate_component_image). Everything else is "not reported"."""
-    b = Board("versions", "Software versions: Git, upstream, running", ["renovate", "versions", "lifecycle"])
+    b = Board("versions", "Versions", ["renovate", "versions", "lifecycle"])
     b.links = [{"title": "Renovate's pull requests (Forgejo)", "type": "link", "url": "https://git.doku-lab.net/doku-renovate", "targetBlank": True},
                {"title": "Coverage inventory", "type": "link", "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/README.md",
                 "targetBlank": True}]
@@ -467,7 +473,7 @@ def versions():
            [("green", None), ("yellow", 18000), ("red", 28800)], description="The last push of the CronJob's container versions (VersionMetricsStale).")
     b.stat("Problems in the last run", f'sum(last_over_time(homelab_renovate_repository_problems{{level=~"error|fatal"}}{window})) or vector(0)',
            steps=[("green", None), ("yellow", 1)], description="Errors Renovate recorded in its report, all repositories (logs -c renovate).")
-    b.stat("Branches waiting for approval", f'sum(last_over_time(homelab_renovate_repository_branches{{result="needs-approval"}}{window}))',
+    b.stat("Awaiting approval", f'sum(last_over_time(homelab_renovate_repository_branches{{result="needs-approval"}}{window}))',
            description="All repositories: updates held for a tick on the Dependency Dashboard.")
     b.row("Components")
     b.stat("Components per class", f"count by (class) ({current})", legend="{{class}}", w=12,
@@ -494,10 +500,11 @@ def versions():
         overrides=[("running", [("noValue", "not reported")]), ("Value #A", [("custom.hidden", True)]), ("Value #B", [("custom.hidden", True)]),
                    ("age of oldest pending", [("unit", "s")])])
     b.row("Over time")
-    b.graph("Components with an update available, pull request open, awaiting approval, blocked",
+    b.graph("Components per state",
             [(f'sum by (state) (last_over_time(homelab_renovate_component_state{{state=~"update_available|pr_open|needs_approval|blocked"}}{window}))', "{{state}}")],
-            w=12)
-    b.graph("Branches per result (all repositories)", [(f"sum by (result) (last_over_time(homelab_renovate_repository_branches{window})) > 0", "{{result}}")], w=12)
+            w=12, description="Update available, pull request open, awaiting approval, blocked.")
+    b.graph("Branches per result", [(f"sum by (result) (last_over_time(homelab_renovate_repository_branches{window})) > 0", "{{result}}")], w=12,
+            description="All repositories.")
     return b
 
 
@@ -506,7 +513,7 @@ def os_patching():
     per host and measure a day. A host's current value is the last sample of 60 hours (one missed day, the timer's
     delay and a margin, as the rules). Its values are shown only when its last report collected it: a host that
     stopped answering reads "not collected" with its value cells empty, never its old values and never 0."""
-    b = Board("os-patching", "Operating-system patching", ["os-patching", "hosts"],
+    b = Board("os-patching", "OS patching", ["os-patching", "hosts"],
               [("class", "Class", 'label_values(homelab_os_patch_host_collected{job="os-patching"}, class)')])
     s = 'job="os-patching",class=~"$class"'
 
@@ -519,7 +526,7 @@ def os_patching():
     def age(measure):
         return current(f"time() - {last(measure)}")
 
-    b.row("The report")
+    b.row("Report")
     b.stat("Last full report", 'time() - max(last_over_time(homelab_os_patch_report_timestamp_seconds{job="os-patching"}[7d]))', "s",
            [("green", None), ("yellow", 93600), ("red", 129600)],
            description="Once a day (os-patching-report.timer on the workstation). Over 36 hours: OsPatchReportStale. Empty: no report in 7 days.")
@@ -529,17 +536,17 @@ def os_patching():
            description="Hosts whose class expects a report and that gave none (down, unreachable, probe failed). For three days: OsPatchHostNotCollected.")
     b.stat("Left out by design", 'last_over_time(homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"}[7d])',
            description="Classes with collected: false in services/os-patching/inventory.yaml (no apt, LXC containers, disposable and desktop guests).")
-    b.stat("Hosts needing a reboot", f"count({current(last('reboot_required'))} and {last('reboot_required')} == 1) or vector(0)",
+    b.stat("Reboot needed", f"count({current(last('reboot_required'))} and {last('reboot_required')} == 1) or vector(0)",
            steps=[("green", None), ("yellow", 1)],
            description="Among the hosts collected at their last report. More than 14 days: OsPatchRebootPendingLong, one alert per class.")
-    b.stat("Hosts with security upgrades pending", f"count({current(last('security_upgrades_pending'))} and {last('security_upgrades_pending')} > 0) or vector(0)",
+    b.stat("Security pending", f"count({current(last('security_upgrades_pending'))} and {last('security_upgrades_pending')} > 0) or vector(0)",
            steps=[("green", None), ("yellow", 1)],
            description="Pending a week apart on a host without automatic updates: OsPatchSecurityPendingWithoutAutomaticUpdates.")
     b.row("Per host")
     yes_no = [(1, "yes", "green"), (0, "no", "red")]
     reboot_for = (f"(time() - {last('reboot_required_since_timestamp_seconds')}) and on (instance) {last('reboot_required')} == 1 "
                   f"and on (instance) {last('host_collected')} == 1")
-    b.merged("Hosts: the last report of each (not collected: value cells empty)", [
+    b.merged("Hosts", [
         ("Collected", last("host_collected"), "none", [(1, "yes", "green"), (0, "not collected", "red")], False),
         ("OS", current(last("os_info")), "none", [], True),
         ("Pending", current(last("upgrades_pending")), "none", [], False),
@@ -550,17 +557,17 @@ def os_patching():
         ("Automatic updates", current(last("unattended_upgrades_enabled")), "none", yes_no, False),
         ("Last upgrade", age("last_upgrade_timestamp_seconds"), "s", [], False),
         ("Last collected", 'time() - last_over_time(homelab_os_patch_collected_timestamp_seconds{' + s + '}[7d])', "s", [], False),
-    ], h=16, description="OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). "
+    ], h=16, description="The last report of each host. OS and kernel are labels of their info series (running: the kernel booted; newest: the newest installed). "
                          "Values are shown only for a host collected at its last report (within 60 hours). A host whose class expects "
                          "a report and that gave none reads \"not collected\": its value cells are empty, except Last collected, which "
                          "says when it last answered (within 7 days). Reboot pending for is empty when no reboot is required. "
                          "Ages are seconds since the time the host gave.")
     b.row("Over time")
-    b.graph("Upgrades pending per host", [(f"max_over_time(homelab_os_patch_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
-    b.graph("Security upgrades pending per host", [(f"max_over_time(homelab_os_patch_security_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
-    b.graph("Hosts needing a reboot, per class", [(f"count by (class) (max_over_time(homelab_os_patch_reboot_required{{{s}}}[1d]) == 1)", "{{class}}")],
+    b.graph("Upgrades pending", [(f"max_over_time(homelab_os_patch_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Security upgrades pending", [(f"max_over_time(homelab_os_patch_security_upgrades_pending{{{s}}}[1d])", "{{instance}}")], w=12)
+    b.graph("Reboot needed, per class", [(f"count by (class) (max_over_time(homelab_os_patch_reboot_required{{{s}}}[1d]) == 1)", "{{class}}")],
             w=12, stack=True)
-    b.graph("Hosts collected and not, per report", [('max_over_time(homelab_os_patch_report_hosts{job="os-patching"}[1d])', "{{state}}")], w=12, stack=True)
+    b.graph("Collected, per report", [('max_over_time(homelab_os_patch_report_hosts{job="os-patching"}[1d])', "{{state}}")], w=12, stack=True)
     return b
 
 
@@ -569,7 +576,7 @@ def accessibility():
     scripts/access-probes.py writes from ansible/vars/dns.yml. One row per probe (a name, or one of its machine paths),
     named after its job; the DNS answer joins on the name. Retired and not-operational names are listed, never probed."""
     declared = access_probes().declarations()
-    b = Board("accessibility", "Accessibility: each name as a person meets it", ["accessibility", "probes", "services"])
+    b = Board("accessibility", "Accessibility", ["accessibility", "probes", "services"])
     b.links = [{"title": "The declaration (ansible/vars/dns.yml)", "type": "link", "targetBlank": True,
                 "url": "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/dns.yml"},
                {"title": "Tracing a failed request", "type": "link", "targetBlank": True,
@@ -589,13 +596,13 @@ def accessibility():
     # As declared over both kinds: the share of HTTP and DNS probes as declared, red below all of them, and red at
     # 0 of 0 (no series is not a healthy platform: the share is then 0, never empty).
     both = 'check=~"http|dns"'
-    b.stat("As declared (HTTP and DNS)", f"(sum(probe_success{{{both}}}) / count(probe_success{{{both}}})) or vector(0)", "percentunit",
+    b.stat("As declared", f"(sum(probe_success{{{both}}}) / count(probe_success{{{both}}})) or vector(0)", "percentunit",
            GOOD_BAD, description="Probes as declared out of all probes, HTTP and DNS. Green only when every probe is as declared.")
     b.stat("Not as declared", f"count(probe_success{{{http}}} == 0) or vector(0)", steps=BAD_GOOD, description="AccessNotAsDeclared after 5 minutes.")
-    b.stat("DNS answers not as declared", f"count(probe_success{{{dns}}} == 0) or vector(0)", steps=BAD_GOOD,
+    b.stat("DNS not as declared", f"count(probe_success{{{dns}}} == 0) or vector(0)", steps=BAD_GOOD,
            description="The LAN's shared DNS address asked for each name; AccessDnsAnswerChanged after 10 minutes.")
-    b.stat("Earliest certificate end", f"min(probe_ssl_earliest_cert_expiry{{{http}}}) - time()", "s",
-           [("red", None), ("yellow", 14 * 86400), ("green", 21 * 86400)], description="AccessCertificateExpiring under 14 days.")
+    b.stat("Certificate end", f"min(probe_ssl_earliest_cert_expiry{{{http}}}) - time()", "s",
+           [("red", None), ("yellow", 14 * 86400), ("green", 21 * 86400)], description="The earliest one. AccessCertificateExpiring under 14 days.")
     b.stat("Slowest answer", f"max(probe_duration_seconds{{{http}}})", "s", [("green", None), ("yellow", 2), ("red", 3)])
     b.stat("Front doors", 'probe_success{job=~"integrations/blackbox/(edge-shared-address|cluster-ingress)"}', steps=GOOD_BAD, legend="{{job}}",
            description="The edge pair's address (EdgeDown) and k3s's ingress (ClusterIngressDown): a door down holds the alerts of its names.")
@@ -603,7 +610,7 @@ def accessibility():
     mapping = [("mappings", [{"type": "value", "options": {"1": {"text": "as declared", "color": "green", "index": 0},
                                                            "0": {"text": "not as declared", "color": "red", "index": 1}}}]),
                ("custom.cellOptions", {"type": "color-text"})]
-    b.joined("Each name and machine path", [
+    b.joined("Each name", [
         named(f"probe_success{{{http}}}"),
         f"max by (name) ({named(f'probe_http_status_code{{{http}}}')})",
         f"max by (name) ({named(f'probe_http_redirects{{{http}}}')})",
@@ -612,14 +619,14 @@ def accessibility():
         f"max by (name) ({named(f'probe_success{{{dns}}}', 'dns')})",
         f"max by (name) ({named(f'avg_over_time(probe_success{{{http}}}[7d])')})"], h=22, by="name",
         hide=("instance", "job", "check", "cluster"),
-        description="as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). "
+        description="One row per name and machine path. as declared: the probe passed its module now. status: the last HTTP status (0: no answer, TLS, or a redirect loop). "
                     "DNS: the LAN's answer is exactly the declared one (the name's row only).",
         renames={"Value #A": "now", "Value #B": "status", "Value #C": "redirects", "Value #D": "answer time", "Value #E": "certificate, days", "Value #F": "DNS",
                  "Value #G": "7 days"},
         overrides=[("now", mapping), ("DNS", mapping), ("answer time", [("unit", "s")]), ("certificate, days", [("decimals", 0)]),
                    ("7 days", [("unit", "percentunit")])])
     b.row("Over time")
-    b.graph("Probes not as declared", [(f'{named(f"probe_success{{{http}}} == 0")} + 1', "{{name}}")], w=12,
+    b.graph("Not as declared", [(f'{named(f"probe_success{{{http}}} == 0")} + 1', "{{name}}")], w=12,
             description="A line appears only while a probe is not as declared.")
     b.graph("Answer time", [(named(f"probe_duration_seconds{{{http}}}"), "{{name}}")], "s", w=12)
     return b
@@ -627,13 +634,22 @@ def accessibility():
 
 BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
           "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility}
+# The Grafana folder of every dashboard, hand-made ones included: its subdirectory of services/observability/dashboards
+# (the file provider's foldersFromFilesStructure). A dashboard's uid never changes with its folder.
+FOLDERS = {"Overview": ["homelab-overview.json"],
+           "Network": ["pfsense.json", "switch.json"],
+           "Infrastructure": ["proxmox-hosts.json", "virtual-machines.json", "kubernetes.json", "postgresql.json", "truenas.json"],
+           "Applications": ["service-health.json", "accessibility.json"],
+           "Engineering": ["ci.json", "versions.json"],
+           "Maintenance": ["backups.json", "os-patching.json"]}
+FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names}
 
 
 def main():
     stale = []
     for name, build in BOARDS.items():
         text = json.dumps(build().json(), indent=2) + "\n"
-        path = OUT / name
+        path = OUT / FOLDER[name] / name
         if "--check" in sys.argv:
             if not path.exists() or path.read_text() != text:
                 stale.append(name)

@@ -1,9 +1,10 @@
-# Managed by Ansible (role observability). The dashboards of services/observability/dashboards, read-only.
+# Managed by Ansible (role observability). The dashboards of services/observability/dashboards, read-only: each
+# subdirectory is a Grafana folder (Overview, Network, Infrastructure, Applications, Engineering, Maintenance).
 apiVersion: 1
 providers:
   - name: homelab
-    folder: Homelab
     type: file
     disableDeletion: true
     options:
       path: /var/lib/grafana/dashboards/homelab
+      foldersFromFilesStructure: true

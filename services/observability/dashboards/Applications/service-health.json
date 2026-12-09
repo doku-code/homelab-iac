@@ -1,9 +1,9 @@
 {
-  "uid": "pfsense",
-  "title": "pfSense and Internet",
+  "uid": "service-health",
+  "title": "Service health",
   "tags": [
-    "network",
-    "pfsense"
+    "services",
+    "probes"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -25,7 +25,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "Is the Internet fine right now",
+      "title": "Now",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -38,7 +38,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Time to reach the Internet",
+      "title": "Services answering",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -49,11 +49,11 @@
         "x": 0,
         "y": 1
       },
-      "description": "A TCP connection to two public servers, every 15 s. Above half a second, pages feel slow and calls break up: the line is saturated or the provider has trouble.",
+      "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(probe_duration_seconds{job=~\"integrations/blackbox/internet-.+\"})",
+          "expr": "sum(probe_success{instance=\"prometheus.exporter.blackbox.web\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -64,7 +64,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "none",
           "color": {
             "mode": "thresholds"
           },
@@ -74,14 +74,6 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 0.15
-              },
-              {
-                "color": "red",
-                "value": 0.5
               }
             ]
           }
@@ -102,7 +94,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Internet reachable",
+      "title": "Services not answering",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -117,7 +109,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "min(probe_success{job=~\"integrations/blackbox/internet-.+\"})",
+          "expr": "count(probe_success{instance=\"prometheus.exporter.blackbox.web\"} == 0) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -136,11 +128,11 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "green",
+                "color": "red",
                 "value": 1
               }
             ]
@@ -156,13 +148,13 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value"
+        "textMode": "auto"
       }
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "LAN DNS lookup",
+      "title": "Slowest answer",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -173,11 +165,11 @@
         "x": 8,
         "y": 1
       },
-      "description": "A lookup on 192.168.0.20, the address every device asks.",
+      "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "probe_duration_seconds{job=\"integrations/blackbox/dns-shared-address\"}",
+          "expr": "max(probe_duration_seconds{instance=\"prometheus.exporter.blackbox.web\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -201,11 +193,11 @@
               },
               {
                 "color": "yellow",
-                "value": 0.1
+                "value": 2
               },
               {
                 "color": "red",
-                "value": 1
+                "value": 5
               }
             ]
           }
@@ -226,22 +218,22 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "DNS servers answering",
+      "title": "Availability, 24 h",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 6,
         "x": 12,
         "y": 1
       },
-      "description": "dns-01 and dns-02 share the address 192.168.0.20; one is enough.",
+      "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(probe_success{job=~\"integrations/blackbox/dns-0.\"})",
+          "expr": "100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[24h]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -252,7 +244,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
@@ -265,11 +257,11 @@
               },
               {
                 "color": "yellow",
-                "value": 1
+                "value": 99
               },
               {
                 "color": "green",
-                "value": 2
+                "value": 99.9
               }
             ]
           }
@@ -290,22 +282,22 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Upload now",
+      "title": "Availability, 7 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
+        "w": 6,
+        "x": 18,
         "y": 1
       },
-      "description": "The line is 400/50 Mbit/s. pfSense limits the upload to 46 Mbit/s so that the queue forms where it can be sorted (FQ-CoDel).",
+      "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
+          "expr": "100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[7d]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -316,7 +308,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
@@ -324,16 +316,16 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
               },
               {
                 "color": "yellow",
-                "value": 40000000.0
+                "value": 99
               },
               {
-                "color": "red",
-                "value": 45000000.0
+                "color": "green",
+                "value": 99.9
               }
             ]
           }
@@ -353,64 +345,8 @@
     },
     {
       "id": 7,
-      "type": "stat",
-      "title": "Download now",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 20,
-        "y": 1
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bps",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 8,
       "type": "row",
-      "title": "Latency",
+      "title": "Each service",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -421,359 +357,272 @@
       }
     },
     {
+      "id": 8,
+      "type": "table",
+      "title": "Answering now",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      },
+      "description": "1 answering, 0 not, worst first. Each service is asked once a minute where it answers itself: inside the cluster, or at its own address. What is reached by name is on the Accessibility board (TASK-104).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(probe_success{instance=\"prometheus.exporter.blackbox.web\"}, \"service\", \"$1\", \"job\", \"integrations/blackbox/(.+)\")",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "id": 9,
-      "type": "timeseries",
-      "title": "Time to reach the Internet and pfSense",
+      "type": "table",
+      "title": "7 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 16,
-        "x": 0,
+        "h": 12,
+        "w": 8,
+        "x": 8,
         "y": 6
       },
-      "description": "When the Internet lines rise and the pfSense line stays flat, the trouble is on the line, not in the house.",
+      "description": "Availability over 7 days, worst first.",
       "targets": [
         {
           "refId": "A",
-          "expr": "probe_duration_seconds{job=~\"integrations/blackbox/(internet-.+|gateway-pfsense)\"}",
+          "expr": "label_replace(100 * avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[7d]), \"service\", \"$1\", \"job\", \"integrations/blackbox/(.+)\")",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{job}}"
+          "instant": true,
+          "format": "table"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
             }
           }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 10,
-      "type": "timeseries",
-      "title": "DNS lookups",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 6
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "probe_duration_seconds{job=~\"integrations/blackbox/dns-.+\"}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{job}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 11,
-      "type": "row",
-      "title": "The line (WAN)",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 14
-      }
-    },
-    {
-      "id": 12,
-      "type": "timeseries",
-      "title": "Upload and download",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 16,
-        "x": 0,
-        "y": 15
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "upload"
-        },
-        {
-          "refId": "B",
-          "expr": "rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "download"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bps",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 13,
-      "type": "timeseries",
-      "title": "Errors and drops on the WAN port",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 15
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(node_network_receive_errs_total{job=\"pfsense\",device=\"re0\"}[5m]) + rate(node_network_transmit_errs_total{job=\"pfsense\",device=\"re0\"}[5m])",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "errors"
-        },
-        {
-          "refId": "B",
-          "expr": "rate(node_network_receive_drop_total{job=\"pfsense\",device=\"re0\"}[5m]) + rate(node_network_transmit_drop_total{job=\"pfsense\",device=\"re0\"}[5m])",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "drops"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "pps",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 14,
-      "type": "row",
-      "title": "pfSense itself",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 23
-      }
-    },
-    {
-      "id": 15,
-      "type": "timeseries",
-      "title": "Processor in use",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 24
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{job=\"pfsense\",mode=\"idle\"}[5m])))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "pfSense"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
+            "cellOptions": {
+              "type": "color-text"
             }
           },
-          "min": 0,
-          "max": 100
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.9
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": false
+          }
+        ]
       }
     },
     {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Load average",
+      "id": 10,
+      "type": "table",
+      "title": "Answer time",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
+        "h": 12,
         "w": 8,
-        "x": 8,
-        "y": 24
+        "x": 16,
+        "y": 6
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "node_load1{job=\"pfsense\"}",
+          "expr": "label_replace(probe_duration_seconds{instance=\"prometheus.exporter.blackbox.web\"}, \"service\", \"$1\", \"job\", \"integrations/blackbox/(.+)\")",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "1 min"
-        },
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
         {
-          "refId": "B",
-          "expr": "node_load5{job=\"pfsense\"}",
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "Over time",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Not answering",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "description": "A line appears only while a service does not answer.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "label_replace(probe_success{instance=\"prometheus.exporter.blackbox.web\"} == 0, \"service\", \"$1\", \"job\", \"integrations/blackbox/(.+)\") + 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "5 min"
+          "legendFormat": "{{service}}"
         }
       ],
       "fieldConfig": {
@@ -806,43 +655,34 @@
       }
     },
     {
-      "id": 17,
+      "id": 13,
       "type": "timeseries",
-      "title": "LAN port",
+      "title": "Answer time",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 24
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 26
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"igc0\"}[2m]) * 8",
+          "expr": "label_replace(probe_duration_seconds{instance=\"prometheus.exporter.blackbox.web\"}, \"service\", \"$1\", \"job\", \"integrations/blackbox/(.+)\")",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "to the LAN"
-        },
-        {
-          "refId": "B",
-          "expr": "rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"igc0\"}[2m]) * 8",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "from the LAN"
+          "legendFormat": "{{service}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
+          "unit": "s",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
