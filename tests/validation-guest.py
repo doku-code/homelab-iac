@@ -75,7 +75,7 @@ def test_one_allocation():
     assert not any(c["data"]["provisioning"]["vmid_range"][0] <= VMID <= c["data"]["provisioning"]["vmid_range"][1] for c in others)
     roots = {r["root"]: r for r in seed["iac_roots"]}
     assert roots["validation-guest"] == {"root": "validation-guest", "group": "validation_guest", "role": "validation-guest",
-                                         "platform": "debian-13", "unapplied": True}
+                                         "platform": "debian-13"}
     assert "validation-guest" in {r["slug"] for r in seed["roles"]}
     generated = load("services/netbox/doku-netbox.yaml")
     assert any(r["start"] == ADDRESS and r["role"] == "validation-guest" for r in generated["ranges"]), \

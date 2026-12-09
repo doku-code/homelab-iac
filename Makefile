@@ -1013,7 +1013,7 @@ validation-guest-plan:
 	@test "$(VALIDATION_GUEST_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 305, 192.168.0.35, reserved in NetBox), then set VALIDATION_GUEST_ALLOCATION_REVIEWED=yes" >&2; exit 1)
 	@printf '%s' "$(VALIDATION_GUEST_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set VALIDATION_GUEST_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/validation-guest.md)" >&2; exit 1)
 	@printf '%s' "$(VALIDATION_GUEST_MEMORY_MIB)" | grep -Eq '^[1-9][0-9]{3,4}$$' || (echo "VALIDATION_GUEST_MEMORY_MIB is the guest's memory in MiB (at least 2560)" >&2; exit 1)
-	@printf '%s' "$(VALIDATION_GUEST_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "VALIDATION_GUEST_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
+	@printf '%s\n' "$(VALIDATION_GUEST_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "VALIDATION_GUEST_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
 	@echo "memory_mib=$(VALIDATION_GUEST_MEMORY_MIB) available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) exclude_stopped=$(or $(VALIDATION_GUEST_EXCLUDE_STOPPED),none) (record them on the work package)"
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfvars" || (echo "Create the private $(VALIDATION_GUEST_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)

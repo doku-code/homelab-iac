@@ -446,7 +446,7 @@ iac_roots:
   - {root: deploy-runner, group: deploy_runner, role: deploy-runner, platform: debian-13}
   - {root: ci-runner, group: ci_runner, role: ci-runner, platform: debian-13}
   - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13, unapplied: true}
-  - {root: validation-guest, group: validation_guest, role: validation-guest, platform: debian-13, unapplied: true}
+  - {root: validation-guest, group: validation_guest, role: validation-guest, platform: debian-13}
   - {root: k3s, group: k3s_cluster, role: k3s-server, platform: debian-13}
   - {root: storage, group: storage, role: storage, platform: debian-13}
   - {root: postgresql, group: postgresql, role: postgresql, platform: debian-13}

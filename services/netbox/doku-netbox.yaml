@@ -1176,7 +1176,6 @@ iac:
     group: validation_guest
     role: validation-guest
     platform: debian-13
-    unapplied: true
   - root: k3s
     group: k3s_cluster
     role: k3s-server
