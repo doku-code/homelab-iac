@@ -1,6 +1,6 @@
 {
   "uid": "homelab-overview",
-  "title": "Homelab overview",
+  "title": "Overview",
   "tags": [
     "homelab"
   ],
@@ -269,7 +269,7 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "I/O wait and memory pressure (share of time stalled)",
+      "title": "I/O and memory pressure",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -314,7 +314,8 @@
         "tooltip": {
           "mode": "multi"
         }
-      }
+      },
+      "description": "Share of time stalled."
     },
     {
       "id": 7,
@@ -887,7 +888,7 @@
     {
       "id": 20,
       "type": "timeseries",
-      "title": "CPU by pod (top 10, cores)",
+      "title": "CPU by pod (top 10)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -938,7 +939,7 @@
     {
       "id": 22,
       "type": "logs",
-      "title": "Host errors (journal, priority error and above)",
+      "title": "Host errors",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -968,7 +969,8 @@
         "wrapLogMessage": true,
         "sortOrder": "Descending",
         "enableLogDetails": true
-      }
+      },
+      "description": "The journal, priority error and above."
     },
     {
       "id": 23,

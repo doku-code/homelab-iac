@@ -1,9 +1,9 @@
 {
-  "uid": "proxmox-hosts",
-  "title": "Proxmox hosts",
+  "uid": "virtual-machines",
+  "title": "Virtual machines",
   "tags": [
-    "proxmox",
-    "hardware"
+    "vm",
+    "hosts"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -22,17 +22,17 @@
     "list": [
       {
         "name": "host",
-        "label": "Host",
+        "label": "Machine",
         "type": "query",
         "datasource": {
           "type": "prometheus",
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(node_hwmon_temp_celsius, instance)",
+          "query": "label_values(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"}, instance)",
           "refId": "host"
         },
-        "definition": "label_values(node_hwmon_temp_celsius, instance)",
+        "definition": "label_values(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"}, instance)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -50,114 +50,102 @@
     {
       "id": 1,
       "type": "row",
-      "title": "Temperatures",
+      "title": "Now",
+      "collapsed": false,
+      "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 0
-      },
-      "collapsed": false,
-      "panels": []
+      }
     },
     {
       "id": 2,
       "type": "stat",
-      "title": "Network adapter, hottest now",
+      "title": "Machines reporting",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 4,
         "x": 0,
-        "y": 1
-      },
-      "description": "The SFP28 adapters (Mellanox ConnectX-4). They report a critical limit of 105 \u00b0C; the alerts fire at 90 \u00b0C and 100 \u00b0C.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"mlx5\"})",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}}",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "celsius",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 80
-              },
-              {
-                "color": "orange",
-                "value": 90
-              },
-              {
-                "color": "red",
-                "value": 100
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name"
-      }
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "Network adapter, highest in 24 h",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 6,
         "y": 1
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (instance) (max_over_time(node_hwmon_temp_celsius{instance=~\"$host\"}[24h]) * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"mlx5\"})",
+          "expr": "count(node_uname_info{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}}",
+          "legendFormat": "",
           "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Fullest disk",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"}))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
@@ -173,12 +161,8 @@
                 "value": 80
               },
               {
-                "color": "orange",
-                "value": 90
-              },
-              {
                 "color": "red",
-                "value": 100
+                "value": 90
               }
             ]
           }
@@ -192,21 +176,85 @@
           ]
         },
         "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name"
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "Processor, hottest core now",
+      "title": "Highest memory use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 85
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Highest processor use",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
         "x": 12,
         "y": 1
       },
@@ -214,18 +262,18 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})",
+          "expr": "max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m]))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}}",
+          "legendFormat": "",
           "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
@@ -256,40 +304,40 @@
           ]
         },
         "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name"
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
-      "id": 5,
+      "id": 6,
       "type": "stat",
-      "title": "NVMe, hottest now",
+      "title": "Highest load (1 min)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 4,
+        "x": 16,
         "y": 1
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})",
+          "expr": "max(node_load1{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}}",
+          "legendFormat": "",
           "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "none",
           "color": {
             "mode": "thresholds"
           },
@@ -302,11 +350,11 @@
               },
               {
                 "color": "yellow",
-                "value": 65
+                "value": 4
               },
               {
                 "color": "red",
-                "value": 80
+                "value": 8
               }
             ]
           }
@@ -320,14 +368,87 @@
           ]
         },
         "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value_and_name"
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
-      "id": 6,
+      "id": 7,
+      "type": "stat",
+      "title": "Read-only filesystems",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(node_filesystem_readonly{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype=~\"ext4|xfs|btrfs\"}) or vector(0)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Processor and memory",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "id": 9,
       "type": "timeseries",
-      "title": "Network adapters",
+      "title": "Processor in use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -336,86 +457,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 5
-      },
-      "description": "One line per adapter that has a sensor. A small case with no airflow over the card shows here first.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"mlx5|r8169.*\"}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}} {{chip_name}} {{chip}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "celsius",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false,
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "transparent",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 90
-              },
-              {
-                "color": "red",
-                "value": 100
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 7,
-      "type": "timeseries",
-      "title": "Processor",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 5
+        "y": 6
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (instance) (node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})",
+          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -425,119 +473,17 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "percent",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "NVMe disks",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 13
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "stacking": {
+              "mode": "none"
+            }
           },
-          "legendFormat": "{{instance}} {{chip}} {{sensor}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "celsius",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "Everything else that has a sensor",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 13
-      },
-      "description": "Mainboard, graphics, memory modules and Wi-Fi sensors, where the host has them.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_hwmon_temp_celsius{instance=~\"$host\"} * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name!~\"mlx5|r8169.*|coretemp|k10temp|nvme\"}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}} {{chip_name}} {{sensor}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "celsius",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false
-          }
+          "min": 0,
+          "max": 100
         },
         "overrides": []
       },
@@ -558,21 +504,8 @@
     },
     {
       "id": 10,
-      "type": "row",
-      "title": "Load",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 21
-      },
-      "collapsed": false,
-      "panels": []
-    },
-    {
-      "id": 11,
       "type": "timeseries",
-      "title": "Processor in use",
+      "title": "Memory in use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -580,14 +513,14 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
-        "y": 22
+        "x": 12,
+        "y": 6
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{instance=~\"$host\",mode=\"idle\"}[5m])))",
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -602,10 +535,67 @@
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
+            "stacking": {
+              "mode": "none"
+            }
           },
           "min": 0,
           "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Load average (1 min)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
         },
         "overrides": []
       },
@@ -627,7 +617,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Memory in use",
+      "title": "Processor steal",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -636,13 +626,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 14
       },
-      "description": "",
+      "description": "Time the VM wanted the processor and the Proxmox host gave it to another guest.",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes{instance=~\"$host\"} / node_memory_MemTotal_bytes{instance=~\"$host\"})",
+          "expr": "100 * avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"steal\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -657,7 +647,77 @@
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Disks",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Filesystems in use",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}} {{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
           },
           "min": 0,
           "max": 100
@@ -680,62 +740,9 @@
       }
     },
     {
-      "id": 13,
+      "id": 15,
       "type": "timeseries",
-      "title": "Load average (1 min)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 30
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_load1{instance=~\"$host\"}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 14,
-      "type": "timeseries",
-      "title": "Time tasks waited for disk (pressure)",
+      "title": "Disk busy",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -744,79 +751,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 30
-      },
-      "description": "Share of the time at least one task was stalled waiting for a disk.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(node_pressure_io_waiting_seconds_total{instance=~\"$host\"}[5m])",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 15,
-      "type": "row",
-      "title": "Network",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 38
-      },
-      "collapsed": false,
-      "panels": []
-    },
-    {
-      "id": 16,
-      "type": "timeseries",
-      "title": "Received",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 39
+        "y": 23
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_receive_bytes_total{instance=~\"$host\",device!~\"vmbr.*|bond.*\"}[5m]) * 8",
+          "expr": "100 * rate(node_disk_io_time_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -826,12 +767,80 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
+          "unit": "percent",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Read and written",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(node_disk_read_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}} read"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (instance) (rate(node_disk_written_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}} written"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
           }
         },
         "overrides": []
@@ -854,7 +863,7 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "Sent",
+      "title": "Disk pressure",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -863,28 +872,30 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 39
+        "y": 31
       },
-      "description": "",
+      "description": "Share of time tasks waited for the disk (PSI io some).",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_transmit_bytes_total{instance=~\"$host\",device!~\"vmbr.*|bond.*\"}[5m]) * 8",
+          "expr": "rate(node_pressure_io_waiting_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}} {{device}}"
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
+          "unit": "percentunit",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
+            "stacking": {
+              "mode": "none"
+            }
           }
         },
         "overrides": []
@@ -906,47 +917,347 @@
     },
     {
       "id": 18,
+      "type": "row",
+      "title": "Network",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      }
+    },
+    {
+      "id": 19,
       "type": "timeseries",
-      "title": "Errors and drops",
+      "title": "Received",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 7,
-        "w": 24,
+        "h": 8,
+        "w": 12,
         "x": 0,
-        "y": 47
+        "y": 40
       },
-      "description": "Packets per second. Anything above zero on a physical port deserves a look at the cable or the adapter.",
+      "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_receive_errs_total{instance=~\"$host\"}[5m]) + rate(node_network_transmit_errs_total{instance=~\"$host\"}[5m])",
+          "expr": "sum by (instance) (rate(node_network_receive_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}} {{device}} errors"
-        },
-        {
-          "refId": "B",
-          "expr": "rate(node_network_receive_drop_total{instance=~\"$host\"}[5m]) + rate(node_network_transmit_drop_total{instance=~\"$host\"}[5m])",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{instance}} {{device}} drops"
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "pps",
+          "unit": "bps",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": false
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Sent",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(node_network_transmit_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "row",
+      "title": "Workstation (mgmt-control-01)",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "CPU pressure",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 49
+      },
+      "description": "PSI cpu some. CpuPressureHigh above 60 % for 30 minutes, CpuSaturated above 90 % for 15.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_pressure_cpu_waiting_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "cpu"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Memory pressure",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 49
+      },
+      "description": "PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_pressure_memory_waiting_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "memory"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Swap in use",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 49
+      },
+      "description": "SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"} - node_memory_SwapFree_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"}) / node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "swap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Load per CPU",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 49
+      },
+      "description": "Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{job=\"integrations/unix\",instance=\"mgmt-control-01\"} / on (instance) count by (instance) (node_cpu_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\",mode=\"idle\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "load / CPU"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
           }
         },
         "overrides": []

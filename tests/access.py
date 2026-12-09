@@ -245,14 +245,29 @@ def probe_config(names, by_host):
     assert text.count(probes.BEGIN) == text.count(probes.END) == 1
     modules, http = alloy_block(text, "access")
     dns_modules, dns = alloy_block(text, "access_dns")
-    refusals = {f"refusal_{n['status']}" for n in names if n["access"] == "refusal"}
+    refusals = {probes.module_of(n) for n in names if n["access"] == "refusal"}
     assert set(modules) == {"page", "sign_in", "machine"} | refusals and modules == json.loads(json.dumps(probes.modules(names)))
     # No credential, no header, no password in any module: no probe signs in or produces a failed sign-in. GET only:
-    # a refusal says so explicitly, every other module takes the exporter's default (GET); never a body.
+    # a refusal says so explicitly, every other module takes the exporter's default (GET); never a body. The one
+    # exception (#319): a refusal declared method POST with status 400 (logs: Loki answers a GET with the edge's 404).
     config = json.dumps([modules, dns_modules]).lower()
     for word in ("password", "basic_auth", "bearer", "authorization", "headers", "cookie", "insecure_skip_verify", "\"body\""):
         assert word not in config, word
-    assert all(m.get("http", {}).get("method", "GET") == "GET" for m in modules.values()), "a GET only, never a POST"
+    posts = {name for name, m in modules.items() if m.get("http", {}).get("method", "GET") != "GET"}
+    assert posts == {"refusal_post_400"}, f"a GET only, except the declared POST refusal: {posts}"
+    assert modules["refusal_post_400"]["http"]["method"] == "POST" and modules["refusal_post_400"]["http"]["valid_status_codes"] == [400]
+    assert {n["host"] for n in names if n["method"] == "POST"} == {"logs" + DOMAIN}, "only the logs write path is asked with a POST"
+    assert by_host["metrics" + DOMAIN]["method"] == "GET" and by_host["metrics" + DOMAIN]["status"] == 204
+    # The declaration refuses a POST anywhere else: not with another status, not outside a refusal.
+    for bad in ({"access": "refusal", "status": 405, "method": "POST"}, {"access": "page", "method": "POST"},
+                {"access": "refusal", "status": 400, "method": "PUT"}):
+        try:
+            probes.method_of({"domain": "x" + DOMAIN, **bad})
+        except AssertionError:
+            continue
+        raise AssertionError(f"accepted: {bad}")
+    assert probes.method_of({"domain": "x" + DOMAIN, "access": "refusal", "status": 400, "method": "POST"}) == "POST"
+    assert probes.method_of({"domain": "x" + DOMAIN, "access": "page"}) == "GET"
     assert modules["page"]["http"]["fail_if_body_matches_regexp"] == [probes.SIGN_IN_MARK]
     assert modules["sign_in"]["http"]["fail_if_body_not_matches_regexp"] == [probes.SIGN_IN_MARK]
     for name in ["machine", *refusals]:
@@ -383,6 +398,12 @@ def module_behaviour(modules, dns_modules, dns, by_host):
     metrics = modules[probes.module_of(by_host["metrics" + DOMAIN])]
     assert not blackbox_http(metrics, {write: (404, None, "404 page not found")}, write), "the edge without the write route"
     assert not blackbox_http(metrics, {write: (502, None, "Bad Gateway")}, write), "the edge with VictoriaMetrics down"
+    # Logs (#319): Loki's 400 for a POST without a body passes; the edge's 404 (Loki's own answer to a GET) and a 502 fail.
+    push = f"https://logs{DOMAIN}/loki/api/v1/push"
+    logs = modules[probes.module_of(by_host["logs" + DOMAIN])]
+    assert blackbox_http(logs, {push: (400, None, "error parsing push request")}, push)
+    assert not blackbox_http(logs, {push: (404, None, "404 page not found")}, push), "the edge without the push route"
+    assert not blackbox_http(logs, {push: (502, None, "Bad Gateway")}, push), "the edge with Loki down"
     # DNS: exactly the declared answer.
     target = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
     module = dns_modules[target["module"]]
@@ -460,13 +481,17 @@ def rules_behaviour(http, dns, by_host):
     assert daily["repeat_interval"] == "24h" and set(re.search(r'"([^"]+)"', daily["matchers"][0]).group(1).split("|")) == {
         "AccessCertificateExpiring", "AccessDnsAnswerChanged", "AccessSlow"}, "warnings that last: once a day"
     assert by_name["AccessNotAsDeclared"]["labels"]["severity"] == "warning" and by_name["ClusterIngressDown"]["labels"]["severity"] == "critical"
-    healthy = [door("edge", True), door("cluster", True), door("dns", True)]
+    # The validation guest scraped (#319: ValidationGuestDown also fires when its series is missing).
+    guest = obs.series_of(START, END, {"__name__": "up", "job": "validation-guest", "instance": "validation-01"}, lambda at: 1.0, step=60)
+    healthy = [door("edge", True), door("cluster", True), door("dns", True), guest]
 
     def names_of(found, alertname):
         return sorted(a.get("host", a.get("door", "")) + a.get("path", "") for a in found if a["alertname"] == alertname)
 
     # Every name as declared (sign-in names redirecting to the sign-in included): nothing fires.
     assert alerts(rules, probe_series(http, dns) + healthy) == []
+    # No series of the validation guest at all (its scrape not deployed): ValidationGuestDown fires (#319).
+    assert [a["alertname"] for a in alerts(rules, probe_series(http, dns) + healthy[:-1])] == ["ValidationGuestDown"]
     # A deliberately wrong answer on one name: one alert, for it alone, with the status it gave.
     wiki = next(t for t in http if t["labels"]["host"] == "wiki" + DOMAIN and t["labels"]["access"] == "page")
     found = alerts(rules, probe_series(http, dns, failing={wiki["name"]}, status=200) + healthy)
@@ -476,14 +501,14 @@ def rules_behaviour(http, dns, by_host):
     wiki_instance = "prometheus.exporter.blackbox.access"
     # The edge down: every name behind it fails (no answer), Authentik's sign-in with them; delivered: EdgeDown alone.
     edge = {t["name"] for t in http + dns if t["labels"]["door"] == "edge" and t["labels"]["check"] == "http"}
-    found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True), guest])
     assert len(names_of(found, "AccessNotAsDeclared")) == len(edge) > 20 and names_of(found, "AuthentikSignInUnavailable"), found
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"], [a["alertname"] for a in delivered(found, inhibit)]
     # Transitive: with the edge down the cluster's sign-in names fail too (their chain ends at auth.doku-lab.net, through
     # the edge); held by EdgeDown directly, so still one alert under the strict reading (delivered() checks both).
     cluster_sign_in = {t["name"] for t in http if t["labels"]["door"] == "cluster" and t["labels"]["access"] == "sign-in"}
     assert cluster_sign_in, "some sign-in names are behind the cluster's door"
-    found = alerts(rules, probe_series(http, dns, failing=edge | cluster_sign_in, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=edge | cluster_sign_in, status=0) + [door("edge", False), door("cluster", True), door("dns", True), guest])
     assert {a["host"] + a["path"] for a in found if a.get("door") == "cluster"} == {
         t["labels"]["host"] + t["labels"]["path"] for t in http if t["name"] in cluster_sign_in}
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"]
@@ -491,16 +516,16 @@ def rules_behaviour(http, dns, by_host):
     behind = {name: next(t for t in dns if t["labels"]["door"] == name) for name in ("edge", "cluster")}
     every_http = {t["name"] for t in http}
     found = alerts(rules, probe_series(http, dns, failing=every_http, dns_failing={t["name"] for t in behind.values()}, status=0)
-                   + [door("edge", False), door("cluster", False), door("dns", True)])
+                   + [door("edge", False), door("cluster", False), door("dns", True), guest])
     assert sorted(a["door"] for a in delivered(found, inhibit) if a["alertname"] == "AccessDnsAnswerChanged") == ["cluster", "edge"]
     # The cluster's ingress down: ClusterIngressDown alone.
     cluster = {t["name"] for t in http if t["labels"]["door"] == "cluster"}
-    found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True), guest])
     assert len(found) > 10 and [a["alertname"] for a in delivered(found, inhibit)] == ["ClusterIngressDown"]
     # The LAN's DNS down: nothing resolves; LanDnsDown alone.
     everything = {t["name"] for t in http}
     found = alerts(rules, probe_series(http, dns, failing=everything, dns_failing={t["name"] for t in dns}, status=0)
-                   + [door("edge", True), door("cluster", True), door("dns", False)])
+                   + [door("edge", True), door("cluster", True), door("dns", False), guest])
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["LanDnsDown"]
     # Authentik's sign-in gone: every sign-in name fails with it; delivered: AuthentikSignInUnavailable (and nothing per name).
     sign_in = {t["name"] for t in http if t["labels"]["access"] == "sign-in"}
@@ -552,10 +577,10 @@ def rules_behaviour(http, dns, by_host):
     assert not [t for t in http + dns if by_host[t["labels"]["host"]]["access"] in probes.NOT_PROBED]
 
 
-# ── The board and the Homepage card ───────────────────────────────────────────────────────────────────────
+# ── The board, without a Homepage card ────────────────────────────────────────────────────────────────────
 
-def board_and_card(by_host):
-    board = json.loads((OBS / "dashboards/accessibility.json").read_text())
+def accessibility_board(by_host):
+    board = json.loads((OBS / "dashboards/Applications/accessibility.json").read_text())
     assert board["uid"] == "accessibility" and board["title"].startswith("Accessibility")
     text = next(p for p in board["panels"] if p["type"] == "text")["options"]["content"]
     for host, n in by_host.items():
@@ -568,7 +593,7 @@ def board_and_card(by_host):
                 assert metric in ("probe_success", "probe_http_status_code", "probe_http_redirects", "probe_duration_seconds",
                                   "probe_ssl_earliest_cert_expiry"), metric
     # "As declared" over both kinds: green only at all of them, red below, red at 0 of 0 (no series).
-    stat = next(p for p in board["panels"] if p["title"] == "As declared (HTTP and DNS)")
+    stat = next(p for p in board["panels"] if p["title"] == "As declared")
     steps = stat["fieldConfig"]["defaults"]["thresholds"]["steps"]
 
     def colour(value):
@@ -579,29 +604,10 @@ def board_and_card(by_host):
                   for i in range(total)]
         values = [v for _, v in share.evaluate(series, END)]
         assert len(values) == 1 and colour(values[0]) == expected, (passing, total, values)
-    # Linked from Homepage: the Accessibility card opens the board; its status line counts the probes as declared.
-    cards = integration.cards()
-    card = cards["accessibility-service"]
-    assert card["href"] == "https://grafana.doku-lab.net/d/accessibility"
-    health, _ = integration.card_tables()
-    sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
-    assert health["accessibility-service"] == "access" and sources["access"] == {"label": "Accessibility", "kind": "probes"}
-    server = load("homelab_metrics_access", HOMEPAGE / "metrics/server.py")
-    state = server.probes_state(sources["access"], {"git": True, "git-v2": False, "home": True})
-    assert state == {"label": "Accessibility", "kind": "hosts", "verb": "as declared", "online": False, "reporting": 2, "total": 3,
-                     "missing": ["git-v2"]}
-    assert server.probes_state(sources["access"], {})["online"] is False, "no series is not a healthy platform"
-    # Both kinds count: "N of M as declared" over the HTTP and the DNS probes; a DNS probe failing shows by its name.
-    answers = [{"metric": {"job": "integrations/blackbox/access-home"}, "value": [0, "1"]},
-               {"metric": {"job": "integrations/blackbox/dns-home"}, "value": [0, "0"]}]
-    server.prom = lambda base, query: answers if 'check=~"http|dns"' in query else []
-    state = server.check_probes(sources["access"], "http://synthetic")
-    assert (state["reporting"], state["total"], state["missing"], state["online"]) == (1, 2, ["dns-home"], False), state
-    answers[1]["value"] = [0, "1"]
-    assert server.check_probes(sources["access"], "http://synthetic")["online"] is True
-    script = (HOMEPAGE / "config/custom.js").read_text()
-    assert '" of " + check.total + " " + (check.verb' in script and 'check.verb === "as declared" ? " not as declared"' in script
-    assert "probes" in (HOMEPAGE / "metrics/server.py").read_text().split("def collect_services")[1]
+    # No Homepage card (the operator's decision of 2026-12-09, tests/service-integration.py NO_CARD): the board is
+    # opened from Grafana, and the Homepage collector has no "probes" kind any more.
+    assert "accessibility-service" in integration.NO_CARD and "accessibility-service" not in integration.cards()
+    assert '"probes"' not in (HOMEPAGE / "metrics/server.py").read_text()
 
 
 def main():
@@ -611,12 +617,12 @@ def main():
     modules, dns_modules, http, dns = probe_config(names, by_host)
     module_behaviour(modules, dns_modules, dns, by_host)
     rules_behaviour(http, dns, by_host)
-    board_and_card(by_host)
+    accessibility_board(by_host)
     counts = {a: sum(1 for n in names if n["access"] == a) for a in probes.PROBED + probes.NOT_PROBED}
     print(f"PASS: {len(names)} names declared ({', '.join(f'{v} {k}' for k, v in counts.items())}); catalog, Homepage, DNS, routes "
           f"and Authentik agree; {len(http)} HTTP and {len(dns)} DNS probes derived, no credential, certificates verified; an expected "
           "sign-in passes and a wrong expectation fails; quiet when as declared, one alert per cause (edge, ingress, DNS, Authentik), "
-          "one certificate alert per front door; the board and the Homepage card")
+          "one certificate alert per front door; the board")
 
 
 if __name__ == "__main__":

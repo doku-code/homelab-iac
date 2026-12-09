@@ -180,18 +180,38 @@
     owner: root
     group: root
     mode: "0644"
+    directory_mode: "0755"
+
+# One subdirectory per Grafana folder: a file is kept only at its path in Git (folder/name.json), so a dashboard that
+# moved to another folder or left Git is removed, and so is a folder left empty.
+- name: List the dashboards in Git
+  ansible.builtin.find:
+    paths: "{{ playbook_dir }}/../../services/observability/dashboards"
+    patterns: "*"
+    recurse: true
+    file_type: any
+  register: observability_dashboards_git
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
 
 - name: List the dashboards on the VM
   ansible.builtin.find:
     paths: "{{ observability_directory }}/dashboards"
     patterns: "*"
+    recurse: true
+    file_type: any
   register: observability_dashboards_present
 
-- name: Remove a dashboard that left Git
+- name: Remove a dashboard or folder that left Git
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop: "{{ observability_dashboards_present.files | map(attribute='path') | reject('in', query('ansible.builtin.fileglob', playbook_dir ~ '/../../services/observability/dashboards/*') | map('basename') | map('regex_replace', '^', observability_directory ~ '/dashboards/') | list) | list }}"
+  loop: "{{ observability_dashboards_present.files | map(attribute='path') | reject('in', observability_dashboards_in_git) | sort | reverse | list }}"
+  vars:
+    observability_dashboards_in_git: "{{ observability_dashboards_git.files | map(attribute='path')
+      | map('regex_replace', '^.*/services/observability/dashboards/', observability_directory ~ '/dashboards/') | list }}"
 
 - name: Write the Compose project
   ansible.builtin.template:

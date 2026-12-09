@@ -143,7 +143,7 @@ def truenas(cluster, rules):
         first = next(m for m in mapping if (re.fullmatch(m["match"], line) if m.get("match_type") == "regex" and m["match"] != "." else m["match"] in (line, ".")))
         assert first["name"] == expected, (line, first["name"])
     known = {m["name"] for m in mapping[:-1]} | set(re.findall(r'metric\("(truenas_[a-z_]+)"', source)) | {"truenas_exporter_up"}
-    dashboard = json.loads((OBS / "dashboards/truenas.json").read_text())
+    dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
     assert len(own) == 10 and len(queries) >= 15
@@ -159,7 +159,7 @@ def truenas(cluster, rules):
     assert keep_regexes(cluster)[2] == "up|truenas_.+" and cluster.count('"instance" = "truenas"') == 2 and "truenas-graphite.monitoring.svc:9108" in cluster and "truenas-exporter.monitoring.svc:9110" in cluster
     generator = {g["name"]: g["files"] for g in yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]}
     assert generator["truenas-graphite-mapping"] == ["truenas-mapping.yml"] and generator["truenas-exporter"] == ["truenas-exporter.py"]
-    assert (OBS / "dashboards/truenas.json").is_file()
+    assert (OBS / "dashboards/Infrastructure/truenas.json").is_file()
 
 
 def garage(infra, rules):
@@ -848,7 +848,7 @@ def outage_rules():
     # The critical one pushes etcd_server_has_leader{job="etcd",node="alert-delivery-test"}: EtcdNoLeader takes it, and
     # neither synthetic metric is on a dashboard (they never show on a panel).
     assert by_name["EtcdNoLeader"]["expr"] == 'etcd_server_has_leader{job="etcd"} == 0' and 'node="alert-delivery-test"} 0' in guide
-    boards = " ".join(p.read_text() for p in (OBS / "dashboards").glob("*.json")) + (ROOT / "scripts/grafana-dashboards.py").read_text()
+    boards = " ".join(p.read_text() for p in (OBS / "dashboards").glob("*/*.json")) + (ROOT / "scripts/grafana-dashboards.py").read_text()
     assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
 
 
@@ -1010,7 +1010,7 @@ def ci_metrics():
     allowed.update({name: {"job", "instance", "result"} for name in gate})
     assert all(name.startswith("homelab_ci_") for name in collector.METRICS)
     assert all(labels <= set(collector.LABELS) for name, labels in allowed.items() if name in collector.METRICS)
-    board = json.loads((OBS / "dashboards/ci.json").read_text())
+    board = json.loads((OBS / "dashboards/Engineering/ci.json").read_text())
     assert board["uid"] == "ci" and len(board["panels"]) >= 20
     assert all(p["datasource"]["uid"] == "prometheus" for p in board["panels"] if p["type"] != "row")
     rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]]
@@ -1170,7 +1170,7 @@ def ci_regressions():
     assert ci_route == {"matchers": [f'alertname=~"{"|".join(REGRESSIONS)}"'], "receiver": route["receiver"], "repeat_interval": "24h"}, ci_route
     assert route["group_by"] == ["alertname", "severity"] and "group_by" not in ci_route
     # The dashboard shows each warning's two windows, in one row: what fired can be read in one view.
-    board = json.loads((OBS / "dashboards/ci.json").read_text())
+    board = json.loads((OBS / "dashboards/Engineering/ci.json").read_text())
     row = next(i for i, p in enumerate(board["panels"]) if p["type"] == "row" and p["title"].startswith("Regressions"))
     shown = " ".join(t["expr"] for p in board["panels"][row + 1:] for t in p.get("targets", []))
     for name, (metric, matcher, _, _) in REGRESSIONS.items():
@@ -1203,7 +1203,7 @@ def os_patching():
     rules = [r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] if g["name"] == "os-patching" for r in g["rules"]]
     assert sorted(r["alert"] for r in rules) == ["OsPatchHostNotCollected", "OsPatchRebootPendingLong", "OsPatchReportStale",
                                                  "OsPatchSecurityPendingWithoutAutomaticUpdates"]
-    board = json.loads((OBS / "dashboards/os-patching.json").read_text())
+    board = json.loads((OBS / "dashboards/Maintenance/os-patching.json").read_text())
     queries = [r["expr"] for r in rules] + [t["expr"] for p in board["panels"] for t in p.get("targets", [])]
     queries.append(board["templating"]["list"][0]["definition"])
     for expr in queries:
@@ -1225,7 +1225,62 @@ def os_patching():
     print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
 
 
+def dashboard_folders():
+    """Grafana folders (work package #318): one subdirectory of services/observability/dashboards per folder, made a
+    folder by the file provider; every uid unchanged (links use /d/<uid>); the role keeps exactly Git's files on the VM."""
+    spec = importlib.util.spec_from_file_location("grafana_dashboards", ROOT / "scripts/grafana-dashboards.py")
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance"]
+    assert list(generator.FOLDERS) == folders and set(generator.BOARDS) <= set(generator.FOLDER)
+    root = OBS / "dashboards"
+    assert not list(root.glob("*.json")) and not list(root.glob("*/*/*")), "dashboards only one level down"
+    placed = {path.relative_to(root).as_posix() for path in root.glob("*/*.json")}
+    assert placed == {f"{folder}/{name}" for folder, names in generator.FOLDERS.items() for name in names}, placed
+    boards = {path.stem: json.loads(path.read_text()) for path in root.glob("*/*.json")}
+    assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
+        "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
+        "service-health", "accessibility", "ci", "versions", "backups", "os-patching"]}, "a uid never changes"
+    titles = [board["title"] for board in boards.values()]
+    assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
+    # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
+    assert all(board["refresh"] == "1m" for board in boards.values())
+    provider = yaml.safe_load(render_vm("dashboards.yml.j2"))["providers"]
+    assert len(provider) == 1 and "folder" not in provider[0] and "folderUid" not in provider[0], "folders come from the files"
+    assert provider[0]["options"] == {"path": "/var/lib/grafana/dashboards/homelab", "foldersFromFilesStructure": True}
+
+    # The role's copy, listing and removal run locally on a copy of the tree: a dashboard left at the old flat path,
+    # one in a folder that is gone and one moved to another folder are removed; Git's files and folders stay.
+    tasks = {t["name"]: t for t in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    names = ["Copy the dashboards", "List the dashboards in Git", "List the dashboards on the VM", "Remove a dashboard or folder that left Git"]
+    with tempfile.TemporaryDirectory() as directory:
+        top = Path(directory)
+        shutil.copytree(root, top / "services/observability/dashboards")
+        vm = top / "vm"
+        for stale in ("ci.json", "Homelab/ci.json", "Network/backups.json"):
+            (vm / "dashboards" / stale).parent.mkdir(parents=True, exist_ok=True)
+            (vm / "dashboards" / stale).write_text("{}")
+        play = top / "ansible/playbooks/dashboards.yml"
+        play.parent.mkdir(parents=True)
+        steps = []
+        for name in names:
+            task = json.loads(json.dumps(tasks[name]))
+            for module in task.values():
+                if isinstance(module, dict):
+                    module.pop("owner", None), module.pop("group", None)  # not root here
+            steps.append(task)
+        play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "vars": {"observability_directory": str(vm)}, "tasks": steps}]))
+        ran = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", str(play)],
+                             capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        on_vm = {path.relative_to(vm / "dashboards").as_posix() for path in (vm / "dashboards").rglob("*")}
+        assert on_vm == placed | set(folders), sorted(on_vm ^ (placed | set(folders)))
+    print("PASS: the dashboards in six Grafana folders from the file structure, every uid unchanged, short titles, "
+          "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
+
+
 def main():
+    dashboard_folders()
     os_patching()
     resolver_probe()
     outage_rules()
@@ -1385,7 +1440,7 @@ def charts_and_collectors():
     assert 'config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/auth.yml"]' in infra and 'auth    = "switch_v3"' in infra
     assert "switch-snmp" not in text and "switch-snmp" not in MAKEFILE, "the cluster no longer holds the switch's sign-in"
     generator = yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]
-    assert "snmp.yml" not in generator[0]["files"] and (OBS / "dashboards/switch.json").is_file()
+    assert "snmp.yml" not in generator[0]["files"] and (OBS / "dashboards/Network/switch.json").is_file()
     agent_tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
     sign_in = agent_tasks["Write the switch's sign-in"]
     assert sign_in["no_log"] is True and sign_in["ansible.builtin.copy"]["mode"] == "0640" and "switch-snmp-auth.py" in sign_in["ansible.builtin.copy"]["content"]
@@ -1463,7 +1518,7 @@ def charts_and_collectors():
 
     # Every metric a dashboard panel or an alert asks for is one we collect.
     kubelet_keep = keep_regexes(cluster)
-    dashboard = json.loads((OBS / "dashboards/homelab-overview.json").read_text())
+    dashboard = json.loads((OBS / "dashboards/Overview/homelab-overview.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", []) if t["datasource"]["type"] == "prometheus"]
     queries += [rule["expr"] for rule in rules]
     used = {name for query in queries for name in re.findall(r"\b(?:node|pg|patroni|kube|kubelet|container)_[a-z0-9_]+", query)}
@@ -1490,11 +1545,11 @@ def charts_and_collectors():
         "192.168.0.10", "192.168.0.11", "192.168.0.12", "192.168.0.14", "192.168.0.16"}
     assert {"192.168.0.10/31", "192.168.0.12/32", "192.168.0.14/32", "192.168.0.16/32"} <= set(managed)
     assert '"hwmon"' not in plain, "a VM has no hardware sensors to read"
-    hardware = json.loads((OBS / "dashboards/proxmox-hosts.json").read_text())
+    hardware = json.loads((OBS / "dashboards/Infrastructure/proxmox-hosts.json").read_text())
     asked = [t["expr"] for panel in hardware["panels"] for t in panel.get("targets", [])] + [r["expr"] for r in rules if r["alert"].startswith("Proxmox")]
     families = {name.split("_")[1] for query in asked for name in re.findall(r"\bnode_[a-z0-9_]+", query)}
     assert families <= {"hwmon", "cpu", "memory", "load1", "pressure", "network"}, sorted(families)
-    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 4 and (OBS / "dashboards/proxmox-hosts.json").is_file()
+    assert len([r for r in rules if r["alert"].startswith("Proxmox")]) == 4 and (OBS / "dashboards/Infrastructure/proxmox-hosts.json").is_file()
     # The NVMe rule covers every disk of every host by chip name: no device, model, size or host filter that a disk
     # swap (pve-core and pve-compute, 2026-12-06) would leave behind.
     nvme = by_name["ProxmoxNvmeHot"]["expr"]
@@ -1508,8 +1563,8 @@ def charts_and_collectors():
     probes = re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
     assert probes == re.search(r'prometheus.relabel "probes".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1), "same allow-list in both"
     for name in generated:
-        assert (OBS / f"dashboards/{name}.json").is_file(), name
-        board = json.loads((OBS / f"dashboards/{name}.json").read_text())
+        (path,) = (OBS / "dashboards").glob(f"*/{name}.json")
+        board = json.loads(path.read_text())
         assert board["uid"] == name and len(board["panels"]) >= 10
         for query in [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]:
             for metric in re.findall(r"\b(?:pg|kube|kubelet|container|probe)_[a-z0-9_]+", query):
@@ -1526,7 +1581,7 @@ def charts_and_collectors():
         assert "403" not in re.search(r'prometheus.exporter.blackbox "web" \{\n\s*config = "([^\n]+)"\n', collector).group(1)
 
     # The switch dashboard and the network alerts only ask for what the SNMP module reads.
-    switch = json.loads((OBS / "dashboards/switch.json").read_text())
+    switch = json.loads((OBS / "dashboards/Network/switch.json").read_text())
     asked = [t["expr"] for panel in switch["panels"] for t in panel.get("targets", [])] + [r["expr"] for r in rules if "switch" in r["expr"]]
     named = {name for query in asked for name in re.findall(r"\b(?:if[A-Z][A-Za-z]+|sysUpTime)\b", query)} - {"ifIndex"}
     assert len(named) >= 8 and named <= switch_metrics, sorted(named - switch_metrics)

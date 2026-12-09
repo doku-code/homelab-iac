@@ -1,9 +1,10 @@
 {
-  "uid": "postgresql",
-  "title": "PostgreSQL",
+  "uid": "backups",
+  "title": "Backups",
   "tags": [
-    "postgresql",
-    "patroni"
+    "backups",
+    "pbs",
+    "pgbackrest"
   ],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -25,7 +26,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "Cluster",
+      "title": "Proxmox Backup Server",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -38,7 +39,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Members running",
+      "title": "Exporter up",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -49,11 +50,11 @@
         "x": 0,
         "y": 1
       },
-      "description": "",
+      "description": "0: the server, its API or the exporter does not answer (PBSDown after 10 minutes).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(patroni_postgres_running)",
+          "expr": "max(pbs_up{job=\"pbs\"}) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -76,12 +77,8 @@
                 "value": null
               },
               {
-                "color": "yellow",
-                "value": 2
-              },
-              {
                 "color": "green",
-                "value": 3
+                "value": 1
               }
             ]
           }
@@ -102,7 +99,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Leader",
+      "title": "Datastore in use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -117,188 +114,12 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "patroni_primary == 1",
+          "expr": "100 * pbs_used{job=\"pbs\"} / pbs_size{job=\"pbs\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{name}}",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "name"
-      }
-    },
-    {
-      "id": 4,
-      "type": "stat",
-      "title": "Standbys streaming",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 8,
-        "y": 1
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(patroni_postgres_streaming)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 1
-              },
-              {
-                "color": "green",
-                "value": 2
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 5,
-      "type": "stat",
-      "title": "Version",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 12,
-        "y": 1
-      },
-      "description": "180007 reads 18.7.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max(patroni_postgres_server_version)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "instant": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "auto"
-      }
-    },
-    {
-      "id": 6,
-      "type": "stat",
-      "title": "Connections in use",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 1
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "100 * sum(pg_stat_database_numbackends * on(instance) group_left() (patroni_primary == 1)) / max(pg_settings_max_connections)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
+          "legendFormat": "{{datastore}}",
           "instant": true
         }
       ],
@@ -317,7 +138,7 @@
               },
               {
                 "color": "yellow",
-                "value": 70
+                "value": 80
               },
               {
                 "color": "red",
@@ -340,9 +161,9 @@
       }
     },
     {
-      "id": 7,
+      "id": 4,
       "type": "stat",
-      "title": "Longest open transaction",
+      "title": "Guests not verified ok",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -350,14 +171,74 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 20,
+        "x": 8,
         "y": 1
       },
-      "description": "",
+      "description": "Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(pg_stat_activity_max_tx_duration)",
+          "expr": "count(pbs_snapshot_vm_last_verify{job=\"pbs\"} == 0) or 0 * count(pbs_snapshot_vm_last_verify{job=\"pbs\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Oldest last backup",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "description": "Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -381,11 +262,139 @@
               },
               {
                 "color": "yellow",
-                "value": 300
+                "value": 93600
               },
               {
                 "color": "red",
-                "value": 3600
+                "value": 129600
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "CPU",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * pbs_host_cpu_usage{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 95
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Memory",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 1
+      },
+      "description": "Used is total minus available, as PBS reads it.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * pbs_host_memory_used{job=\"pbs\"} / pbs_host_memory_total{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
               }
             ]
           }
@@ -405,76 +414,160 @@
     },
     {
       "id": 8,
-      "type": "row",
-      "title": "Replication",
-      "collapsed": false,
-      "panels": [],
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 5
-      }
-    },
-    {
-      "id": 9,
-      "type": "timeseries",
-      "title": "How far each standby is behind",
+      "type": "table",
+      "title": "Last backup per guest",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 10,
+        "w": 16,
         "x": 0,
-        "y": 6
+        "y": 5
       },
-      "description": "Bytes the leader has written and the standby has not replayed yet.",
+      "description": "Age of each guest's newest backup, oldest first.",
       "targets": [
         {
           "refId": "A",
-          "expr": "clamp_min(scalar(max(patroni_xlog_location and on(name) (patroni_primary == 1))) - (patroni_xlog_replayed_location and on(name) (patroni_primary == 0)), 0)",
+          "expr": "time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{name}}"
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
+            }
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "s",
           "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
+            "cellOptions": {
+              "type": "color-text"
             }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 93600
+              },
+              {
+                "color": "red",
+                "value": 129600
+              }
+            ]
           }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Verified",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 16,
+        "y": 5
+      },
+      "description": "Newest backup verified ok (1) or not, or not yet (0).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pbs_snapshot_vm_last_verify{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "format": "table"
         }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "instance": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "cellOptions": {
+              "type": "color-text"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": false
+          }
+        ]
       }
     },
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Timeline",
+      "title": "Datastore",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -482,24 +575,33 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 6
+        "x": 0,
+        "y": 15
       },
-      "description": "A step up is a failover or a promotion.",
+      "description": "Garbage collection (Sundays 05:30) is the drop; prune alone frees nothing.",
       "targets": [
         {
           "refId": "A",
-          "expr": "patroni_postgres_timeline",
+          "expr": "pbs_used{job=\"pbs\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{name}}"
+          "legendFormat": "used {{datastore}}"
+        },
+        {
+          "refId": "B",
+          "expr": "pbs_size{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "size {{datastore}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "bytes",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 8,
@@ -528,371 +630,334 @@
     },
     {
       "id": 11,
-      "type": "row",
-      "title": "Activity, on the leader",
-      "collapsed": false,
-      "panels": [],
+      "type": "timeseries",
+      "title": "Server",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 14
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 15
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * pbs_host_cpu_usage{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "CPU"
+        },
+        {
+          "refId": "B",
+          "expr": "100 * pbs_host_memory_used{job=\"pbs\"} / pbs_host_memory_total{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "memory"
+        },
+        {
+          "refId": "C",
+          "expr": "100 * pbs_host_disk_used{job=\"pbs\"} / pbs_host_disk_total{job=\"pbs\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "system disk"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     },
     {
       "id": 12,
-      "type": "timeseries",
-      "title": "Connections per database",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 15
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "pg_stat_database_numbackends{datname!~\"template.*|\"} * on(instance) group_left() (patroni_primary == 1)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{datname}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 25,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 13,
-      "type": "timeseries",
-      "title": "Transactions per second",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 15
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(pg_stat_database_xact_commit{datname!~\"template.*|\"}[5m]) * on(instance) group_left() (patroni_primary == 1)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{datname}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 25,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 14,
-      "type": "timeseries",
-      "title": "Rollbacks and deadlocks",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 23
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "rate(pg_stat_database_xact_rollback{datname!~\"template.*|\"}[5m]) * on(instance) group_left() (patroni_primary == 1) > 0",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{datname}} rollbacks/s"
-        },
-        {
-          "refId": "B",
-          "expr": "increase(pg_stat_database_deadlocks[1h]) * on(instance) group_left() (patroni_primary == 1) > 0",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{datname}} deadlocks in 1 h"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 15,
-      "type": "timeseries",
-      "title": "Reads answered from memory",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 23
-      },
-      "description": "Share of block reads found in PostgreSQL's cache. Low for long means the memory is too small for that database.",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "100 * rate(pg_stat_database_blks_hit{datname!~\"template.*|\"}[10m]) / (rate(pg_stat_database_blks_hit{datname!~\"template.*|\"}[10m]) + rate(pg_stat_database_blks_read{datname!~\"template.*|\"}[10m]) > 0) * on(instance) group_left() (patroni_primary == 1)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "{{datname}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          },
-          "min": 0,
-          "max": 100
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 16,
       "type": "row",
-      "title": "Size",
+      "title": "PostgreSQL (pgBackRest)",
       "collapsed": false,
       "panels": [],
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 23
       }
     },
     {
-      "id": 17,
-      "type": "timeseries",
-      "title": "Size per database",
+      "id": 13,
+      "type": "stat",
+      "title": "Last backup",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 16,
+        "h": 4,
+        "w": 6,
         "x": 0,
-        "y": 32
+        "y": 24
       },
-      "description": "",
+      "description": "The last full or incremental backup.",
       "targets": [
         {
           "refId": "A",
-          "expr": "pg_database_size_bytes{datname!~\"template.*\"} * on(instance) group_left() (patroni_primary == 1)",
+          "expr": "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{datname}}"
+          "legendFormat": "",
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 25,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 93600
+              },
+              {
+                "color": "red",
+                "value": 129600
+              }
+            ]
           }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
+        "reduceOptions": {
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
       }
     },
     {
-      "id": 18,
-      "type": "timeseries",
-      "title": "Data disk in use",
+      "id": 14,
+      "type": "stat",
+      "title": "Repository readable",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 32
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 24
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_filesystem_avail_bytes{instance=~\"pg-.+\",mountpoint=\"/var/lib/postgresql\"} / node_filesystem_size_bytes{instance=~\"pg-.+\",mountpoint=\"/var/lib/postgresql\"})",
+          "expr": "max(pgbackrest_info_success) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{instance}}"
+          "legendFormat": "",
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
-          "custom": {
-            "lineWidth": 1,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
           },
-          "min": 0,
-          "max": 100
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
+        "reduceOptions": {
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Checksum errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 24
+      },
+      "description": "In the last backup. No data: no series from the members.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(pgbackrest_backup_error_count)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
         }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "WAL segments behind",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 24
+      },
+      "description": "No data: no series from the members.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(pgbackrest_archive_repository_behind_segments)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
       }
     }
   ]

@@ -157,9 +157,13 @@ def cards_and_widgets():
     settings = yaml.safe_load((DIR / "config/settings.yaml").read_text())
     groups = [name for group in services for name in group]
     assert set(groups) <= set(settings["layout"]), "every group has a layout"
-    # Short cards first, cards with a widget last: that is what lets custom.js pair them up two by two.
-    kinds = [card[name]["id"] in listing("TALL_CARDS") for cards in services[0].values() for card in cards for name in card]
-    assert groups[0] == "Services" and kinds == sorted(kinds) and kinds[-2:] == [True, True]
+    # Short cards first, cards with a widget last: that is what lets custom.js pair them up two by two (the media
+    # group ends with Jellyfin and qBittorrent).
+    assert groups[:2] == ["Services", "Media"]
+    for group in services[:2]:
+        kinds = [card[name]["id"] in listing("TALL_CARDS") for cards in group.values() for card in cards for name in card]
+        assert kinds == sorted(kinds), f"{list(group)[0]}: cards with a widget after the short ones"
+    assert kinds[-2:] == [True, True]
     # Nothing personal in a public repository: links and the weather location come from the Secret.
     public = "".join(p.read_text() for p in files()).lower()
     for word in ("linkedin", "latitude", "openmeteo:", "gmail", "d2jsp"):

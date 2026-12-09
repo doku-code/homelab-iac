@@ -9,7 +9,7 @@
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
-  "refresh": "30s",
+  "refresh": "1m",
   "time": {
     "from": "now-6h",
     "to": "now"
@@ -33,7 +33,7 @@
     {
       "id": 1,
       "type": "row",
-      "title": "QNAP QSW-M3216R-8S8T: ports 1 to 8 RJ45, 9 to 16 SFP+",
+      "title": "Ports and traffic",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -46,7 +46,7 @@
       "id": 12,
       "type": "canvas",
       "title": "Front panel",
-      "description": "Each port where it sits on the switch: green has a link, gray has none. Odd ports on the top row.",
+      "description": "QNAP QSW-M3216R-8S8T: ports 1 to 8 RJ45, 9 to 16 SFP+. Each port where it sits on the switch: green has a link, gray has none. Odd ports on the top row.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1099,7 +1099,7 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "Received by the switch, per port",
+      "title": "Received per port",
       "description": "What the device on the port sends. 32-bit counters: a port above about 2.3 Gbit/s for a whole reading is shown too low.",
       "datasource": {
         "type": "prometheus",
@@ -1114,7 +1114,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "8 * rate(ifInOctets{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "8 * rate(ifInOctets{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1152,7 +1152,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Sent by the switch, per port",
+      "title": "Sent per port",
       "description": "What the device on the port receives.",
       "datasource": {
         "type": "prometheus",
@@ -1167,7 +1167,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "8 * rate(ifOutOctets{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "8 * rate(ifOutOctets{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1220,7 +1220,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(ifInUcastPkts{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "rate(ifInUcastPkts{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1273,7 +1273,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(ifOutUcastPkts{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "rate(ifOutUcastPkts{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

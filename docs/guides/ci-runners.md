@@ -262,8 +262,8 @@ minutes.
    ```
 
    ci-runner-01's exporter answers after step 7: until then its target in the `ci-runners` job is down (`up == 0`)
-   and the card says "1 of 2 reporting"; that is expected. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
-   once step 7 is done; the Homepage card "CI runners" then says "2 of 2 reporting".
+   and only ci-runner-02 reports; that is expected. In Grafana `node_load1{instance=~"ci-runner-0[12]"}` returns both
+   once step 7 is done.
 7. **ci-runner-01**, when Forgejo shows it idle (not during a Validate run), with publication off. First confirm
    that ci-runner-02 serves homelab-iac: the log of one homelab-iac run since step 5 names the runner
    `ci-runner-02/homelab-iac` in its first lines (after this step it is the only runner of that label). Then:

@@ -157,7 +157,7 @@ def access_and_applications(registries):
     assert used_repos == {repo for spec in projects.values() for repo in spec["sourceRepos"]}, "no unused source in a project"
     # The dashboards go to the observability VM as files (ansible/roles/observability), not into the cluster.
     generated = yaml.safe_load((ROOT / "services/observability/kustomization.yaml").read_text())["configMapGenerator"]
-    assert not any(g["name"] == "grafana-dashboards" for g in generated) and list((ROOT / "services/observability/dashboards").glob("*.json"))
+    assert not any(g["name"] == "grafana-dashboards" for g in generated) and list((ROOT / "services/observability/dashboards").glob("*/*.json"))
 
 
 def refused(target, guard):

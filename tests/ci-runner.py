@@ -1074,38 +1074,6 @@ def restart_selection():
             assert got == expected, f"{label}: restarts {got}, expected {expected}"
 
 
-def homepage_card():
-    """The operational card: its status line counts the runner VMs that report (scraped by the observability VM)."""
-    sys.dont_write_bytecode = True
-    spec = importlib.util.spec_from_file_location("homelab_metrics", ROOT / "services/homepage/metrics/server.py")
-    server = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(server)
-    check = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())["services"]["runners"]
-    play = yaml.safe_load(PLAYBOOK.read_text())[0]
-    hosts = {h for c in play["vars"]["ci_runner_connections"].values() for h in c["hosts"]}
-    # A runner the playbook names but nothing has deployed yet is not watched (tests/service-integration.py PENDING,
-    # TASK-133): the card lists every other runner, and the change that deploys one adds it in both places.
-    spec = importlib.util.spec_from_file_location("service_integration", ROOT / "tests/service-integration.py")
-    integration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(integration)
-    deployed = hosts - set(integration.PENDING)
-    assert check["kind"] == "hosts" and set(check["instances"]) == deployed, "the card lists every deployed runner of the playbook"
-    assert deployed, "no runner left on the card"
-    check = {**check, "instances": sorted(hosts)}  # the state function, with both runners whatever is deployed
-    ok = server.hosts_state(check, {"ci-runner-01": 0.4, "ci-runner-02": 1.25})
-    assert (ok["online"], ok["reporting"], ok["total"], ok["load"], ok["missing"]) == (True, 2, 2, 1.25, [])
-    silent = server.hosts_state(check, {"ci-runner-01": 0.4})
-    assert (silent["online"], silent["missing"]) == (False, ["ci-runner-02"])
-    assert server.hosts_state(check, {})["online"] is False
-    assert server.check_hosts({"label": "x", "instances": ['a"}']}, "http://unused.invalid")["error"] == "invalid instance names"
-
-    def unreachable(*_args):
-        raise OSError("no network in tests")
-
-    server.prom = unreachable
-    assert server.check_hosts(check, "http://unused.invalid")["error"].startswith("Prometheus")
-
-
 def make_guards():
     clean = {k: v for k, v in os.environ.items() if k not in ALL}
     for target, approval, secret in (("ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED", "OSS_ARCHIVE_CONNECTION_UUID"),
@@ -1192,7 +1160,6 @@ def main():
     static_refusals(play, text)
     capacity_formula(play)
     role_defaults_unchanged()
-    homepage_card()
     (ROOT / "tmp").mkdir(exist_ok=True)
     preflight_checks()
     make_guards()
@@ -1204,7 +1171,7 @@ def main():
           "under a new version, registrations from the environment only, no infrastructure credential, validation label beside "
           "the old ones, the socket only on the publication process, capacity from size, job limits in one slice, "
           "clean-up keeps job images and work caches, trusted base images pinned, monitoring by scrape, memory "
-          "preflight, Make guards, Homepage card")
+          "preflight, Make guards")
 
 
 if __name__ == "__main__":

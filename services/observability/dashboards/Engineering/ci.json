@@ -1,6 +1,6 @@
 {
   "uid": "ci",
-  "title": "CI: Forgejo Actions and the merge gate",
+  "title": "CI",
   "tags": [
     "ci",
     "forgejo"
@@ -63,7 +63,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Jobs waiting for a runner",
+      "title": "Jobs waiting",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -452,7 +452,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Run queue time, p90 per workflow (6 h windows)",
+      "title": "Queue time, p90",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -463,7 +463,7 @@
         "x": 0,
         "y": 6
       },
-      "description": "From a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not say when a job began to wait; the waiting gauges under Runners show the queue.",
+      "description": "Per workflow, 6 h windows: from a run's creation to its start, first attempts only. A job's own wait is not shown: Forgejo does not say when a job began to wait; the waiting gauges under Runners show the queue.",
       "targets": [
         {
           "refId": "A",
@@ -520,7 +520,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Run duration, median per workflow (successful, 1 day windows)",
+      "title": "Duration, median",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -531,7 +531,7 @@
         "x": 0,
         "y": 15
       },
-      "description": "",
+      "description": "Successful runs per workflow, 1 day windows.",
       "targets": [
         {
           "refId": "A",
@@ -575,7 +575,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Run duration, p90 per workflow (successful, 1 day windows)",
+      "title": "Duration, p90",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -586,7 +586,7 @@
         "x": 12,
         "y": 15
       },
-      "description": "",
+      "description": "Successful runs per workflow, 1 day windows.",
       "targets": [
         {
           "refId": "A",
@@ -630,7 +630,7 @@
     {
       "id": 13,
       "type": "table",
-      "title": "Slowest jobs, p90 over 7 days (successful)",
+      "title": "Slowest jobs, p90",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -641,7 +641,7 @@
         "x": 0,
         "y": 23
       },
-      "description": "",
+      "description": "Successful jobs over 7 days.",
       "targets": [
         {
           "refId": "A",
@@ -721,7 +721,7 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Failure rate per workflow (1 day windows)",
+      "title": "Failure rate",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -732,7 +732,7 @@
         "x": 0,
         "y": 32
       },
-      "description": "",
+      "description": "Per workflow, 1 day windows.",
       "targets": [
         {
           "refId": "A",
@@ -778,7 +778,7 @@
     {
       "id": 16,
       "type": "timeseries",
-      "title": "Finished runs per day, by conclusion",
+      "title": "Runs per day",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -789,7 +789,7 @@
         "x": 12,
         "y": 32
       },
-      "description": "",
+      "description": "Finished runs, by conclusion.",
       "targets": [
         {
           "refId": "A",
@@ -833,7 +833,7 @@
     {
       "id": 17,
       "type": "table",
-      "title": "Jobs that failed, 7 days",
+      "title": "Failed jobs, 7 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1034,7 +1034,7 @@
     {
       "id": 21,
       "type": "timeseries",
-      "title": "Saturation: share of time a job waited (1 h)",
+      "title": "Saturation",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1045,7 +1045,7 @@
         "x": 16,
         "y": 49
       },
-      "description": "Share of the collector's samples in the hour with at least one job waiting on that label: every runner of the label was busy.",
+      "description": "Share of the collector's samples in each hour with at least one job waiting on that label: every runner of the label was busy.",
       "targets": [
         {
           "refId": "A",
@@ -1091,7 +1091,7 @@
     {
       "id": 22,
       "type": "row",
-      "title": "The merge gate",
+      "title": "Merge gate",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1104,7 +1104,7 @@
     {
       "id": 23,
       "type": "timeseries",
-      "title": "Gate duration per integration",
+      "title": "Gate duration",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1159,7 +1159,7 @@
     {
       "id": 24,
       "type": "timeseries",
-      "title": "The ten slowest gate steps (1 day windows)",
+      "title": "Slowest gate steps",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1170,7 +1170,7 @@
         "x": 8,
         "y": 58
       },
-      "description": "From the gate's reports in .local/merge-gate; job is the step's name.",
+      "description": "The ten slowest, 1 day windows, from the gate's reports in .local/merge-gate; job is the step's name.",
       "targets": [
         {
           "refId": "A",
@@ -1214,7 +1214,7 @@
     {
       "id": 25,
       "type": "table",
-      "title": "Gate steps: each step's latest duration within 7 days, slowest first",
+      "title": "Gate steps",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1225,7 +1225,7 @@
         "x": 0,
         "y": 66
       },
-      "description": "",
+      "description": "Each step's latest duration within 7 days, slowest first.",
       "targets": [
         {
           "refId": "A",
@@ -1292,7 +1292,7 @@
     {
       "id": 26,
       "type": "row",
-      "title": "The merge gate's budget: each unit as the lead read it",
+      "title": "Gate budget",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1305,7 +1305,7 @@
     {
       "id": 27,
       "type": "timeseries",
-      "title": "CPU time per unit (last of a day)",
+      "title": "CPU time",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1316,7 +1316,7 @@
         "x": 0,
         "y": 77
       },
-      "description": "The service manager's CPU time of the unit (systemd-run's summary). Above the unit's wall time times its CPUs: not possible; close to it: the quota was the limit.",
+      "description": "Per unit, the last of a day. The service manager's CPU time of the unit (systemd-run's summary). Above the unit's wall time times its CPUs: not possible; close to it: the quota was the limit.",
       "targets": [
         {
           "refId": "A",
@@ -1360,7 +1360,7 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Periods throttled by the CPU quota (last of a day)",
+      "title": "Throttled periods",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1371,7 +1371,7 @@
         "x": 8,
         "y": 77
       },
-      "description": "cpu.stat nr_throttled / nr_periods of the unit's cgroup, read by the lead while it ran. Above 25 % the report warns: the budget (CPUQuota of the merge-gate-* drop-in), not the candidate, set the pace.",
+      "description": "Per unit, the last of a day: periods throttled by the CPU quota, cpu.stat nr_throttled / nr_periods of the unit's cgroup, read by the lead while it ran. Above 25 % the report warns: the budget (CPUQuota of the merge-gate-* drop-in), not the candidate, set the pace.",
       "targets": [
         {
           "refId": "A",
@@ -1417,7 +1417,7 @@
     {
       "id": 29,
       "type": "timeseries",
-      "title": "Process peak per unit (last of a day)",
+      "title": "Process peak",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1428,7 +1428,7 @@
         "x": 16,
         "y": 77
       },
-      "description": "pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).",
+      "description": "Per unit, the last of a day: pids.peak of the unit's cgroup (processes and threads; the unit's TasksMax is 4096).",
       "targets": [
         {
           "refId": "A",
@@ -1472,7 +1472,7 @@
     {
       "id": 30,
       "type": "timeseries",
-      "title": "Memory peak per unit (last of a day)",
+      "title": "Memory peak",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1483,7 +1483,7 @@
         "x": 0,
         "y": 85
       },
-      "description": "The service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).",
+      "description": "Per unit, the last of a day: the service manager's memory peak of the unit (MemoryHigh 4G and MemoryMax 5G for the steps unit).",
       "targets": [
         {
           "refId": "A",
@@ -1527,7 +1527,7 @@
     {
       "id": 31,
       "type": "timeseries",
-      "title": "The bound in force: CPUs granted, concurrent steps, workers per step",
+      "title": "Bound in force",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1538,7 +1538,7 @@
         "x": 8,
         "y": 85
       },
-      "description": "scripts/merge-gate-steps.py --cpu-budget on the unit's cgroup: CPUs from its cpu.max (else the processors), jobs at most 4 (MERGE_GATE_JOBS by hand), TEST_JOBS = CPUs / jobs, at least 1.",
+      "description": "CPUs granted, concurrent steps, workers per step: scripts/merge-gate-steps.py --cpu-budget on the unit's cgroup: CPUs from its cpu.max (else the processors), jobs at most 4 (MERGE_GATE_JOBS by hand), TEST_JOBS = CPUs / jobs, at least 1.",
       "targets": [
         {
           "refId": "A",
@@ -1600,7 +1600,7 @@
     {
       "id": 32,
       "type": "timeseries",
-      "title": "Throttled CPU-seconds per unit (last of a day)",
+      "title": "Throttled CPU time",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1611,7 +1611,7 @@
         "x": 16,
         "y": 85
       },
-      "description": "cpu.stat throttled_usec: summed over the CPUs the unit's processes waited on, so it can exceed the wall time.",
+      "description": "Per unit, the last of a day: cpu.stat throttled_usec, summed over the CPUs the unit's processes waited on, so it can exceed the wall time.",
       "targets": [
         {
           "refId": "A",
@@ -1655,7 +1655,7 @@
     {
       "id": 33,
       "type": "row",
-      "title": "Regressions: the last day against the 14 days before",
+      "title": "Regressions",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1668,7 +1668,7 @@
     {
       "id": 34,
       "type": "timeseries",
-      "title": "Gate steps: median of the last day against the 14 days before (the eight slowest)",
+      "title": "Gate steps against 14 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1679,7 +1679,7 @@
         "x": 0,
         "y": 94
       },
-      "description": "CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 and 10 successful runs, for 6 hours. One slow run moves neither median.",
+      "description": "The eight slowest: the median of the last day against the 14 days before. CiGateStepSlower warns when a step's last day is 1.5 times and 60 s above its 14 days before, with at least 5 and 10 successful runs, for 6 hours. One slow run moves neither median.",
       "targets": [
         {
           "refId": "A",
@@ -1732,7 +1732,7 @@
     {
       "id": 35,
       "type": "timeseries",
-      "title": "Successful runs: median of the last day against the 14 days before",
+      "title": "Runs against 14 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1743,7 +1743,7 @@
         "x": 0,
         "y": 103
       },
-      "description": "CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.",
+      "description": "Successful runs: the median of the last day against the 14 days before. CiWorkflowSlower: 1.5 times and 120 s above, at least 5 and 10 successful runs, for 6 hours.",
       "targets": [
         {
           "refId": "A",
@@ -1796,7 +1796,7 @@
     {
       "id": 36,
       "type": "timeseries",
-      "title": "Queue time: median of the last day against the 14 days before",
+      "title": "Queue time against 14 days",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1807,7 +1807,7 @@
         "x": 12,
         "y": 103
       },
-      "description": "CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.",
+      "description": "The median of the last day against the 14 days before. CiQueueSlower: twice and 120 s above, at least 5 and 10 runs (first attempts), for 6 hours.",
       "targets": [
         {
           "refId": "A",
@@ -1860,7 +1860,7 @@
     {
       "id": 37,
       "type": "table",
-      "title": "Gate steps now: the last day's median divided by the 14 days before's (enough runs in both)",
+      "title": "Gate step ratio",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1871,7 +1871,7 @@
         "x": 0,
         "y": 111
       },
-      "description": "Most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.",
+      "description": "The last day's median divided by the 14 days before's, enough runs in both; most regressed first. 1.5 is the warning's ratio; it also needs 60 s more and 6 hours.",
       "targets": [
         {
           "refId": "A",

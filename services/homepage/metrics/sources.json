@@ -1,5 +1,5 @@
 {
-  "intervals": {"proxmox": 10, "k3s": 30, "postgres": 30, "services": 30, "truenas": 30, "plex": 10, "jellyfin": 10, "qbit": 5},
+  "intervals": {"proxmox": 30, "k3s": 30, "postgres": 30, "services": 30, "truenas": 30, "plex": 30, "jellyfin": 30, "qbit": 15},
   "prometheus": "http://victoria-metrics.monitoring.svc:8428",
   "proxmox": [
     {
@@ -32,10 +32,7 @@
     "hubble": {"label": "Hubble", "kind": "deployments", "namespace": "kube-system", "deployments": ["hubble-ui", "hubble-relay"]},
     "openproject": {"label": "OpenProject", "url": "https://openproject.doku-lab.net/health_checks/default"},
     "renovate": {"label": "Renovate", "kind": "cronjob", "namespace": "renovate", "cronjob": "renovate", "max_age_hours": 5},
-    "runners": {"label": "CI runners", "kind": "hosts", "instances": ["ci-runner-01"]},
-    "workstation": {"label": "Workstation", "kind": "hosts", "instances": ["mgmt-control-01"]},
-    "validation": {"label": "Validation guest", "kind": "hosts", "instances": ["validation-01"]},
-    "access": {"label": "Accessibility", "kind": "probes"},
+    "workstation": {"label": "Management Workstation", "kind": "hosts", "instances": ["mgmt-control-01"]},
     "prometheus": {"label": "VictoriaMetrics", "url": "http://victoria-metrics.monitoring.svc:8428/health"},
     "forgejo": {"label": "Forgejo", "url": "https://git.doku-lab.net/api/v1/version", "kind": "forgejo"},
     "wiki": {"label": "Wiki.js", "url": "https://wiki.doku-lab.net/"},

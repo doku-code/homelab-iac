@@ -618,7 +618,9 @@ def check_alloy_blocks():
 def check_dashboard():
     """Platform accessibility and authentication (item 5): generated, asks only for kept metrics, its host variable is
     every name that has a front door, and no panel can show a query string or a header."""
-    path, generator = OBS / "dashboards/platform-access.json", (ROOT / "scripts/grafana-dashboards.py").read_text()
+    # In the Grafana folder scripts/grafana-dashboards.py's FOLDERS gives it (one subdirectory per folder).
+    path = next((OBS / "dashboards").glob("*/platform-access.json"), OBS / "dashboards/platform-access.json")
+    generator = (ROOT / "scripts/grafana-dashboards.py").read_text()
     if '"platform-access.json"' not in generator and not path.exists():
         return False  # the first delivery: the dashboard comes with the access logs (this file is the same in both)
     board = json.loads(path.read_text())
@@ -647,8 +649,78 @@ def check_dashboard():
     assert any(p["type"] == "logs" and 'RequestHost=~"$host"' in p["targets"][0]["expr"] for p in panels), "a logs panel filtered by host"
 
 
+# The collection-side drops of #319 (measured 2026-12-09): (labels, line, dropped?). Each drop names its source and the
+# message; a warning or an error of the same source, a failed gRPC call, another unit or container always stays. The
+# same lines went through a local Alloy v1.22 (loki.source.api, these stages, loki.echo) with the same outcome.
+NOISE = [
+    ({"namespace": "windmill", "container": "windmill-worker"}, '{"timestamp":"2026-12-09T10:00:00Z","level":"INFO","fields":{"message":"ping update, memory: 123456 kB"}}', True),
+    ({"namespace": "windmill", "container": "windmill-worker"}, '{"level":"WARN","fields":{"message":"ping update, memory: 123456 kB"}}', False),
+    ({"namespace": "windmill", "container": "windmill-worker"}, '{"level":"INFO","fields":{"message":"job completed"}}', False),
+    ({"namespace": "windmill", "container": "windmill-worker"}, '{"level":"INFO","fields":{"message":"health check completed"}}', False),
+    ({"namespace": "other", "container": "windmill-worker"}, '{"level":"INFO","fields":{"message":"ping update, memory: 1"}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"INFO","fields":{"message":"health check completed"}}', True),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"ERROR","fields":{"message":"health check completed"}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"INFO","fields":{"message":"response","status":200}}', False),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="started call" grpc.method=GenerateManifest system=grpc', True),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=OK grpc.method=GenerateManifest', True),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=OK', True),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=Unknown error="rpc error"', False),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=OKAY', False),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=error msg="finished call" grpc.code=OK', False),
+    ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=warning msg="started call"', False),
+    ({"namespace": "argocd", "container": "application-controller"}, 'level=info msg="started call"', False),
+    ({"unit": "serial-getty@ttyS0.service"}, "-: failed to get terminal attributes: Input/output error", True),
+    ({"unit": "serial-getty@ttyS0.service"}, "could not get terminal name: -22", True),
+    ({"unit": "serial-getty@ttyS0.service"}, "something else failed", False),
+    ({"unit": "init.scope"}, "serial-getty@ttyS0.service: Scheduled restart job, restart counter is at 8123.", True),
+    ({"unit": "init.scope"}, "Started serial-getty@ttyS0.service - Serial Getty on ttyS0.", True),
+    ({"unit": "init.scope"}, "serial-getty@ttyS0.service: Deactivated successfully.", True),
+    ({"unit": "init.scope"}, "serial-getty@ttyS0.service: Failed with result 'exit-code'.", False),
+    ({"unit": "init.scope"}, "serial-getty@tty1.service: Deactivated successfully.", False),
+    ({"unit": "init.scope"}, "Started ssh.service - OpenBSD Secure Shell server.", False),
+]
+
+
+def selector_matches(selector, labels, line):
+    """LogQL's stream selector (equality matchers only) and its line filters |=, !=, |~, !~ (RE2 as Python re)."""
+    stream, filters = re.fullmatch(r"\{([^}]*)\}(.*)", selector).groups()
+    matchers = re.findall(r'(\w+)="((?:\\.|[^"\\])*)"', stream)
+    assert matchers and "=~" not in stream and "!=" not in stream, selector
+    if any(labels.get(name) != json.loads(f'"{value}"') for name, value in matchers):
+        return False
+    tests = {"|=": lambda v: v in line, "!=": lambda v: v not in line,
+             "|~": lambda v: re.search(v, line) is not None, "!~": lambda v: re.search(v, line) is None}
+    one = r'\s*(\|=|!=|\|~|!~)\s*"((?:\\.|[^"\\])*)"'
+    assert re.fullmatch(rf"(?:{one})*\s*", filters), f"{selector}: only line filters this model knows"
+    parsed = re.findall(one, filters)
+    return all(tests[op](json.loads(f'"{value}"')) for op, value in parsed)
+
+
+def check_collection_drops():
+    """#319: the noise dropped before the redaction, in the k3s collector's pod logs and the agents' journals."""
+    cluster = (OBS / "cluster.alloy").read_text()
+    pods = cluster.split('loki.process "pods_noise" {')[1].split("\n}\n")[0]
+    assert 'loki.source.kubernetes "pods" {\n\ttargets    = discovery.relabel.pod_logs.output\n\tforward_to = [loki.process.pods_noise.receiver]' in cluster
+    assert "forward_to = [loki.relabel.pods.receiver]" in pods, "then the relabelling, then the redaction"
+    template = (ROLE / "templates/config.alloy.j2").read_text()
+    journal = template.split("{% if not alloy_agent_workstation | bool %}\nloki.relabel")[1].split("{% else %}")[0]
+    journal = journal.split('loki.process "journal" {')[1].split("\n}\n")[0]
+    selectors = []
+    for text in (pods, journal):
+        for body in re.findall(r"stage\.match \{\n(.*?)\n\s*\}", text, re.S):
+            fields = dict(re.findall(rf"(\w+)\s*=\s*{STRING}", body))
+            assert alloy_string(fields["action"]) == "drop" and fields.get("drop_counter_reason"), body
+            selectors.append(alloy_string(fields["selector"]))
+    assert len(selectors) == 6, selectors
+    for selector in selectors[:4]:
+        assert 'namespace="' in selector and 'container="' in selector, f"{selector}: one namespace and container"
+    for labels, line, dropped in NOISE:
+        assert any(selector_matches(s, labels, line) for s in selectors) == dropped, f"{labels} {line!r}: {'not ' if dropped else ''}dropped"
+
+
 def main():
     check_alloy_blocks()
+    check_collection_drops()
     dashboard = check_dashboard() is not False
     compiled = load()
     check_re2_assumptions()
@@ -660,7 +732,8 @@ def main():
     rendered = check_agent_wiring() is not False
     check_partial_lines()
     print(f"PASS: {len(compiled)} redaction stages read from redaction.alloy (RE2, one group each); {len(SAMPLES)} sample lines of "
-          "every stream lose every secret and keep their diagnostics; every stage needed; pods and journals reach Loki only through them"
+          "every stream lose every secret and keep their diagnostics; every stage needed; pods and journals reach Loki only through them; "
+          f"the collection drops (#319) remove {sum(d for _, _, d in NOISE)} noise lines of {len(NOISE)} and keep the rest"
           + ("" if rendered else "; agent render SKIPPED (no .venv/bin/ansible-playbook)")
           + ("; access dashboard checked" if dashboard else "; no access dashboard yet (first delivery)"))
 

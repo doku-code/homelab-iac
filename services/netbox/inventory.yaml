@@ -216,7 +216,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.10
-    description: "Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002)"
+    description: "Intel Core i5-10500T, 32 GB RAM, two 256 GB NVMe; hosts the admin workstation (ADR-002)"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.10/24, primary: true}
   - name: pve-core
@@ -225,7 +225,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.11
-    description: "Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card"
+    description: "Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card linked at 10 Gb"
     ports:
       - {name: vmbr0, type: bridge, members: [enp1s0np0], address: 192.168.0.11/24, primary: true}
       - {name: enp1s0np0, type: 25gbase-x-sfp28, description: "Mellanox ConnectX-4 Lx, card added by the operator in November 2026; carries vmbr0 since 2026-11-26, linked at 10 Gbit/s over a 2 m SFP28 DAC"}
@@ -237,7 +237,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.12
-    description: "Intel Celeron N5095A, 8 GB RAM, 256 GB SATA SSD"
+    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.12/24, primary: true}
   - name: pve-lab
@@ -255,7 +255,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.14
-    description: "AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (storage lab-vms). The old environment until 2026-11-24 (then named pve-lab)"
+    description: "AMD Ryzen 9 9950X3D, 32 threads, 32 GB RAM, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (storage lab-vms). The old environment until 2026-11-24 (then named pve-lab)"
     ports:
       - {name: vmbr0, type: bridge, members: [enp1s0f1np1], address: 192.168.0.14/24, primary: true}
   - name: pfsense

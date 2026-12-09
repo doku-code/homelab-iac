@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-07
+updated: 2026-12-09
 tags: [guide]
 related: [TASK-065]
 ---
@@ -38,7 +38,7 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
 | API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
-- Dashboard: Grafana → **TrueNAS** (`services/observability/dashboards/truenas.json`).
+- Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
   metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),
