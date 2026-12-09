@@ -2525,7 +2525,7 @@ media-status:
 	@$(MEDIA_HOSTS) | scripts/media-status.sh $(MEDIA_NODE_ADDRESS)
 
 # One archive on this workstation (MEDIA_BACKUP_DIR, default .local/media-backups): Jellyfin's databases and
-# configuration, Seerr's settings, and a dump of every PostgreSQL database of the applications.
+# configuration, and Seerr's settings (the applications' PostgreSQL databases are in the cluster's backups).
 media-backup:
 	@$(MEDIA_HOSTS) | scripts/media-backup.sh "$(MEDIA_BACKUP_DIR)"
 
