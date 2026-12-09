@@ -325,7 +325,8 @@ def test_integrations():
     harness = load("harness.yaml")
     assert any(c["run"] == "make validation-guest-check" for c in harness["verification"]["commands"])
     alerts = {r["alert"]: r for g in load("services/observability/alerts.yml")["groups"] for r in g["rules"]}
-    assert alerts["ValidationGuestDown"]["expr"] == 'up{job="validation-guest"} == 0'
+    # #319: it fires on a failed scrape and on a missing one (the scrape not deployed).
+    assert alerts["ValidationGuestDown"]["expr"] == 'up{job="validation-guest"} == 0 or absent(up{job="validation-guest"})'
     assert 'job_name        = "validation-guest"' in alloy or '"validation-guest"' in alloy
     # The stale mentions of ci-runner-03 at 305/.35 are gone (minor 10).
     assert "303-305" not in (ROOT / "terraform/stacks/ci-runner-pool/terraform.tfvars.example").read_text()

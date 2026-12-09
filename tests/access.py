@@ -460,13 +460,17 @@ def rules_behaviour(http, dns, by_host):
     assert daily["repeat_interval"] == "24h" and set(re.search(r'"([^"]+)"', daily["matchers"][0]).group(1).split("|")) == {
         "AccessCertificateExpiring", "AccessDnsAnswerChanged", "AccessSlow"}, "warnings that last: once a day"
     assert by_name["AccessNotAsDeclared"]["labels"]["severity"] == "warning" and by_name["ClusterIngressDown"]["labels"]["severity"] == "critical"
-    healthy = [door("edge", True), door("cluster", True), door("dns", True)]
+    # The validation guest scraped (#319: ValidationGuestDown also fires when its series is missing).
+    guest = obs.series_of(START, END, {"__name__": "up", "job": "validation-guest", "instance": "validation-01"}, lambda at: 1.0, step=60)
+    healthy = [door("edge", True), door("cluster", True), door("dns", True), guest]
 
     def names_of(found, alertname):
         return sorted(a.get("host", a.get("door", "")) + a.get("path", "") for a in found if a["alertname"] == alertname)
 
     # Every name as declared (sign-in names redirecting to the sign-in included): nothing fires.
     assert alerts(rules, probe_series(http, dns) + healthy) == []
+    # No series of the validation guest at all (its scrape not deployed): ValidationGuestDown fires (#319).
+    assert [a["alertname"] for a in alerts(rules, probe_series(http, dns) + healthy[:-1])] == ["ValidationGuestDown"]
     # A deliberately wrong answer on one name: one alert, for it alone, with the status it gave.
     wiki = next(t for t in http if t["labels"]["host"] == "wiki" + DOMAIN and t["labels"]["access"] == "page")
     found = alerts(rules, probe_series(http, dns, failing={wiki["name"]}, status=200) + healthy)
@@ -476,14 +480,14 @@ def rules_behaviour(http, dns, by_host):
     wiki_instance = "prometheus.exporter.blackbox.access"
     # The edge down: every name behind it fails (no answer), Authentik's sign-in with them; delivered: EdgeDown alone.
     edge = {t["name"] for t in http + dns if t["labels"]["door"] == "edge" and t["labels"]["check"] == "http"}
-    found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=edge, status=0) + [door("edge", False), door("cluster", True), door("dns", True), guest])
     assert len(names_of(found, "AccessNotAsDeclared")) == len(edge) > 20 and names_of(found, "AuthentikSignInUnavailable"), found
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"], [a["alertname"] for a in delivered(found, inhibit)]
     # Transitive: with the edge down the cluster's sign-in names fail too (their chain ends at auth.doku-lab.net, through
     # the edge); held by EdgeDown directly, so still one alert under the strict reading (delivered() checks both).
     cluster_sign_in = {t["name"] for t in http if t["labels"]["door"] == "cluster" and t["labels"]["access"] == "sign-in"}
     assert cluster_sign_in, "some sign-in names are behind the cluster's door"
-    found = alerts(rules, probe_series(http, dns, failing=edge | cluster_sign_in, status=0) + [door("edge", False), door("cluster", True), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=edge | cluster_sign_in, status=0) + [door("edge", False), door("cluster", True), door("dns", True), guest])
     assert {a["host"] + a["path"] for a in found if a.get("door") == "cluster"} == {
         t["labels"]["host"] + t["labels"]["path"] for t in http if t["name"] in cluster_sign_in}
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["EdgeDown"]
@@ -491,16 +495,16 @@ def rules_behaviour(http, dns, by_host):
     behind = {name: next(t for t in dns if t["labels"]["door"] == name) for name in ("edge", "cluster")}
     every_http = {t["name"] for t in http}
     found = alerts(rules, probe_series(http, dns, failing=every_http, dns_failing={t["name"] for t in behind.values()}, status=0)
-                   + [door("edge", False), door("cluster", False), door("dns", True)])
+                   + [door("edge", False), door("cluster", False), door("dns", True), guest])
     assert sorted(a["door"] for a in delivered(found, inhibit) if a["alertname"] == "AccessDnsAnswerChanged") == ["cluster", "edge"]
     # The cluster's ingress down: ClusterIngressDown alone.
     cluster = {t["name"] for t in http if t["labels"]["door"] == "cluster"}
-    found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True)])
+    found = alerts(rules, probe_series(http, dns, failing=cluster, status=0) + [door("edge", True), door("cluster", False), door("dns", True), guest])
     assert len(found) > 10 and [a["alertname"] for a in delivered(found, inhibit)] == ["ClusterIngressDown"]
     # The LAN's DNS down: nothing resolves; LanDnsDown alone.
     everything = {t["name"] for t in http}
     found = alerts(rules, probe_series(http, dns, failing=everything, dns_failing={t["name"] for t in dns}, status=0)
-                   + [door("edge", True), door("cluster", True), door("dns", False)])
+                   + [door("edge", True), door("cluster", True), door("dns", False), guest])
     assert [a["alertname"] for a in delivered(found, inhibit)] == ["LanDnsDown"]
     # Authentik's sign-in gone: every sign-in name fails with it; delivered: AuthentikSignInUnavailable (and nothing per name).
     sign_in = {t["name"] for t in http if t["labels"]["access"] == "sign-in"}
