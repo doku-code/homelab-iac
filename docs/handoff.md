@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [ee3f804de030](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ee3f804de0305bf7628c440277df4c492ebabdb7/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [dc38b0eda526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/dc38b0eda526d302fb8605c02190d78e9fa0c032/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -295,8 +295,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   2026-11-26, instead of the first Compose VM): `jellyfin` 381 `.81`, `seerr` 382 `.82`, `radarr` 383 `.83`, `sonarr` 384
   `.84`, `prowlarr` 385 `.85` (root `terraform/stacks/media`, role `media_service`, native installs pinned by
   checksum). qBittorrent is the NAS's own app (`qbit-vpn`). Seerr and the three Arr tools use the shared PostgreSQL.
-  The NAS's Plex library and downloads are NFS shares for `192.168.0.12`, read-only on the node and in the
-  containers (`make media-mounts`); Jellyfin uses the node's graphics device. Names: `jellyfin`, `seerr` (their
+  The NAS's Plex library and downloads are NFS shares for `192.168.0.12`: Jellyfin reads the library; since 2026-12-09 Radarr writes its `Movies`, Sonarr its `Series` and `Animes`, both read `downloads/complete` read-only (`make media-mounts`, guide "Storage"); Jellyfin uses the node's graphics device. Names: `jellyfin`, `seerr` (their
   own sign-in) and `media.doku-lab.net` (the tools, behind Authentik). The first version, the VM `media-01` (380, `.80`), was deleted on 2026-11-27 on the
   operator's word. **Open:** no indexer in Prowlarr (operator's accounts). State: `make media-status`.
 - **TrueNAS** 2026-11-27 ([TASK-037](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md),

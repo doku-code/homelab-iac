@@ -9,13 +9,13 @@ tags:
 - runner
 - forgejo
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [d535dcb21910](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d535dcb2191017fe500f5931d51bd4ee0d254790/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [82bcd04a3de7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/82bcd04a3de71b5f280f2f4ad1102ec2815da0a5/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -33,9 +33,15 @@ The fork pull-request gate: [Forgejo 17 reference](/docs/reference/external/forg
 | ci-runner-02, VM 304, .34 — **pool** | `terraform/stacks/ci-runner-pool` | `forgejo-runner` (main) | `validation`, `homelab-iac`, `doku-ci`, `doku-platform-ci` (public repositories, fork pull requests) | `/forgejo-runner/ci-runner-02`: `CI_RUNNER_02_<ENV>_CONNECTION_UUID/_TOKEN` |
 | deploy-runner-01, VM 302 | `terraform/stacks/deploy-runner` | host mode | `homelab-deploy` | `/deploy-runner` (ADR-014) |
 
-This table is the configuration in Git (TASK-078, merged 2026-12-05). Live, ci-runner-02 does not exist yet:
-TASK-078 is blocked on the operator's decisions (egress filter, node), so ci-runner-01 still serves every
-registration, the public ones included ([handoff](/docs/handoff)).
+This table is the target configuration in Git (TASK-078, merged 2026-12-05). Live, ci-runner-02 does not exist: no
+node passes its capacity check (read 2026-12-09: `pve-lab` is about 5 GiB short, and what `pve-compute` has left is
+the validation guest's). Until it exists ci-runner-01 serves every registration, the public ones included, and
+`make ci-runner-configure` keeps it so by passing `ansible/vars/ci-runner-01-interim.yml` (`CI_RUNNER_INTERIM=yes`,
+the default): the playbook's table with the public registrations on ci-runner-01, no publication registration
+beside them (the target refuses `CI_RUNNER_PUBLISH=enabled` with it) and the egress filter off. A configure without
+that file removes the three public registrations from ci-runner-01, which leaves `homelab-iac`, `doku-ci` and
+`doku-platform-ci` without a runner: it happened on 2026-12-08 and was put back the next day on the operator's word.
+ci-runner-01 has 4 GiB and one job slot since 2026-12-08 (its memory went to the validation guest).
 
 All runners read the registry login from `/forgejo-runner/registry`. Slots are computed per runner from its vCPU and
 memory (4 vCPU / 5 GiB gives 2, 6 GiB gives 3). Which registration lives where is `ci_runner_connections` in
@@ -168,7 +174,7 @@ minutes.
    Record the hits (workflow, trigger, what the secret can do) in TASK-078; they inform the operator's decision on a
    trusted label (ADR-025).
 2. **NetBox**: reserve VMID 304 and `192.168.0.34/24` for `ci-runner-02` (role CI runner). After the merge,
-   `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.35 and root `ci-runner-pool`
+   `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.34 and root `ci-runner-pool`
    as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes`.
 3. **Registrations** (as in TASK-049: create, pipe UUID and token into Phase, never print). Name each runner record
    `<host>/<scope>`:
@@ -197,6 +203,8 @@ minutes.
    configured size unless named in `CI_RUNNER_POOL_EXCLUDE_STOPPED` (each printed `excluded (stopped, onboot=0, not
    under HA, --exclude-stopped)`). Refused: a running guest, a guest with `onboot=1` or under HA (either can start
    later and overcommit the node: clear it first or count it), and a VMID found on none of the nodes checked.
+   The HA state comes from each excluded guest's own status (`ha.managed`, which the automation token may read); a
+   status without that field refuses.
    **The operator chooses the node** from these outputs; write it into the private tfvars (the example's placeholder
    node fails validation) and give the plan the same `CI_RUNNER_POOL_EXCLUDE_STOPPED`. Nothing binds the exclusions
    to the plan: record the list, with the reason each guest stays stopped, in TASK-078 next to the plan summary, and
@@ -545,16 +553,17 @@ it under the same names, configure again.
 - **More slots on a runner**: raise its memory (and vCPU) in its private `terraform.tfvars`, run the preflight with
   the new size, plan (the pool's plan runs the preflight itself) and apply an in-place update only; it applies at
   the next reboot; reboot when idle and run the configure target: the slot formula reads the new size.
-- **Another runner** (`ci-runner-03`, VM 305, `.35`, the last address of the block): reserve it in NetBox, add an
-  entry to `runners` in `terraform/stacks/ci-runner-pool/terraform.tfvars`, add `ci-runner-03` to the `hosts` of the
-  public registrations in `configure-ci-runner.yml`, to `CI_RUNNER_POOL_SECRETS` in the Makefile, to `instances` of
-  `runners` in `services/homepage/metrics/sources.json` and to the `ci_runners` targets in
-  `services/observability/infrastructure.alloy`; create its registrations under `/forgejo-runner/ci-runner-03`
-  (`CI_RUNNER_03_…`); preflight, plan, apply, host keys, configure. A fourth pool runner needs a new address block
-  first (ADR-025 and the NetBox ranges).
+- **Another runner**: the CI block has no free slot (VM 305 and `.35`, which ADR-025 named for a later `ci-runner-03`,
+  are the merge gate's validation guest since TASK-118: [validation guest](/docs/guides/validation-guest)). A new pool runner
+  needs a new address block first (ADR-025 and the NetBox ranges), then: reserve it in NetBox, add an entry to
+  `runners` in `terraform/stacks/ci-runner-pool/terraform.tfvars` (and widen the root's name and VMID validation), add
+  it to the `hosts` of the public registrations in `configure-ci-runner.yml`, to `CI_RUNNER_POOL_SECRETS` in the
+  Makefile, to `instances` of `runners` in `services/homepage/metrics/sources.json` and to the `ci_runners` targets in
+  `services/observability/infrastructure.alloy`; create its registrations under `/forgejo-runner/<name>`; preflight,
+  plan, apply, host keys, configure.
 - **Maintenance on the pool runner's node**: stop the runner first (`ssh debian@192.168.0.34 sudo systemctl stop
-  forgejo-runner`, then shut the VM down). Public repositories wait until it is back unless ci-runner-03 exists;
-  ci-runner-01 does not take them (ADR-025).
+  forgejo-runner`, then shut the VM down). Public repositories wait until it is back; ci-runner-01 does not take them
+  (ADR-025).
 
 ## Clean-up and limits
 

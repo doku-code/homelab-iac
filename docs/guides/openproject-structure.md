@@ -8,13 +8,13 @@ tags:
 - openproject
 - program
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # OpenProject structure as code
 
-> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8e4e7fba2333](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8e4e7fba2333a9c58104fd8a6cbf8a6bd61aabd3/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
+> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [0e23687c31fb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0e23687c31fb53d539673e66714ccf8e46396112/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
 >
 > **Related:** [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [OpenProject 18.0.1 administration pages and forms](/docs/reference/external/openproject-18-admin-forms) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
 
@@ -417,7 +417,7 @@ path, the status and the page's message. Send them back unchanged: they hold no 
    |---|---|---|---|---|
    | the instance administrator | none (member of nothing) | `/openproject` | `OPENPROJECT_ADMIN_TOKEN` | `openproject-structure plan`/`apply` |
    | `dokulab-lead` | DokuLab Lead | `/openproject-lead` | `OPENPROJECT_LEAD_TOKEN` | the lead's work, the permission checks |
-   | `dokulab-worker` | DokuLab Worker | `/openproject-checks` | `OPENPROJECT_WORKER_TOKEN` | the permission checks (workers get their own) |
+   | `dokulab-worker` | DokuLab Worker | `/openproject-checks` | `OPENPROJECT_WORKER_TOKEN` | the permission checks and, since 2026-12-08, the worker sessions ([MCP](#mcp)) |
    | `dokulab-reader` | DokuLab Reader | `/openproject-checks` | `OPENPROJECT_READER_TOKEN` | the permission checks |
    | `dokulab-migration` | DokuLab Migration | `/openproject-migration` | `OPENPROJECT_MIGRATION_TOKEN` | `openproject-migrate` (refuses an administrator) |
 7. **Structure plan after apply.** Exit 0, every line `ok`, the custom fields found in every project and type,
@@ -729,30 +729,38 @@ unissued to every worker session throughout.
    rows 79 and 93 confirmed by the administrator's time-entry read; and the lead's explicit decision about the shared
    Unix account (every worker session can read a token one of them can: below).
 
-**Connecting a Claude Code session.** Not done: the repository holds no MCP configuration and no session is
-configured. Whether a worker session gets the token at all is the lead's decision after the live rows: worker
-sessions run as one Unix account, so a token one worker session can read, every worker session can (no per-agent
-isolation), and it gives the worker role, never the lead's. Claude Code's documented mechanism (`claude mcp add
---help` of Claude Code 2.1.335, and [Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp), read
-2026-12-07):
+**Connecting a worker session** (done on 2026-12-08, after step 7 held and by the operator's decision that a shared
+worker identity is accepted; the [worker rules](/docs/guides/agent-worker-rules#notes-for-the-lead) say what it does not
+isolate). Worker sessions run as one Unix account, so a token one of them can read, every one can; it gives the worker
+role, never the lead's. The lead does three things, as itself, none of which prints the token:
 
 ```sh
-claude mcp add --transport http --scope local openproject https://<instance>/mcp   --header 'Authorization: Bearer ${OPENPROJECT_WORKER_TOKEN}'
+# 1. The token, from the store into a file only the worker account reads (mode 0600).
+scripts/secrets.py run /openproject-checks -- sh -c 'printf "%s" "$OPENPROJECT_WORKER_TOKEN" | sudo -n -u claude-worker -H sh -c "umask 077; mkdir -p ~/.config/dokulab && cat > ~/.config/dokulab/openproject-worker-token"'
+# 2. The helper Claude Code runs at each connection (mode 0700): it prints the header from that file.
+#    ~/.config/dokulab/openproject-headers.sh:
+#      #!/bin/sh
+#      printf '{"Authorization": "Bearer %s"}\n' "$(cat "$HOME/.config/dokulab/openproject-worker-token")"
+# 3. The server, at the worker account's user scope: the stored entry holds the helper's path, not the token.
+sudo -n -u claude-worker -H bash -lc 'cd ~ && claude mcp add-json --scope user openproject "{\"type\":\"http\",\"url\":\"https://<instance>/mcp\",\"headersHelper\":\"/home/claude-worker/.config/dokulab/openproject-headers.sh\"}"'
 ```
 
-- Read: `--transport http` and `--header` (`-H`, repeatable) are in the help text and the documentation's example
-  (`--header "Authorization: Bearer your-token"`); `--scope` is `local` (the default, kept in `~/.claude.json` under
-  the project's path), `user` (`~/.claude.json`, every project) or `project` (a `.mcp.json` in the repository: not
-  for this one). The documentation describes `${VAR}` and `${VAR:-default}` expansion in a server's `headers` for
-  `.mcp.json` files, and says that in a remote server's headers Claude Code's own credential variables (such as
-  `ANTHROPIC_API_KEY`) read as empty while another name expands; an unset variable leaves the text unexpanded, with a
-  warning in `claude mcp list`.
-- Not verified: that a header added this way, single-quoted so the shell leaves it alone, is stored as the
-  reference and expanded at connection for a local- or user-scope server (the documentation states expansion for
-  `.mcp.json` and, for `command` and `args`, for entries in `~/.claude.json`). Check that the stored entry holds the
-  reference, not a value, before relying on it. The documented alternative is `headersHelper` (set through
-  `claude mcp add-json`): a command run at each connection that prints `{"Authorization": "Bearer …"}`, within
-  10 seconds; at local or user scope it keeps the session's environment.
+- Verified on Claude Code 2.1.335 (2026-12-08): `~/.claude.json` of the worker account holds
+  `{type: http, url: …/mcp, headersHelper: <path>}` and no token; `claude mcp list` as that account answers
+  `openproject: … (HTTP) - ✔ Connected`; a resumed background session (`agent-worker.sh send`) has the tools
+  `mcp__openproject__*`. `headersHelper` is the documented mechanism for a header computed at connection
+  ([Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp), read 2026-12-07); the `--header` form with
+  a `${VAR}` reference was not used (its expansion at user scope was never verified).
+- It is the token the permission checks use (`/openproject-checks`): the administration script mints one token named
+  `homelab-iac` per account. When `make openproject-admin-apply` replaces it, repeat step 1. Revoking it in
+  OpenProject cuts every worker session at once.
+- The file is in the worker account's home, outside the repository. A worker session is told never to read it and
+  nothing enforces that: the helper must read it, and a session of the same account could with a shell.
+- Demonstrated from real worker sessions on 2026-12-08, on the two work packages of the remote validation work
+  (comments written by the account `dokulab-worker`, none by the lead): each session read its work package, its
+  relations and comments, read the lead's review decision there, wrote `Progress` comments during its fix round, wrote
+  `Review requested` and moved its work package from Implementation to Review itself. Not yet exercised that day: a
+  `Blocked` comment and a `Discovered work:` line promoted by the lead.
 
 ## Administration
 
