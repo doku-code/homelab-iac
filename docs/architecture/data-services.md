@@ -13,13 +13,13 @@ tags:
 - rabbitmq
 - minio
 editor: markdown
-date: '2026-12-06T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Data services: inventory and consolidation
 
-> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-06 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
+> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [977bf5df0eee](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/977bf5df0eeef506f3820f396340e2db0e591415/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
 >
 > **Related:** [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Target homelab platform architecture](/docs/architecture/platform) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) · [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
 
@@ -60,8 +60,6 @@ checked ([chart toggles and catalog apps](/docs/reference/external/helm-charts-a
 | Forgejo database | PostgreSQL bundled by the TrueNAS app `forgejo` (chart 1.2.61; PostgreSQL version not read) | Forgejo, TrueNAS catalog app, not described in the repository | Forgejo | dataset `fast-pool/apps/forgejo/postgres` (one NVMe disk, not redundant, since 2026-12-06); repositories on `tank/forgejo_repos` | **none** (no snapshot task, replication or cloud sync on TrueNAS, TASK-037) | yes: Forgejo's `[database]` section; the catalog app always deploys its `postgres` container | TrueNAS app network; live PostgreSQL on TrueNAS is against ADR-012 | **migrate**: database `forgejo` on `doku-pg`, TASK-073 (after a verified backup, TASK-070; with or before Forgejo's own guest, ADR-020) |
 | Nextcloud database | PostgreSQL bundled by the TrueNAS app `nextcloud` (chart 2.3.98; versions not read) | Nextcloud, TrueNAS catalog app, not described in the repository | Nextcloud | dataset `fast-pool/apps/nextcloud/postgres_data` (one disk, since 2026-12-06); files on `tank/nextcloud/data` | **none** | yes: Nextcloud's `dbhost`; the catalog app always deploys its `postgres` container | TrueNAS app network; against ADR-012 | **migrate**: database `nextcloud` on `doku-pg`, TASK-074 |
 | Nextcloud cache | Redis bundled by the same app (no volume) | Nextcloud | file locking and memory cache | transient | none needed | yes (Nextcloud `memcache.locking`); the catalog app always deploys it | TrueNAS app network | decided in TASK-074 (keep while Nextcloud is a catalog app) |
-| Windmill legacy Compose | `postgres:18` in `services/windmill/compose.yml` | none: CT210 deleted 2026-11-21; Windmill runs in k3s on `doku-pg` | — | — | — | — | — | **retire** the file, TASK-075 |
-| tfstate legacy role | PostgreSQL 17 (Debian) in `ansible/roles/tfstate` | none: CT300 deleted before 2026-11-24; OpenTofu state is local on the workstation | — | — | — | — | — | **retire**, TASK-075 |
 
 ### Where the TrueNAS apps keep their data (since 2026-12-06)
 
@@ -99,8 +97,6 @@ qBittorrent (configuration files on `fast-pool/apps/qbit-vpn`), cert-manager, Al
 
 ### Repository leftovers
 
-- `ansible/roles/garage` (Garage 2.4.1 for the deleted CT209) is not what TASK-068 deploys (a TrueNAS app) and is
-  not reused; TASK-075 retires it, with the legacy `garage-plan`/`garage-apply`/`garage-configure` Make targets. The scanner does not see it (a binary download, not an image or package).
 - `services/monitoring/compose.yml` (deleted VM 208) holds no data service in the ADR-023 sense; it stays out of scope.
 
 ## Key flows

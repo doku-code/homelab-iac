@@ -9,13 +9,13 @@ tags:
 - operations
 - observability
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Operating-system patching: how each class of host is patched, read and restarted
 
-> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [a9dc1c280bcf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a9dc1c280bcf998a1d22b73bbb409ae174892518/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
+> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [977bf5df0eee](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/977bf5df0eeef506f3820f396340e2db0e591415/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
 >
 > **Related:** [TASK-132 — Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) · [ansible-core 2.21: inventory sources that fail to parse](/docs/reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse) · [TASK-131 — Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) · [TASK-130 — Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) · [Proxmox hosts](/docs/guides/proxmox-hosts) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -282,9 +282,6 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
      `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
    - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
      `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
-   - `garage.yml` (192.168.0.29) and `tfstate.yml` (192.168.0.30), used by `make garage-configure` and
-     `tfstate-configure` (no approval variable). The containers are gone and no current root or role assigns
-     those addresses.
    Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
    2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
    current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.
