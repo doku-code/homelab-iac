@@ -527,6 +527,7 @@ class FakePBS:
         assert argv[0] == "proxmox-backup-manager"
         args = [a for a in argv[1:]]
         if args[-2:] == ["--output-format", "json"]:
+            assert args[:2] != ["user", "generate-token"], "generate-token takes no --output-format (PBS 4.2, live 2026-12-09)"
             args = args[:-2]
         options = {}
         positional = []
@@ -553,7 +554,7 @@ class FakePBS:
             assert tokenid not in self.tokens
             self.generated = getattr(self, "generated", 0) + 1
             self.tokens[tokenid] = f"5ec7e700-0000-4000-8000-{self.generated:012d}"  # a token secret's shape, synthetic
-            return json.dumps({"tokenid": tokenid, "value": self.tokens[tokenid]})
+            return "Result: " + json.dumps({"tokenid": tokenid, "value": self.tokens[tokenid]}, indent=2)
         if verb == "delete-token":
             tokenid = f"{rest[0]}!{rest[1]}"
             del self.tokens[tokenid]

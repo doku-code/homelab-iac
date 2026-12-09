@@ -6,7 +6,7 @@ addresses in MEDIA_ADDRESSES. Every step looks first and writes only what is mis
 nothing ("changed: " lines say what was written). No credential is ever printed.
 
   Jellyfin   first administrator (the setup wizard's own endpoints), the libraries of the test area and of
-             the NAS share, hardware transcoding and tone mapping when the container has the graphics device,
+             the NAS share, hardware transcoding (tone mapping off) when the container has the graphics device,
              the edge proxies as known proxies
   Radarr     its administrator, the library's Movies as root folder, the NAS's qBittorrent as download client,
              the settings that protect the library's files; the test root folder retired when nothing is in it
@@ -248,15 +248,16 @@ def jellyfin_transcoding(token):
         "HardwareDecodingCodecs": ["h264", "hevc", "mpeg2video", "vc1", "vp8", "vp9"],
         "EnableDecodingColorDepth10Hevc": True, "EnableDecodingColorDepth10Vp9": True,
         "AllowHevcEncoding": False, "AllowAv1Encoding": False,
-        # HDR to SDR for devices that cannot show HDR: VPP tone mapping on the graphics device (Intel's VA-API
-        # driver offers it from this generation on); the general switch is Jellyfin's fallback.
-        "EnableTonemapping": True, "EnableVppTonemapping": True,
+        # No tone mapping (HDR to SDR): this graphics device's VA-API driver has no HDR processing (with VPP tone
+        # mapping on, every transcode of an HDR film failed: "VAAPI driver doesn't support HDR", seen 2026-12-09),
+        # and the other path needs an OpenCL runtime Debian 13 does not package.
+        "EnableTonemapping": False, "EnableVppTonemapping": False,
     }
     if all(encoding.get(key) == value for key, value in wanted.items()):
         return
     encoding.update(wanted)
     jellyfin("POST", "/System/Configuration/encoding", encoding, token=token)
-    changed(f"jellyfin: hardware transcoding through VA-API on {GPU_DEVICE}, low-power encoders, VPP tone mapping")
+    changed(f"jellyfin: hardware transcoding through VA-API on {GPU_DEVICE}, low-power encoders, no tone mapping")
 
 
 def jellyfin_known_proxies(token):
@@ -335,7 +336,8 @@ def seerr_arr(name):
             if all(server.get(key) == value for key, value in wanted.items()):
                 continue
             server.update(wanted)
-            seerr("PUT", f"settings/{name}/{server['id']}", server)
+            # Seerr 3.5.2 refuses a body that carries the server's own id ("request/body/id is read-only").
+            seerr("PUT", f"settings/{name}/{server['id']}", {key: value for key, value in server.items() if key != "id"})
             changed(f"seerr: {server['name']} files requests in {', '.join(wanted.values())}")
         return
     profiles = arr(name, "GET", "qualityprofile")
