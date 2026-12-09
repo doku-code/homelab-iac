@@ -7140,7 +7140,7 @@
     {
       "id": "GUIDE-plane-decommissioning",
       "title": "Plane decommissioning: what was removed, the recovery archive, how to restore",
-      "summary": "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the four live steps after the removal is merged",
+      "summary": "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the five live steps after the removal is merged",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -7174,7 +7174,7 @@
         "The recovery archive",
         "Restoring the database",
         "What stays on purpose",
-        "After the merge (the lead's four live steps)"
+        "After the merge (the lead's five live steps)"
       ],
       "relations": {
         "related": [
