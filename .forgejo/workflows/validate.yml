@@ -189,6 +189,10 @@ jobs:
       - name: Test the OpenProject structure, its API client and plan/apply offline
         run: .venv/bin/python tests/openproject-structure.py
 
+      # The dispatcher (#322): its rules against a fake API and fake sessions (no listener, no credential, no session).
+      - name: Test the OpenProject dispatcher offline
+        run: .venv/bin/python tests/openproject-dispatch.py
+
       - name: Test the merge gate, the lead's integration path, the pre-push hook and Make's default goal offline (part 1)
         run: MERGE_GATE_TEST_PART=others-1 .venv/bin/python tests/merge-gate.py
 

@@ -9,6 +9,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py text-check --prefix scratch- [--dump .local/FILE] [--openproject-version V]   # as the lead
     openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
     openproject-structure.py cycle|ack|assign|release|notifications ...       # the lead's cycle (openproject_cycle.py)
+    openproject-structure.py dispatch [--apply|--timer|--status] [--prefix scratch-]   # openproject_dispatch.py
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -46,6 +47,7 @@ import openproject_checks  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_text as opt  # noqa: E402
 import openproject_cycle  # noqa: E402
+import openproject_dispatch  # noqa: E402
 import openproject_ready  # noqa: E402
 import openproject_text_check  # noqa: E402
 
@@ -592,10 +594,11 @@ def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int
 
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
-         role_clients: dict | None = None, role_endpoints: dict | None = None, environ=None) -> int:
+         role_clients: dict | None = None, role_endpoints: dict | None = None, environ=None,
+         sessions=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
-                                                          "ack", "assign", "release", "notifications"),
+                                                          "ack", "assign", "release", "notifications", "dispatch"),
                         default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan), the selection under .local/ (ready)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
@@ -609,8 +612,13 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     parser.add_argument("--session", help="assign, release: the worker session's slug; none: the project agents")
     parser.add_argument("--repo", help="assign: the repository, when the work package's project is not one repository's")
     parser.add_argument("--branch", help="assign: the branch (default task/<task identifier>)")
-    parser.add_argument("--status", help="release: the status the work package takes (a structure.yaml status)")
-    parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan)")
+    parser.add_argument("--status", nargs="?", const="", help="release: the status the work package takes (a structure.yaml "
+                                                              "status); dispatch: without a value, the state file and "
+                                                              "the sessions (no OpenProject read)")
+    parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan); "
+                                                             "dispatch: start agents and wake the orchestrator (else plan)")
+    parser.add_argument("--timer", action="store_true", help="dispatch: act only when agents.yaml says apply: true")
+    parser.add_argument("--agents", type=Path, help="dispatch: another agents.yaml (tests)")
     args = parser.parse_args(argv)
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
@@ -626,6 +634,25 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             return openproject_checks.run(clients, out, endpoints=role_endpoints)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
+            return 1
+    if args.command == "dispatch":
+        dp = openproject_dispatch
+        try:
+            agents = dp.load_agents(args.agents, config)
+        except dp.ConfigError as error:
+            print(f"configuration error: {error}", file=out)
+            return 2
+        try:
+            if args.status is not None:
+                return dp.status(agents, out, prefix=args.prefix, sessions=sessions)
+            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            return dp.dispatch(lead, config, agents, out, apply=args.apply or (args.timer and agents["apply"]),
+                               prefix=args.prefix, sessions=sessions)
+        except op.Unreachable as error:
+            print(f"unreachable: {openproject_ready.shown(error)}; nothing started", file=out)
+            return openproject_cycle.UNREACHABLE
+        except (op.OpenProjectError, op.NoToken, openproject_ready.Refused, RuntimeError) as error:
+            print(f"error: {openproject_ready.shown(error)}", file=out)
             return 1
     if args.command in ("ready", "cycle", "ack", "assign", "release", "notifications"):
         cy = openproject_cycle

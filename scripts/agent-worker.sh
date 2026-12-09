@@ -4,12 +4,23 @@
 # as the worker and never the other way round.
 #
 #   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
-#   agent-worker.sh start <slug> <brief-file>                  start a background Claude session there
-#   agent-worker.sh send <slug> <message>                      continue the worker's session with a message
+#   agent-worker.sh start <slug> --project <identifier> [--model M] [--effort E]
+#                                                              start a project agent there from bootstrap text only
+#   agent-worker.sh start <slug> <brief-file> [--model M] [--effort E]   ... or from a brief file (until the
+#                                                              bootstrap path is verified)
+#   agent-worker.sh send <slug> <message> [--model M] [--effort E]   continue the worker's session with a message
+#   agent-worker.sh sync <slug> <repository> [<ref>]           the lead bundles <ref> (default main); the worker
+#                                                              fetches it as base/main
 #   agent-worker.sh list | logs <slug> | wait <slug> [sec]     worker sessions / recent output / until idle
-#   agent-worker.sh fetch <slug> [<repo>]                      fetch task/<slug> into <repo> as worker/<slug>
-#                                                              (through a bundle the worker writes: the lead's git
-#                                                              never reads a clone)
+#   agent-worker.sh fetch <slug> [<repo>] [--branch wp/<id>-<words>]   fetch task/<slug> (or the work package
+#                                                              branch) into <repo> as worker/<slug> (or
+#                                                              worker-wp/<slug>/<id>-<words>), through a bundle the
+#                                                              worker writes: the lead's git never reads a clone
+#
+# Model and effort: --model/--effort, else AGENT_WORKER_MODEL/AGENT_WORKER_EFFORT, else claude-sonnet-5-5 and medium,
+# on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
+# identifier and the contract: main's docs/guides/agent-worker-rules.md of this repository, written as a new file of
+# the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
 #   agent-worker.sh stop <slug> | remove <slug>                stop the session / delete the clone
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
@@ -41,6 +52,28 @@ fi
 
 die() { echo "agent-worker: $*" >&2; exit 2; }
 slug_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || die "invalid slug '$1'"; }
+# Strict patterns for everything the bootstrap text, a claude option or a ref name takes from an argument.
+project_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "invalid project identifier '$1'"; }
+model_ok() { [[ $1 =~ ^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$ ]] || die "invalid model '$1'"; }
+effort_ok() { [[ $1 =~ ^(low|medium|high|xhigh|max)$ ]] || die "invalid effort '$1'"; }
+ref_ok() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && $1 != *..* && $1 != *//* && $1 != */ && $1 != *.lock ]] || die "invalid ref '$1'"; }
+wp_branch_ok() { [[ $1 =~ ^wp/[1-9][0-9]{0,6}-[a-z0-9]+(-[a-z0-9]+){0,11}$ && ${#1} -le 100 ]] || die "invalid work package branch '$1' (wp/<id>-<words>)"; }
+MODEL=${AGENT_WORKER_MODEL:-claude-sonnet-5-5}
+EFFORT=${AGENT_WORKER_EFFORT:-medium}
+CONTRACT_PATH=docs/guides/agent-worker-rules.md
+CONTRACT_REF=${AGENT_WORKER_CONTRACT_REF:-main}
+# The contract for <slug>: main's worker rules as a new file of the lead's in the work area (mktemp: O_EXCL, a name
+# nobody planted; sticky and 0640: the worker reads it and cannot change, rename or remove it). The slug's earlier
+# contract files of the lead's are removed first (unlinked, never followed); prints the path.
+contract_file() {
+  local text file
+  text=$(lead_git -C "$REPO" show "$CONTRACT_REF:$CONTRACT_PATH" 2>/dev/null) || die "no $CONTRACT_PATH on $CONTRACT_REF in $REPO"
+  find "$ROOT" -maxdepth 1 -type f -name ".contract.$1.*" -user "$(id -un)" -delete 2>/dev/null || true
+  file=$(mktemp "$ROOT/.contract.$1.XXXXXX")
+  printf '%s\n' "$text" > "$file"
+  chmod 0640 -- "$file"
+  printf '%s\n' "$file"
+}
 # In a scope of the workers' slice, as the lead's sudo starts it (the scope's processes are root's until sudo -u).
 # --expand-environment=no: systemd-run would expand ${...} and $VAR words in the command itself (seen live on 2026-12-07
 # in the role's proof); what follows `--` reaches the worker's shell unchanged.
@@ -161,7 +194,7 @@ for _arg in "$@"; do
   [[ ! $cmd =~ ^(start|stop|remove)$ || ( $_arg != --task && $_arg != --task=* ) ]] || die "--task left with Plane (TASK-126): the work package's assignment is the lead's comment in OpenProject"
 done
 unset _arg
-[[ ! $cmd =~ ^(start|send|list|wait|logs|fetch|stop|remove|probe)$ ]] || need_slice
+[[ ! $cmd =~ ^(start|send|sync|list|wait|logs|fetch|stop|remove|probe)$ ]] || need_slice
 case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
@@ -184,27 +217,72 @@ case "$cmd" in
     echo "$dir (branch task/$slug from $short)"
     ;;
   start)
-    slug=${1:?slug}; brief=${2:?brief file}; slug_ok "$slug"
+    slug=${1:?slug}; shift; slug_ok "$slug"; brief="" project=""
+    while (( $# )); do
+      case $1 in
+        --project|--model|--effort) [[ $# -ge 2 ]] || die "$1 needs a value"
+          case $1 in --project) project=$2 ;; --model) MODEL=$2 ;; --effort) EFFORT=$2 ;; esac; shift 2 ;;
+        -*) die "unknown option '$1'" ;;
+        *) [[ -z $brief ]] || die "one brief file at most"; brief=$1; shift ;;
+      esac
+    done
+    model_ok "$MODEL"; effort_ok "$EFFORT"
+    [[ -n $brief || -n $project ]] || die "start needs --project <identifier> (bootstrap) or a brief file"
+    [[ -z $project ]] || project_ok "$project"
     dir="$ROOT/$slug"; [[ -d $dir/.git ]] || die "prepare $slug first"
-    [[ -f $brief && -r $brief ]] || die "$brief is not a readable file"
+    if [[ -n $brief ]]; then
+      [[ -f $brief && -r $brief ]] || die "$brief is not a readable file"
+      # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
+      (( $(wc -c < "$brief") < 120000 )) || die "$brief is larger than 120 kB: a brief is passed as one argument; shorten it or point to a file in the clone"
+      prompt=$(cat -- "$brief")
+    else
+      contract=$(contract_file "$slug")
+      prompt="You are the project agent $slug of the OpenProject project $project. Read AGENTS.md and the project agent contract in $contract (main's docs/guides/agent-worker-rules.md, given by the lead). Connect to OpenProject (MCP server openproject), retrieve your actionable assignments in the project $project, proceed, and stop when none remains."
+    fi
     record_trust "$dir"
-    # The brief reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the work area, which
+    # The prompt reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the clone, which
     # the worker can write (a name there could be a link the worker planted).
-    # One argument of a command is limited to 128 KiB by the kernel: say so instead of a bare E2BIG.
-    (( $(wc -c < "$brief") < 120000 )) || die "$brief is larger than 120 kB: a brief is passed as one argument; shorten it or point to a file in the clone"
-    as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$slug' --permission-mode auto \"\$brief\" </dev/null" < "$brief"
+    printf '%s\n' "$prompt" | as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$slug' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null"
     ;;
   send)
-    slug=${1:?slug}; msg=${2:?message}; slug_ok "$slug"
+    slug=${1:?slug}; msg=${2:?message}; shift 2; slug_ok "$slug"
+    while (( $# )); do
+      case $1 in
+        --model|--effort) [[ $# -ge 2 ]] || die "$1 needs a value"
+          if [[ $1 == --model ]]; then MODEL=$2; else EFFORT=$2; fi; shift 2 ;;
+        *) die "unknown argument '$1'" ;;
+      esac
+    done
+    model_ok "$MODEL"; effort_ok "$EFFORT"
     id=$(session_id "$slug"); [[ -n $id ]] || die "no session named $slug"
-    # A resumed background session is a new session: it keeps the worker's name so wait/logs find it. Resuming a busy
-    # session would run two copies at once: only idle workers get follow-ups.
+    # A resumed background session is a new session: it keeps the worker's name so wait/logs find it, and is given its
+    # model and effort again. Resuming a busy session would run two copies at once: only idle workers get follow-ups.
     [[ $(session_status "$slug") != busy ]] || die "$slug is busy; send when it is idle (agent-worker.sh wait $slug)"
     # On stdin, like the brief: nothing written into the work area.
     (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
     [[ -d $ROOT/$slug/.git ]] || die "no clone $ROOT/$slug"
     record_trust "$ROOT/$slug"
-    printf '%s\n' "$msg" | as_worker "cd '$ROOT/$slug' && msg=\$(cat) && exec claude --bg --name '$slug' --resume '$id' \"\$msg\" </dev/null"
+    printf '%s\n' "$msg" | as_worker "cd '$ROOT/$slug' && msg=\$(cat) && exec claude --bg --name '$slug' --resume '$id' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null"
+    ;;
+  sync)  # sync <slug> <repository> [<ref>]: the worker's base/main follows the lead's <ref>
+    slug=${1:?slug}; src=${2:?repository}; ref=${3:-main}; slug_ok "$slug"; ref_ok "$ref"
+    clone=$ROOT/$slug
+    [[ -d $clone/.git && ! -L $clone ]] || die "$clone is not a clone"
+    src=$(cd -- "$src" && pwd -P) || die "$2 is not a directory"
+    [[ $src != "$(cd -- "$ROOT" && pwd -P)"/* ]] || die "$src is in the work area: the lead never reads a clone"
+    full=$(lead_git -C "$src" rev-parse --verify --quiet --symbolic-full-name "$ref") || die "no ref $ref in $src"
+    [[ $full =~ ^refs/(heads|tags)/ ]] || die "$ref is not a branch or a tag of $src"
+    # The lead bundles in its own temporary directory, then copies the bundle into a new file of its own in the work
+    # area (mktemp; sticky and 0640: the worker reads it and cannot replace it); the worker fetches from that file.
+    private=$(mktemp -d "${TMPDIR:-/tmp}/agent-worker.$slug.sync.XXXXXX")
+    shared=$(mktemp "$ROOT/.sync.$slug.XXXXXX")
+    trap 'rm -rf -- "$private"; rm -f -- "$shared"' EXIT
+    lead_git -C "$src" bundle create --quiet "$private/base.bundle" "$full" || die "could not bundle $ref of $src"
+    cat -- "$private/base.bundle" > "$shared"
+    chmod 0640 -- "$shared"
+    worker_git -C "$clone" fetch --quiet --no-tags "$shared" "+$full:refs/remotes/base/main" \
+      || die "the worker could not fetch the bundle of $ref"
+    echo "$clone: base/main = $(lead_git -C "$src" rev-parse --short "$full") ($ref of $src)"
     ;;
   list) as_worker "claude agents --json --all" ;;
   wait)  # wait <slug> [<seconds>]: return when the worker's session is no longer busy
@@ -220,16 +298,32 @@ case "$cmd" in
     as_worker "claude logs '$slug'" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g'
     ;;
   fetch)
-    slug=${1:?slug}; repo=${2:-.}; slug_ok "$slug"
+    slug=${1:?slug}; shift; slug_ok "$slug"; repo=. wp="" repo_given=""
+    while (( $# )); do
+      case $1 in
+        --branch) [[ $# -ge 2 ]] || die "--branch needs a value"; wp_branch_ok "$2"; wp=$2; shift 2 ;;
+        -*) die "unknown option '$1'" ;;
+        *) [[ -z $repo_given ]] || die "one repository at most"; repo=$1; repo_given=1; shift ;;
+      esac
+    done
     # A background session may commit in its own Claude worktree (branch worktree-<slug>) and a follow-up on
-    # task/<slug>: take the branch with the newest commit.
+    # task/<slug>: take the branch with the newest commit. A project agent carries several work packages, one branch
+    # wp/<id>-<words> each: --branch names it exactly.
     # The lead's git never reads the clone: the worker bundles its branch to stdout, into a file of the lead's, and
     # the lead fetches from that file. A bundle against a base the clone does not know fails: then the whole branch.
     clone=$ROOT/$slug
     [[ -d $clone && ! -L $clone ]] || die "$clone is not a clone"
-    branch=$(worker_git -C "$clone" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
-             "refs/heads/task/$slug" "refs/heads/worktree-$slug") || die "the worker could not list its branches"
-    [[ $branch == "task/$slug" || $branch == "worktree-$slug" ]] || die "no branch task/$slug or worktree-$slug in $clone"
+    if [[ -n $wp ]]; then
+      branch=$(worker_git -C "$clone" for-each-ref --count=1 --format='%(refname:short)' "refs/heads/$wp") \
+        || die "the worker could not list its branches"
+      [[ $branch == "$wp" ]] || die "no branch $wp in $clone"
+      target="refs/remotes/worker-wp/$slug/${wp#wp/}"
+    else
+      branch=$(worker_git -C "$clone" for-each-ref --sort=-committerdate --count=1 --format='%(refname:short)' \
+               "refs/heads/task/$slug" "refs/heads/worktree-$slug") || die "the worker could not list its branches"
+      [[ $branch == "task/$slug" || $branch == "worktree-$slug" ]] || die "no branch task/$slug or worktree-$slug in $clone"
+      target="refs/remotes/worker/$slug"
+    fi
     base_sha=$(lead_git -C "$repo" rev-parse --verify HEAD)
     bundle=$(mktemp "${TMPDIR:-/tmp}/agent-worker.$slug.XXXXXX")
     trap 'rm -f -- "$bundle"' EXIT
@@ -266,9 +360,9 @@ case "$cmd" in
       err=$(lead_git -C "$check" index-pack --strict -o "$check/strict.idx" "$pack" 2>&1 >/dev/null) \
         || { git_said "$err"; die "the worker's bundle fails the object check (index-pack --strict): refused"; }
     done
-    lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:refs/remotes/worker/$slug" \
+    lead_git -c transfer.fsckObjects=true -C "$repo" fetch --quiet "$bundle" "+refs/heads/$branch:$target" \
       || die "the worker's bundle fails the object check (transfer.fsckObjects): refused"
-    lead_git -C "$repo" log --oneline "HEAD..worker/$slug"
+    lead_git -C "$repo" log --oneline "HEAD..$target"
     ;;
   stop|remove)
     slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
@@ -330,5 +424,5 @@ case "$cmd" in
     [[ $fails -eq 0 ]]
     ;;
   configs) check_configs && echo "ok   no clone's Git config sets an executable option" ;;
-  *) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac

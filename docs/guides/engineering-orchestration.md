@@ -10,7 +10,7 @@ updated: 2026-12-09
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program]
 ---
 
@@ -31,7 +31,7 @@ changes keep their existing gate: the operator's go for that operation, run by t
 | Lead | `claude -n lead` in `~/homelab-iac` | `ubuntu` (operator) | coordination, integration, review, merges, pushes, publication, credentialed and live operations |
 | Research or review subagent | Agent tool, `run_in_background`, a `name` | the lead's process and permissions | read-only research, assessments, independent reviews |
 | Implementation worker | `scripts/agent-worker.sh prepare <slug> <repo>` then `start <slug> <brief>` | `claude-worker` (TASK-048), background Claude session in `/srv/agent-work/<slug>` | all implementation |
-| Project agent | its bootstrap (working directory, project, name, model, effort, [contract](agent-worker-rules.md)) | `claude-worker`, one per repository project | a work package assigned to the pool (`make openproject-assign` without a session); not yet verified end to end |
+| Project agent | the dispatcher, or `agent-worker.sh start <agent> --project <identifier>` ([launcher](#project-agents-launcher)): its bootstrap is the working directory, project, name, model, effort and the [contract](agent-worker-rules.md) | `claude-worker`, one per repository project | the actionable work packages of one repository project, assigned to the pool (`make openproject-assign` without a session) |
 
 Subagents inherit the lead's permissions and credentials: never give one an implementation that runs code from
 a repository. Implementation goes to a worker.
@@ -389,6 +389,73 @@ operator's decision on a decision work package counts only as `AGENTS.md` (Safet
 - Verify a worker's result as the worker (`sudo -n -u claude-worker`, fresh clone and environment), never by
   running its code in the lead's session. homelab-iac changes reach `main` only through
   [Integrating a change](#integrating-a-change).
+
+### Project agents (launcher)
+
+A project agent is one worker session per repository project of OpenProject; the work package is its brief (#321,
+#322). It starts from bootstrap information only:
+
+- `agent-worker.sh start <agent> --project <identifier> [--model M] [--effort E]` sends a fixed text: the agent's
+  name, the project identifier, "read AGENTS.md and the project agent contract, connect to OpenProject, retrieve your
+  actionable assignments, proceed, stop when none remains". The identifier and the name are checked against strict
+  patterns; nothing else is interpolated. The contract is `docs/guides/agent-worker-rules.md` as `main` of the lead's
+  checkout has it, written as a new file of the lead's in the work area (`.contract.<agent>.XXXXXX`, 0640, sticky
+  directory: the worker reads it and cannot change, rename or remove it), so a clone of another repository gets the
+  same text without a copy in that repository. The brief-file form `start <slug> <brief>` stays until the bootstrap
+  path is verified.
+- Model and effort on `start` and on every `send` (a resumed session is a new session): `--model`/`--effort`, else
+  `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else `claude-sonnet-5-5` and `medium`; `services/openproject/agents.yaml`
+  names them per project for the dispatcher.
+- `sync <agent> <repository> [<ref>]` (default `main`): the lead bundles the ref in its own temporary directory, copies
+  it into a new file of its own in the work area, and the worker's git fetches it as `base/main`. The lead's git still
+  never reads a clone.
+- `fetch <agent> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern) into
+  `worker-wp/<agent>/<id>-<words>`; without `--branch`, `task/<slug>` or `worktree-<slug>` as before.
+
+### The dispatcher
+
+`scripts/openproject_dispatch.py` (`openproject-structure.py dispatch`) finds actionable work without a model, as the
+lead's account (an administrator's token is refused). Reads per run, all filtered and bounded: users/me, the statuses,
+the pool account's memberships (it must hold exactly the role DokuLab Worker), the lead's unread notifications, one
+work-package query (assignee the pool account from `agents.yaml`, status Ready, Implementation or Blocked, compact
+columns with API v3 `select`; a server that refuses `select` is asked once more without it), the relations of each
+Blocked one with each blocker once, and the activity of an unread notification by the pool account, once per
+notification. No whole backlog, no description.
+
+- **Actionable**: Ready; Implementation while that project's agent is not busy; Blocked with at least one blocker and
+  every blocker closed (one that cannot be read: not actionable).
+- **Per project** (`services/openproject/agents.yaml`): `managed: local` (prepare, `sync` and `start`, or `send` to
+  resume), `external` (never started: "awaiting execution"), absent ("no agent configured"). At most one agent per
+  project, never while it is busy, never above four busy worker sessions in all (`agent-worker.sh list`; a `waiting`
+  session counts as busy).
+- **Deduplication**: `.local/openproject/dispatch-state.json` keeps per work package and lockVersion how often it was
+  launched; an unchanged state is launched at most twice, then reported once as stalled. A lock beside it: a second
+  run exits at once.
+- **Orchestrator wake**, only with `orchestrator.wake: true` in `agents.yaml`: an unread notification by an operator id
+  of `structure.yaml`, a status change to Review or Blocked by the pool account, a stalled agent; never a comment
+  alone. It resumes (or starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium,
+  and a fixed message of work package ids and event kinds that says it is automated and not the operator; not while a
+  lead session there is busy (a session row without a directory counts). The dispatcher never marks a notification
+  read: `make openproject-ack` does; the state file keeps which ones were classified and which already woke the lead.
+  Only background sessions are visible to `claude agents`: an interactive lead session is not seen as busy.
+- Nothing actionable: one line, exit 0, nothing started. Exit 1 a problem, 2 `agents.yaml` or `structure.yaml`
+  refused, 3 OpenProject unreachable.
+
+| Make target | What it does |
+|---|---|
+| `make openproject-dispatch` | plans and prints; starts nothing |
+| `make openproject-dispatch-apply OPENPROJECT_DISPATCH_APPROVED=yes` | one run that acts |
+| `make openproject-dispatch-status` | the state file, the agents and the busy sessions; no OpenProject read, no token |
+| `make openproject-dispatch-install OPENPROJECT_DISPATCH_TIMER_APPROVED=yes` | the user timer (every three minutes, `services/openproject/dispatch/`, the pattern of `netbox-autosync-install`) |
+
+The timer runs `make openproject-dispatch-timer`: it acts only when `agents.yaml` says `apply: true`, otherwise it
+plans (`journalctl --user -u openproject-dispatch`). `systemctl --user stop openproject-dispatch.timer` turns it off.
+The committed `agents.yaml` has `apply: false` and `wake: false`: the lead switches them after a verified plan.
+
+Limitations: the project agents share one Unix and one OpenProject account; a started agent holds no credential but
+the pool token. The wake starts a session with the lead's own rights, which is why its message is fixed text and ids.
+Not verified live: API v3 `select` on the work-package collection of 18.0.1 and the wording of a status change in an
+activity's `details` (both handled when they differ: the second as "no wake").
 
 ## Integrating a change
 
