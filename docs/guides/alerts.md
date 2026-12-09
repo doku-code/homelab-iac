@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
@@ -264,7 +264,7 @@ fires for each source.
 The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
 not include the workstation). Its row is **The workstation (mgmt-control-01)** at the bottom of the dashboard
-*Virtual machines* (Homepage card *Workstation*): CPU and memory pressure, swap in use, load per CPU.
+*Virtual machines* (Homepage card *Management Workstation*): CPU and memory pressure, swap in use, load per CPU.
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and

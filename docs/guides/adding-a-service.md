@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [guide, service, homepage]
 related: [TASK-062, TASK-104, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
@@ -72,7 +72,8 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
 
 **Headless services** (no interface of their own, such as a CronJob) still get an operational card: it links to
 something that exists (the bot's Forgejo page, the guide) and its status line reflects the workload (the last run
-of the CronJob). Never an invented dashboard.
+of the CronJob). Never an invented dashboard. An internal engineering mechanism (the CI runners, the validation guest,
+the access probes) gets no card without the operator's approval: `NO_CARD` in the test lists them (2026-12-09).
 
 ## The test
 
@@ -81,7 +82,7 @@ rules under `services/`, the hosts of chart-rendered routes in its `CHART_ROUTES
 name without a Homepage card, unless its `EXEMPT` table gives a one-line reason. It also fails when DNS sends a
 name to the cluster that no collected route serves, when a card has no `id` or no status line, when a directory
 under `services/` holds a CronJob and no route but is not in `HEADLESS`, and when a service listed in `HEADLESS`
-has no card. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
+has no card, and when a card exists for a mechanism of `NO_CARD`. A new chart whose route comes from its values adds its host to `CHART_ROUTES`; a new headless service
 adds itself to `HEADLESS`.
 
 `.venv/bin/python tests/data-services.py` (offline; CI runs it) checks the data-service step: see the

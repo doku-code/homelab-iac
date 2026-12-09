@@ -57,7 +57,9 @@ credentials in Phase, data services (ADR-023: the shared PostgreSQL, Garage, a c
 ones disabled or listed in `services/data-services-exceptions.yaml`, checked by `tests/data-services.py`), NetBox
 registration, monitoring and alerting, backup and recovery requirement, documentation (guide plus architecture or
 catalog entry), dependency maintenance (Renovate). A headless service gets an
-operational card linked to an existing page, with its workload's state. An integration without a test may remain an
+operational card linked to an existing page, with its workload's state; an internal engineering mechanism (runners, the
+validation guest, probes) gets no card without the operator's approval (`NO_CARD`, the operator's decision of
+2026-12-09). An integration without a test may remain an
 open item of the service's task; the Homepage card never does (`tests/service-integration.py` fails for a routed
 name or headless service without one), nor does the access declaration (`tests/access.py` fails for a routed name
 without one). Checklist: [adding a service](docs/guides/adding-a-service.md).
