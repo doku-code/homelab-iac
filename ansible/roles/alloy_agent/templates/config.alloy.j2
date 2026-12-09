@@ -218,6 +218,21 @@ loki.process "journal" {
   stage.drop {
     expression = "no action\\. I am"
   }
+
+  // The cloud-image VMs have no serial port: serial-getty@ttyS0 fails and is restarted every 10 seconds (#319, about
+  // 27 MB a day). Its own two lines, and systemd's three lines about it, which on these hosts keep their message text
+  // (only the workstation rebuilds init.scope lines). Any other line of either unit stays.
+  stage.match {
+    selector            = "{unit=\"serial-getty@ttyS0.service\"} |~ \"^(-: failed to get terminal attributes: Input/output error|could not get terminal name: -22)$\""
+    action              = "drop"
+    drop_counter_reason = "serial_getty_loop"
+  }
+
+  stage.match {
+    selector            = "{unit=\"init.scope\"} |~ \"^(serial-getty@ttyS0\\\\.service: (Scheduled restart job, restart counter is at [0-9]+|Deactivated successfully)|Started serial-getty@ttyS0\\\\.service - Serial Getty on ttyS0)\\\\.$\""
+    action              = "drop"
+    drop_counter_reason = "serial_getty_loop"
+  }
 }
 {% else %}
 // The workstation (TASK-120): an allow-list of its system journal, nothing of the desktop or of a command line. What and

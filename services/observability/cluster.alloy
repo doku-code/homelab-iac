@@ -243,7 +243,40 @@ discovery.relabel "pod_logs" {
 
 loki.source.kubernetes "pods" {
 	targets    = discovery.relabel.pod_logs.output
+	forward_to = [loki.process.pods_noise.receiver]
+}
+
+// Lines that repeat every few seconds and say nothing (#319, measured 2026-12-09): dropped by namespace, container
+// and message only. A warning or an error of these sources, and every other line of theirs, stays.
+loki.process "pods_noise" {
 	forward_to = [loki.relabel.pods.receiver]
+
+	// Windmill worker heartbeat: most of its 35.8 MB a day.
+	stage.match {
+		selector            = "{namespace=\"windmill\", container=\"windmill-worker\"} |= \"\\\"message\\\":\\\"ping update, memory: \" !~ \"(?i)\\\"level\\\":\\\"(warn|error)\""
+		action              = "drop"
+		drop_counter_reason = "windmill_ping"
+	}
+
+	// Windmill app health check: about 1.6 MB a day. Its "response" lines stay.
+	stage.match {
+		selector            = "{namespace=\"windmill\", container=\"windmill-app\"} |= \"\\\"message\\\":\\\"health check completed\\\"\" !~ \"(?i)\\\"level\\\":\\\"(warn|error)\""
+		action              = "drop"
+		drop_counter_reason = "windmill_health_check"
+	}
+
+	// Argo CD repo-server gRPC call trace at info: 86 % of its 19.6 MB a day. A finished call whose code is not OK stays.
+	stage.match {
+		selector            = "{namespace=\"argocd\", container=\"repo-server\"} |= \"level=info msg=\\\"started call\\\"\""
+		action              = "drop"
+		drop_counter_reason = "argocd_grpc_trace"
+	}
+
+	stage.match {
+		selector            = "{namespace=\"argocd\", container=\"repo-server\"} |= \"level=info msg=\\\"finished call\\\"\" |~ \"grpc\\\\.code=OK( |$)\""
+		action              = "drop"
+		drop_counter_reason = "argocd_grpc_trace"
+	}
 }
 
 // The source adds instance="namespace/pod:container", which repeats the three labels above. Then the redaction
