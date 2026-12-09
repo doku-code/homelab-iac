@@ -339,27 +339,11 @@ tfstate-apply:
 	@test -f "$(TFSTATE_DIR)/tfstate.tfplan" || (echo "Missing reviewed tfstate plan; run make tfstate-plan first"; exit 1)
 	$(call INFISICAL_RUN,terraform -chdir=$(TFSTATE_DIR) apply -input=false tfstate.tfplan)
 
-TFSTATE_KNOWN_HOSTS ?= $(HOME)/.ssh/known_hosts
-
-.PHONY: tfstate-check tfstate-configure tfstate-qualify
-tfstate-check:
-	$(ANSIBLE) ansible/playbooks/configure-tfstate.yml -i ansible/inventories/tfstate.yml --syntax-check
-
-tfstate-configure:
-	$(ANSIBLE) ansible/playbooks/configure-tfstate.yml -i ansible/inventories/tfstate.yml --limit tfstate
-
-tfstate-qualify:
-	$(VENV)/bin/python scripts/qualify-pg-backend.py --known-hosts "$(TFSTATE_KNOWN_HOSTS)"
-
-.PHONY: tfstate-backup-qualify
-tfstate-backup-qualify:
-	$(VENV)/bin/python scripts/qualify-pg-backend.py --known-hosts "$(TFSTATE_KNOWN_HOSTS)" --scheduled-backup
-
 # Garage has an isolated local bootstrap state, never a backend hosted by itself.
 GARAGE_DIR := terraform/stacks/pve-core-garage
 GARAGE_SSH_PUBLIC_KEY_FILE ?= $(HOME)/.ssh/id_ed25519.pub
 
-.PHONY: garage-plan garage-apply garage-check garage-configure
+.PHONY: garage-plan garage-apply
 garage-plan:
 	$(call LEGACY_ENDPOINT_GUARD,$(GARAGE_DIR))
 	@test -r "$(GARAGE_SSH_PUBLIC_KEY_FILE)" || (echo "Missing controller public SSH key"; exit 1)
@@ -372,12 +356,6 @@ garage-apply:
 	$(call LEGACY_ENDPOINT_GUARD,$(GARAGE_DIR))
 	@test -f "$(GARAGE_DIR)/garage.tfplan" || (echo "Missing saved Garage plan; run make garage-plan and review it first"; exit 1)
 	$(call INFISICAL_RUN,terraform -chdir=$(GARAGE_DIR) apply -input=false garage.tfplan)
-
-garage-check:
-	$(ANSIBLE) ansible/playbooks/configure-garage.yml -i ansible/inventories/garage.yml --syntax-check
-
-garage-configure:
-	$(ANSIBLE) ansible/playbooks/configure-garage.yml -i ansible/inventories/garage.yml --limit garage
 
 
 # ─────────────────────────────────────────────
@@ -2139,7 +2117,7 @@ truenas-apply:
 # Garage, the central S3 service (TASK-068, docs/guides/garage.md): the TrueNAS app above, then its layout, buckets
 # and keys from services/garage/buckets.yaml through the admin API (scripts/garage-buckets.py; admin token in the
 # store path /garage), and the S3 self-test with the two scoped keys of /garage-selftest. Not the legacy
-# garage-plan/garage-apply/garage-configure above (CT209, deleted; TASK-075 retires them).
+# garage-plan/garage-apply above (the legacy root of CT209, deleted).
 #   scripts/secrets.py run /garage -- make garage-buckets-plan
 #   scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
 #   scripts/secrets.py run /garage-selftest -- make garage-selftest

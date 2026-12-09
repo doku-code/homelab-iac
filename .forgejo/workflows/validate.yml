@@ -321,11 +321,8 @@ jobs:
       - name: Validate monitoring Compose configuration
         run: docker-compose -f services/monitoring/compose.yml config --quiet
 
-      - name: Validate Windmill Compose configuration with synthetic inputs
-        run: |
-          set -euo pipefail
-          DB_PASSWORD=synthetic-ci-only docker-compose -f services/windmill/compose.yml config --quiet
-          .venv/bin/python tests/windmill.py
+      - name: Test the Windmill plan guard and deployment check offline
+        run: .venv/bin/python tests/windmill.py
 
       # Offline: a loopback fake NetBox and the doku-netbox the controller environment installed from the pins.
       - name: Test Windmill's NetBox scripts on doku-netbox offline
@@ -372,9 +369,6 @@ jobs:
 
       - name: Test runner configuration offline
         run: .venv/bin/python tests/runner-connections.py
-
-      - name: Test logical backup tooling offline
-        run: .venv/bin/python tests/tfstate-backups.py
 
       - name: Test Tailscale router profiles and secret handling offline
         run: .venv/bin/python tests/tailscale-routers.py

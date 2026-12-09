@@ -1,6 +1,0 @@
-# Retired Garage CT209 inventory: intentionally has no hosts (TASK-132).
-# It named `garage` at 192.168.0.29 as root for make garage-configure (no approval variable). CT209 was removed
-# before 2026-11-24 and no current root or role assigns 192.168.0.29 (only the legacy root pve-core-garage does);
-# Garage runs as a TrueNAS app (docs/guides/garage.md). Role and playbook are retired by TASK-075.
-all:
-  hosts: {}

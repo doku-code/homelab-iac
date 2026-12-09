@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-06
+updated: 2026-12-09
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -55,8 +55,6 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 | Forgejo database | PostgreSQL bundled by the TrueNAS app `forgejo` (chart 1.2.61; PostgreSQL version not read) | Forgejo, TrueNAS catalog app, not described in the repository | Forgejo | dataset `fast-pool/apps/forgejo/postgres` (one NVMe disk, not redundant, since 2026-12-06); repositories on `tank/forgejo_repos` | **none** (no snapshot task, replication or cloud sync on TrueNAS, TASK-037) | yes: Forgejo's `[database]` section; the catalog app always deploys its `postgres` container | TrueNAS app network; live PostgreSQL on TrueNAS is against ADR-012 | **migrate**: database `forgejo` on `doku-pg`, TASK-073 (after a verified backup, TASK-070; with or before Forgejo's own guest, ADR-020) |
 | Nextcloud database | PostgreSQL bundled by the TrueNAS app `nextcloud` (chart 2.3.98; versions not read) | Nextcloud, TrueNAS catalog app, not described in the repository | Nextcloud | dataset `fast-pool/apps/nextcloud/postgres_data` (one disk, since 2026-12-06); files on `tank/nextcloud/data` | **none** | yes: Nextcloud's `dbhost`; the catalog app always deploys its `postgres` container | TrueNAS app network; against ADR-012 | **migrate**: database `nextcloud` on `doku-pg`, TASK-074 |
 | Nextcloud cache | Redis bundled by the same app (no volume) | Nextcloud | file locking and memory cache | transient | none needed | yes (Nextcloud `memcache.locking`); the catalog app always deploys it | TrueNAS app network | decided in TASK-074 (keep while Nextcloud is a catalog app) |
-| Windmill legacy Compose | `postgres:18` in `services/windmill/compose.yml` | none: CT210 deleted 2026-11-21; Windmill runs in k3s on `doku-pg` | — | — | — | — | — | **retire** the file, TASK-075 |
-| tfstate legacy role | PostgreSQL 17 (Debian) in `ansible/roles/tfstate` | none: CT300 deleted before 2026-11-24; OpenTofu state is local on the workstation | — | — | — | — | — | **retire**, TASK-075 |
 
 ### Where the TrueNAS apps keep their data (since 2026-12-06)
 
@@ -94,8 +92,6 @@ qBittorrent (configuration files on `fast-pool/apps/qbit-vpn`), cert-manager, Al
 
 ### Repository leftovers
 
-- `ansible/roles/garage` (Garage 2.4.1 for the deleted CT209) is not what TASK-068 deploys (a TrueNAS app) and is
-  not reused; TASK-075 retires it, with the legacy `garage-plan`/`garage-apply`/`garage-configure` Make targets. The scanner does not see it (a binary download, not an image or package).
 - `services/monitoring/compose.yml` (deleted VM 208) holds no data service in the ADR-023 sense; it stays out of scope.
 
 ## Key flows

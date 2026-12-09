@@ -1,6 +1,0 @@
-# Retired tfstate CT300 inventory: intentionally has no hosts (TASK-132).
-# It named `tfstate` at 192.168.0.30 as root for make tfstate-configure (no approval variable). CT300 was removed
-# before 2026-11-24 and no current root or role assigns 192.168.0.30 (only the legacy root pve-core-tfstate does);
-# OpenTofu state is local on the workstation. Role and playbook are retired by TASK-075.
-all:
-  hosts: {}

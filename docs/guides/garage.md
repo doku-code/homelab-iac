@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-06
+updated: 2026-12-09
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -235,7 +235,6 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 | Nextcloud (TrueNAS catalog app) | files on `tank/nextcloud/data` | S3 primary storage exists but cannot be switched for an existing installation [unverified] | stays; TASK-074 moves only its database |
 | Vaultwarden, Home Assistant, media backups | local disks (`/var/lib/vaultwarden`, the VM, the workstation) | not assessed | stay: recovery-critical or not object stores; candidates for TASK-070's copies |
 | OpenTofu state | local on the workstation | the S3 backend exists | stays: remote state is deliberately postponed ([handoff](../handoff.md)) |
-| `ansible/roles/garage` (Garage 2.4.1, deleted CT209) | nothing (the guest is gone) | — | retire, TASK-075 |
 | `garage-selftest` | two test buckets | — | consumer since TASK-068 |
 
 `services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store (Plane's left with
