@@ -11,13 +11,13 @@ tags:
 - pbs
 - backup
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side
 
-> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [c717d7ff5d81](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c717d7ff5d810803bb75d2058e0c50b8dcc869b9/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
+> **ID:** REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [a0c942f7560b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0c942f7560b885a565022de326262e470feeae4/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md) · `docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -83,7 +83,7 @@ All accept `--output-format json` for reading. \[verified: Command Syntax append
 | `prune-job create <id> --store --schedule [--ns] [--max-depth] --keep-last/daily/weekly/monthly` | retention | `prune.cfg` |
 | `verify-job create <id> --store [--schedule] [--ignore-verified true] [--outdated-after <days>]` | verification | defaults 1 reader, 4 verify threads |
 | `verify <store> [--ns] [--ignore-verified]` | one verification run now | used by the restore test |
-| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name> --output-format json`, `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) \[inferred field name\]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) \[inferred\]; `list-tokens` for a user that does not exist exits non-zero \[inferred\], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
+| `user create <userid> [--comment]`, `user list`, `user generate-token <userid> <name>` (no `--output-format`: refused live on 4.2; it prints `Result: {…}` with the secret once), `user list-tokens <userid>`, `user delete-token` | identities | the token's secret is printed once (`value`) \[inferred field name\]; `user list` objects carry `userid`, `list-tokens` objects `tokenid` (`user@realm!name`) \[inferred\]; `list-tokens` for a user that does not exist exits non-zero \[inferred\], so `make homepage-pbs-token` asks `user list` first and refuses on any failure |
 | `acl update <path> <role> --auth-id <user or token>` | rights | a token's rights are the intersection of its own ACL and its user's |
 | `openid create <realm> --issuer-url --client-id [--client-key] [--username-claim] [--autocreate] [--scopes] [--default]` | sign-in realm | **no group claim** in PBS 4.2: autocreated users have no rights |
 | `cert info` | the certificate and its SHA-256 fingerprint | what Proxmox VE pins |
