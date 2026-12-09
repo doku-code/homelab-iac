@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-06
-updated: 2026-12-07
+updated: 2026-12-09
 tags: [guide, proxmox, storage, opentofu]
 topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
 source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
@@ -23,13 +23,13 @@ since 2026-11-24 the cluster has five: `pve-compute` .14 joined); NetBox owns th
 
 Guest disks and cloud-init drives (and a container's root filesystem) go on the node's guest storage. Since the
 boot disk change of 2026-12-06, `pve-core` and `pve-compute` each have a small boot disk that carries Proxmox
-only, and a second NVMe for the guests:
+only, and a second NVMe for the guests; `pve-management` got a second NVMe on 2026-12-09:
 
 | Node | Guest storage | Behind it | `local-lvm` |
 |------|---------------|-----------|-------------|
 | `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB | 168 GiB on the 256 GB boot disk: no guest |
 | `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms` | 144 GiB on the 256 GB boot disk: no guest |
-| `pve-management` | `local-lvm` | its only disk (256 GB) | holds its guests |
+| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: `mgmt-control-01` | on the 256 GB boot disk: still holds the node's three other guests |
 | `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 
