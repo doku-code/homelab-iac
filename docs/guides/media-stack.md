@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services on pve-infra
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [000333b6c297](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/000333b6c297f25d0a9b1c82e51d1534d998f865/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [2ed64ed6c840](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2ed64ed6c8408636ca10614be7f034415381b6cd/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -237,14 +237,15 @@ logs and limits by the client's address instead of the proxy's. The setting take
 ## Backup and restore
 
 `make media-backup` writes `media-<time>.tar.zst` under `.local/media-backups`: Jellyfin's databases (consistent
-copies) and configuration, Seerr's settings, and a dump of each of the seven PostgreSQL databases. It is run by
-hand: the platform's backups are still to come (M012).
+copies) and configuration, and Seerr's settings. It is run by hand. The seven PostgreSQL databases are in the
+shared cluster's backups ([PostgreSQL backups](/docs/guides/postgresql-backups)), not in this archive.
 
 - A lost container: rebuild it (`media-apply`, `media-configure`, `media-mounts`); Radarr, Sonarr, Prowlarr and
   Seerr find their state in PostgreSQL again.
 - Jellyfin: stop it, unpack `jellyfin.tar` over `/etc/jellyfin` and `/var/lib/jellyfin` (the `*.db.copy` files
   replace `data/*.db`), start it.
-- A database: `pg_restore -h 192.168.0.60 -U <app> -d <database> --clean <file>.dump` from the app's container.
+- A database: from the cluster's backups ([PostgreSQL backups](/docs/guides/postgresql-backups)); the archives made before
+  2026-12-09 also hold a dump of each (`pg_restore … <file>.dump`, with a PostgreSQL 17 client).
 
 ## Pulsarr
 
