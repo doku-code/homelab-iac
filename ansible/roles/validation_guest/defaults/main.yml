@@ -45,7 +45,8 @@ validation_guest_denied_fallback:
 # flock, findmnt, tar) although the image has them; nodejs lets tests/renovate.py check the Renovate configuration instead of
 # skipping it. bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
 # and age (their cases skip themselves, as on the workstation), docker (the compose check uses the pinned
-# docker-compose binary).
+# docker-compose binary). qemu-guest-agent: the VM has the agent enabled, and without it every OpenTofu read of the
+# guest waits the provider's 15 minutes for an answer.
 validation_guest_packages:
   - acl
   - ca-certificates
@@ -63,6 +64,7 @@ validation_guest_packages:
   - python3
   - python3-venv
   - python3-yaml
+  - qemu-guest-agent
   - sudo
   - tar
   - unattended-upgrades

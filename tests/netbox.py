@@ -1390,7 +1390,7 @@ def unapplied_roots():
         prefix = name.upper().replace("-", "_")
         assert f'test "$({prefix}_NEW_STATE)" = yes' in make, name
         assert not (ROOT / "terraform/stacks" / name / "terraform.tfstate").exists(), name
-    assert marked == ["ci-runner-pool", "validation-guest"], marked
+    assert marked == ["ci-runner-pool"], marked
     calls = []
 
     def tofu(argv, **options):
