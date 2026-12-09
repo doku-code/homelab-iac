@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [01eadab72bdd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/01eadab72bdde57f331bc65b0a8c0c862d2a078a/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [abff99ccf836](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abff99ccf8369782a31411f56273986005fdd7b6/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -27,7 +27,7 @@ one message per alert name and severity (`group_by`), a critical one again every
 once a day ([CI runners](/docs/guides/ci-runners)). `tests/observability.py`
 checks each rule's shape, that every series a rule reads is collected, and the inhibitions. This page covers the
 rules added after the outage of 2026-12-07; the others are described with their service
-([PostgreSQL backups](/docs/guides/postgresql-backups), [Plane](/docs/guides/plane), [wiki](/docs/guides/wiki),
+([PostgreSQL backups](/docs/guides/postgresql-backups), [wiki](/docs/guides/wiki),
 [TrueNAS](/docs/guides/truenas-metrics-alerts-and-apps-as-files), [name resolution](/docs/guides/name-resolution-on-guests)).
 
 ## The outage of 2026-12-07 and what was missing
@@ -215,14 +215,6 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `WorkloadReplicasUnavailable` | no |
 | `KubernetesMemoryNotN1` | no |
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
-| `PlaneObjectsMirrorFailed` | no |
-| `PlaneObjectsMirrorStale` | no |
-| `PlaneObjectsMirrorNeverSucceeded` | no |
-| `PlaneObjectsMirrorUnobserved` | fires after an hour (its series is absent) |
-| `PlaneObjectsVerifyFailed` | no |
-| `PlaneObjectsVerifyStale` | no |
-| `PlaneObjectsVerifyNeverSucceeded` | no |
-| `PlaneObjectsVerifyUnobserved` | fires after an hour |
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
 | `VolumeAlmostFull` | yes (kubelet) |
@@ -238,11 +230,11 @@ fires for each source.
 ## Other gaps read during the review
 
 - **AutomationJobStale** (`time() - last success > 30 minutes`, last success over seven days) covers the jobs that
-  push: `plane-broker`, `plane-reconcile`, `wiki-publication` (status and success) and `netbox-autosync` (success
+  push: `wiki-publication` (status and success) and `netbox-autosync` (success
   only, from the unit's `ExecStartPost`: a failed run pushes nothing and shows as stale after 30 minutes, two missed
   runs of the 15-minute timer). A job that never ran has no series, and one silent for seven days leaves the window:
   `AutomationJobUnobserved` names the jobs expected to report (the NetBox sync and the wiki publication) and fires in
-  both cases. The Plane jobs are not in it while Plane is being replaced.
+  both cases.
 - **PostgreSQL backups and a failover.** The `PostgreSQLBackup*` and `PostgreSQLWAL*` rules take the newest value
   over the members, and only the primary reports archiving (a standby writes no archiver series), so a new archiving
   member or timeline makes none of them fire falsely; after a failover the new primary has no archiver series until

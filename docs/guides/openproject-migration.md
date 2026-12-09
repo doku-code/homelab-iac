@@ -4,7 +4,7 @@ description: 'scripts/openproject-migrate.py plan|apply|verify: the task records
 published: true
 tags:
 - guide
-- current
+- archived
 - openproject
 - program
 - migration
@@ -15,9 +15,16 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Migrating the task records into OpenProject
 
-> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [522c95d439ab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/522c95d439ababba02279cf9010c5cb5482c96b3/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
+> **ID:** GUIDE-openproject-migration · **Type:** guide · **Status:** archived · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/openproject-migration.md) · `docs/guides/openproject-migration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-migration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [Plane Community Edition on k3s](/docs/guides/plane) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
+
+> **Archived (TASK-126).** The migration ran and was verified before Plane's decommissioning; its tool
+> (`scripts/openproject-migrate.py`) and its Make targets are removed, and Plane, its export and plane-sync no longer
+> exist. The migration's manifest and mapping stay with the cutover's evidence outside Git, the manifest's checksum in
+> `services/openproject/migration-manifest.sha256`; `services/openproject/migration-decisions.yaml` stays as the record
+> ([Plane's decommissioning](/docs/guides/plane-decommissioning)).
+> The text-safety tests of `openproject_text` live on in `tests/openproject-text.py`.
 
 `scripts/openproject-migrate.py` writes the program's work into the OpenProject structure that
 [openproject-structure](/docs/guides/openproject-structure) creates. **Git is the source**: every record in `tasks/` (with a

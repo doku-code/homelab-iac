@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [dc38b0eda526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/dc38b0eda526d302fb8605c02190d78e9fa0c032/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -27,7 +27,7 @@ Update this page when the current work changes; Git keeps the history.
 [runbook](/docs/guides/openproject-cutover-runbook)): the lead starts from `make openproject-cycle`
 ([orchestration guide](/docs/guides/engineering-orchestration#the-cycle-on-openproject)). The records in `tasks/` and
 `milestones/` are history: `harness status`, injected at session start, shows them as they stood at the cutover.
-Plane is kept but takes no writes.
+Plane is decommissioned ([TASK-126](/docs/guides/plane-decommissioning)).
 
 ## How we work (operator preference)
 
@@ -115,8 +115,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 
 - **M025, the cutover to OpenProject** ([TASK-097](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)):
   the work packages, their state and the next work are in OpenProject. Still to do there: the demonstration with two
-  workers ([checklist](/docs/guides/openproject-cutover-runbook#the-demonstration-checklist-acceptance-criterion-3)) and
-  Plane's retirement (TASK-098). Rollback: [runbook](/docs/guides/openproject-cutover-runbook#rollback).
+  workers ([checklist](/docs/guides/openproject-cutover-runbook#the-demonstration-checklist-acceptance-criterion-3)); Plane is
+  decommissioned (2026-12-09, [record](/docs/guides/plane-decommissioning), TASK-126).
 
 - **M001 completed** 2026-11-17: Thincast two-stage login confirmed by the operator (TASK-009).
 - **M002 completed**: cluster formed by the operator, audited read-only.

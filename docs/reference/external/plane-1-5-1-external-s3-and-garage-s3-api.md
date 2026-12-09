@@ -4,7 +4,7 @@ description: Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select
 published: true
 tags:
 - library-reference
-- current
+- archived
 - reference
 - external
 - plane
@@ -12,15 +12,19 @@ tags:
 - s3
 - minio
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-08T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API
 
-> **ID:** REF-plane-external-s3-garage · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [084f1cb34a7b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/084f1cb34a7b0931097f97e1bbac5b89aefda2fb/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md) · `docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)
+> **ID:** REF-plane-external-s3-garage · **Type:** library-reference · **Status:** archived · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md) · `docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api.md)
 >
 > **Related:** [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
+
+> **Archived (TASK-126).** Plane is decommissioned and its object store with it
+> ([Plane's decommissioning](/docs/guides/plane-decommissioning)); the Garage facts below still describe Garage's
+> S3 API at v2.6.0.
 
 Labels: \[verified: source\] read in the named source; \[observed: project\] seen in this repository's own run;
 \[inferred\]; \[unverified\].

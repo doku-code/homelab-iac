@@ -16,9 +16,13 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # OpenProject cutover runbook
 
-> **ID:** GUIDE-openproject-cutover-runbook · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [0e23687c31fb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0e23687c31fb53d539673e66714ccf8e46396112/docs/guides/openproject-cutover-runbook.md) · `docs/guides/openproject-cutover-runbook.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-cutover-runbook.md)
+> **ID:** GUIDE-openproject-cutover-runbook · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/openproject-cutover-runbook.md) · `docs/guides/openproject-cutover-runbook.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-cutover-runbook.md)
 >
 > **Related:** [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
+
+> **After Plane's decommissioning (TASK-126)** the Plane steps below are history: the Make targets, scripts and
+> switch they name (plane-sync, plane-export, plane-task, `services/plane/projects.yaml`, the migration tool) are
+> removed. The rest (OpenProject's cycle, the records after the cutover) stays current.
 
 The lead's procedure for [TASK-097](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md):
 the operator's cutover order (TASK-097, Context) as commands, the rollback (acceptance criterion 2) and the proof that

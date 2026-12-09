@@ -1,6 +1,6 @@
 ---
 title: Work tracking and orchestration
-description: 'Domain: OpenProject, the retiring Plane, and how the agents of the program are coordinated.'
+description: 'Domain: OpenProject, the retired Plane, and how the agents of the program are coordinated.'
 published: true
 tags:
 - domain
@@ -9,7 +9,7 @@ editor: markdown
 
 # Work tracking and orchestration
 
-> OpenProject, the retiring Plane, and how the agents of the program are coordinated. Documents whose front matter names one of: `agents`, `background-sessions`, `backlog`, `brief-template`, `claude-code`, `delegation`, `intake`, `openproject`, `orchestration`, `plane`, `program`, `program-sync`, `project-management`, `reconciliation`, `roadmap`, `session-recovery`, `subagents`, `worker-broker`, `worker-rules`, `worktrees`. [All domains](/domains)
+> OpenProject, the retired Plane, and how the agents of the program are coordinated. Documents whose front matter names one of: `agents`, `background-sessions`, `backlog`, `brief-template`, `claude-code`, `delegation`, `intake`, `openproject`, `orchestration`, `plane`, `program`, `program-sync`, `project-management`, `reconciliation`, `roadmap`, `session-recovery`, `subagents`, `worker-broker`, `worker-rules`, `worktrees`. [All domains](/domains)
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
@@ -23,12 +23,13 @@ editor: markdown
 | [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) | decision | accepted | Operator's decision of 2026-12-05: OpenProject 18 CE with its native MCP server becomes the one operational backlog after a verified migration and cutover; Plane is retired but kept recoverable |
 | [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) | decision | proposed | From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022 |
 | [Engineering orchestration](/docs/guides/engineering-orchestration) | guide | current | How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state. |
-| [Migrating the task records into OpenProject](/docs/guides/openproject-migration) | guide | current | scripts/openproject-migrate.py plan\|apply\|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze. |
+| [Migrating the task records into OpenProject](/docs/guides/openproject-migration) | guide | archived | scripts/openproject-migrate.py plan\|apply\|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze. |
 | [OpenProject Community Edition](/docs/guides/openproject) | guide | current | OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092) |
 | [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) | guide | current | TASK-097: the operator's ten cutover steps as lead commands with the expected last lines, stop conditions, the rollback to Plane and the proof that no write reaches Plane |
 | [OpenProject structure as code](/docs/guides/openproject-structure) | guide | current | The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks. |
-| [Plane Community Edition on k3s](/docs/guides/plane) | guide | current | Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery. |
+| [Plane Community Edition on k3s](/docs/guides/plane) | guide | archived | Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery. |
+| [Plane decommissioning: what was removed, the recovery archive, how to restore](/docs/guides/plane-decommissioning) | guide | current | TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the five live steps after the removal… |
 | [Worker rules: how a delegated worker learns its assignment, reports and records discoveries](/docs/guides/agent-worker-rules) | guide | current | Worker rules: a worker reads its work package in OpenProject itself as the shared worker account (MCP), reports, requests review and records discoveries there; the lead decides and promotes. |
 | [Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations](/docs/investigations/engineering-audit-2026-12-part-4-operational-workflows-proje) | investigation | current | Audit part 4 (TASK-107): vertical workflow coverage, Windmill, task records as OpenProject will see them, the orchestration path, Plane and other obsolete integrations, human-facing acceptance. |
-| [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) | library-reference | current | Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses |
+| [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) | library-reference | archived | Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses |
 | [homelab-iac — project vision and overview](/docs/project-overview) | overview | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |

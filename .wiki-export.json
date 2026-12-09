@@ -1,12 +1,12 @@
 {
   "generator": "scripts/wiki-export.py",
-  "pages": 167,
+  "pages": 168,
   "repositories": [
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "85643d6de35571ef8f5bd7c1100469ba0e4a62a4",
-      "documents": 117
+      "commit": "140af2a10e57e5a34feaa61b9db553f4bb0c83d0",
+      "documents": 118
     },
     {
       "repository": "doku-automation/doku-secrets-sdk",

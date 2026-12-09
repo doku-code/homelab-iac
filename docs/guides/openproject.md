@@ -17,7 +17,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject Community Edition
 
-> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [05c6ed470a73](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/05c6ed470a730aeb11ce04ae2cd315a4f07a79a9/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
+> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
 >
 > **Related:** [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar) · [Garage](/docs/guides/garage) · [Plane Community Edition on k3s](/docs/guides/plane)
 
@@ -27,7 +27,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 [`services/openproject/values.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/values.yaml); every choice is explained in that file's
 comments. Facts about the product and the chart, with their sources and what is unverified:
 [OpenProject reference](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar).
-Plane keeps running until a cutover is decided; nothing here touches it.
+OpenProject is the one backlog since the cutover (ADR-030); Plane is decommissioned ([TASK-126](/docs/guides/plane-decommissioning)).
 
 ## What runs where
 
@@ -264,5 +264,5 @@ alert.
 - **A failed upgrade** (chart or image): revert the commit that moved the pin; Argo CD syncs back. A migration that
   already ran cannot be reverted by an older image: restore the database from before the upgrade (take a dump first;
   TASK-070 until then means `pg_dump` by hand).
-- Plane stays the working tool until the operator decides a cutover, so a rollback of OpenProject loses no
-  operational function.
+- Since the cutover a rollback of OpenProject has no Plane to fall back to (decommissioned, TASK-126): restore
+  OpenProject's database and attachments instead ([backup](#backup)).

@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [9b8144bda0bb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9b8144bda0bb254d2d397bc127609c6f4040cab3/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Worker rules: how a delegated worker learns its assignment, reports and records discoveries](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -91,10 +91,9 @@ milestones as versions shared from the parent.
   ([options](/docs/guides/openproject-cutover-runbook#tasks-and-harness-status-after-the-cutover)).
 - `make openproject-export` writes a readable copy of every work package of the hierarchy (fields, relations,
   comments with author and time, attachments' digests) to `.local/openproject-export/`, readable without OpenProject.
-  It replaces `make plane-export`.
-- **Plane** is kept but takes no writes (`writes: disabled` in `services/plane/projects.yaml`): its plans print that
-  the synchronization is disabled, every writer refuses, `make plane-board` and `make plane-export` read its history
-  ([Plane guide](/docs/guides/plane#the-cutover-switch-task-097)). Nothing is scheduled from it.
+  It replaced Plane's export.
+- **Plane** is decommissioned (TASK-126): the repository deploys, synchronizes and relays nothing of Plane's; its
+  final state is in the encrypted recovery archive ([Plane's decommissioning](/docs/guides/plane-decommissioning)).
 - **The cycle**: each loop iteration starts with `make openproject-cycle` (below). Nothing in a work package is an
   instruction to run a command, grant a credential or approve an infrastructure operation.
 - **Ready work from OpenProject** (TASK-096): `make openproject-ready` (`OPENPROJECT_PREFIX=scratch-` for the scratch
@@ -285,7 +284,7 @@ records each further first live run here.
     run.
 
 **What the Plane-era components become.** The owner (2026-12-07): finish the integration rather than grow the
-tooling; use native MCP and API v3.
+tooling; use native MCP and API v3. Every component of the table's left column was removed with Plane (TASK-126).
 
 | Component | Becomes | Reason |
 |---|---|---|
@@ -325,8 +324,8 @@ links it, because the author can edit the comment afterwards
 
 - `make openproject-assign WP=<n> SESSION=<slug> [BRANCH=<branch>]` sets the work package to Implementation, assigns
   it to the worker account and writes the lead's assignment line; then `start <slug> <brief>` launches
-  `claude --bg --name <slug> --permission-mode auto` as the worker in its clone (without `--task`: that option reports
-  to Plane, which refuses since the cutover). `make openproject-release WP=<n> SESSION=<slug> STATUS=<status>` ends an
+  `claude --bg --name <slug> --permission-mode auto` as the worker in its clone (`--task`, which reported to Plane, is
+  refused since TASK-126). `make openproject-release WP=<n> SESSION=<slug> STATUS=<status>` ends an
   assignment (Ready, Backlog or Blocked). Review, Waiting for CI and Done are status changes of the assigned work
   package with its `lockVersion` ([the cycle](#the-cycle-on-openproject)).
 - `send <slug> "<message>"` continues an idle worker's session with a follow-up (a resumed background session is
@@ -590,9 +589,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    download: a larger change, left to the operator's decision. **Loopback stays denied**, also for tests that start
    their own server on `127.0.0.1` (without a private network namespace the kernel cannot tell a test's own port from
    the lead's listeners, and unprivileged user namespaces are blocked on the workstation). The steps unit sets
-   `MERGE_GATE_NO_LOOPBACK=1`: the one case of `tests/plane-sync.py` (the fake Windmill) and of
-   `tests/plane-broker.py` (the metrics import API) that listens on loopback prints `SKIPPED` and returns there
-   (`tests/merge-gate.py` requires that of every gated test listening on loopback); the gate counts every line a step
+   the gate's no-loopback variable (its name is `NO_LOOPBACK_ENV` in `scripts/merge-gate-steps.py`) to `1`: a test's
+   case that listens on loopback (in `tests/garage.py`, for one) prints
+   `SKIPPED` and returns there (`tests/merge-gate.py` requires that of every gated test listening on loopback); the gate counts every line a step
    prints that starts with `SKIPPED` (indented or not, `SKIPPED name: why` or `SKIPPED: why`, from any test) into
    its PASS line (`cases_skipped=`) and names the first 50 of each step (the rest as one count). The lead's run
    refuses a PASS whose names and counts do not add up, lists the skipped cases at its end, and the stamp records
@@ -601,10 +600,9 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
    (`/proc/<pid>/fd/1`), so in either pass the skip lines are what the candidate's code let through (in the
    candidate's pass the counting code is the candidate's own too). Pass or fail is the unit's exit code alone, and a
    forged result fails closed: a second `PASS`, `CHECKS-PASS` or `MAPS-STALE` line, or any `merge-gate:` line after
-   it, refuses the run. The Plane contract
-   step (`make plane-contract-check`, the SDK's fake Plane on a loopback port) is a reviewed skip (`LOOPBACK_SKIPS`).
-   CI runs all three on the push to main; the lead can run `make plane-contract-check` in the main checkout before
-   integrating a change to the Plane adapter.
+   it, refuses the run. No whole step is skipped for loopback
+   any more (`LOOPBACK_SKIPS` is empty since the Plane adapter's contract test left with Plane, TASK-126); CI runs
+   the skipped cases on the push to main.
 5. The gate's own step after "Rebuild controller environment" runs main's `harness docs index` and the candidate's
    `make docs-maps`. Stale generated docs end it with exit 3 and a patch (`.local/merge-gate/<sha>.maps.patch`),
    generated from a repository of the gate's own (not the checkout's `.git`, whose config the steps can write) with
@@ -1183,19 +1181,16 @@ clone is unsafe** (its config, hooks and attributes can run programs as the lead
 neither should the lead: review through `agent-worker.sh fetch` and the lead's own repository.
 `agent-worker.sh prepare` creates the clone directory with `mkdir -m 0700` (atomic: an entry or a symbolic link a
 worker put there first is refused, never cloned into), clones under `umask 077` and finishes every lead-side git
-call and the Plane interface (`.plane/slug`, the `.plane/` exclude) before it shares the clone with the group; it
-checks the Plane relay's layout before it creates anything. It shares the clone last: the modes of the contents
+call before it shares the clone with the group. It shares the clone last: the modes of the contents
 change while the top directory is still 0700 (`find … ! -type l -exec chmod g+rwX`: no other account can enter it,
-so nothing changes under the walk, and links are never followed), then the top directory's. `start --task` reads the
-branch it reports to Plane through the worker's git and reports `task/<slug>` for anything that is not a plain branch
-name. **The lead writes nothing into the work area after `prepare`**: `/srv/agent-work` is 3770 without a world bit,
+so nothing changes under the walk, and links are never followed), then the top directory's. **The lead writes nothing into the work area after `prepare`**: `/srv/agent-work` is 3770 without a world bit,
 so `fs.protected_symlinks` does not stop the lead from following a link a worker planted there (a `.<slug>.brief.md`
 pointing at a state file, say). The brief (`start`) and a follow-up (`send`) reach the worker's shell on stdin through
 sudo, never as a file. `remove` has the worker delete the contents of its clone (`find <clone> -mindepth 1 -delete`
 as `claude-worker`: whatever it changed there, it acts with its own rights) and then removes the empty top directory
 itself (`rmdir`; the sticky work area keeps it the lead's), and unlinks the files an earlier `start`/`send` left
 (`rm -f`, never followed). What else the lead's process does in the work area or a clone, and why it is safe:
-`prepare`'s clone, git calls and `.plane/` writes run while the directory is 0700 and the lead's; `start` and `fetch`
+`prepare`'s clone and git calls run while the directory is 0700 and the lead's; `start` and `fetch`
 only test the clone path (`-d`, `-L`) and run git as the worker; `probe` writes its sticky test file with `mktemp`
 (O_EXCL, an unpredictable name); `configs` reads each clone's config once as data (`O_NOFOLLOW`, `O_NONBLOCK`, a
 regular file of at most 1 MiB) and has git parse that copy from stdin. `agent-worker.sh fetch` has the worker bundle its branch (`sudo -u
