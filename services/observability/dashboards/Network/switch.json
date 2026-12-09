@@ -1114,7 +1114,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "8 * rate(ifInOctets{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "8 * rate(ifInOctets{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1167,7 +1167,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "8 * rate(ifOutOctets{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "8 * rate(ifOutOctets{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1220,7 +1220,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(ifInUcastPkts{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "rate(ifInUcastPkts{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1273,7 +1273,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(ifOutUcastPkts{job=\"switch\"}[1m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
+          "expr": "rate(ifOutUcastPkts{job=\"switch\"}[5m]) and on (ifIndex) ifOperStatus{job=\"switch\"} == 1",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

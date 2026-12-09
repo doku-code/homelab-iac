@@ -209,6 +209,47 @@ LATER = {
     ],
 }
 
+# #319 changes every other host's agent: the node exporter's unread series dropped by name, and the serial console
+# loop of the cloud-image VMs dropped from the journal; on the observability VM also the switch read every 60 s and the
+# edge pair's request counters no longer kept.
+ISSUE_319_AGENT = ("#319: unread node exporter series dropped by name; the serial console loop dropped from the journal",
+                   re.compile("|".join(re.escape(line) for line in (
+                       '',
+                       "  // Node exporter series no dashboard, rule or script reads (#319, about 500 series): device and clocksource info,",
+                       "  // voltages and the lower temperature limits of the sensors, the exporter's own error counter. The collectors stay.",
+                       '  rule {',
+                       '    source_labels = ["__name__"]',
+                       '    regex         = "node_disk_(info|device_mapper_info|filesystem_info)|node_time_clocksource_(available|current)_info|node_hwmon_in_.+|node_hwmon_temp_min_celsius|promhttp_metric_handler_errors_total"',
+                       '    action        = "drop"',
+                       '  }',
+                       "  // The cloud-image VMs have no serial port: serial-getty@ttyS0 fails and is restarted every 10 seconds (#319, about",
+                       "  // 27 MB a day). Its own two lines, and systemd's three lines about it, which on these hosts keep their message text",
+                       "  // (only the workstation rebuilds init.scope lines). Any other line of either unit stays.",
+                       '  stage.match {',
+                       '    selector            = "{unit=\\"serial-getty@ttyS0.service\\"} |~ \\"^(-: failed to get terminal attributes: Input/output error|could not get terminal name: -22)$\\""',
+                       '    selector            = "{unit=\\"init.scope\\"} |~ \\"^(serial-getty@ttyS0\\\\\\\\.service: (Scheduled restart job, restart counter is at [0-9]+|Deactivated successfully)|Started serial-getty@ttyS0\\\\\\\\.service - Serial Getty on ttyS0)\\\\\\\\.$\\""',
+                       '    action              = "drop"',
+                       '    drop_counter_reason = "serial_getty_loop"',
+                   ))))
+ISSUE_319_INFRA = ("#319: the switch read every 60 s; the edge pair's request counters and times no longer kept",
+                   re.compile("|".join(re.escape(line) for line in (
+                       "// written by the role from the secret store (path /switch). The switch only has 32-bit byte counters, which wrap",
+                       "// after 4 GiB: read every 15 seconds they stay correct up to about 2.3 Gbit/s.",
+                       "// written by the role from the secret store (path /switch). Read once a minute like everything else of its size",
+                       "// (#319). The switch only has 32-bit byte counters, which wrap after 4 GiB: read every 60 seconds a port's rate stays",
+                       "// correct up to about 570 Mbit/s averaged over the minute; above that a wrap is taken for a reset and the rate reads low.",
+                       '\tscrape_interval = "15s"',
+                       '\tscrape_interval = "60s"',
+                       "// and metrics port. Requests and time per service and code, and the end date of the certificate each one holds.",
+                       "// and metrics port. Open connections and the end date of the certificate each one holds; the request counters",
+                       "// and times are not kept (#319: nothing read them; the access logs answer per request).",
+                       '\t\tregex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"',
+                       '\t\tregex         = "up|traefik_open_connections|traefik_tls_certs_not_after"',
+                   ))))
+for _host in sorted({host for hosts in GROUPS.values() for host in hosts} - {WORKSTATION}):
+    LATER.setdefault(_host, []).append(ISSUE_319_AGENT)
+LATER["infra-observability-01"].append(ISSUE_319_INFRA)
+
 
 def test_other_hosts_unchanged(head, base):
     used = set()

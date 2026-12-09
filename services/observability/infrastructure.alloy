@@ -7,8 +7,9 @@
 
 // The switch (QNAP QSW-M3216R-8S8T, 192.168.0.3) over SNMPv3: state, bytes, frames, errors and discards of each
 // port. snmp.yml (copied beside the configuration) says what is asked; the sign-in, /etc/alloy-snmp/auth.yml, is
-// written by the role from the secret store (path /switch). The switch only has 32-bit byte counters, which wrap
-// after 4 GiB: read every 15 seconds they stay correct up to about 2.3 Gbit/s.
+// written by the role from the secret store (path /switch). Read once a minute like everything else of its size
+// (#319). The switch only has 32-bit byte counters, which wrap after 4 GiB: read every 60 seconds a port's rate stays
+// correct up to about 570 Mbit/s averaged over the minute; above that a wrap is taken for a reset and the rate reads low.
 prometheus.exporter.snmp "switch" {
 	config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/auth.yml"]
 
@@ -21,7 +22,7 @@ prometheus.exporter.snmp "switch" {
 
 prometheus.scrape "switch" {
 	targets         = prometheus.exporter.snmp.switch.targets
-	scrape_interval = "15s"
+	scrape_interval = "60s"
 	scrape_timeout  = "12s"
 	forward_to      = [prometheus.relabel.switch.receiver]
 }
@@ -302,7 +303,8 @@ prometheus.relabel "probes" {
 }
 
 // The edge proxy pair (ADR-020, terraform/stacks/edge): Traefik on two containers outside k3s, on their health
-// and metrics port. Requests and time per service and code, and the end date of the certificate each one holds.
+// and metrics port. Open connections and the end date of the certificate each one holds; the request counters
+// and times are not kept (#319: nothing read them; the access logs answer per request).
 prometheus.scrape "edge" {
 	targets = [
 		{"__address__" = "192.168.0.72:8082", "instance" = "infra-edge-01"},
@@ -318,7 +320,7 @@ prometheus.relabel "edge" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"
+		regex         = "up|traefik_open_connections|traefik_tls_certs_not_after"
 		action        = "keep"
 	}
 }
@@ -373,10 +375,11 @@ prometheus.relabel "pbs" {
 // BEGIN access probes: written by scripts/access-probes.py from ansible/vars/dns.yml (TASK-104); do not edit here.
 // Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's
 // front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),
-// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), machine (the application answers, no
-// redirect). The DNS probes ask the LAN's shared address for each name and want exactly the declared answer.
+// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), refusal_post_<status> (that
+// refusal of a POST without a body, where declared), machine (the application answers, no redirect). The DNS
+// probes ask the LAN's shared address for each name and want exactly the declared answer.
 prometheus.exporter.blackbox "access" {
-	config = "{ modules: { page: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_matches_regexp: ['ak-flow-executor'] } }, sign_in: { prober: http, timeout: '15s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_not_matches_regexp: ['ak-flow-executor'] } }, machine: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [200, 201, 202, 203, 204, 401, 403] } }, refusal_204: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [204] } }, refusal_403: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [403] } }, refusal_405: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [405] } } } }"
+	config = "{ modules: { page: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_matches_regexp: ['ak-flow-executor'] } }, sign_in: { prober: http, timeout: '15s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_not_matches_regexp: ['ak-flow-executor'] } }, machine: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [200, 201, 202, 203, 204, 401, 403] } }, refusal_204: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [204] } }, refusal_403: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [403] } }, refusal_post_400: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: POST, follow_redirects: false, valid_status_codes: [400] } } } }"
 
 	target {
 		name    = "access-plex"
@@ -549,7 +552,7 @@ prometheus.exporter.blackbox "access" {
 	target {
 		name    = "access-logs"
 		address = "https://logs.doku-lab.net/loki/api/v1/push"
-		module  = "refusal_405"
+		module  = "refusal_post_400"
 		labels  = {host = "logs.doku-lab.net", door = "edge", check = "http", access = "refusal", path = "/loki/api/v1/push"}
 	}
 
