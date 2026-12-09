@@ -21,7 +21,7 @@ adguard_service_address: 192.168.0.20
 # accessibility dashboard and tests/access.py derive from. AdGuard Home reads only domain and answer.
 #   access    page             a page, after any redirect within the application, never Authentik's sign-in
 #             sign-in          someone not signed in ends on Authentik's sign-in page (forward authentication)
-#             refusal          a machine endpoint that refuses an anonymous GET of its routed path with `status`
+#             refusal          a machine endpoint that refuses an anonymous GET (or POST: method) of its routed path with `status`
 #                              (400, 401, 403 or 405; never 404, which the edge answers for a lost route), never
 #                              a redirect: the write paths' backends and S3 themselves, not the edge, answer it
 #             retired          still routed, not probed, not presented (removing it is deleting its line)
@@ -30,8 +30,9 @@ adguard_service_address: 192.168.0.20
 #   machine   paths machines use: they answer 2xx, 401 or 403 themselves and never redirect (not to a sign-in either);
 #             only a path the service answers an anonymous client WITHOUT recording a failed sign-in (Home Assistant
 #             counts an anonymous /api/ as one: tests/access.py keeps a list of such paths)
-#   status    the refusal's status (metrics 400 and logs 405 are expected, not yet seen live: VictoriaMetrics does
-#             not check the method of its write path, Loki documents only POST; S3 403 for anonymous access)
+#   status    the refusal's status (metrics 204 and logs 400, read live; S3 403 for anonymous access)
+#   method    POST, only for a refusal with status 400 whose GET cannot be told from a lost route (logs, #319): the
+#             probe POSTs without a body; every other probe is a GET
 #   monitored the name IS a monitored host (its agent's instance): HostSilent / ProxmoxHostSilent for it hold its
 #             AccessNotAsDeclared (one alert when the host is down; the card and the board still count it as failed)
 #   reason    why a retired or not-operational name is not probed
@@ -59,9 +60,11 @@ adguard_rewrites:
   - {domain: grafana.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/health]}
   # Where the agents of the managed hosts push (they also pin these two names in /etc/hosts).
   # Read live 2026-12-08: the probe runs on a managed host, so the edge lets it through and VictoriaMetrics answers
-  # a GET of its write path with 204 (an empty write, nothing stored); Loki refuses the GET with 405.
+  # a GET of its write path with 204 (an empty write, nothing stored). Loki 3.6.11 answers a GET of its push path
+  # with "404 page not found", the edge's answer for a lost route, so it is asked with a POST without a body: 400,
+  # directly and through the edge, nothing stored (read live 2026-12-09, #319).
   - {domain: metrics.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /api/v1/write, status: 204}
-  - {domain: logs.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /loki/api/v1/push, status: 405}
+  - {domain: logs.doku-lab.net, answer: 192.168.0.21, access: refusal, path: /loki/api/v1/push, status: 400, method: POST}
   - {domain: headlamp.doku-lab.net, answer: 192.168.0.45, access: page}
   - {domain: netbox.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/]}
   - {domain: argocd.doku-lab.net, answer: 192.168.0.45, access: page, machine: [/api/version]}

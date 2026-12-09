@@ -375,10 +375,11 @@ prometheus.relabel "pbs" {
 // BEGIN access probes: written by scripts/access-probes.py from ansible/vars/dns.yml (TASK-104); do not edit here.
 // Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's
 // front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),
-// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), machine (the application answers, no
-// redirect). The DNS probes ask the LAN's shared address for each name and want exactly the declared answer.
+// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), refusal_post_<status> (that
+// refusal of a POST without a body, where declared), machine (the application answers, no redirect). The DNS
+// probes ask the LAN's shared address for each name and want exactly the declared answer.
 prometheus.exporter.blackbox "access" {
-	config = "{ modules: { page: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_matches_regexp: ['ak-flow-executor'] } }, sign_in: { prober: http, timeout: '15s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_not_matches_regexp: ['ak-flow-executor'] } }, machine: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [200, 201, 202, 203, 204, 401, 403] } }, refusal_204: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [204] } }, refusal_403: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [403] } }, refusal_405: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [405] } } } }"
+	config = "{ modules: { page: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_matches_regexp: ['ak-flow-executor'] } }, sign_in: { prober: http, timeout: '15s', http: { preferred_ip_protocol: ip4, follow_redirects: true, fail_if_body_not_matches_regexp: ['ak-flow-executor'] } }, machine: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, follow_redirects: false, valid_status_codes: [200, 201, 202, 203, 204, 401, 403] } }, refusal_204: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [204] } }, refusal_403: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: GET, follow_redirects: false, valid_status_codes: [403] } }, refusal_post_400: { prober: http, timeout: '10s', http: { preferred_ip_protocol: ip4, method: POST, follow_redirects: false, valid_status_codes: [400] } } } }"
 
 	target {
 		name    = "access-plex"
@@ -551,7 +552,7 @@ prometheus.exporter.blackbox "access" {
 	target {
 		name    = "access-logs"
 		address = "https://logs.doku-lab.net/loki/api/v1/push"
-		module  = "refusal_405"
+		module  = "refusal_post_400"
 		labels  = {host = "logs.doku-lab.net", door = "edge", check = "http", access = "refusal", path = "/loki/api/v1/push"}
 	}
 

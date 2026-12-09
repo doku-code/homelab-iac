@@ -41,11 +41,15 @@ DOORS = {edge_address(): "edge",
          yaml.safe_load((ROOT / "ansible/roles/k3s/defaults/main.yml").read_text())["k3s_vip"]: "cluster"}
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
-FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored"}
+FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored", "method"}
 # What a refusal may be: the protocol's own refusal of an anonymous GET, or 204 where the application takes a GET
 # without a body as an empty write (VictoriaMetrics' /api/v1/write, read live 2026-12-08). Never 404: the edge answers
 # it for a route it does not have, so a lost route would pass; never 200 or a redirect, which a page or a sign-in gives.
 REFUSALS = (204, 400, 401, 403, 405)
+# The one exception to a GET (#319): a refusal declared `method: POST` with status 400 is asked with a POST without a
+# body. Loki 3.6 answers a GET of its push path with the same 404 as the edge for a lost route, but refuses an empty
+# POST with 400 (read live 2026-12-09, directly and through the edge; nothing is stored). Never with a body.
+POST_REFUSALS = (400,)
 # What tells Authentik's sign-in page from any other page: its flow interface (the element every flow page renders).
 SIGN_IN_MARK = "ak-flow-executor"
 MODULES = {
@@ -62,6 +66,14 @@ MODULES = {
 }
 
 
+def method_of(entry):
+    """GET, or POST where an entry declares it: only a refusal with a status of POST_REFUSALS."""
+    method = entry.get("method", "GET")
+    assert method == "GET" or (method == "POST" and entry.get("access") == "refusal" and entry.get("status") in POST_REFUSALS), \
+        f"{entry['domain']}: method {method}: only GET, or POST for a refusal with status {POST_REFUSALS}"
+    return method
+
+
 def declarations():
     """The declared names, in the order of dns.yml: dicts with host, answer, access, door, url, path, machine, reason."""
     found = []
@@ -73,24 +85,29 @@ def declarations():
         status = entry.get("status")
         assert (status is not None) == (access == "refusal"), f"{entry['domain']}: a refusal declares its status, nothing else does"
         assert status is None or status in REFUSALS, f"{entry['domain']}: status {status} is not a refusal ({REFUSALS})"
+        method = method_of(entry)
         found.append({"host": entry["domain"], "answer": entry["answer"], "access": access,
                       "door": DOORS.get(entry["answer"], "direct"), "scheme": scheme, "path": path,
                       "url": f"{scheme}://{entry['domain']}{path}", "machine": list(entry.get("machine", [])),
-                      "reason": entry.get("reason", ""), "status": status, "monitored": entry.get("monitored", "")})
+                      "reason": entry.get("reason", ""), "status": status, "monitored": entry.get("monitored", ""),
+                      "method": method})
     return found
 
 
 def module_of(name):
-    """The probe module of a name's own path: page, sign_in, or refusal_<its status>."""
-    return f"refusal_{name['status']}" if name["access"] == "refusal" else name["access"].replace("-", "_")
+    """The probe module of a name's own path: page, sign_in, refusal_<its status>, or refusal_post_<its status>."""
+    if name["access"] != "refusal":
+        return name["access"].replace("-", "_")
+    return f"refusal_post_{name['status']}" if name["method"] == "POST" else f"refusal_{name['status']}"
 
 
 def modules(names):
-    """MODULES and one refusal module per declared status: that status only, no redirect followed. A GET, no body."""
+    """MODULES and one refusal module per declared method and status: that status only, no redirect followed. A GET,
+    or a POST where declared; never a body."""
     found = dict(MODULES)
-    for status in sorted({n["status"] for n in names if n["access"] == "refusal"}):
-        found[f"refusal_{status}"] = {"prober": "http", "timeout": "10s", "http": {
-            "preferred_ip_protocol": "ip4", "method": "GET", "follow_redirects": False, "valid_status_codes": [status]}}
+    for method, status in sorted({(n["method"], n["status"]) for n in names if n["access"] == "refusal"}):
+        found[module_of({"access": "refusal", "method": method, "status": status})] = {"prober": "http", "timeout": "10s", "http": {
+            "preferred_ip_protocol": "ip4", "method": method, "follow_redirects": False, "valid_status_codes": [status]}}
     return found
 
 
@@ -153,8 +170,9 @@ def block(names):
     out = [BEGIN.rstrip("\n"),
            "// Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's",
            "// front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),",
-           "// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), machine (the application answers, no",
-           "// redirect). The DNS probes ask the LAN's shared address for each name and want exactly the declared answer.",
+           "// sign_in (ends on Authentik's sign-in page), refusal_<status> (that refusal of a GET, no redirect), refusal_post_<status> (that",
+           "// refusal of a POST without a body, where declared), machine (the application answers, no redirect). The DNS",
+           "// probes ask the LAN's shared address for each name and want exactly the declared answer.",
            'prometheus.exporter.blackbox "access" {',
            f'\tconfig = "{flow({"modules": modules(names)})}"', ""]
     out += [target(*t) + "\n" for t in http]

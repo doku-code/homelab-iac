@@ -245,14 +245,29 @@ def probe_config(names, by_host):
     assert text.count(probes.BEGIN) == text.count(probes.END) == 1
     modules, http = alloy_block(text, "access")
     dns_modules, dns = alloy_block(text, "access_dns")
-    refusals = {f"refusal_{n['status']}" for n in names if n["access"] == "refusal"}
+    refusals = {probes.module_of(n) for n in names if n["access"] == "refusal"}
     assert set(modules) == {"page", "sign_in", "machine"} | refusals and modules == json.loads(json.dumps(probes.modules(names)))
     # No credential, no header, no password in any module: no probe signs in or produces a failed sign-in. GET only:
-    # a refusal says so explicitly, every other module takes the exporter's default (GET); never a body.
+    # a refusal says so explicitly, every other module takes the exporter's default (GET); never a body. The one
+    # exception (#319): a refusal declared method POST with status 400 (logs: Loki answers a GET with the edge's 404).
     config = json.dumps([modules, dns_modules]).lower()
     for word in ("password", "basic_auth", "bearer", "authorization", "headers", "cookie", "insecure_skip_verify", "\"body\""):
         assert word not in config, word
-    assert all(m.get("http", {}).get("method", "GET") == "GET" for m in modules.values()), "a GET only, never a POST"
+    posts = {name for name, m in modules.items() if m.get("http", {}).get("method", "GET") != "GET"}
+    assert posts == {"refusal_post_400"}, f"a GET only, except the declared POST refusal: {posts}"
+    assert modules["refusal_post_400"]["http"]["method"] == "POST" and modules["refusal_post_400"]["http"]["valid_status_codes"] == [400]
+    assert {n["host"] for n in names if n["method"] == "POST"} == {"logs" + DOMAIN}, "only the logs write path is asked with a POST"
+    assert by_host["metrics" + DOMAIN]["method"] == "GET" and by_host["metrics" + DOMAIN]["status"] == 204
+    # The declaration refuses a POST anywhere else: not with another status, not outside a refusal.
+    for bad in ({"access": "refusal", "status": 405, "method": "POST"}, {"access": "page", "method": "POST"},
+                {"access": "refusal", "status": 400, "method": "PUT"}):
+        try:
+            probes.method_of({"domain": "x" + DOMAIN, **bad})
+        except AssertionError:
+            continue
+        raise AssertionError(f"accepted: {bad}")
+    assert probes.method_of({"domain": "x" + DOMAIN, "access": "refusal", "status": 400, "method": "POST"}) == "POST"
+    assert probes.method_of({"domain": "x" + DOMAIN, "access": "page"}) == "GET"
     assert modules["page"]["http"]["fail_if_body_matches_regexp"] == [probes.SIGN_IN_MARK]
     assert modules["sign_in"]["http"]["fail_if_body_not_matches_regexp"] == [probes.SIGN_IN_MARK]
     for name in ["machine", *refusals]:
@@ -383,6 +398,12 @@ def module_behaviour(modules, dns_modules, dns, by_host):
     metrics = modules[probes.module_of(by_host["metrics" + DOMAIN])]
     assert not blackbox_http(metrics, {write: (404, None, "404 page not found")}, write), "the edge without the write route"
     assert not blackbox_http(metrics, {write: (502, None, "Bad Gateway")}, write), "the edge with VictoriaMetrics down"
+    # Logs (#319): Loki's 400 for a POST without a body passes; the edge's 404 (Loki's own answer to a GET) and a 502 fail.
+    push = f"https://logs{DOMAIN}/loki/api/v1/push"
+    logs = modules[probes.module_of(by_host["logs" + DOMAIN])]
+    assert blackbox_http(logs, {push: (400, None, "error parsing push request")}, push)
+    assert not blackbox_http(logs, {push: (404, None, "404 page not found")}, push), "the edge without the push route"
+    assert not blackbox_http(logs, {push: (502, None, "Bad Gateway")}, push), "the edge with Loki down"
     # DNS: exactly the declared answer.
     target = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)
     module = dns_modules[target["module"]]
