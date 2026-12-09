@@ -23,7 +23,6 @@ media_test_movies: /data/media/test-movies
 media_test_series: /data/media/test-series
 # Where the mounts of `make media-mounts` arrive in the containers.
 media_nas_library: /media/plex
-media_downloads: /downloads
 
 media_postgresql_host: 192.168.0.60
 media_postgresql_port: 5432

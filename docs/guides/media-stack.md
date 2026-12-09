@@ -87,7 +87,7 @@ flowchart LR
 | Plex library (`tank/plex_media`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
 | the same, for the imports | (the same export) | NFS read-write `/mnt/media-nas/plex-rw` | Radarr: `Movies` at `/media/library/Movies`; Sonarr: `Series` and `Animes` at `/media/library/Series`, `/media/library/Animes`; read-write |
 | Finished downloads (`fastpool/downloads/complete`) | read-only, mapped to `apps` | NFS read-only `/mnt/media-nas/downloads-complete` | Radarr, Sonarr: `/downloads/complete`, read-only |
-| Downloads (`fastpool/downloads`) | read-only | NFS read-only `/mnt/media-nas/downloads` (the node only: it does not show its child datasets) | none |
+| Downloads, the parent (`fastpool/downloads`) | **disabled** for the node (must stay so) | not mounted | none |
 | Test area | | `/srv/media-test` (node's own disk) | Radarr, Sonarr: `/data/media`, read-write; Jellyfin: read-only |
 | Recycling bin | | `/srv/media-test/recycle` | Radarr, Sonarr: `/data/media/recycle` |
 
@@ -96,11 +96,18 @@ flowchart LR
   `Animes`, Sonarr never sees `Movies`, neither sees `temp`, `tv_optimized` or the dataset's root. Jellyfin stays
   read-only at every layer it has (its own mount on the node and its bind). Prowlarr and Seerr get no NAS path.
 - **Downloads are read-only everywhere**: qBittorrent alone writes them; Radarr and Sonarr only copy from them.
+- **The parent downloads share stays disabled for the node.** `complete` and `incomplete` are datasets of their
+  own under `fastpool/downloads`. While the parent's share was exported to `pve-infra`, an NFSv4 mount of
+  `/mnt/fastpool/downloads/complete` landed on the parent's empty directory (0 entries, nothing used) instead of the
+  child dataset; with the parent's share disabled, the same mount shows the finished downloads (seen live on
+  2026-12-09). `make media-mounts` removes the old mount of the parent (`/mnt/media-nas/downloads`, its fstab line
+  too) and refuses an empty `complete`, saying the parent share must not be exported to the node. If qBittorrent
+  really has no finished download at that moment, run it again after one.
 - Writes reach the NAS as `apps` (568:568), the owner Plex already uses, so Plex reads the new files as it reads
   the old ones. Inside the containers the NAS's files show as `nobody`: the containers are unprivileged and the
   NAS decides access, not the container.
 - `make media-mounts` refuses rather than guesses: a mount not in the mode of its table (`ro` or `rw`), an fstab
-  line for one of its mount points that says something else, an absent `complete` export, a library directory that
+  line for one of its mount points that says something else, an absent or empty `complete` export, a library directory that
   does not exist or is not writable stop it before any container changes. It never creates anything on the NAS.
 - If the NAS is away, the mount points are empty, immutable directories; Jellyfin refuses to start on an empty
   library rather than drop it from its database.
