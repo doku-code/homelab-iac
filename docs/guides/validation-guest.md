@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 3
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-09
 tags: [guide, merge-gate, ci, pve-compute]
 topics: [validation-guest, merge-gate, remote-execution, packet-filter]
 related: [INV-remote-validation-capacity-for-merge-candidates-and-its-trus, GUIDE-engineering-orchestration, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-operating-system-patching, ADR-008, ADR-021, ADR-025]
@@ -37,7 +37,7 @@ removed with it.
 | Size | 12 vCPUs, 3500 MiB by default (at least 2560, the lead's choice) **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
 | Role | `ansible/roles/validation_guest` (includes `agent_worker`'s `merge_gate.yml`), playbook `configure-validation-guest.yml` |
 | Make | `validation-guest-check`, `-plan`, `-apply`, `-hostkeys`, `-configure` |
-| Monitoring | node exporter scraped by the observability VM (job `validation-guest`); Homepage card "Validation guest" |
+| Monitoring | node exporter scraped by the observability VM (job `validation-guest`); no Homepage card (the operator's decision of 2026-12-09) |
 | Tests | `make validation-guest-check` (mocked `tofu test`, syntax check, `tests/validation-guest.py`) |
 
 ## Allocation and size

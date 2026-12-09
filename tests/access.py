@@ -552,9 +552,9 @@ def rules_behaviour(http, dns, by_host):
     assert not [t for t in http + dns if by_host[t["labels"]["host"]]["access"] in probes.NOT_PROBED]
 
 
-# ── The board and the Homepage card ───────────────────────────────────────────────────────────────────────
+# ── The board, without a Homepage card ────────────────────────────────────────────────────────────────────
 
-def board_and_card(by_host):
+def accessibility_board(by_host):
     board = json.loads((OBS / "dashboards/accessibility.json").read_text())
     assert board["uid"] == "accessibility" and board["title"].startswith("Accessibility")
     text = next(p for p in board["panels"] if p["type"] == "text")["options"]["content"]
@@ -579,29 +579,10 @@ def board_and_card(by_host):
                   for i in range(total)]
         values = [v for _, v in share.evaluate(series, END)]
         assert len(values) == 1 and colour(values[0]) == expected, (passing, total, values)
-    # Linked from Homepage: the Accessibility card opens the board; its status line counts the probes as declared.
-    cards = integration.cards()
-    card = cards["accessibility-service"]
-    assert card["href"] == "https://grafana.doku-lab.net/d/accessibility"
-    health, _ = integration.card_tables()
-    sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
-    assert health["accessibility-service"] == "access" and sources["access"] == {"label": "Accessibility", "kind": "probes"}
-    server = load("homelab_metrics_access", HOMEPAGE / "metrics/server.py")
-    state = server.probes_state(sources["access"], {"git": True, "git-v2": False, "home": True})
-    assert state == {"label": "Accessibility", "kind": "hosts", "verb": "as declared", "online": False, "reporting": 2, "total": 3,
-                     "missing": ["git-v2"]}
-    assert server.probes_state(sources["access"], {})["online"] is False, "no series is not a healthy platform"
-    # Both kinds count: "N of M as declared" over the HTTP and the DNS probes; a DNS probe failing shows by its name.
-    answers = [{"metric": {"job": "integrations/blackbox/access-home"}, "value": [0, "1"]},
-               {"metric": {"job": "integrations/blackbox/dns-home"}, "value": [0, "0"]}]
-    server.prom = lambda base, query: answers if 'check=~"http|dns"' in query else []
-    state = server.check_probes(sources["access"], "http://synthetic")
-    assert (state["reporting"], state["total"], state["missing"], state["online"]) == (1, 2, ["dns-home"], False), state
-    answers[1]["value"] = [0, "1"]
-    assert server.check_probes(sources["access"], "http://synthetic")["online"] is True
-    script = (HOMEPAGE / "config/custom.js").read_text()
-    assert '" of " + check.total + " " + (check.verb' in script and 'check.verb === "as declared" ? " not as declared"' in script
-    assert "probes" in (HOMEPAGE / "metrics/server.py").read_text().split("def collect_services")[1]
+    # No Homepage card (the operator's decision of 2026-12-09, tests/service-integration.py NO_CARD): the board is
+    # opened from Grafana, and the Homepage collector has no "probes" kind any more.
+    assert "accessibility-service" in integration.NO_CARD and "accessibility-service" not in integration.cards()
+    assert '"probes"' not in (HOMEPAGE / "metrics/server.py").read_text()
 
 
 def main():
@@ -611,12 +592,12 @@ def main():
     modules, dns_modules, http, dns = probe_config(names, by_host)
     module_behaviour(modules, dns_modules, dns, by_host)
     rules_behaviour(http, dns, by_host)
-    board_and_card(by_host)
+    accessibility_board(by_host)
     counts = {a: sum(1 for n in names if n["access"] == a) for a in probes.PROBED + probes.NOT_PROBED}
     print(f"PASS: {len(names)} names declared ({', '.join(f'{v} {k}' for k, v in counts.items())}); catalog, Homepage, DNS, routes "
           f"and Authentik agree; {len(http)} HTTP and {len(dns)} DNS probes derived, no credential, certificates verified; an expected "
           "sign-in passes and a wrong expectation fails; quiet when as declared, one alert per cause (edge, ingress, DNS, Authentik), "
-          "one certificate alert per front door; the board and the Homepage card")
+          "one certificate alert per front door; the board")
 
 
 if __name__ == "__main__":

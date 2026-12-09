@@ -305,12 +305,8 @@ def test_integrations():
     edge = load("ansible/vars/edge.yml")
     assert not any(ipaddress.ip_address(ADDRESS) in ipaddress.ip_network(n) for n in edge["edge_managed_hosts"]), \
         "candidate code runs on the guest: it pushes nothing"
-    services = (ROOT / "services/homepage/config/services.yaml").read_text()
-    assert "id: validation-guest-service" in services and "href: https://wiki.doku-lab.net/docs/guides/validation-guest" in services
-    assert (ROOT / "docs/guides/validation-guest.md").exists(), "the card opens the guide"
-    sources = json.loads((ROOT / "services/homepage/metrics/sources.json").read_text())
-    assert sources["services"]["validation"] == {"label": "Validation guest", "kind": "hosts", "instances": [NAME]}
-    assert '"validation-guest-service": "validation"' in (ROOT / "services/homepage/config/custom.js").read_text()
+    # No Homepage card (the operator's decision of 2026-12-09, tests/service-integration.py NO_CARD); the scrape stays.
+    assert "validation-guest-service" not in (ROOT / "services/homepage/config/services.yaml").read_text()
     patching = load("services/os-patching/inventory.yaml")
     classes = [c for c in patching["classes"] if {"group": "validation_guest"} in c["members"]]
     assert len(classes) == 1 and classes[0]["mechanism"] == "unattended-upgrades"
