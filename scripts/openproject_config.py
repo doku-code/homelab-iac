@@ -28,7 +28,7 @@ ROLE_KEYS = ("lead", "worker", "reader", "migration", "operator")
 CATEGORIES = ("to_do", "in_progress", "closed")
 TASK_STATUSES = ("planned", "in-progress", "blocked", "completed", "cancelled")
 STAGES = ("planned", "implementation", "review", "ci", "publication", "consumer-integration",
-          "operational-verification", "done")  # scripts/program-board.py STAGES
+          "operational-verification", "done")
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]{0,99}$")  # OpenProject project identifier: lower case, digits, - and _
 LOGIN = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
 INVALID_EMAIL = re.compile(r"^[a-z0-9._-]+@[a-z0-9.-]+\.invalid$")

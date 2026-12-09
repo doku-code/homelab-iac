@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-09
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/program-board.py, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program]
 ---
 

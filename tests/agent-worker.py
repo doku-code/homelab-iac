@@ -631,6 +631,21 @@ def main():
     assert settings["mode"] == "0600" and settings["src"] == "{{ agent_worker_claude_settings }}"
     assert defaults["agent_worker_claude_settings"].endswith(".claude/worker-settings.json")
 
+    # What that profile holds: credentials and live operations are denied, nothing is allowed; and the lead's own limits
+    # (these assertions lived in the program board's test until it left with the board).
+    worker = json.loads((ROOT / ".claude/worker-settings.json").read_text())
+    deny = worker["permissions"]["deny"]
+    assert "allow" not in worker["permissions"]
+    for rule in ("Agent", "Workflow", "Read(~/.ssh/**)", "Read(~/.kube/**)", "Read(~/.phase/**)", "Read(~/.git-credentials)",
+                 "Bash(*secrets.py*)", "Bash(git push*)", "Bash(make *-apply*)", "Bash(make *-configure*)",
+                 "Bash(tofu apply*)", "Bash(ssh *)", "Bash(kubectl *)"):
+        assert rule in deny, rule
+    lead = json.loads((ROOT / ".claude/settings.json").read_text())
+    assert lead["env"]["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] == "4"
+    assert lead["env"]["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"] == "1"
+    assert lead["worktree"]["baseRef"] == "head"
+    assert "bypassPermissions" not in json.dumps(lead) + json.dumps(worker)
+
     # Both playbooks apply the role; the full workstation run keeps it.
     own = yaml.safe_load((ROOT / "ansible/playbooks/configure-agent-worker.yml").read_text())
     assert own[0]["hosts"] == "mgmt_control" and own[0]["roles"] == ["agent_worker"]
