@@ -606,7 +606,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
                                                       "image tag; API v3 shows coreVersion to administrators only)")
     parser.add_argument("--ids", help="ack: the notification ids to mark read, separated by spaces")
     parser.add_argument("--wp", type=int, help="assign, release: the work package id")
-    parser.add_argument("--session", help="assign, release: the worker session's slug")
+    parser.add_argument("--session", help="assign, release: the worker session's slug; none: the project agents")
     parser.add_argument("--repo", help="assign: the repository, when the work package's project is not one repository's")
     parser.add_argument("--branch", help="assign: the branch (default task/<task identifier>)")
     parser.add_argument("--status", help="release: the status the work package takes (a structure.yaml status)")
@@ -639,8 +639,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
                 return cy.ack(lead, config, args.ids, out, prefix=args.prefix)
             if args.command == "notifications":
                 return cy.notifications(lead, config, out, apply=args.apply)
-            if args.wp is None or not args.session:
-                raise cy.Refused("WP and SESSION are required")
+            if args.wp is None:
+                raise cy.Refused("WP is required")
             if args.command == "assign":
                 return cy.assign(lead, config, args.wp, args.session, out, repo=args.repo, branch=args.branch,
                                  prefix=args.prefix)

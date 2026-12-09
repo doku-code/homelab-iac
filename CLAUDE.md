@@ -34,16 +34,18 @@ You are the primary agent: you read the documentation path, pick the task, imple
   the unprivileged `claude-worker` account, one clone each (`scripts/agent-worker.sh prepare|start|send|logs|fetch`),
   never in the main checkout; in-process subagents (lead's permissions) get read-only work only. Only the lead
   writes the main checkout, pushes, and runs credentialed or live operations. Backlog: OpenProject (ADR-030): each
-  loop iteration starts with `make openproject-cycle`; assign with `make openproject-assign`; `tasks/` and
+  loop iteration starts with `make openproject-cycle`; assign with `make openproject-assign` (without `SESSION`: to a project agent); `tasks/` and
   `milestones/` are history since the cutover (never edited or created by hand), `harness status` shows them as they
   stood then. A new request is an additional workstream unless the
   operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
-- Models and effort (operator, 2026-12-04; Claude Code 2.1.335, all verified to answer under both accounts):
-  lead `claude-fable-5-2` at medium (the operator switches the lead with `/model` and `/effort`); worker sessions
-  `claude-opus-5-5` at medium, passed explicitly as `--model`/`--effort` on `claude --bg` start and resume
-  (`AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT` override); in-process reviewers and debugging agents `opus` at medium,
-  `high` only for security-sensitive, credential, concurrency, ownership, destructive-safeguard, migration or recovery
-  work (Agent tool `model`/`effort`). Check a session's effective model in its transcript, not by assumption.
+- Models and effort (operator, 2026-12-09; [table](docs/guides/engineering-orchestration.md#models)): orchestrator
+  (lead) `claude-fable-5-2` at medium (the operator switches it with `/model` and `/effort`); default development agent
+  `claude-sonnet-5-5` at medium (routine SDK work, ordinary changes, tests, documentation, small fixes, proportionate
+  reviews); heavy `claude-opus-5-5` at medium (complex implementation, infrastructure logic, cross-component changes,
+  difficult debugging). `high` only for real complexity or risk (security-sensitive, credential, concurrency,
+  ownership, destructive-safeguard, migration or recovery work). Configurable per project and per launch: pass them
+  explicitly (`--model`/`--effort`, `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`; Agent tool `model`/`effort`); never
+  switch a running session. Check a session's effective model in its transcript, not by assumption.
 - Agent lifecycle (operator, 2026-12-04): the limit of 4 counts every *executing* delegated agent (worker sessions,
   in-process subagents, teammates, reviewers); idle sessions do not count. Before launching, reconcile with
   `ListAgents` and `agent-worker.sh list`. Reuse a persistent worker session (`send`) for follow-ups in its repository,

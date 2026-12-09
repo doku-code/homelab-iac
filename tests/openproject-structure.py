@@ -204,6 +204,44 @@ def test_status_mapping():
     assert oc.priority_of({"priority": "critical"}, cfg) == "Immediate"
 
 
+# the project agent's whole lifecycle: claim, review request, block, resume
+WORKER_TRANSITIONS = {("Ready", "Implementation"), ("Implementation", "Review"), ("Implementation", "Blocked"),
+                      ("Blocked", "Implementation")}
+
+
+def test_worker_transitions_exhaustive():
+    """Every pair of the twelve statuses, as the worker through the API, on a work package assigned to it and on one
+    that is not: exactly WORKER_TRANSITIONS succeed, and only on its own."""
+    fake = seeded_fake()
+    assert run(fake, "apply")[0] == 0
+    clients = role_clients(fake)
+    worker = next(u["id"] for u in fake.users.values() if u["login"] == "dokulab-worker")
+    project = next(p["id"] for p in fake.projects.values() if p["identifier"] == "homelab-iac")
+    task = next(t["id"] for t in fake.types.values() if t["name"] == "Task")
+    allowed = {True: set(), False: set()}
+    names = [s["name"] for s in config()["statuses"]]
+    for own in (True, False):
+        links = {"project": fake_openproject._href("projects", project), "type": fake_openproject._href("types", task)}
+        if own:
+            links["assignee"] = fake_openproject._href("users", worker)
+        made = clients["lead"].post(f"projects/{project}/work_packages", {"subject": "transitions", "_links": dict(links)})
+        wid = made["id"]
+        for start in names:
+            for target in names:
+                if start == target:
+                    continue
+                fake.work_packages[wid]["_links"]["status"] = status_href(fake, start)
+                lv = fake.work_packages[wid]["lockVersion"]
+                try:
+                    clients["worker"].request("PATCH", f"work_packages/{wid}",
+                                              {"lockVersion": lv, "_links": {"status": status_href(fake, target)}})
+                except op.OpenProjectError as error:
+                    assert error.status == 422, (own, start, target, error)
+                else:
+                    allowed[own].add((start, target))
+    assert allowed == {True: WORKER_TRANSITIONS, False: set()}, allowed
+
+
 def test_worker_role_limits():
     cfg = config()
     worker = cfg["roles"]["worker"]["permissions"]
@@ -224,7 +262,8 @@ def test_worker_role_limits():
     assert not set(cfg["worker_forbidden_permissions"]) & set(worker)
     closed = {s["name"] for s in cfg["statuses"] if s["category"] == "closed"}
     assert all(step["to"] not in closed and step["assignee"] is True for step in cfg["workflows"]["worker"])
-    assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == {("Implementation", "Review")}
+    assert {(s["from"], s["to"]) for s in cfg["workflows"]["worker"]} == WORKER_TRANSITIONS
+    assert len(cfg["workflows"]["worker"]) == len(WORKER_TRANSITIONS)
     assert cfg["workflows"]["reader"] == [] and cfg["roles"]["reader"]["permissions"] == \
         ["view_project", "view_members", "view_work_packages", "view_work_package_watchers"]
     lead = cfg["roles"]["lead"]["permissions"]
@@ -774,7 +813,7 @@ def test_permission_table():
     # through MCP: the same refusals, in the form the v18.0.1 source gives them (a result {"error": …}); each refused
     # row waits for its control and is settled after the run; the internal comment, the time entries (a blind
     # read-back) and the user resource are recorded, so the run says it is not a full pass, with exit 0
-    assert summary(data).endswith("103 passed, 0 unconfirmed, 5 recorded, 0 unexpected"), summary(data)
+    assert summary(data).endswith("122 passed, 0 unconfirmed, 5 recorded, 0 unexpected"), summary(data)
     for line in ("MCP worker: openproject_mcp 1.0.0, protocol 2025-06-18, 25 tools",
                  "ok   49 lead   MCP current_user: ok (expected ok)",
                  "ok   61 lead   MCP create_work_package (create (a relation target)): ok, created",
@@ -2202,6 +2241,54 @@ def test_assign_after_the_line():
     fake.work_packages[wp["taken"]]["_links"]["status"] = status_href(fake, "Implementation")
     code, text = cycle_cmd(fake, clients, "cycle")
     assert f"problem: #{wp['taken']}: assigned to the worker account without a session line" in text, text
+    assert_documented(fake)
+
+
+def test_assign_project_agent():
+    """`assign` without a session: the pool account (the worker account) with status Ready and one `assign
+    project-agent` line; no "without a session line" problem once claimed; `release` without a session undoes it; a
+    session's and the pool's forms never release each other."""
+    import openproject_cycle as cy
+    fake, add, clients, uid, wp = cycle_world()
+    for argv in (("--branch", "task/x"), ("--repo", "homelab-iac")):
+        code, text = cycle_cmd(fake, clients, "assign", "--wp", str(wp["second"]), *argv)
+        assert code == 1 and "REPO and BRANCH belong to a session" in text and not writes(fake), text
+    code, text = cycle_cmd(fake, clients, "assign", "--wp", str(wp["held"]))
+    assert code == 1 and "is not ready" in text and not writes(fake), text
+    code, text = cycle_cmd(fake, clients, "assign", "--wp", str(wp["second"]))
+    assert code == 0 and text.strip() == (f"assigned #{wp['second']} to the worker account #{uid['dokulab-worker']}: Ready; "
+                                          "dokulab-cycle: assign project-agent"), text
+    assert writes(fake) == [("POST", f"/api/v3/work_packages/{wp['second']}/activities"),
+                            ("PATCH", f"/api/v3/work_packages/{wp['second']}")], writes(fake)
+    links = fake.work_packages[wp["second"]]["_links"]
+    assert fake_openproject._id(links["assignee"]) == str(uid["dokulab-worker"])
+    assert links["status"]["href"] == status_href(fake, "Ready")["href"]
+    code, text = cycle_cmd(fake, clients, "assign", "--wp", str(wp["second"]), "--session", "s-alpha")
+    assert code == 1 and "is not ready" in text, text
+    # the agent claims it: active, no session, no problem
+    clients["worker"].update(f"work_packages/{wp['second']}", {"_links": {"status": status_href(fake, "Implementation")}})
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert f"project-agent since activity #" in text and "without a session line" not in text, text
+    assert f"problem: #{wp['second']}" not in text, text
+    code, text = cycle_cmd(fake, clients, "release", "--wp", str(wp["second"]), "--session", "s-alpha", "--status", "Ready")
+    assert code == 1 and "is not held by session s-alpha (the project agents)" in text and not writes(fake), text
+    code, text = cycle_cmd(fake, clients, "release", "--wp", str(wp["second"]), "--status", "Ready")
+    assert code == 0 and "from the project agents: Ready; dokulab-cycle: release project-agent" in text, text
+    assert cy.holder(cy.activities(clients["lead"], wp["second"]), uid["dokulab-lead"])["kind"] == "release"
+    # a session's assignment is not released without its session
+    code, text = assign(fake, clients, wp["second"], "s-alpha")
+    assert code == 0, text
+    code, text = cycle_cmd(fake, clients, "release", "--wp", str(wp["second"]), "--status", "Ready")
+    assert code == 1 and "is not held by the project agents (session s-alpha)" in text and not writes(fake), text
+    # a stopped project-agent assignment (line, no PATCH) is a problem that names the release without SESSION
+    code, text = cycle_cmd(fake, clients, "release", "--wp", str(wp["second"]), "--session", "s-alpha", "--status", "Ready")
+    assert code == 0, text
+    fake.fail("PATCH", rf"/api/v3/work_packages/{wp['second']}$", 422)
+    code, text = cycle_cmd(fake, clients, "assign", "--wp", str(wp["second"]))
+    undo = f"make openproject-release WP={wp['second']} STATUS=Ready"
+    assert code == 4 and undo in text, text
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 1 and f"problem: #{wp['second']}: project-agent line without an assignment" in text and undo in text, text
     assert_documented(fake)
 
 

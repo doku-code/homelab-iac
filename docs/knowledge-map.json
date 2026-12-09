@@ -4891,18 +4891,22 @@
     },
     {
       "id": "GUIDE-agent-worker-rules",
-      "title": "Worker rules: how a delegated worker learns its assignment, reports and records discoveries",
-      "summary": "Worker rules: a worker reads its work package in OpenProject itself as the shared worker account (MCP), reports, requests review and records discoveries there; the lead decides and promotes.",
-      "importance": 3,
+      "title": "Project agent contract: how an agent finds, claims, reports, blocks and resumes its work in OpenProject",
+      "summary": "The provider-neutral contract every project agent and delegated worker follows: discovery, claim, report, block, resume, recovery and security rules.",
+      "importance": 4,
       "lifecycle": "active",
       "topics": [
+        "project-agent",
         "worker-rules",
         "brief-template",
         "reporting",
-        "discovered-work"
+        "discovered-work",
+        "lifecycle"
       ],
       "applies_to": [],
       "source_paths": [
+        "services/openproject/structure.yaml",
+        "scripts/openproject_cycle.py",
         "scripts/agent-worker.sh"
       ],
       "last_verified": null,
@@ -4923,8 +4927,8 @@
       "source": null,
       "version": null,
       "headings": [
-        "Worker rules: how a delegated worker learns its assignment, reports and records discoveries",
-        "Brief block",
+        "Project agent contract",
+        "Contract",
         "Notes for the lead"
       ],
       "relations": {
@@ -4939,6 +4943,8 @@
           "TASK-097"
         ],
         "source_paths": [
+          "services/openproject/structure.yaml",
+          "scripts/openproject_cycle.py",
           "scripts/agent-worker.sh"
         ]
       },
@@ -5361,6 +5367,7 @@
         "Engineering orchestration",
         "Agents and when to use which",
         "Limits",
+        "Models",
         "Workspaces",
         "Program backlog",
         "The cycle on OpenProject",
@@ -6814,6 +6821,21 @@
         "Projects and the mapping of task records",
         "Statuses",
         "Types, priorities, labels, custom fields, versions",
+        "Work-package templates",
+        "Objective",
+        "Scope",
+        "Acceptance criteria",
+        "Limitations",
+        "Decisions required",
+        "Delivery evidence",
+        "Decision",
+        "Why it is needed",
+        "Recommended",
+        "Alternatives",
+        "Risk and impact",
+        "Exact answer expected",
+        "What is blocked",
+        "Who resumes",
         "Roles and what Community Edition can express",
         "The operator's account",
         "Queries",

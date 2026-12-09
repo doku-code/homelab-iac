@@ -2959,11 +2959,11 @@ openproject-ack:
 	@test -n "$(IDS)" || (echo "openproject-ack needs IDS=\"<notification id> ...\" (from make openproject-cycle)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ack --ids '$(IDS)'$(OPENPROJECT_CYCLE_PREFIX)
 openproject-assign:
-	@test -n "$(WP)" && test -n "$(SESSION)" || (echo "openproject-assign needs WP=<id> SESSION=<slug> [REPO=<repository>] [BRANCH=<branch>]" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) assign --wp '$(WP)' --session '$(SESSION)'$(if $(REPO), --repo '$(REPO)')$(if $(BRANCH), --branch '$(BRANCH)')$(OPENPROJECT_CYCLE_PREFIX)
+	@test -n "$(WP)" || (echo "openproject-assign needs WP=<id> [SESSION=<slug> [REPO=<repository>] [BRANCH=<branch>]]; without SESSION: the project agents" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) assign --wp '$(WP)'$(if $(SESSION), --session '$(SESSION)')$(if $(REPO), --repo '$(REPO)')$(if $(BRANCH), --branch '$(BRANCH)')$(OPENPROJECT_CYCLE_PREFIX)
 openproject-release:
-	@test -n "$(WP)" && test -n "$(SESSION)" && test -n "$(STATUS)" || (echo "openproject-release needs WP=<id> SESSION=<slug> STATUS=<status, e.g. Ready>" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) release --wp '$(WP)' --session '$(SESSION)' --status '$(STATUS)'$(OPENPROJECT_CYCLE_PREFIX)
+	@test -n "$(WP)" && test -n "$(STATUS)" || (echo "openproject-release needs WP=<id> [SESSION=<slug>] STATUS=<status, e.g. Ready>; without SESSION: a project-agent assignment" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) release --wp '$(WP)'$(if $(SESSION), --session '$(SESSION)') --status '$(STATUS)'$(OPENPROJECT_CYCLE_PREFIX)
 
 # The lead's own notification settings (structure.yaml lead_notifications) through my_preferences, with the lead's
 # token: plan, then apply with OPENPROJECT_NOTIFICATIONS_APPROVED=yes; read back; idempotent.
