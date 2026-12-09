@@ -540,12 +540,12 @@ components:
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)
-- component: doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm) and its provider
+- component: doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider
   runs: workstation (OpenTofu)
   file: terraform/stacks/deploy-runner/main.tf
   pin: 'doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]+" # (?P<version>v\S+)'
   dep: [git.doku-lab.net/doku-automation/doku-tofu-modules, proxmox]
-  covers: [terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/deploy-runner/versions.tf]
+  covers: [terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf]
   class: missing coverage
   reason: >-
     the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses

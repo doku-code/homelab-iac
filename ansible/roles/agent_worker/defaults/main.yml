@@ -32,6 +32,8 @@ agent_gate_home: /var/lib/claude-gate
 agent_gate_root: /srv/merge-gate
 # Lead-owned, group agent-work, 2750: the bare repository for worker verification (formerly /srv/agent-work/.lead.git).
 agent_review_root: /srv/agent-review
+# Whether merge_gate.yml creates it: false where the gate runs without workers (the validation guest, TASK-118).
+agent_gate_review_tree: true
 # Root-owned tools with the CI pins of .forgejo/workflows/validate.yml; scripts/merge-gate-steps.py (TOOLS) checks
 # every archive and installed file against the same sha256 before a gate runs. Keep the three in step
 # (tests/merge-gate.py compares them).

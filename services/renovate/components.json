@@ -1143,7 +1143,7 @@
   {
    "app": null,
    "class": "missing coverage",
-   "component": "doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm) and its provider",
+   "component": "doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider",
    "constraint": false,
    "deps": [
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
@@ -1154,7 +1154,8 @@
     "terraform/stacks/deploy-runner/main.tf",
     "terraform/stacks/ci-runner-pool/*.tf",
     "terraform/stacks/disposable-vm/*.tf",
-    "terraform/stacks/deploy-runner/versions.tf"
+    "terraform/stacks/deploy-runner/versions.tf",
+    "terraform/stacks/validation-guest/*.tf"
    ],
    "id": "doku-tofu-modules-headless-vm-ci-runner-pool-deploy-runner-d",
    "image": null,

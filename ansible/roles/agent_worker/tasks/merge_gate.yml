@@ -108,7 +108,8 @@
     - "{{ agent_gate_root }}/runs"
   when: not ansible_check_mode or ansible_facts.getent_group[agent_gate_user] is not none
 
-# Worker verification (fetching a lead branch as claude-worker) reads it; only the lead writes it.
+# Worker verification (fetching a lead branch as claude-worker) reads it; only the lead writes it. Not on the
+# validation guest (agent_gate_review_tree false, roles/validation_guest): it has no worker and no work group.
 - name: Create the lead-owned review tree for worker verification
   ansible.builtin.file:
     path: "{{ agent_review_root }}"
@@ -116,6 +117,7 @@
     owner: "{{ agent_worker_lead }}"
     group: "{{ agent_worker_group }}"
     mode: "2750"
+  when: agent_gate_review_tree | bool
 
 - name: Create the gate's tool directories (root-owned)
   ansible.builtin.file:

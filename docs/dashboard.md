@@ -224,6 +224,7 @@ gantt
 - `make storage-check` — storage-check
 - `make postgresql-check` — postgresql-check
 - `make ci-runner-check` — ci-runner-check
+- `make validation-guest-check` — validation-guest-check (not yet verified)
 - `make dns-check` — dns-check
 - `make truenas-check` — truenas-check (not yet verified)
 - `make theme-check` — theme-check

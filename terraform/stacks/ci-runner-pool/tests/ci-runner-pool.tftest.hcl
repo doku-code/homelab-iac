@@ -80,7 +80,8 @@ run "the_repository_key_by_default" {
   }
 }
 
-run "second_runner_in_the_block" {
+# 305/.35 is the validation guest's (terraform/stacks/validation-guest): the pool cannot plan it.
+run "rejects_ci_runner_03_in_the_validation_guest_slot" {
   command = plan
   variables {
     runners = {
@@ -88,14 +89,7 @@ run "second_runner_in_the_block" {
       "ci-runner-03" = { node = "pve-core", vm_id = 305, ipv4 = "192.168.0.35/24", cores = 2, memory = 4096, disk_gb = 32 }
     }
   }
-  assert {
-    condition = (
-      length(output.ansible_inventory.all.children.ci_runner.hosts) == 2 &&
-      output.addresses == { "ci-runner-02" = "192.168.0.34", "ci-runner-03" = "192.168.0.35" } &&
-      module.runner["ci-runner-03"].vm.vm_id == 305
-    )
-    error_message = "Capacity expansion is one more entry: ci-runner-03 at 305/.35."
-  }
+  expect_failures = [var.runners]
 }
 
 run "rejects_ci_runner_01" {

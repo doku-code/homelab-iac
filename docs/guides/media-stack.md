@@ -1,12 +1,12 @@
 ---
 id: GUIDE-media-stack
 title: "Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra"
-summary: "What runs where, how a request travels, how the NAS is protected, and how to operate, test, back up and restore the media services."
+summary: "What runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services."
 type: guide
 status: current
 importance: 3
 created: 2026-11-26
-updated: 2026-11-27
+updated: 2026-12-09
 last_verified: 2026-11-27
 tags: [guide, media, jellyfin, lxc]
 topics: [media, jellyfin, seerr, radarr, sonarr, prowlarr, qbittorrent, postgresql, gpu, truenas]
@@ -16,9 +16,12 @@ related: [TASK-036, TASK-037, ADR-015, ADR-017]
 
 # Media services on pve-infra
 
-A test of a self-hosted media chain beside Plex, which keeps running on the NAS untouched. Since 2026-11-27 each
-service has its own unprivileged container on `pve-infra` (the operator's choice: separate guests in the Proxmox
-tree). The first version, one Compose VM (`media-01`, VM 380), was deleted the same day.
+A self-hosted media chain beside Plex, which keeps running on the NAS with its library access unchanged. Since
+2026-11-27 each service has its own unprivileged container on `pve-infra` (the operator's choice: separate guests
+in the Proxmox tree). The first version, one Compose VM (`media-01`, VM 380), was deleted the same day. Since
+2026-12-09 (TASK-036) the chain works on the operator's real library and downloads, not only on a test area:
+request in Seerr, Radarr or Sonarr, the NAS's qBittorrent, a copy into the library, Jellyfin. Automatic acquisition
+stays off until the operator has confirmed sources, profiles and settings (below).
 
 ## What runs where
 
@@ -58,39 +61,119 @@ flowchart LR
   sonarr -->|torrent, category sonarr| qbit
   qbit -->|downloads, read-only| radarr
   qbit -->|downloads, read-only| sonarr
-  radarr -->|copy| test[(Test area on pve-infra)]
-  sonarr -->|copy| test
-  test --> jellyfin[Jellyfin]
-  plex[(Plex library on the NAS, read-only)] --> jellyfin
+  radarr -->|copy into Movies| library[(Plex library on the NAS)]
+  sonarr -->|copy into Series, Animes| library
+  library -->|read-only| jellyfin[Jellyfin]
+  library --> plex[Plex, unchanged]
 ```
 
 - Seerr is where a title is asked for. Radarr (movies) and Sonarr (series) keep the list of wanted titles, pick a
   release, follow the download and file the result. Prowlarr holds the indexers and pushes them to both.
-- qBittorrent downloads on the NAS. Radarr and Sonarr read the finished download through a read-only share and
-  **copy** it into the test area. A hard link is not possible: the downloads are on another machine and pool.
-- Jellyfin shows the test area and the Plex library.
+- qBittorrent downloads on the NAS into `/downloads/incomplete` and moves a finished download to
+  `/downloads/complete/<name>` (categories `radarr` and `sonarr` have no folder of their own). Radarr and Sonarr
+  see that directory at exactly the same path, read-only, so no remote path mapping is needed, and **copy** the
+  file into the library. A hard link is impossible: downloads (`fastpool`) and library (`tank`) are different
+  pools, so different filesystems. "Use hard links instead of copy" stays as the applications have it: they fall
+  back to a copy by themselves. A copy of a large file takes as long as the NAS needs to read and write it once
+  over the network.
+- The torrent stays in qBittorrent and keeps seeding: the download client never removes finished or failed
+  downloads.
+- Jellyfin shows the Plex library (and the test area); Plex sees the same files, as before.
 
-## Storage and the protection of the NAS
+## Storage: what is writable and why
 
-| What | On the node `pve-infra` | In the containers |
-|---|---|---|
-| Plex library (`/mnt/tank/plex_media`) | NFS, read-only: `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
-| Downloads (`/mnt/fastpool/downloads`) | NFS, read-only: `/mnt/media-nas/downloads` | Radarr, Sonarr: `/downloads`, read-only |
-| Test area | `/srv/media-test` (node's own disk) | Radarr, Sonarr: `/data/media`, read-write; Jellyfin: read-only |
+| What | NAS export for `192.168.0.12` | On the node `pve-infra` | In the containers |
+|---|---|---|---|
+| Plex library (`tank/plex_media`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
+| the same, for the imports | (the same export) | NFS read-write `/mnt/media-nas/plex-rw` | Radarr: `Movies` at `/media/library/Movies`; Sonarr: `Series` and `Animes` at `/media/library/Series`, `/media/library/Animes`; read-write |
+| Finished downloads (`fastpool/downloads/complete`) | read-only, mapped to `apps` | NFS read-only `/mnt/media-nas/downloads-complete` | Radarr, Sonarr: `/downloads/complete`, read-only |
+| Downloads (`fastpool/downloads`) | read-only | NFS read-only `/mnt/media-nas/downloads` (the node only: it does not show its child datasets) | none |
+| Test area | | `/srv/media-test` (node's own disk) | Radarr, Sonarr: `/data/media`, read-write; Jellyfin: read-only |
+| Recycling bin | | `/srv/media-test/recycle` | Radarr, Sonarr: `/data/media/recycle` |
 
-- The NAS is read-only at three layers: the two shares are exported read-only to `192.168.0.12` alone, mounted
-  read-only, and bound read-only. Radarr and Sonarr never see the Plex library at all.
-- Nothing is removed from qBittorrent: the download client is set to leave finished and failed torrents.
+- **Why the library is writable**: Radarr and Sonarr must file what they import into it. Only the three
+  directories they file into are bound, each only into the tool that needs it: Radarr never sees `Series` or
+  `Animes`, Sonarr never sees `Movies`, neither sees `temp`, `tv_optimized` or the dataset's root. Jellyfin stays
+  read-only at every layer it has (its own mount on the node and its bind). Prowlarr and Seerr get no NAS path.
+- **Downloads are read-only everywhere**: qBittorrent alone writes them; Radarr and Sonarr only copy from them.
+- Writes reach the NAS as `apps` (568:568), the owner Plex already uses, so Plex reads the new files as it reads
+  the old ones. Inside the containers the NAS's files show as `nobody`: the containers are unprivileged and the
+  NAS decides access, not the container.
+- `make media-mounts` refuses rather than guesses: a mount not in the mode of its table (`ro` or `rw`), an fstab
+  line for one of its mount points that says something else, an absent `complete` export, a library directory that
+  does not exist or is not writable stop it before any container changes. It never creates anything on the NAS.
 - If the NAS is away, the mount points are empty, immutable directories; Jellyfin refuses to start on an empty
   library rather than drop it from its database.
-- The test area is on the node's system disk (about 30 GiB free): enough for a test, not for a library.
+- `tests/media.py` holds this table: a bind more, a mode changed or a read-only check removed fails it.
+
+### Protection of the files already in the library
+
+Set by `make media-connect` in Radarr and Sonarr (Settings → Media Management, advanced settings shown):
+
+| Setting | Value | Why |
+|---|---|---|
+| Root folders | Radarr `/media/library/Movies`; Sonarr `/media/library/Series`, `/media/library/Animes` | the library's own folders, as Plex uses them |
+| Library import | never run | the existing folders are not added as movies or series; Radarr and Sonarr list them as "unmapped" and leave them. Do not use "Library Import" or "Import existing" unless you mean to: the applications could rename or move what they take over |
+| Recycling bin | `/data/media/recycle`, cleanup **never** (0 days) | a file Radarr or Sonarr replaces (an upgrade) or deletes is moved there, outside the library, never destroyed |
+| Delete empty folders | off | no folder of the library is removed because it looks empty |
+| Unmonitor deleted movies / episodes | on | a file deleted outside the application is not fetched again |
+| Set permissions | off | the NAS decides ownership (`apps`) |
+| Use hard links instead of copy | as the application has it | impossible across pools: the application copies |
+
+The old test root folders (`/data/media/test-movies`, `/data/media/test-series`) and their two test items (Big Buck
+Bunny, Pioneer One) are removed from the applications' lists by the script, only when the application knows no
+file in them; the directories of the test area stay. Seerr files new requests in the same folders: movies in
+`Movies`, series in `Series`, anime in `Animes`.
+
+### The recycling bin
+
+The bin is on the node's own disk (about 30 GiB free): a movie that is replaced lands there in full, because the
+bin is on another filesystem than the library (Radarr and Sonarr copy it there, then remove it from the library).
+Nothing empties it by itself.
+
+- **See what is in it**: in the node's shell, `ls -la /srv/media-test/recycle` (one directory per movie or series,
+  as it was in the library).
+- **Restore a file**: copy it back to the same folder of the library through a writable path, e.g. from the Radarr
+  container: `pct exec <radarr-id> -- runuser -u media -- cp --preserve=timestamps /data/media/recycle/<folder>/<file> /media/library/Movies/<folder>/`,
+  then Radarr → the movie → "Refresh & Scan". The same with Sonarr and `/media/library/Series` or `Animes`.
+- **Empty it**: Radarr or Sonarr → System → Tasks → "Clean Up Recycle Bin" removes only what is older than the
+  cleanup days, so with 0 it does nothing; empty it from the node's shell after checking its content:
+  `find /srv/media-test/recycle -mindepth 1 -delete`.
+- Watch the node's free space (`df -h /srv`): a full system disk stops the node's services.
+
+### Back to read-only
+
+1. On the node, take the library away from the tools: `pct set <radarr-id> --delete mp2` and
+   `pct set <sonarr-id> --delete mp2,mp3`, then `pct reboot` each. Restore the previous mount script (`git revert`
+   of the change) if `/downloads/complete` should go too, and run `make media-mounts MEDIA_MOUNTS_APPROVED=yes`.
+   Then `umount /mnt/media-nas/plex-rw` and delete its line in `/etc/fstab` (the same for `downloads-complete` if
+   it goes).
+2. On the NAS, make the export of `/mnt/tank/plex_media` read-only again (Shares → NFS → the share → "Read only").
+   This alone already makes every write from the node fail, whatever is bound.
+3. Remove the library root folders from Radarr and Sonarr (Settings → Media Management → Root Folders); the
+   files stay.
+
+## Automatic acquisition
+
+Nothing is fetched by itself: Prowlarr has no indexer, so neither Radarr nor Sonarr can search. `make
+media-connect` adds no indexer and never adds a title. Where the switches are, for when the operator wants them:
+
+- Prowlarr → Indexers: the content sources (the operator's accounts). An indexer added there reaches Radarr and
+  Sonarr by itself (full sync).
+- Seerr → Settings → Services → Radarr / Sonarr → "Enable Automatic Search" (on by default, left as Seerr has it):
+  an approved request asks Radarr or Sonarr to search at once. A request by an administrator is approved at once;
+  another user's waits for an administrator unless that user is given "Auto-Approve" (Seerr → Users).
+- Radarr and Sonarr → Settings → Indexers → each indexer: "Enable Automatic Search" and "Enable RSS"; →
+  Settings → Import Lists: none exists.
+- Radarr and Sonarr → Settings → Profiles: the quality profiles (Seerr uses `HD-1080p`); confirm them before the
+  first indexer.
 
 ## Operation
 
 ```
 make media-status                                                     # services, health, mounts
 scripts/secrets.py run /media /postgresql -- make media-configure MEDIA_CONFIGURE_APPROVED=yes
-make media-mounts MEDIA_MOUNTS_APPROVED=yes                           # NAS shares, test area, graphics device
+make media-mounts MEDIA_MOUNTS_APPROVED=yes                           # NAS shares, test area, graphics device (before media-connect)
 scripts/secrets.py run /media /homepage -- make media-connect MEDIA_CONNECT_APPROVED=yes
 make media-backup                                                     # one archive on the workstation
 make media-check                                                      # offline tests
@@ -100,17 +183,23 @@ make media-check                                                      # offline 
 - An update: new version and checksum in `ansible/vars/media.yml`, then `media-configure`.
 - A container is reached with `ssh root@<address>` from the workstation, or from the Proxmox console.
 
-## Indexers, and one safe test
+## What the operator still does
 
-Prowlarr has no indexer: add yours in Prowlarr → Indexers; they appear in Radarr and Sonarr by themselves.
+- **Indexers**: in Prowlarr, with your accounts (see "Automatic acquisition").
+- **Quality profiles**: in Radarr and Sonarr, before the first indexer; and which profile Seerr uses.
+- **Accounts**: Jellyfin users for the household (Jellyfin → Dashboard → Users); they sign in to Seerr with the
+  same accounts.
+- **Apple TV**: the Jellyfin app ("Swiftfin" or "Infuse") with `https://jellyfin.doku-lab.net` and a Jellyfin
+  account; a first playback of an HDR or HEVC 10-bit file shows whether it plays directly or is tone mapped.
 
-1. In Seerr, request a title (for a series, pick the seasons).
-2. Radarr or Sonarr shows it under `/data/media/test-movies` or `/data/media/test-series`.
-3. qBittorrent on the NAS shows the torrent in the category `radarr` or `sonarr`.
-4. When it is finished, the file is copied to the test area and appears in Jellyfin under "Test movies" or
-   "Test series". The torrent stays in qBittorrent.
+## One request from start to finish
 
-Everything a test writes is under `/srv/media-test` on the node, which can be emptied at any time.
+1. In Seerr, request a title (for a series, pick the seasons) and approve it.
+2. Radarr or Sonarr shows it under `/media/library/Movies`, `Series` or `Animes`.
+3. With an indexer, Radarr or Sonarr finds a release and hands it to qBittorrent in the category `radarr` or
+   `sonarr`; without one, hand the torrent to qBittorrent in that category yourself.
+4. When it is finished (`/downloads/complete/<name>`), Radarr or Sonarr copies it into the library; Jellyfin's
+   scheduled scan (or Dashboard → Libraries → Scan) shows it. The torrent stays in qBittorrent.
 
 ## Hardware transcoding
 
@@ -122,6 +211,13 @@ fails with "Driver does not support VBR RC mode"). Verified in the container on 
 restart: a 1080p file sent to a limited client came out as 720p H.264 about six times faster than it plays, and
 the session reported `vaapi`. To see it work: play something a device cannot play as it is, then
 Jellyfin → Dashboard → Activity shows the transcode and its hardware method.
+
+Tone mapping (HDR to SDR, for a device that cannot show HDR) is on, through VPP on the graphics device (Intel's
+VA-API driver offers it on this generation); the general tone-mapping switch is also on, as Jellyfin's fallback,
+which needs OpenCL in the container (not installed: VPP is the path used). Not verified on a real HDR file yet.
+
+Jellyfin knows the edge proxies (`192.168.0.72`, `192.168.0.73`, Dashboard → Networking → Known proxies): it then
+logs and limits by the client's address instead of the proxy's. The setting takes effect when Jellyfin restarts.
 
 ## Backup and restore
 
@@ -148,4 +244,5 @@ deployed.
 | Offline tests | `make media-check` |
 | Services and mounts | `make media-status` |
 | Connections, written only once | second `make media-connect` prints no `changed:` line |
+| Mounts in their mode | `make media-mounts` stops on any mount not as its table says; `make media-status` |
 | Routes | `https://media.doku-lab.net/radarr/` asks Authentik; ports 7878, 8989, 9696 refuse the LAN |

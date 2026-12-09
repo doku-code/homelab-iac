@@ -900,7 +900,10 @@ def allocation():
     for root in seed["iac_roots"]:
         (line,) = re.findall(rf"^\t\$\(call NETBOX_ALLOCATION,{re.escape(root['root'])},\$\((\w+)_PLAN\)\)$", make, re.M)
         recipe = make[make.rindex("\n\n", 0, make.index(f"$(call NETBOX_ALLOCATION,{root['root']},")):]
-        assert recipe.index(f"plan -input=false -out=$({line}_PLAN)") < recipe.index("NETBOX_ALLOCATION") < recipe.index("shasum -a 256")
+        # A root may pass variables to its plan (the validation guest's memory figures): they stand before -out.
+        saved_plan = re.search(rf"plan -input=false (?:-var \S+ )*-out=\$\({line}_PLAN\)", recipe)
+        assert saved_plan, f"{root['root']}: the recipe saves no plan"
+        assert saved_plan.start() < recipe.index("NETBOX_ALLOCATION") < recipe.index("shasum -a 256")
     macro = re.search(r"^define NETBOX_ALLOCATION\n(.*?)^endef", make, re.M | re.S).group(1)
     assert "check-plan $(1) $(2)" in macro and "exit 3" in macro and "allocation check skipped" in macro
     # Without a token nothing is asked of NetBox and nothing fails.
@@ -1387,7 +1390,7 @@ def unapplied_roots():
         prefix = name.upper().replace("-", "_")
         assert f'test "$({prefix}_NEW_STATE)" = yes' in make, name
         assert not (ROOT / "terraform/stacks" / name / "terraform.tfstate").exists(), name
-    assert marked == ["ci-runner-pool"], marked
+    assert marked == ["ci-runner-pool", "validation-guest"], marked
     calls = []
 
     def tofu(argv, **options):

@@ -798,6 +798,7 @@ CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID C
 # The publication process: off unless CI_RUNNER_PUBLISH=enabled (then its registration, store path /forgejo-runner/publish,
 # is required too); a configure without it stops the process and removes its registration from the VM.
 CI_RUNNER_PUBLISH ?= disabled
+CI_RUNNER_INTERIM ?= yes
 CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB_IAC_CONNECTION_TOKEN
 
 .PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure ci-base-digest
@@ -846,15 +847,19 @@ ci-runner-hostkeys:
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes
 #   scripts/secrets.py run /forgejo-runner/connections /forgejo-runner/publish /forgejo-runner/registry -- make ci-runner-configure CI_RUNNER_CONFIGURE_APPROVED=yes CI_RUNNER_PUBLISH=enabled
 # CI_RUNNER_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check (a dry run) or --limit.
+# CI_RUNNER_INTERIM=yes (default while ci-runner-02 does not exist) keeps the public registrations on ci-runner-01:
+# ansible/vars/ci-runner-01-interim.yml; a configure without it would remove them (it did on 2026-12-08).
 ci-runner-configure:
 	@test "$(CI_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of ci-runner-01 with CI_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@case "$(CI_RUNNER_PUBLISH)" in enabled|disabled) ;; *) echo "CI_RUNNER_PUBLISH is enabled or disabled (default)" >&2; exit 1;; esac
+	@test "$(CI_RUNNER_INTERIM)" != yes || test "$(CI_RUNNER_PUBLISH)" != enabled || (echo "No publication beside the public registrations: CI_RUNNER_INTERIM=yes keeps them on ci-runner-01 (ansible/vars/ci-runner-01-interim.yml)" >&2; exit 1)
 	@for v in $(CI_RUNNER_SECRETS) $(if $(filter enabled,$(CI_RUNNER_PUBLISH)),$(CI_RUNNER_PUBLISH_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections, /forgejo-runner/registry$(if $(filter enabled,$(CI_RUNNER_PUBLISH)), and /forgejo-runner/publish))" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
+	  $(if $(filter yes,$(CI_RUNNER_INTERIM)),-e @ansible/vars/ci-runner-01-interim.yml) \
 	  -e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)
 
 # Read-only, anonymous: the digest of a published ci-base version, as the line ci_runner_ci_base_image takes
@@ -994,6 +999,88 @@ ci-runner-pool-configure:
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-pool-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
+
+# ─────────────────────────────────────────────
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md, OpenTofu on doku-tofu-modules v1.2.0):
+# validation-01, VM 305 at .35 on pve-compute, where the lead runs the gate's steps units over SSH. No credential on
+# it, no Forgejo runner. Order of a first deployment:
+#   make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes VALIDATION_GUEST_AVAILABLE_MIB=<fresh read> [VALIDATION_GUEST_MEMORY_MIB=3500] [VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
+#   make validation-guest-apply VALIDATION_GUEST_APPLY_APPROVED=yes VALIDATION_GUEST_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make validation-guest-hostkeys
+#   make validation-guest-configure VALIDATION_GUEST_CONFIGURE_APPROVED=yes VALIDATION_GUEST_DRIVER_KEY=<.pub> VALIDATION_GUEST_ANSIBLE_ARGS=--check
+#   make validation-guest-configure VALIDATION_GUEST_CONFIGURE_APPROVED=yes VALIDATION_GUEST_DRIVER_KEY=<.pub>
+# ─────────────────────────────────────────────
+VALIDATION_GUEST_DIR := terraform/stacks/validation-guest
+VALIDATION_GUEST_PLAN := validation-guest.tfplan
+# The guest's memory in MiB (at least 2560), the lead's choice from actual capacity (decision 528 on #311).
+VALIDATION_GUEST_MEMORY_MIB ?= 3500
+# The memory preflight (scripts/ci-runner-pool-preflight.py on the saved plan: every guest's configured maximum on
+# pve-compute plus this one, against the node less 3 GiB) is always enforced: a refusal or a failure to read moves the
+# plan aside and prints no checksum. VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,… leaves out stopped guests the operator
+# keeps stopped (the script refuses a running one, one that starts at boot or one under HA); the target prints the
+# list, and the list with each guest's reason goes on the work package with the plan summary.
+VALIDATION_GUEST_EXCLUDE_STOPPED ?=
+
+.PHONY: validation-guest-check validation-guest-plan validation-guest-apply validation-guest-hostkeys validation-guest-configure
+
+validation-guest-check:
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,validation-guest); d="$(DEPLOY_RUNNER_CHECK_DATA)/validation-guest"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(VALIDATION_GUEST_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-validation-guest.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/validation-guest.py
+
+validation-guest-plan:
+	@test "$(VALIDATION_GUEST_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 305, 192.168.0.35, reserved in NetBox), then set VALIDATION_GUEST_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	@printf '%s' "$(VALIDATION_GUEST_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set VALIDATION_GUEST_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/validation-guest.md)" >&2; exit 1)
+	@printf '%s' "$(VALIDATION_GUEST_MEMORY_MIB)" | grep -Eq '^[1-9][0-9]{3,4}$$' || (echo "VALIDATION_GUEST_MEMORY_MIB is the guest's memory in MiB (at least 2560)" >&2; exit 1)
+	@printf '%s' "$(VALIDATION_GUEST_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "VALIDATION_GUEST_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
+	@echo "memory_mib=$(VALIDATION_GUEST_MEMORY_MIB) available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) exclude_stopped=$(or $(VALIDATION_GUEST_EXCLUDE_STOPPED),none) (record them on the work package)"
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfvars" || (echo "Create the private $(VALIDATION_GUEST_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(VALIDATION_GUEST_DIR)/terraform.tfstate" || test "$(VALIDATION_GUEST_NEW_STATE)" = yes || (echo "No $(VALIDATION_GUEST_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (VALIDATION_GUEST_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" || mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.previous.tfplan"
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) plan -input=false -var available_mib=$(VALIDATION_GUEST_AVAILABLE_MIB) -var memory_mib=$(VALIDATION_GUEST_MEMORY_MIB) -out=$(VALIDATION_GUEST_PLAN))
+	$(call NETBOX_ALLOCATION,validation-guest,$(VALIDATION_GUEST_PLAN))
+	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/validation-guest-plan.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) show -json $(VALIDATION_GUEST_PLAN) > "$$json"
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/validation-guest-plan.json --exclude-stopped "$(VALIDATION_GUEST_EXCLUDE_STOPPED)") || \
+	  { rm -f "$(CURDIR)/.local/validation-guest-plan.json"; mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.refused.tfplan"; exit 1; }
+	@rm -f "$(CURDIR)/.local/validation-guest-plan.json"
+	@shasum -a 256 "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)"
+
+# Mutates the doku-lab cluster (validation-01 on pve-compute): only with explicit approval of the exact saved plan.
+validation-guest-apply:
+	@test "$(VALIDATION_GUEST_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: VALIDATION_GUEST_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(VALIDATION_GUEST_PLAN_SHA256)" || (echo "Supply VALIDATION_GUEST_PLAN_SHA256 as printed by make validation-guest-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(VALIDATION_GUEST_PLAN_SHA256)' '$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) apply -input=false $(VALIDATION_GUEST_PLAN))
+	@mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.applied.tfplan"
+	@chmod 0600 "$(VALIDATION_GUEST_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(VALIDATION_GUEST_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+validation-guest-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory | \
+	jq -r '.all.children.validation_guest.hosts | to_entries[] | select(.value.proxmox_node == "pve-compute") | "192.168.0.14 \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# No secret: the driving account's public key file (the lead keeps the private half in .local/). VALIDATION_GUEST_ANSIBLE_ARGS
+# adds arguments to ansible-playbook, e.g. --check (a dry run). Do not run it while a gate runs on the guest (the provider
+# mirror's prune).
+validation-guest-configure:
+	@test "$(VALIDATION_GUEST_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the validation guest with VALIDATION_GUEST_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -f "$(VALIDATION_GUEST_DRIVER_KEY)" || (echo "Set VALIDATION_GUEST_DRIVER_KEY to the driving account's public key file (ssh-ed25519 .pub)" >&2; exit 1)
+	@case "$(VALIDATION_GUEST_DRIVER_KEY)" in *.pub) ;; *) echo "VALIDATION_GUEST_DRIVER_KEY must name the .pub file, never the private key" >&2; exit 1;; esac
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/validation-guest-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-validation-guest.yml --diff \
+	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
@@ -2521,7 +2608,8 @@ pbs-config-backup:
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
-# application supports it; the NAS read-only; a test area on the node's own disk.
+# application supports it; Jellyfin reads the NAS's library, Radarr and Sonarr file
+# into three of its directories and read the finished downloads; a test area on the node's own disk.
 # Same gates as the other workstation roots. Guide: docs/guides/media-stack.md.
 # ─────────────────────────────────────────────
 
@@ -2534,6 +2622,12 @@ MEDIA_QBIT_URL := http://192.168.0.13:8080
 MEDIA_SECRET_INPUTS := MEDIA_ADMIN_PASSWORD RADARR_API_KEY SONARR_API_KEY PROWLARR_API_KEY SEERR_API_KEY
 MEDIA_DATABASES := SEERR RADARR SONARR PROWLARR
 MEDIA_BACKUP_DIR ?= .local/media-backups
+# Where the library's Movies, Series and Animes arrive in Radarr and Sonarr (scripts/pve-media-mounts.sh), the
+# recycling bin outside the library (the test area), and the edge proxies in front of Jellyfin (infra-edge-01 and
+# -02, terraform/stacks/edge).
+MEDIA_LIBRARY := /media/library
+MEDIA_RECYCLE_BIN := /data/media/recycle
+MEDIA_EDGE_PROXIES := 192.168.0.72,192.168.0.73
 MEDIA_HOSTS = $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r '.all.children.media.hosts | to_entries[] | "\(.key) \(.value.vm_id) \(.value.ansible_host)"'
 
 .PHONY: media-check media-plan media-apply media-hostkeys media-mounts media-secrets media-configure media-connect media-status media-backup
@@ -2576,9 +2670,11 @@ media-hostkeys:
 	jq -r '{"pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.media.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
-# What only root on the node may give the containers: the NAS's Plex library and downloads (NFS, read-only on
-# the node and in the containers), the test area, and the node's graphics device for Jellyfin. Idempotent; a
-# container restarts only when its mounts change. Run after the first media-configure (it needs Jellyfin's groups).
+# What only root on the node may give the containers: the NAS's Plex library (read-only for Jellyfin; Movies
+# read-write in Radarr, Series and Animes read-write in Sonarr), the finished downloads (read-only in Radarr and
+# Sonarr at /downloads/complete), the test area with the recycling bin, and the node's graphics device for
+# Jellyfin. Refuses when a share is not in the mode its table says. Idempotent; a container restarts only when its
+# mounts change. Run after the first media-configure (it needs Jellyfin's groups) and before media-connect.
 media-mounts:
 	@test "$(MEDIA_MOUNTS_APPROVED)" = yes || (echo "Approve the mounts and the graphics device of the media containers with MEDIA_MOUNTS_APPROVED=yes" >&2; exit 1)
 	@set -euo pipefail; id() { $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r ".all.children.media.hosts.$$1.vm_id"; }; \
@@ -2603,8 +2699,9 @@ media-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-media.yml --diff $(MEDIA_ANSIBLE_ARGS)
 
 # Connects the applications to each other through their own APIs (scripts/media-connect.py): administrators,
-# the test folders, the NAS's qBittorrent as download client, Jellyfin's libraries and hardware transcoding,
-# Seerr with Jellyfin, Radarr and Sonarr. Writes only what is missing. The NAS's qBittorrent sign-in is read
+# the library's folders and the settings that protect its files, the NAS's qBittorrent as download client,
+# Jellyfin's libraries, hardware transcoding, tone mapping and known proxies, Seerr with Jellyfin, Radarr and
+# Sonarr. Writes only what is missing; adds no indexer and no title. The NAS's qBittorrent sign-in is read
 # from the store path /homepage:
 #   scripts/secrets.py run /media /homepage -- make media-connect MEDIA_CONNECT_APPROVED=yes
 media-connect:
@@ -2614,6 +2711,7 @@ media-connect:
 	MEDIA_ADDRESSES="$$($(TOFU) -chdir=$(MEDIA_DIR) output -json addresses)" MEDIA_ADMIN_USER=admin \
 	RADARR_API_KEY="$${RADARR_API_KEY:0:32}" SONARR_API_KEY="$${SONARR_API_KEY:0:32}" PROWLARR_API_KEY="$${PROWLARR_API_KEY:0:32}" \
 	MEDIA_TEST_MOVIES=/data/media/test-movies MEDIA_TEST_SERIES=/data/media/test-series MEDIA_NAS_LIBRARY=/media/plex MEDIA_GPU=yes \
+	MEDIA_LIBRARY=$(MEDIA_LIBRARY) MEDIA_RECYCLE_BIN=$(MEDIA_RECYCLE_BIN) MEDIA_EDGE_PROXIES=$(MEDIA_EDGE_PROXIES) \
 	MEDIA_NAS_LIBRARIES="$$($(VENV)/bin/python -c 'import json, yaml; print(json.dumps(yaml.safe_load(open("ansible/vars/media.yml"))["media_nas_libraries"]))')" \
 	MEDIA_QBIT_URL=$(MEDIA_QBIT_URL) MEDIA_QBIT_USERNAME="$$HOMEPAGE_QBIT_USERNAME" MEDIA_QBIT_PASSWORD="$$HOMEPAGE_QBIT_PASSWORD" \
 	MEDIA_URL=https://media.doku-lab.net MEDIA_JELLYFIN_URL=https://jellyfin.doku-lab.net \

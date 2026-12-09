@@ -1,0 +1,69 @@
+---
+# Interim placement (operator, 2026-12-09), passed by `make ci-runner-configure` as extra variables while the pool
+# runner ci-runner-02 does not exist (no node passes its capacity check): the registrations of the public repository
+# and organizations stay on ci-runner-01, as they were live before 2026-12-08, beside the private ones. What keeps
+# the trust boundary of ADR-025 meanwhile: no publication registration on the same runner (the publication process
+# cannot be turned on with this file: the Make target refuses), no publication credential in any runner
+# configuration, and no pull_request workflow on the homelab-iac label. The egress filter stays off, as before.
+# ci_runner_connections is the playbook's own table with only `hosts` of the public entries changed
+# (tests/ci-runner.py compares them). Remove this file's use (CI_RUNNER_INTERIM=no) when the pool runner exists.
+ci_runner_connections:
+  homelab-iac:
+    env: HOMELAB_IAC
+    scope: repos/Homelab/homelab-iac
+    public: true
+    hosts:
+    - ci-runner-01
+    labels:
+    - homelab-iac:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
+  cem:
+    env: CEM
+    scope: repos/Homelab/cem
+    public: false
+    hosts:
+    - ci-runner-01
+    labels:
+    - cem:docker://git.doku-lab.net/cem/cem-ci:1.0.3
+  forgejo-custom-theme:
+    env: CUSTOM_THEME
+    scope: repos/Homelab/forgejo-custom-theme
+    public: false
+    hosts:
+    - ci-runner-01
+    labels:
+    - forgejo-theme:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
+  oss-archive:
+    env: OSS_ARCHIVE
+    scope: repos/Homelab/oss-archive
+    public: false
+    hosts:
+    - ci-runner-01
+    volumes:
+    - oss-archive-cache
+    labels:
+    - oss-archive:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
+  doku-automation:
+    env: DOKU_AUTOMATION
+    scope: orgs/doku-automation
+    public: true
+    hosts:
+    - ci-runner-01
+    labels:
+    - doku-ci:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
+  doku-platform:
+    env: DOKU_PLATFORM
+    scope: orgs/doku-platform
+    public: true
+    hosts:
+    - ci-runner-01
+    labels:
+    - doku-platform-ci:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
+ci_runner_publish_connections: {}
+ci_runner_pool_hosts:
+- ci-runner-01
+ci_runner_egress_filter: false

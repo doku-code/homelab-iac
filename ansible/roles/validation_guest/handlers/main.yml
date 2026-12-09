@@ -1,0 +1,22 @@
+---
+- name: Reload SSH
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+
+# The file flushes and replaces the whole ruleset (nothing else on this guest loads rules); established connections,
+# Ansible's own included, survive it.
+- name: Load the packet filter
+  ansible.builtin.command:
+    argv: [nft, -f, /etc/nftables.conf]
+  changed_when: true
+
+- name: Restart the node exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
+    state: restarted
+
+- name: Apply the kernel settings
+  ansible.builtin.command:
+    argv: [sysctl, -p, /etc/sysctl.d/60-validation-guest.conf]
+  changed_when: true

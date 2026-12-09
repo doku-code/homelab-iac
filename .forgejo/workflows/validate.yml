@@ -206,6 +206,11 @@ jobs:
       - name: Validate OpenTofu roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool, runner playbook and Make guards offline
         run: make ci-runner-check
 
+      # Offline only: mocked provider, rendered packet filter; no host, no key, no credential. init fetches the module tag
+      # of doku-tofu-modules anonymously, as for ci-runner-pool.
+      - name: Validate OpenTofu root terraform/stacks/validation-guest, its role and Make guards offline
+        run: make validation-guest-check
+
       # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
       # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
       - name: Test the guests' internal-name routing and the resolver probe offline

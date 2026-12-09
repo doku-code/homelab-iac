@@ -159,6 +159,19 @@ def static_checks(play, text):
     assert "-e ci_runner_publish_enabled=$(if $(filter enabled,$(CI_RUNNER_PUBLISH)),true,false) $(CI_RUNNER_ANSIBLE_ARGS)" in makefile
     assert "RELEASE" not in makefile.split("ci-runner-configure:", 1)[1].split("\n\n", 1)[0], "no release process"
     assert "configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)" in makefile
+    # Interim (operator, 2026-12-09): while the pool runner does not exist the configure passes a variables file that
+    # keeps the public registrations on ci-runner-01. It is the playbook's table with only those hosts changed, holds
+    # no publication registration, and the target refuses to turn publication on with it.
+    interim = yaml.safe_load((ROOT / "ansible/vars/ci-runner-01-interim.yml").read_text())
+    assert set(interim) == {"ci_runner_connections", "ci_runner_publish_connections", "ci_runner_pool_hosts", "ci_runner_egress_filter"}
+    moved = {name: dict(c, hosts=["ci-runner-01"]) if c["public"] else c for name, c in connections.items()}
+    assert interim["ci_runner_connections"] == moved, "the interim table is the playbook's, hosts of the public entries apart"
+    assert interim["ci_runner_publish_connections"] == {} and interim["ci_runner_pool_hosts"] == ["ci-runner-01"]
+    assert interim["ci_runner_egress_filter"] is False
+    assert re.search(r"^CI_RUNNER_INTERIM \?= yes$", makefile, re.M)
+    recipe = makefile.split("\nci-runner-configure:", 1)[1].split("\n\n", 1)[0]
+    assert "$(if $(filter yes,$(CI_RUNNER_INTERIM)),-e @ansible/vars/ci-runner-01-interim.yml)" in recipe
+    assert 'test "$(CI_RUNNER_INTERIM)" != yes || test "$(CI_RUNNER_PUBLISH)" != enabled ||' in recipe, "no publication beside public registrations"
 
     # Monitoring without a write path: the runners are not among the hosts that push (their job containers would push
     # too), the observability VM scrapes their node exporter, which answers that VM only.
@@ -860,12 +873,17 @@ def preflight_checks():
             return {"/nodes/pve-lab/status": {"memory": {"total": 32 * gib}}, "/nodes/pve-lab/qemu": guests, "/nodes/pve-lab/lxc": [],
                     "/nodes/pve-core/status": {"memory": {"total": 64 * gib}},
                     "/nodes/pve-core/qemu": [{"vmid": 700, "name": "old-a", "maxmem": 8 * gib, "status": "stopped"},
-                                             {"vmid": 704, "name": "boots", "maxmem": gib, "status": "stopped"}],
+                                             {"vmid": 704, "name": "boots", "maxmem": gib, "status": "stopped"},
+                                             {"vmid": 706, "name": "no-ha-field", "maxmem": gib, "status": "stopped"}],
                     "/nodes/pve-core/lxc": [{"vmid": 705, "name": "ha-ct", "maxmem": gib, "status": "stopped"}],
                     "/nodes/pve-core/qemu/700/config": {"onboot": 0}, "/nodes/pve-core/qemu/704/config": {"onboot": 1},
                     "/nodes/pve-core/lxc/705/config": {},
                     "/nodes/pve-lab/qemu/312/config": {},
-                    "/cluster/ha/resources": [{"sid": "ct:705", "state": "stopped"}]}[path]
+                    "/nodes/pve-lab/qemu/312/status/current": {"ha": {"managed": 0}},
+                    "/nodes/pve-core/qemu/700/status/current": {"ha": {"managed": 0}},
+                    "/nodes/pve-core/qemu/704/status/current": {"ha": {"managed": 0}},
+                    "/nodes/pve-core/qemu/706/config": {"onboot": 0}, "/nodes/pve-core/qemu/706/status/current": {"status": "stopped"},
+                    "/nodes/pve-core/lxc/705/status/current": {"ha": {"managed": 1, "state": "stopped"}}}[path]
 
     preflight.Client = FakeClient
     os.environ["PROXMOX_VE_API_TOKEN"] = token
@@ -889,7 +907,9 @@ def preflight_checks():
             for extra, code_expected, needle in ((["--exclude-stopped", "700"], 0, "record it, with the reason"),
                                                   (["--exclude-stopped", "700,999"], 1, "999 are on none of the nodes checked"),
                                                   (["--exclude-stopped", "704"], 1, "starts at boot (onboot=1)"),
-                                                  (["--exclude-stopped", "705"], 1, "managed by HA")):
+                                                  (["--exclude-stopped", "705"], 1, "managed by HA (stopped)"),
+                                                  # A status without the HA field is unknown, never "not under HA".
+                                                  (["--exclude-stopped", "706"], 1, "its status reports no HA field")):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = preflight.main(two + extra)
@@ -901,9 +921,13 @@ def preflight_checks():
     finally:
         del os.environ["PROXMOX_VE_API_TOKEN"]
     assert set(FakeClient.seen) == {"/nodes/pve-lab/status", "/nodes/pve-lab/qemu", "/nodes/pve-lab/lxc", "/nodes/pve-lab/qemu/312/config",
-                                    "/nodes/pve-core/status", "/nodes/pve-core/qemu", "/nodes/pve-core/lxc", "/cluster/ha/resources",
-                                    "/nodes/pve-core/qemu/700/config", "/nodes/pve-core/qemu/704/config",
-                                    "/nodes/pve-core/lxc/705/config"}, "GET only; a guest's configuration only when it is excluded"
+                                    "/nodes/pve-core/status", "/nodes/pve-core/qemu", "/nodes/pve-core/lxc",
+                                    "/nodes/pve-lab/qemu/312/status/current",
+                                    "/nodes/pve-core/qemu/700/config", "/nodes/pve-core/qemu/704/config", "/nodes/pve-core/qemu/706/config",
+                                    "/nodes/pve-core/lxc/705/config", "/nodes/pve-core/qemu/700/status/current",
+                                    "/nodes/pve-core/qemu/704/status/current", "/nodes/pve-core/qemu/706/status/current",
+                                    "/nodes/pve-core/lxc/705/status/current"}, (
+        "GET only; a guest's configuration and status only when it is excluded; nothing that needs Sys.Audit on /")
     makefile = (ROOT / "Makefile").read_text()
     plan_target = makefile.split("\nci-runner-pool-plan:")[1].split("\n\n")[0]
     assert "scripts/ci-runner-pool-preflight.py --plan-json" in plan_target and "ci-runner-pool.refused.tfplan" in plan_target
@@ -1096,7 +1120,11 @@ def make_guards():
         assert refused.returncode != 0 and secret in refused.stderr, (target, refused.stderr)
     # Publication: its registration is required only when it is turned on; anything but enabled|disabled is refused.
     no_publish = {**clean, **{k: v for k, v in synthetic(ALL).items() if k not in PUBLISH}}
+    # With the interim placement (the default) publication is refused outright: public registrations are on the runner.
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=enabled"],
+                             cwd=ROOT, capture_output=True, text=True, env=no_publish)
+    assert refused.returncode != 0 and "No publication beside the public registrations" in refused.stderr, refused.stderr
+    refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=enabled", "CI_RUNNER_INTERIM=no"],
                              cwd=ROOT, capture_output=True, text=True, env=no_publish)
     assert refused.returncode != 0 and "PUBLISH_HOMELAB_IAC_CONNECTION_UUID" in refused.stderr and "/forgejo-runner/publish" in refused.stderr, refused.stderr
     refused = subprocess.run(["make", "ci-runner-configure", "CI_RUNNER_CONFIGURE_APPROVED=yes", "CI_RUNNER_PUBLISH=yes"],

@@ -13,7 +13,8 @@ VMIDs if they exist already), and refuses when the sum is above the node's memor
 the Proxmox host itself, its page cache and the guests' overhead). --exclude-stopped names stopped guests the operator
 does not count (they stay stopped while the runner exists): each is printed as excluded; refused are a running guest,
 one that starts at boot (onboot=1) or is managed by HA (either could start later and overcommit the node: clear it
-first), and a VMID found on none of the nodes checked. The exclusions are not part of the plan: record the printed
+first; the HA state is read from the guest's own status, and a status without it refuses), and a VMID found on none of
+the nodes checked. The exclusions are not part of the plan: record the printed
 list and the reason each guest stays stopped in TASK-078 next to the plan summary. It prints the sum per node and never
 a credential.
 TLS is always verified (the cluster's authority keys/pve-management-root-ca.crt, or --cafile).
@@ -67,6 +68,9 @@ def assess(node, total_bytes, guests, runners, reserve_mib, exclude=frozenset())
         if int(present[vmid].get("onboot") or 0):
             raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) starts at boot (onboot=1); "
                                "clear onboot first or count it")
+        if present[vmid].get("ha") == "unknown":
+            raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}): its status reports no HA field, so "
+                               "whether HA may start it is unknown; count it")
         if present[vmid].get("ha"):
             raise ExcludeError(f"{node}: guest {vmid} ({present[vmid].get('name', '?')}) is managed by HA "
                                f"({present[vmid]['ha']}); remove it from HA first or count it")
@@ -129,11 +133,6 @@ def main(argv=None):
     nodes = sorted({r[0] for r in runners})
     readings = {}
     try:
-        ha = {}
-        if exclude:
-            # sid "vm:700" or "ct:700"; a guest listed here may be started by the HA manager at any time.
-            ha = {int(r["sid"].split(":")[1]): r.get("state", "managed") for r in client.get("/cluster/ha/resources")
-                  if ":" in str(r.get("sid", ""))}
         for node in nodes:
             total = client.get(f"/nodes/{node}/status")["memory"]["total"]
             guests = []
@@ -142,11 +141,18 @@ def main(argv=None):
                     vmid = int(guest["vmid"])
                     if vmid in exclude:
                         config = client.get(f"/nodes/{node}/{kind}/{vmid}/config")
-                        guest = {**guest, "onboot": config.get("onboot", 0), "ha": ha.get(vmid)}
+                        # Whether the HA manager may start it, from the guest's own status (VM.Audit on the guest:
+                        # "ha": {"managed": 0|1, "state": …} on Proxmox VE 9), not from /cluster/ha/resources, which
+                        # needs Sys.Audit on "/" (the automation token does not hold it). No such field: unknown,
+                        # and an unknown guest is not excluded.
+                        ha = client.get(f"/nodes/{node}/{kind}/{vmid}/status/current").get("ha")
+                        managed = ha.get("managed") if isinstance(ha, dict) else None
+                        state = "unknown" if managed is None else ((ha.get("state") or "managed") if int(managed) else None)
+                        guest = {**guest, "onboot": config.get("onboot", 0), "ha": state}
                     guests.append(guest)
             readings[node] = (total, guests)
     except urllib.error.HTTPError as error:
-        print(f"ci-runner-pool-preflight: HTTP {error.code} {error.reason} (VM.Audit and Sys.Audit are needed)", file=sys.stderr)
+        print(f"ci-runner-pool-preflight: HTTP {error.code} {error.reason} (VM.Audit on the guests and Sys.Audit on the node are needed)", file=sys.stderr)
         return 1
     except urllib.error.URLError as error:
         print(f"ci-runner-pool-preflight: cannot read the cluster: {error.reason}", file=sys.stderr)

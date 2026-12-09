@@ -13,8 +13,13 @@ UNITS.tsv: one line per systemd unit, `label  mode  attempt  exit  start_us  end
 [cpu-time  usage]]` (the output already stripped of control characters; the memory peak and the CPU time as systemd-run
 printed them after the unit ended, such as `1.2G` and `1min 2.345s`, empty when it printed none; usage: the lead's last
 reading of the unit's cgroup while it ran, `key=value` words: usage_usec, throttled_usec, nr_periods, nr_throttled,
-pids_peak, memory_peak, cpu_max, and the budget the gate inside derives, cpus, jobs, test_jobs, source; TASK-118).
-Lines of 7 or 8 fields (reports before TASK-118) are read as before. Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
+pids_peak, memory_peak, cpu_max, and the budget the gate inside derives, cpus, jobs, test_jobs, source; TASK-118),
+then `host  transfer-seconds  code-sha256  plan-sha256  tools-check` (TASK-118, work package 312: where the unit ran,
+local or a validation guest's name; the seconds of the transfer and the guest's checks before it, empty here; the
+sha256 of the code copy and of its plan as they ran; the tools check the guest's helper made, empty here). Lines of 7,
+8 or 10 fields (earlier lead-integrate.sh) are read as before, as units run here. lead.tsv beside it adds `queue
+<seconds>` (until the integration's locks were held). The comparison with the previous passing run and the medians use
+only runs whose steps ran on the same host: a guest's history never mixes with this machine's. Writes DIR/<sha>.report.json and DIR/<sha>.report.md beside the stamp and the log,
 prints the summary's warning lines, and pushes `homelab_merge_gate_*{job="merge-gate",instance,result}` (no commit,
 run or branch label) with job_metrics.py's push, the repository's one (JOB_METRICS_URL=off: none).
 
@@ -240,6 +245,13 @@ def totals(units: list[dict]) -> dict:
             **{f"steps_{k}": v for k, v in counts.items()}}
 
 
+def report_host(report: dict) -> str:
+    """Where the run's main steps unit ran: local, or the validation guest's name (reports before TASK-118 part 312
+    have none: local)."""
+    host = report.get("host")
+    return host if isinstance(host, str) and host else "local"
+
+
 def main_unit(report: dict) -> dict | None:
     """The last steps unit that ran main's gate (else any steps unit), or None."""
     steps_units = [u for u in report.get("units", []) if u.get("mode") in ("steps", "local")]
@@ -260,8 +272,8 @@ def main_cases(report: dict) -> dict:
             if s.get("cases_skipped")}
 
 
-def previous_pass(directory: Path, current_sha: str) -> dict | None:
-    """The newest report in directory (by finished time) of a passing run of another commit."""
+def previous_pass(directory: Path, current_sha: str, host: str = "local") -> dict | None:
+    """The newest report in directory (by finished time) of a passing run of another commit on the same host."""
     best = None
     for path in directory.glob("*.report.json"):
         try:
@@ -272,13 +284,15 @@ def previous_pass(directory: Path, current_sha: str) -> dict | None:
             continue
         if data.get("sha") == current_sha or not isinstance(data.get("finished"), (int, float)):
             continue
+        if report_host(data) != host:
+            continue
         if best is None or data["finished"] > best["finished"]:
             best = data
     return best
 
 
-def recent_passes(directory: Path, current_sha: str, count: int = MEDIAN_RUNS) -> list[dict]:
-    """The `count` newest reports (by finished time) of passing runs of other commits."""
+def recent_passes(directory: Path, current_sha: str, count: int = MEDIAN_RUNS, host: str = "local") -> list[dict]:
+    """The `count` newest reports (by finished time) of passing runs of other commits on the same host."""
     found = []
     for path in directory.glob("*.report.json"):
         try:
@@ -286,7 +300,8 @@ def recent_passes(directory: Path, current_sha: str, count: int = MEDIAN_RUNS) -
         except (OSError, ValueError):
             continue
         if (isinstance(data, dict) and data.get("schema") == SCHEMA and data.get("result") == "pass"
-                and data.get("sha") != current_sha and isinstance(data.get("finished"), (int, float))):
+                and data.get("sha") != current_sha and isinstance(data.get("finished"), (int, float))
+                and report_host(data) == host):
             found.append(data)
     return sorted(found, key=lambda d: d["finished"])[-count:]
 
@@ -406,6 +421,9 @@ def markdown(report: dict) -> str:
 
     lines = [f"# Merge gate {report['result'].upper()} {report['sha'][:12]}", "",
              f"- commit `{report['sha']}`, tree `{report['tree']}`, base `{report['base']}`",
+             f"- steps units on: {cell(report_host(report))}; queue "
+             + (f"{report['queue_seconds']:.0f}s" if report.get("queue_seconds") is not None else "-")
+             + (f"; transfer {report['transfer_seconds']:.0f}s" if report.get("transfer_seconds") else ""),
              f"- {report['finished_iso']}; gate {report['gate_seconds']:.0f}s in {len(report['units'])} unit(s); "
              f"integration {report['integration_seconds']:.0f}s; exit {report['exit_status']}",
              f"- tools: {', '.join(f'{k} {v}' for k, v in report['tools'].items()) or 'not verified'}",
@@ -438,8 +456,8 @@ def markdown(report: dict) -> str:
         return "-" if value is None else form.format(value)
 
     lines += ["| Unit | Mode | Attempt | Result | Seconds | Steps wall / summed | Jobs | Memory peak | CPU s | "
-              "Throttled CPU-s (periods) | Process peak | Budget cpus/jobs/test_jobs |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "Throttled CPU-s (periods) | Process peak | Budget cpus/jobs/test_jobs | Host | Transfer s |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for unit in report["units"]:
         timing = unit.get("timing") or {}
         budget = unit.get("budget") or {}
@@ -450,7 +468,7 @@ def markdown(report: dict) -> str:
                      f"{figure(unit.get('throttled_seconds'), '{:.0f}')} ({figure(unit.get('throttled_percent'), '{:.0f} %')}) | "
                      f"{figure(unit.get('pids_peak'))} | "
                      + (f"{budget.get('cpus', '-')}/{budget.get('jobs', '-')}/{budget.get('test_jobs', '-')}" if budget else "-")
-                     + " |")
+                     + f" | {cell(unit.get('host') or 'local')} | {figure(unit.get('transfer_seconds'), '{:.0f}')} |")
     steps = sorted(((s, u["label"]) for u in report["units"] for s in u["steps"] if s["result"] != "skipped"),
                    key=lambda pair: -pair[0]["seconds"])[:10]
     lines += ["", "## Slowest ten steps", "", "| Seconds | Result | Unit | Step |", "|---|---|---|---|"]
@@ -512,7 +530,7 @@ def read_lead(path: Path) -> dict:
     """The lead's own facts beside units.tsv (lead.tsv, TASK-118 part 2; absent: an older lead, nothing recorded):
     `candidate_gate<TAB>text` (the candidate's steps unit not run, and why) and `scan<TAB>kind<TAB>when<TAB>seconds`
     (each search for files of the gate account: full, or only what a unit can write)."""
-    lead = {"candidate_gate": None, "scans": []}
+    lead = {"candidate_gate": None, "scans": [], "queue_seconds": None}
     try:
         lines = path.read_text(errors="replace").splitlines()[:1000]
     except OSError:
@@ -521,6 +539,8 @@ def read_lead(path: Path) -> dict:
         fields = line.split("\t")
         if fields[0] == "candidate_gate" and len(fields) == 2 and fields[1]:
             lead["candidate_gate"] = text(fields[1])
+        elif fields[0] == "queue" and len(fields) == 2 and re.fullmatch(r"\d{1,7}(\.\d)?", fields[1]):
+            lead["queue_seconds"] = float(fields[1])
         elif fields[0] == "scan" and len(fields) == 4 and fields[1] in ("full", "write-set") \
                 and re.fullmatch(r"\d{1,7}(\.\d)?", fields[3]):
             lead["scans"].append({"kind": fields[1], "when": text(fields[2]), "seconds": float(fields[3])})
@@ -531,11 +551,12 @@ def read_units(path: Path) -> list[dict]:
     units = []
     for line in path.read_text().splitlines():
         fields = line.split("\t")
-        if len(fields) not in (7, 8, 10):
+        if len(fields) not in (7, 8, 10, 15):
             continue
         label, mode, attempt, exit_code, start, end, output = fields[:7]
         peak = fields[7] if len(fields) >= 8 else ""
-        cpu_time, usage = (fields[8], fields[9]) if len(fields) == 10 else ("", "")
+        cpu_time, usage = (fields[8], fields[9]) if len(fields) >= 10 else ("", "")
+        host, transfer, code_sha, plan_sha, tools_check = fields[10:15] if len(fields) == 15 else ("local", "", "", "", "")
         try:
             lines = Path(output).read_text(errors="replace").splitlines()
         except OSError:
@@ -547,7 +568,12 @@ def read_units(path: Path) -> list[dict]:
                       "timing": parsed["timing"], "tools": parsed["tools"], "tools_verified": parsed["tools_verified"],
                       "result_line": parsed["result_line"], "memory_peak": text(peak) or None,
                       "memory_peak_bytes": peak_bytes(peak), "cpu_seconds": timespan_seconds(cpu_time),
-                      **usage_figures(usage), "budget_printed": parsed["budget"]})
+                      **usage_figures(usage), "budget_printed": parsed["budget"],
+                      "host": text(host) or "local",
+                      "transfer_seconds": float(transfer) if re.fullmatch(r"\d{1,7}(\.\d)?", transfer) else None,
+                      "code_sha256": code_sha if re.fullmatch(r"[0-9a-f]{64}", code_sha) else None,
+                      "plan_sha256": plan_sha if re.fullmatch(r"[0-9a-f]{64}", plan_sha) else None,
+                      "tools_check": text(tools_check) or None})
     return units
 
 
@@ -582,13 +608,18 @@ def build(units, sha, tree, base, result, exit_status, started, finished, log, l
             "scans": lead.get("scans", []),
             "scan_seconds": round(sum(x["seconds"] for x in lead.get("scans", [])), 1),
             "seconds_outside_units": round(finished - started - sum(u["seconds"] for u in units), 1),
+            # Where the steps units ran (TASK-118, work package 312): the comparison and the medians are keyed by it.
+            "host": next((u.get("host") or "local" for u in reversed(units) if u.get("mode") == "steps"), "local"),
+            "queue_seconds": lead.get("queue_seconds"),
+            "transfer_seconds": round(sum(u["transfer_seconds"] for u in units if u.get("transfer_seconds")), 1)
+            if any(u.get("transfer_seconds") for u in units) else None,
             "trust": "steps, tools and timing lines come from the units' output (evidence); unit times, exit codes and "
                      "the resource figures are the lead's (systemd-run's summary, the unit's cgroup read while it ran)"}
 
 
 def write(report: dict, directory: Path, push: bool) -> int:
-    report["comparison"] = compare(report, previous_pass(directory, report["sha"]))
-    report["median"] = against_median(report, recent_passes(directory, report["sha"]))
+    report["comparison"] = compare(report, previous_pass(directory, report["sha"], report_host(report)))
+    report["median"] = against_median(report, recent_passes(directory, report["sha"], host=report_host(report)))
     directory.mkdir(parents=True, exist_ok=True)
     stem = directory / f"{report['sha']}.report"
     for suffix, content in ((".json", json.dumps(report, indent=1, sort_keys=True) + "\n"), (".md", markdown(report))):
