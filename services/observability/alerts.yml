@@ -729,17 +729,15 @@ groups:
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
-  # plane-broker and plane-reconcile left with Plane (TASK-126): their last series would keep both rules firing for a
-  # week, so the rules leave the two names out (a job never pushes under them again).
   - name: automation
     rules:
       - alert: AutomationJobFailing
-        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures{job!~"plane-broker|plane-reconcile"}[1h])) >= 3'
+        expr: 'max by (job) (last_over_time(homelab_job_consecutive_failures[1h])) >= 3'
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} failed {{ $value }} runs in a row"}
       - alert: AutomationJobStale
-        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds{job!~"plane-broker|plane-reconcile"}[7d])) > 1800'
+        expr: 'time() - max by (job) (last_over_time(homelab_job_last_success_timestamp_seconds[7d])) > 1800'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}

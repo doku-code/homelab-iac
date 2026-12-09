@@ -1480,10 +1480,8 @@ def charts_and_collectors():
     assert all(panel["datasource"]["uid"] in ("prometheus", "loki") for panel in dashboard["panels"] if panel["type"] != "row")
     # Plane's mirror alerts left with Plane (TASK-126): no rule names its namespace any more.
     assert not [r["alert"] for r in rules if r["alert"].startswith("Plane") or 'namespace="plane"' in r["expr"]]
-    # The two retired jobs cannot keep the automation rules firing for the week their last series stays visible.
-    for name in ("AutomationJobFailing", "AutomationJobStale"):
-        (expr,) = [r["expr"] for r in rules if r["alert"] == name]
-        assert '{job!~"plane-broker|plane-reconcile"}' in expr, (name, expr)
+    # No rule names the two retired jobs either: their last series are deleted in VictoriaMetrics (the record's step 5).
+    assert not [r["alert"] for r in rules if "plane-" in r["expr"]]
     # The Proxmox hosts: the agent adds the hardware sensors there and nowhere else; the dashboard and the four
     # rules only ask for what those collectors give, and the ingest route lets the five hosts in.
     assert defaults["alloy_agent_hardware"] is False and defaults["alloy_agent_hardware_collectors"] == ["hwmon"]

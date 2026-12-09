@@ -1,7 +1,7 @@
 ---
 id: GUIDE-plane-decommissioning
 title: "Plane decommissioning: what was removed, the recovery archive, how to restore"
-summary: "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the four live steps after the removal is merged"
+summary: "TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the five live steps after the removal is merged"
 type: guide
 status: current
 importance: 3
@@ -65,7 +65,7 @@ ADR-030; the archived [Plane guide](plane.md); `services/openproject/migration-d
 manifest's checksum (`services/openproject/migration-manifest.sha256`); the shared PostgreSQL's own backups, which age
 out by their retention.
 
-## After the merge (the lead's four live steps)
+## After the merge (the lead's five live steps)
 
 1. The DNS answer `plane.doku-lab.net`: `make dns-configure-plan`, then `make dns-configure`.
 2. The relay directory `/srv/plane-relay`: `make agent-worker-configure` (the role removes it and the broker's unit
@@ -74,8 +74,8 @@ out by their retention.
    `plane-uploads` in `/garage` (the two secret keys are in the archive).
 4. The SDK repository `doku-automation/doku-plane-sdk` archived on Forgejo (README notice first); releases and package
    versions kept.
+5. The last series of the two retired jobs deleted in VictoriaMetrics (`homelab_job_*{job=~"plane-broker|plane-reconcile"}`),
+   so the `automation` alerts do not fire for them during the week they would stay visible.
 
 Left on purpose until later: the log redaction's drop stage for Plane's `process_logs` lines (removing it moves the
-redaction fingerprint; it leaves with the next redaction change), and the `job!~"plane-broker|plane-reconcile"`
-exclusion of the `automation` alerts (until 2026-12-16 the two jobs' last series are still inside `last_over_time[7d]`,
-and AutomationJobStale would fire for them).
+redaction fingerprint; it leaves with the next redaction change).

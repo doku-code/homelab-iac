@@ -229,8 +229,7 @@ fires for each source.
   only, from the unit's `ExecStartPost`: a failed run pushes nothing and shows as stale after 30 minutes, two missed
   runs of the 15-minute timer). A job that never ran has no series, and one silent for seven days leaves the window:
   `AutomationJobUnobserved` names the jobs expected to report (the NetBox sync and the wiki publication) and fires in
-  both cases. Plane's `plane-broker` and `plane-reconcile` left with Plane (TASK-126): `AutomationJobStale` and
-  `AutomationJobFailing` leave the two names out, so their last series cannot keep the rules firing for a week.
+  both cases.
 - **PostgreSQL backups and a failover.** The `PostgreSQLBackup*` and `PostgreSQLWAL*` rules take the newest value
   over the members, and only the primary reports archiving (a standby writes no archiver series), so a new archiving
   member or timeline makes none of them fire falsely; after a failover the new primary has no archiver series until
