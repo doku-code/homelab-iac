@@ -65,7 +65,6 @@ class Fake:
         self.activities: dict[int, dict] = {}
         self.pool_roles = ["DokuLab Worker"]
         self.me = {"id": LEAD, "login": "dokulab-lead", "admin": False}
-        self.refuse_select = False
         self.short_page = False
         self.fail: set[str] = set()
         self.journal: dict[int, list[dict]] = {}   # work package id → its activities
@@ -134,14 +133,12 @@ class Fake:
             assert flt == {"readIAN": {"operator": "=", "values": ["f"]}}, flt
             return collection([n for n in self.notifications if not n["readIAN"]])
         if path == "work_packages":
-            if self.refuse_select and "select" in query:
+            if "select" in query:   # 18.0.1 refuses it on this query
                 return 400, {}, b'{"errorIdentifier": "urn:openproject-org:api:v3:errors:InvalidQuery"}'
             assert set(flt) == {"assignee", "status"}, flt
             statuses = {int(v) for v in flt["status"]["values"]}
             items = [w for w in self.wps.values() if op.href_id(w["_links"]["assignee"]) in flt["assignee"]["values"]
                      and int(op.href_id(w["_links"]["status"])) in statuses]
-            if "select" in query:   # the compact columns: no subject, no description
-                items = [{k: v for k, v in w.items() if k in ("id", "lockVersion", "_links")} for w in items]
             return collection(items)
         if path.startswith("work_packages/") and path.endswith("/activities"):
             return collection(self.journal.get(int(path.split("/")[1]), []))
@@ -705,9 +702,9 @@ def check_ids_only():
             assert "touch" not in arg and "$(" not in arg and "`" not in arg and "ignore previous" not in arg, argv
             assert allowed.fullmatch(arg), (argv, arg)
     assert "touch" not in out and "ignore previous" not in out, "nothing of the instance's text is printed either"
-    # the compact columns were asked; nothing read a pool work package by itself (descriptions)
+    # one query, without `select`; nothing read a pool work package by itself (descriptions)
     wp_reads = [r for r in fake.requests if r[1] == "work_packages"]
-    assert len(wp_reads) == 1 and wp_reads[0][2]["select"] == dp.SELECT, wp_reads
+    assert len(wp_reads) == 1 and "select" not in wp_reads[0][2], wp_reads
     assert not [r for r in fake.requests if r[1] in ("work_packages/701", "work_packages/702")]
 
 
@@ -721,11 +718,9 @@ def check_reads_and_refusals():
     filters = json.loads(query["filters"])
     assert filters == [{"assignee": {"operator": "=", "values": [str(POOL)]}},
                        {"status": {"operator": "=", "values": ["2", "3", "6"]}}], filters
-    # the server refuses select: asked once more without it
-    fake.refuse_select = True
     fake.add(801, "Ready", project="renovate-config")
     code, out = run(fake, sessions, client, agents)
-    assert "the server refused `select` (400)" in out and "renovate-config: no agent configured (#801)" in out, out
+    assert "renovate-config: no agent configured (#801)" in out, out
     # the pool id is not the worker account: refused
     fake.pool_roles = ["DokuLab Worker", "DokuLab Lead"]
     fake.requests.clear()

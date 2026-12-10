@@ -187,8 +187,8 @@ roles:
   # operator (TASK-097): the operator's personal account, a person who owns the program: what the lead may do in the
   # hierarchy (create, edit, prioritize, assign, comment, relations, versions, close), the same list, and nothing
   # global. Its own role, not the lead's: the lead's cycle recognizes a role account as the only holder of its role,
-  # and finds the operator as the holder of this one (a second holder of the lead's role would make both unknown). Not
-  # an administrator: the instance administrator (`admin`) stays the administrative path. An assignment or a comment
+  # and finds the operator as the holder of this one (a second holder of the lead's role would make both unknown). The account
+  # itself is an administrator (see operator_account below), so the role only makes it assignable. An assignment or a comment
   # by the operator is not an authorization for a privileged or destructive operation (ADR-021). Without
   # edit_work_package_comments (review round 1): an edited comment keeps its author, and the cycle trusts a
   # `dokulab-cycle:` line by its author, so a second human credential must not be able to rewrite the lead's lines.
@@ -300,18 +300,16 @@ lead_notifications:
   workPackagePrioritized: true
   workPackageScheduled: false
 # The operator's personal OpenProject account(s), by user id (the profile URL /users/<id>): the cycle marks their
-# comments as the operator's. The lead cannot read logins (API v3 user_model.yml: login is shown to oneself and to
-# administrators only); a role account is recognized by its role in the memberships. Empty: every author that is
-# neither the lead nor holds exactly one DokuLab role is flagged unknown.
-operator_user_ids: []
-# The operator's personal account (TASK-097; guide "The operator's account"). Only its login is here: its e-mail
-# address and names come from the environment (OPENPROJECT_OPERATOR_EMAIL, optional OPENPROJECT_OPERATOR_FIRST_NAME
-# and OPENPROJECT_OPERATOR_LAST_NAME, from the secret store), never from Git, and are never printed. With the address
-# set, the plan creates the account (invited, not an administrator, no password) and its memberships with `role` in
-# the parent and every subproject; without it, the account is not planned (an existing one keeps its memberships
-# checked). Not in `users`: openproject-admin sets a password and mints a token for each of those; this account's
-# password is the operator's own, set by nothing in this repository.
-operator_account: {login: operator, role: operator}
+# comments as the operator's, and a decision counts only from these ids (AGENTS.md, Safety). The lead cannot read
+# logins (API v3 user_model.yml: login is shown to oneself and to administrators only); a role account is recognized by
+# its role in the memberships. Every author that is neither listed nor the lead nor holds exactly one DokuLab role is
+# flagged unknown.
+operator_user_ids: [9]
+# The operator's account (guide "The operator's account"): made by the operator's own LDAP sign-in, an administrator by
+# the operator's decision of 2026-12-09, never created or changed by this tool. It holds `role` in the parent and every
+# subproject only so that work packages can be assigned to it (an administrator without a membership cannot be an
+# assignee); it is the one administrator a DokuLab project may have as a member. Not in `users` or `members`.
+operator_account: {login: doku-lab, role: operator}
 # Memberships in the parent and every subproject: role key → logins.
 members:
   lead: [dokulab-lead]
