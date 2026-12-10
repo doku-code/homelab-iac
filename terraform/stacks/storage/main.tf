@@ -18,79 +18,51 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_vm" "storage" {
-  node_name           = var.profile.node
-  vm_id               = var.profile.vm_id
-  name                = var.profile.name
-  description         = "Shared NFS storage for k3s user data (homelab-iac terraform/stacks/storage, M006). Holds data: never recreate."
-  tags                = ["terraform", "storage"]
-  started             = true
-  on_boot             = true
-  reboot_after_update = false
-  machine             = "q35"
-  scsi_hardware       = "virtio-scsi-single"
-  boot_order          = ["scsi0"]
-  agent {
-    enabled = true
-    timeout = "2m"
+# doku-tofu-modules v1.3.0 (WP #353). headless-vm: the module keeps prevent_destroy (the data disk holds user data).
+# Every input below renders what the former inline resource set, so the plan shows only the move.
+module "storage" {
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+
+  profile = {
+    node           = var.profile.node
+    vm_id          = var.profile.vm_id
+    name           = var.profile.name
+    disk_datastore = var.disk_datastore
+    bridge         = var.bridge
+    ipv4           = var.profile.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = var.profile.cores
+    memory         = var.profile.memory
+    disk_gb        = var.profile.os_disk_gb
   }
-  cpu {
-    cores = var.profile.cores
-    # AVX2/BMI/FMA for checksums and crypto; every host that may run this VM has x86-64-v3 (not pve-infra).
-    type = "x86-64-v3"
-  }
-  memory {
-    dedicated = var.profile.memory
-  }
-  # OS disk from the cloud image.
-  disk {
-    datastore_id = var.disk_datastore
-    interface    = "scsi0"
-    import_from  = proxmox_download_file.debian.id
-    size         = var.profile.os_disk_gb
-    discard      = "on"
-    ssd          = true
-    iothread     = true
-  }
-  # Data disk (thin): grows by raising data_disk_gb; Ansible grows the filesystem.
-  disk {
-    datastore_id = var.disk_datastore
-    interface    = "scsi1"
-    file_format  = "raw"
-    size         = var.profile.data_disk_gb
-    discard      = "on"
-    ssd          = true
-    iothread     = true
-  }
-  network_device {
-    bridge = var.bridge
-    model  = "virtio"
-    # The Proxmox firewall is off cluster-wide: true only adds a bridge and a veth pair. One queue per core.
-    firewall = false
-    queues   = var.profile.cores
-  }
-  initialization {
-    datastore_id = var.disk_datastore
-    ip_config {
-      ipv4 {
-        address = var.profile.ipv4
-        gateway = var.gateway
-      }
-    }
-    dns {
-      servers = var.dns_servers
-    }
-    user_account {
-      username = var.admin_username
-      keys     = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    type = "l26"
-  }
-  lifecycle {
-    prevent_destroy = true
-    # import_from: the image the OS disk was made from; a VM moved to another node keeps its disk.
-    ignore_changes = [started, disk[0].import_from]
-  }
+  image_id       = proxmox_download_file.debian.id
+  ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  username       = var.admin_username
+  tags           = ["storage"]
+  description    = "Shared NFS storage for k3s user data (homelab-iac terraform/stacks/storage, M006). Holds data: never recreate."
+  started        = true
+  on_boot        = true
+  agent_timeout  = "2m"
+  # AVX2/BMI/FMA for checksums and crypto; every host that may run this VM has x86-64-v3 (not pve-infra).
+  cpu_type      = "x86-64-v3"
+  disk_discard  = "on"
+  disk_ssd      = true
+  disk_iothread = true
+  # Data disk (thin, raw, on the OS disk's datastore): grows by raising data_disk_gb; Ansible grows the filesystem.
+  data_disks = [{
+    interface = "scsi1"
+    size      = var.profile.data_disk_gb
+    discard   = "on"
+    ssd       = true
+    iothread  = true
+  }]
+  # The Proxmox firewall is off cluster-wide: true only adds a bridge and a veth pair. One queue per core.
+  network_firewall = false
+  network_queues   = var.profile.cores
+}
+
+moved {
+  from = proxmox_virtual_environment_vm.storage
+  to   = module.storage.proxmox_virtual_environment_vm.this
 }

@@ -126,6 +126,7 @@
         "terraform/stacks/dns/**",
         "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
+        "terraform/stacks/storage/**",
         "terraform/stacks/validation-guest/**"
       ],
       "matchPackageNames": [
