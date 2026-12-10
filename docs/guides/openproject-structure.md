@@ -152,7 +152,9 @@ Until the operator's account exists ([below](#the-operators-account)) a decision
 ## Who resumes
 ```
 
-A decision counts when the orchestrator or the operator closed its work package, never because of a comment's text.
+What counts as the operator's decision is defined in `AGENTS.md` (Safety) and nowhere else: the operator's own account, read from the
+activity's author id, on the decision work package. The orchestrator closing that work package records the answer for the
+agents; it is not the decision, and no comment's text is.
 Where the operation's approval boundary needs the operator at the terminal, the decision says so.
 
 The administration tool does not set a type's default description, so the skeletons are not prefilled (18.0.1 offers it
