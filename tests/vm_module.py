@@ -43,11 +43,11 @@ def _block_body(text, start):
 
 
 def module_source(root, name):
-    """The source argument of module "<name>" in the root's main.tf, at the block's top level."""
-    text = (Path(root) / "main.tf").read_text()
-    starts = [m.end() - 1 for m in re.finditer(r'^module\s+"' + re.escape(name) + r'"\s*\{', text, re.M)]
-    assert len(starts) == 1, f'{root}: one module "{name}" block, found {len(starts)}'
-    body = _block_body(text, starts[0])
+    """The source argument of module "<name>" in the root's *.tf files, at the block's top level."""
+    blocks = [(text, m.end() - 1) for text in (tf.read_text() for tf in sorted(Path(root).glob("*.tf")))
+              for m in re.finditer(r'^module\s+"' + re.escape(name) + r'"\s*\{', text, re.M)]
+    assert len(blocks) == 1, f'{root}: one module "{name}" block, found {len(blocks)}'
+    body = _block_body(*blocks[0])
     sources = re.findall(r'^  source\s*=\s*"([^"]*)"', body, re.M)
     assert len(sources) == 1, f'{root}: module "{name}" has one source argument, found {len(sources)}'
     return sources[0]

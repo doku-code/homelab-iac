@@ -331,10 +331,9 @@ INLINE_VM_ROOTS = {
                     "legacy Terraform root (ADR-007), its directory never touched"),
     "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check",
 }
-# Roots with their own `resource "proxmox_virtual_environment_container"` body (WP #354): the live ones call
-# doku-tofu-modules lxc-container (or lxc-container-host-mounts) with `moved` blocks and a no-change plan.
+# Roots with their own `resource "proxmox_virtual_environment_container"` body: only legacy roots. Every live one calls
+# doku-tofu-modules lxc-container or lxc-container-host-mounts (WP #354).
 INLINE_CONTAINER_ROOTS = {
-    "terraform/stacks/media": "live root, moved onto lxc-container-host-mounts in its own commit (WP #354)",
     **dict.fromkeys(("terraform/stacks/pve-compute-forgejo-runner", "terraform/stacks/pve-compute-forgejo-runner-migration",
                      "terraform/stacks/pve-core-garage", "terraform/stacks/pve-core-tfstate",
                      "terraform/stacks/pve-core-windmill", "terraform/stacks/pve-tailscale-routers"),

@@ -8863,7 +8863,7 @@
         "Every live root",
         "A. The eight cloud-image VM roots, argument by argument",
         "B. VM roots outside the headless cloud-image shape",
-        "C. The container roots (no container module exists)",
+        "C. The container roots before the container module (lxc-container since v1.3.0, WP #354)",
         "Requirements for the modules",
         "Pilot",
         "Method note: proving 0/0/0 before merge, and the rollback",

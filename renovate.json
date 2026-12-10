@@ -126,6 +126,7 @@
         "terraform/stacks/dns/**",
         "terraform/stacks/edge/**",
         "terraform/stacks/k3s/**",
+        "terraform/stacks/media/**",
         "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
         "terraform/stacks/postgresql/**",
