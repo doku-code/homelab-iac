@@ -564,7 +564,7 @@ def check_review_363():
     code, out = run(fake, sessions, client, agents)
     assert "stalled: #970 launched 2 times" in out and wakes() == [], out
     assert "wake deferred to its wait (1 event(s))" in out, out
-    assert state_file()["deferred"] == {"since": "2026-12-10T05:00:00+00:00", "events": [[970, "stalled"]]}, state_file()
+    assert state_file()["deferred"] == {"since": "2026-12-10T05:00:00+00:00", "events": [[970, "stalled", 3]]}, state_file()
     print(f"    stalled beside an interactive lead: {[l for l in out.splitlines() if 'orchestrator' in l][0].strip()}")
     # a later run keeps the first deferral's time
     clock[0] += datetime.timedelta(minutes=9)
@@ -574,19 +574,50 @@ def check_review_363():
     # --status: since when, and the lead's sessions in the checkout, kind and state only
     out = io.StringIO()
     sessions.lead_rows = [interactive, {"kind": "background", "name": "lead", "sessionId": "bg-7", "state": "working",
-                                        "cwd": str(ROOT)}, {"kind": "interactive", "status": "busy", "cwd": "/elsewhere"}]
+                                        "cwd": str(ROOT)}, {"kind": "interactive", "status": "busy", "cwd": "/elsewhere"},
+                          {"kind": "interactive", "status": "exploded\x1b[2J", "cwd": str(ROOT)}]
     assert dp.status(agents, out, sessions=sessions) == 0
     text = out.getvalue()
-    assert "  deferred since 2026-12-10T05:00:00+00:00: 1 event(s) (#970 stalled)\n" in text, text
-    assert "  lead sessions in the checkout: 2\n    interactive idle\n    background busy\n" in text, text
+    assert "  deferred since 2026-12-10T05:00:00+00:00: 1 event(s) (#970 stalled lockVersion 3)\n" in text, text
+    assert "  lead sessions in the checkout: 3\n    interactive idle\n    background busy\n    interactive unknown\n" \
+        in text, text   # the state from an allow-list: anything else is "unknown"
+    assert "exploded" not in text and "\x1b" not in text, text
     assert "int-9" not in text and "bg-7" not in text, "kind and state only"
     print("    status: " + " | ".join(l.strip() for l in text.splitlines() if "deferred" in l or "lead session" in l))
     # the wait ends on the deferred stalled state with no notification at all
     out = io.StringIO()
     assert dp.wait(client, config(), agents, out) == 0, out.getvalue()
-    assert out.getvalue() == ("wait: #970 stalled (deferred since 2026-12-10T05:00:00+00:00); run make openproject-cycle "
-                              "(then the stalled work package's release, reassignment or status)\n"), out.getvalue()
+    assert out.getvalue() == ("wait: #970 stalled (lockVersion 3, deferred since 2026-12-10T05:00:00+00:00); run make "
+                              "openproject-cycle (then STALLED_SEEN=970:3 once handled)\n"), out.getvalue()
     print(f"    the wait printed: {out.getvalue().strip()}")
+    # review round 2, item 1: acknowledged with STALLED_SEEN, the stalled state ends no wait until its lockVersion
+    # changes; an operator notification still does
+    assert dp.wait(client, config(), agents, io.StringIO(), seen={(970, 3)}) == dp.NOTHING
+    assert dp.wait(client, config(), agents, io.StringIO(), seen={(970, 2), (971, 3)}) == 0, "another lockVersion: not seen"
+    out = io.StringIO()
+    assert ops.main(["wait", "--stalled-seen", "970:3", "--agents", str(agents_file())], out=out,
+                    role_clients={"lead": client}) == dp.NOTHING, out.getvalue()
+    for bad in ("970", "970:3,", "970:3;id", "0:3", "970:3:4", " 970:3"):
+        out = io.StringIO()
+        assert ops.main(["wait", "--stalled-seen", bad, "--agents", str(agents_file())], out=out,
+                        role_clients={"lead": client}) == 2 and "STALLED_SEEN" in out.getvalue(), (bad, out.getvalue())
+    fake.notify(190, 970, OPERATOR, 9690)
+    out = io.StringIO()
+    assert dp.wait(client, config(), agents, out, seen={(970, 3)}) == 0 and out.getvalue().startswith(
+        "wait: #970 operator (notification 190); run make openproject-cycle (then make openproject-ack, or AFTER=190)\n"), \
+        out.getvalue()
+    for n in fake.notifications:
+        n["readIAN"] = True
+    # review round 2, item 3: a deferral time that does not parse drops that record only, never the state file
+    saved = state_file()
+    broken = dict(saved, deferred={"since": "not a time", "events": [[970, "stalled", 3]]})
+    (dp.STATE_DIR / "dispatch-state.json").write_text(json.dumps(broken))
+    notes: list[str] = []
+    kept = dp.load_state(dp.STATE_DIR / "dispatch-state.json", notes)
+    assert kept["deferred"] == {"since": None, "events": []} and kept["launches"] == saved["launches"] and \
+        kept["stalled"] == saved["stalled"] and kept["woken"] == saved["woken"] and kept["launches"], (kept, saved)
+    assert notes == ["state: the deferral record's time is unreadable; that record is dropped"], notes
+    (dp.STATE_DIR / "dispatch-state.json").write_text(json.dumps(saved))
     # the interactive lead ends: the background lead is woken for it and the record is cleared
     sessions.lead_rows = []
     sessions.calls.clear()
@@ -633,9 +664,10 @@ def check_wait_loop():
                     'echo "args: $*" >> "$STUB_COUNT.args"\nset -- $STUB_CODES; shift $((n-1)); exit ${1:-0}\n')
     stub.chmod(0o755)
 
-    def loop(codes, *extra, env_after=None):
+    def loop(codes, *extra, env_after=None, extra_env=None):
         count = TMP / f"count-{len(list(TMP.glob('count-*')))}"
-        env = {k: v for k, v in os.environ.items() if k not in ("AFTER", "MAKEFLAGS", "MAKELEVEL")}
+        env = {k: v for k, v in os.environ.items() if k not in ("AFTER", "STALLED_SEEN", "MAKEFLAGS", "MAKELEVEL")}
+        env.update(extra_env or {})
         env.update(STUB_COUNT=str(count), STUB_CODES=" ".join(map(str, codes)))
         if env_after is not None:
             env["AFTER"] = env_after
@@ -659,6 +691,16 @@ def check_wait_loop():
         assert code != 0 and calls == 0 and "AFTER must be a notification id, digits only" in err, (bad, code, err)
     code, calls, _, err = loop([0], env_after="42")
     assert code != 0 and calls == 0 and "AFTER is taken from the command line only" in err, err
+    # STALLED_SEEN, the same way; both read with $(value): Make never expands a `$` in them (round 2, items 1 and 2)
+    code, calls, args, _ = loop([0], "STALLED_SEEN=970:3,971:12", "AFTER=7")
+    assert code == 0 and args == "args: run /openproject-lead -- structure wait --after 7 --stalled-seen 970:3,971:12\n", args
+    marker = TMP / "make-expanded"
+    for variable in ("AFTER", "STALLED_SEEN"):
+        for bad in (f"$(shell touch {marker})", "${shell touch " + str(marker) + "}", "1:2;id", "1:2 3:4", "'1:2'"):
+            code, calls, _, err = loop([0], f"{variable}={bad}")
+            assert code != 0 and calls == 0 and not marker.exists() and f"{variable} must be" in err, (variable, bad, err)
+    code, calls, _, err = loop([0], env_after=None, extra_env={"STALLED_SEEN": "1:2"})
+    assert code != 0 and calls == 0 and "STALLED_SEEN is taken from the command line only" in err, err
 
 
 def check_wait():

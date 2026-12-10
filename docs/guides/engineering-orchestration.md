@@ -377,10 +377,12 @@ Durable communication goes through the worker's work package, not through the co
    token read; it ends when an operator wrote on a work package or the pool account moved one to Review or Blocked
    (the dispatcher's own classification; a comment by the pool alone never), printing work package ids, notification
    ids and kinds only. It also ends on a stalled agent the dispatcher deferred to it (a stalled state is no
-   notification: the dispatcher's state file records it), until that work package changes (released, reassigned,
-   another status). Then: `make openproject-cycle`, act, `make openproject-ack IDS="…"` (or start the next wait
-   with `AFTER=<the id it printed>` for one kept unread on purpose: digits only, on the command line only, refused by
-   Make otherwise), and start the wait again. The wait runs the dispatcher's pool-account check on each poll.
+   notification: the dispatcher's state file records it with the work package's lockVersion). Then:
+   `make openproject-cycle`, act, `make openproject-ack IDS="…"`, and start the wait again; with `AFTER=<the id it
+   printed>` for a notification kept unread on purpose, and `STALLED_SEEN=<id>:<lockVersion>[,…]` (as it printed) for
+   a stalled state handled or left on purpose: skipped until its lockVersion changes. Both on the command line only
+   (one from the environment is refused), digits (and `:` `,`) only, refused by Make before any shell runs; read with
+   `$(value)` and never exported (`unexport` at the Makefile's top), so a `$(…)` in them is refused, never expanded. The wait runs the dispatcher's pool-account check on each poll.
    OpenProject not answering (3) and no event (5) are polled again; 0 ends the loop, any other code ends it with that
    code (Make then reports `Error <code>`). With no interactive lead session in the checkout, the dispatcher's wake
    (below) starts or resumes the background lead instead.
@@ -468,11 +470,12 @@ backlog, no description. Every read precedes the first start.
   deferred `stalled` entry, the notification kinds it reads itself. The first wake after the interactive session ends
   carries them all and clears the record. The reverse also holds: an interactive lead opened while the background
   lead is busy would be a second lead, so the loop and the recovery start with `make openproject-dispatch-status`
-  (the lead sessions in the checkout, kind and state only). Sessions are read with `claude agents --json --all`
+  (the lead sessions in the checkout, kind and state only; a state other than busy, waiting or idle prints as
+  "unknown"). Sessions are read with `claude agents --json --all`
   (paths compared resolved; a row without a directory, or without a `kind`, counts as interactive). Only a row whose
   `kind` is `background` is ever resumed. Read live on Claude Code 2.1.335 (2026-12-10): an interactive session is
   listed with `kind: interactive`, `cwd`, `name`, `sessionId` and `status`, a background one with
-  `kind: background`, `state` and `status`. Read live by the lead at 04:25Z the same day from a clean systemd user
+  `kind: background`, `state` and `status`. Read live by the lead at about 04:14Z the same day from a clean systemd user
   environment (`PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR` only): the listing works there and returned three
   rows, all `kind: interactive` with `cwd` the main checkout, `pid` and `startedAt`, one busy and two idle (other
   terminals); an ended session is not listed. So the wake stays deferred while such terminals are open, and the
@@ -491,7 +494,7 @@ backlog, no description. Every read precedes the first start.
 |---|---|
 | `make openproject-dispatch` | plans and prints; starts nothing |
 | `make openproject-dispatch-apply OPENPROJECT_DISPATCH_APPROVED=yes` | one run that acts |
-| `make openproject-wait [AFTER=<notification id>]` | the interactive lead's background wait: ends on an operator or pool Review/Blocked event or a deferred stalled agent (ids and kinds only); `OPENPROJECT_WAIT_SECONDS` (180) between polls |
+| `make openproject-wait [AFTER=<notification id>] [STALLED_SEEN=<id>:<lockVersion>,...]` | the interactive lead's background wait: ends on an operator or pool Review/Blocked event or a deferred stalled agent (ids and kinds only); `OPENPROJECT_WAIT_SECONDS` (180) between polls |
 | `make openproject-dispatch-status` | the state file (what was deferred since when), the agents, the busy sessions and the lead's sessions in the checkout (kind and state); no OpenProject read, no token |
 | `make openproject-dispatch-install OPENPROJECT_DISPATCH_TIMER_APPROVED=yes` | the user timer (every three minutes, `services/openproject/dispatch/`, the pattern of `netbox-autosync-install`) |
 

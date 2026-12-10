@@ -1,4 +1,7 @@
 SHELL := /bin/bash
+# openproject-wait's AFTER and STALLED_SEEN never reach a child's environment: Make expands an exported command-line
+# variable when it builds one (any $(shell) or recipe), so a `$(...)` in them would run before the recipe refuses it.
+unexport AFTER STALLED_SEEN
 # `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
 .DEFAULT_GOAL := help
 
@@ -2997,16 +3000,23 @@ openproject-dispatch-check:
 # The interactive lead's wait (#363), run as its background task: one poll every OPENPROJECT_WAIT_SECONDS, each a new
 # process with a fresh token read, no model; ends (exit 0) when an operator wrote on a work package or the pool account
 # moved one to Review or Blocked, printing ids and kinds only. OpenProject not answering (3) is polled again; any other
-# code ends the loop. AFTER=<notification id> ignores the notifications up to it (kept unread on purpose): digits only,
-# from the command line only (never the environment), refused by Make before any shell sees it.
+# code ends the loop. AFTER=<notification id> ignores the notifications up to it (kept unread on purpose);
+# STALLED_SEEN=<work package id>:<lockVersion>[,...] skips deferred stalled states already handled, until their
+# lockVersion changes. Both: from the command line only (never the environment), read with $(value) (a `$` is refused,
+# never expanded by Make), digits (and `:` `,`) only, refused by Make before any shell sees them.
 OPENPROJECT_WAIT_SECONDS ?= 180
-OPENPROJECT_NONDIGITS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
+OPENPROJECT_COMMA := ,
+OPENPROJECT_WAIT_AFTER = $(if $(filter command line,$(origin AFTER)),$(value AFTER))
+OPENPROJECT_WAIT_SEEN = $(if $(filter command line,$(origin STALLED_SEEN)),$(value STALLED_SEEN))
+OPENPROJECT_WAIT_DIGITLESS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(OPENPROJECT_WAIT_AFTER)))))))))))
+OPENPROJECT_WAIT_SEEN_REST = $(subst :,,$(subst $(OPENPROJECT_COMMA),,$(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(OPENPROJECT_WAIT_SEEN)))))))))))))
 .PHONY: openproject-wait
 openproject-wait:
-	$(if $(filter-out undefined,$(origin AFTER)),$(if $(filter command line,$(origin AFTER)),,$(error AFTER is taken from the command line only: make openproject-wait AFTER=<notification id>)))
-	$(if $(filter command line,$(origin AFTER)),$(if $(or $(call OPENPROJECT_NONDIGITS,$(AFTER)),$(filter-out 1,$(words $(AFTER)))),$(error AFTER must be a notification id, digits only)))
+	$(foreach v,AFTER STALLED_SEEN,$(if $(filter environment%,$(origin $(v))),$(error $(v) is taken from the command line only: make openproject-wait $(v)=...)))
+	$(if $(filter command line,$(origin AFTER)),$(if $(or $(OPENPROJECT_WAIT_DIGITLESS),$(filter-out 1,$(words $(OPENPROJECT_WAIT_AFTER)))),$(error AFTER must be a notification id, digits only)))
+	$(if $(filter command line,$(origin STALLED_SEEN)),$(if $(or $(OPENPROJECT_WAIT_SEEN_REST),$(filter-out 1,$(words $(OPENPROJECT_WAIT_SEEN)))),$(error STALLED_SEEN must be <work package id>:<lockVersion>[$(OPENPROJECT_COMMA)...]$(OPENPROJECT_COMMA) digits only)))
 	@while :; do \
-	  $(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) wait$(if $(filter command line,$(origin AFTER)), --after $(AFTER))$(OPENPROJECT_CYCLE_PREFIX); \
+	  $(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) wait$(if $(OPENPROJECT_WAIT_AFTER), --after $(OPENPROJECT_WAIT_AFTER))$(if $(OPENPROJECT_WAIT_SEEN), --stalled-seen $(OPENPROJECT_WAIT_SEEN))$(OPENPROJECT_CYCLE_PREFIX); \
 	  rc=$$?; case $$rc in 0) exit 0;; 3|5) sleep $(OPENPROJECT_WAIT_SECONDS);; *) exit $$rc;; esac; \
 	done
 # Installs and starts the timer for this user (units in services/openproject/dispatch/), on the pattern of

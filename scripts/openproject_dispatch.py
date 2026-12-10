@@ -56,7 +56,8 @@ classifies each with the dispatcher's own `classify` (an operator's anything; a 
 Blocked; never a comment alone; without the wake's once-per-kind memory: an unread notification counts until it is
 acknowledged), and the dispatcher's state file for a stalled state deferred to it; it prints work package ids,
 notification ids and kinds only. Exit 0: an event (the loop ends); 5 (NOTHING): none; 3: OpenProject did not answer
-(the loop polls again). `--after N` ignores notifications up to id N (those the lead keeps unread on purpose).
+(the loop polls again). `--after N` ignores notifications up to id N (those the lead keeps unread on purpose);
+`--stalled-seen ID:LOCK[,...]` skips a deferred stalled state until its lockVersion changes.
 
 No text from OpenProject reaches a prompt or a command line: the commands take agents.yaml values (checked against
 strict patterns), fixed texts and integers; the wake message is built from ids and a fixed set of kinds. Every command
@@ -103,6 +104,7 @@ EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,80}$")
 BUSY = ("busy", "waiting")
 DEFAULT_MODEL, DEFAULT_EFFORT = "claude-sonnet-5-5", "medium"
+SEEN = re.compile(r"[1-9][0-9]{0,8}:[0-9]{1,9}(,[1-9][0-9]{0,8}:[0-9]{1,9}){0,49}")
 NOTHING = 5                 # the wait: no event in this poll
 MIN_INTERVAL = 15           # minutes between two wakes, unless an operator event is among them
 KINDS = ("operator", "review", "blocked", "stalled")   # the only words a wake message carries besides ids
@@ -315,15 +317,43 @@ def empty_state() -> dict:
             "deferred": {"since": None, "events": []}}
 
 
-def _deferred(data) -> dict:
-    """The events a wake deferred to the interactive lead's wait: work package ids, kinds and the first deferral's
-    time, nothing else (an entry of another shape is dropped)."""
+def _count(value, low: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= low
+
+
+def _deferred(data, notes: list | None = None) -> dict:
+    """The events a wake deferred to the interactive lead's wait: [work package id, kind], and for a stalled state
+    [id, "stalled", its lockVersion] (what STALLED_SEEN acknowledges), and the first deferral's time; nothing else (an
+    entry of another shape is dropped). A time that does not parse drops this record only, never the state file."""
     data = data if isinstance(data, dict) else {}
-    events = sorted({(int(w), k) for w, k in data.get("events") or []
-                     if isinstance(w, int) and not isinstance(w, bool) and w > 0 and k in KINDS})
+    events = set()
+    for entry in data.get("events") or []:
+        if not isinstance(entry, (list, tuple)) or len(entry) not in (2, 3) or not _count(entry[0], 1):
+            continue
+        if len(entry) == 2 and entry[1] in KINDS and entry[1] != "stalled":
+            events.add((entry[0], entry[1]))
+        elif len(entry) == 3 and entry[1] == "stalled" and _count(entry[2], 0):
+            events.add((entry[0], "stalled", entry[2]))
     since = data.get("since")
-    since = datetime.datetime.fromisoformat(since).isoformat() if since and events else None
-    return {"since": since, "events": [list(e) for e in events]}
+    if not events:
+        return {"since": None, "events": []}
+    try:
+        since = datetime.datetime.fromisoformat(since).isoformat()
+    except (TypeError, ValueError):
+        if notes is not None:
+            notes.append("state: the deferral record's time is unreadable; that record is dropped")
+        return {"since": None, "events": []}
+    return {"since": since, "events": [list(e) for e in sorted(events, key=lambda e: (e[0], e[1], e[2:]))]}
+
+
+def parse_seen(text: str | None) -> set[tuple[int, int]]:
+    """STALLED_SEEN: `<work package id>:<lockVersion>`, several separated by commas (the wait skips a deferred stalled
+    state it names until its lockVersion changes)."""
+    if not text:
+        return set()
+    if not SEEN.fullmatch(text):
+        raise ConfigError("STALLED_SEEN: <work package id>:<lockVersion>, several separated by commas, digits only")
+    return {(int(w), int(v)) for w, v in (item.split(":") for item in text.split(","))}
 
 
 def load_state(path: Path, notes: list) -> dict:
@@ -348,7 +378,7 @@ def load_state(path: Path, notes: list) -> dict:
                 "pool_wakes": {str(int(w)): {k: int(a) for k, a in kinds.items() if k in WAKE_KINDS}
                                for w, kinds in data["pool_wakes"].items()},
                 "last_wake": datetime.datetime.fromisoformat(last).isoformat() if last else None,
-                "deferred": _deferred(data.get("deferred"))}
+                "deferred": _deferred(data.get("deferred"), notes)}
     except FileNotFoundError:
         return empty_state()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -507,7 +537,8 @@ def unread_notifications(client: op.Client) -> list[dict]:
                              params={"sortBy": [["id", "asc"]]}))
 
 
-def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, prefix: str | None = None) -> int:
+def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, prefix: str | None = None,
+         seen: set | None = None) -> int:
     """One poll of the interactive lead's wait: 0 and one line of ids and kinds when an unread notification after
     `after` is an event the dispatcher would wake for, or the dispatcher's state file holds a stalled state it
     deferred; NOTHING otherwise. Writes nothing; reads the dispatcher's state file only."""
@@ -529,16 +560,17 @@ def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, pre
             events.append((wid, kind, int(nid)))
     # a stalled agent is no notification: the dispatcher's deferral record carries it (until its state changes)
     deferred = load_state(state_path(prefix), notes)["deferred"]
-    stalled = sorted({w for w, k in deferred["events"] if k == "stalled"})
+    stalled = sorted({(e[0], e[2]) for e in deferred["events"] if e[1] == "stalled" and (e[0], e[2]) not in (seen or set())})
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)
     if not events and not stalled:
         print(f"wait: no event ({len(unread)} unread notification(s))", file=out)
         return NOTHING
     shown = [f"#{w} {k} (notification {n})" for w, k, n in sorted(set(events))]
-    shown += [f"#{w} stalled (deferred since {deferred['since']})" for w in stalled]
-    then = (f"make openproject-ack, or AFTER={max(n for _, _, n in events)}" if events else
-            "the stalled work package's release, reassignment or status")
+    shown += [f"#{w} stalled (lockVersion {v}, deferred since {deferred['since']})" for w, v in stalled]
+    then = [f"make openproject-ack, or AFTER={max(n for _, _, n in events)}"] if events else []
+    then += [f"STALLED_SEEN={','.join(f'{w}:{v}' for w, v in stalled)} once handled"] if stalled else []
+    then = "; ".join(then)
     print(f"wait: {', '.join(shown)}; run make openproject-cycle (then {then})", file=out)
     return 0
 
@@ -736,6 +768,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             events.append((wid, classified[nid], f"n{nid}"))
     for key in sorted(stalled_now - set(state["stalled"])):
         events.append((int(key.split(":")[0]), "stalled", f"s{key}"))
+    locks = {int(wp.get("id") or 0): int(wp.get("lockVersion") or 0) for wp in wps}
     deferred: list | None = []   # what this run defers to the lead's sessions; None: the record stays as it was
     if events:
         text = wake_message([(w, k) for w, k, _ in events])
@@ -755,11 +788,11 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             if any(r.get("kind") != "background" for r in mine):
                 # one lead at a time: the interactive lead's `make openproject-wait` delivers the events (#363); the
                 # state file records them, so the wait sees a stalled one too and `--status` shows since when
-                deferred = [(w, k) for w, k, _ in events]
+                deferred = [(w, k, locks.get(w, 0)) if k == "stalled" else (w, k) for w, k, _ in events]
                 lines.append(f"  orchestrator: an interactive session of the lead's account is in the checkout; wake "
                              f"deferred to its wait ({len(events)} event(s))")
             elif any(session_state(r) in BUSY for r in mine):
-                deferred = [(w, k) for w, k, _ in events]
+                deferred = [(w, k, locks.get(w, 0)) if k == "stalled" else (w, k) for w, k, _ in events]
                 lines.append(f"  orchestrator: the lead's background session is busy in the checkout; wake deferred "
                              f"({len(events)} event(s))")
             else:
@@ -845,7 +878,8 @@ def status(agents: dict, out, prefix: str | None = None, sessions: Sessions | No
     deferred = state["deferred"]
     if deferred["events"]:
         print(f"  deferred since {deferred['since']}: {len(deferred['events'])} event(s) "
-              f"({', '.join(f'#{w} {k}' for w, k in deferred['events'])})", file=out)
+              f"({', '.join(f'#{e[0]} {e[1]}' + (f' lockVersion {e[2]}' if len(e) == 3 else '') for e in deferred['events'])})",
+              file=out)
     else:
         print("  deferred: nothing", file=out)
     # the lead's own sessions in the checkout, kind and state only: read before acting (a busy background lead and an
@@ -859,7 +893,8 @@ def status(agents: dict, out, prefix: str | None = None, sessions: Sessions | No
         print(f"  lead sessions in the checkout: {len(leads)}", file=out)
         for row in leads:
             kind = row.get("kind") if row.get("kind") in ("background", "interactive") else "unknown kind"
-            print(f"    {kind} {session_state(row)}", file=out)
+            state_text = session_state(row) if session_state(row) in ("busy", "waiting", "idle") else "unknown"
+            print(f"    {kind} {state_text}", file=out)
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)
     return 0
