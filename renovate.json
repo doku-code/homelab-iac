@@ -122,6 +122,7 @@
         "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**",
+        "terraform/stacks/dns/**",
         "terraform/stacks/validation-guest/**"
       ],
       "matchPackageNames": [

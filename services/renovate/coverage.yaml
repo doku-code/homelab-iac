@@ -492,27 +492,27 @@ components:
   reason: >-
     the version that runs is in the root's private tfvars, this pin only downloads the image. Not closed: HAOS
     updates itself from its own interface; the pin is the installation media's
-- component: bpg/proxmox provider (15 OpenTofu roots)
+- component: bpg/proxmox provider (14 OpenTofu roots)
   runs: workstation (OpenTofu)
   file: terraform/stacks/k3s/versions.tf
   pin: 'source  = "bpg/proxmox"\n\s+version = "(?P<version>[^"]+)"'
   dep: proxmox
-  covers: [terraform/stacks/authentik/versions.tf, terraform/stacks/ci-disposable/versions.tf, terraform/stacks/dns/versions.tf, terraform/stacks/edge/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/k3s/versions.tf, terraform/stacks/media/versions.tf, terraform/stacks/observability/versions.tf, terraform/stacks/phase/versions.tf, terraform/stacks/postgresql/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf, terraform/stacks/storage/versions.tf, terraform/stacks/vaultwarden/versions.tf]
+  covers: [terraform/stacks/authentik/versions.tf, terraform/stacks/ci-disposable/versions.tf, terraform/stacks/edge/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/k3s/versions.tf, terraform/stacks/media/versions.tf, terraform/stacks/observability/versions.tf, terraform/stacks/phase/versions.tf, terraform/stacks/postgresql/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf, terraform/stacks/storage/versions.tf, terraform/stacks/vaultwarden/versions.tf]
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)
-- component: doku-tofu-modules (headless-vm; ci-runner, ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider
+- component: doku-tofu-modules (headless-vm; ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, validation-guest) and its provider
   runs: workstation (OpenTofu)
   file: terraform/stacks/deploy-runner/main.tf
   pin: 'doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]+" # (?P<version>v\S+)'
   dep: [git.doku-lab.net/doku-automation/doku-tofu-modules, proxmox]
-  covers: [terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf]
+  covers: [terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/dns/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf]
   class: missing coverage
   reason: >-
     the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses
-    (invalid-value); the provider moves with the module, so neither is proposed. ci-runner-pool is at v1.1.0, ci-runner
-    at v1.3.0, the others at v1.2.0. Not closed: a commit pin with its tag is a form for a regex manager (currentDigest and
-    currentValue), not the annotated one
+    (invalid-value); the provider moves with the module, so neither is proposed. ci-runner-pool is at v1.1.0,
+    ci-runner and dns at v1.3.0, the others at v1.2.0. Not closed: a commit pin with its tag is a form for a regex
+    manager (currentDigest and currentValue), not the annotated one
 - component: Legacy Terraform roots (10), the example root and the local modules
   runs: guests that are gone
   file: terraform/stacks/pve-core-garage/versions.tf
