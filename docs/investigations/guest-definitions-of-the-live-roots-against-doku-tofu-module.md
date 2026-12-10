@@ -49,8 +49,8 @@ of 0 to add, 0 to change, 0 to destroy; which VM root can move first; and how is
 `operating_system.type = "l26"`, `memory` with `dedicated` only, `lifecycle { prevent_destroy = true; ignore_changes
 = [started, disk[0].import_from] }`, and `tags = concat(["terraform"], var.tags)`.
 
-**Inputs**: `profile` {node, vm_id, name, disk_datastore, bridge, ipv4, gateway, dns_servers, cores, memory,
-disk_gb}, `image_id`, `tags`, `ssh_public_key` (Ed25519), `username` ("debian"), `started` (false), `on_boot`
+**Inputs**: `profile` (`node`, `vm_id`, `name`, `disk_datastore`, `bridge`, `ipv4`, `gateway`, `dns_servers`, `cores`,
+`memory`, `disk_gb`), `image_id`, `tags`, `ssh_public_key` (Ed25519), `username` ("debian"), `started` (false), `on_boot`
 (false), `disk_discard` ("ignore"), `disk_ssd` (false), `cpu_type` ("x86-64-v2-AES"), `description` (null),
 `agent_timeout` (null = provider 15m). Output `vm` (the whole resource).
 
@@ -169,8 +169,9 @@ agent. Summary:
 
 - **headless-vm (and headless-vm-disposable, kept identical)**, a minor release, every input defaulting to the value
   that leaves today's plans unchanged: `disk_iothread` (bool, false) on the OS disk; `network_firewall` (bool, true);
-  `network_queues` (number, 0 or null = unset); `data_disks` (list of {interface scsi1–scsi7, size GB, optional
-  datastore defaulting to `profile.disk_datastore`, discard, ssd, iothread, `file_format = "raw"`}, default []).
+  `network_queues` (number, 0 or null = unset); `data_disks` (a list, default empty; each entry: interface
+  `scsi1` to `scsi7`, size in GB, an optional datastore defaulting to `profile.disk_datastore`, discard, ssd,
+  iothread; rendered with `file_format = "raw"`).
   The pilot needs only `disk_iothread`.
 - **A container module** (with and without `prevent_destroy`, as the VM pair, or without it only: no live container
   has it) declaring one `proxmox_virtual_environment_container.this` with the inputs of table C, fixed
