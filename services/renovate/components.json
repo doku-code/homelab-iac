@@ -1059,7 +1059,7 @@
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
     "proxmox"
    ],
-   "desired": "v1.2.0",
+   "desired": "v1.3.0",
    "files": [
     "terraform/stacks/deploy-runner/main.tf",
     "terraform/stacks/authentik/*.tf",
