@@ -1,7 +1,7 @@
 ---
 id: INV-local-ansible-roles-against-the-doku-infra-collection
 title: Local Ansible roles against the doku.infra collection
-summary: "Each of the 25 local roles: what it configures, where it is used, generic or one service's own, and the interface requested from the collection for the first two to move (internal_resolvers, forgejo_runner)."
+summary: "The 25 local roles against doku.infra: generic or one service's own, and the interface requested for the first two to move."
 type: investigation
 status: current
 created: 2026-12-09
