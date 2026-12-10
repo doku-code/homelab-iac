@@ -383,7 +383,7 @@
    {
     "currentValue": "13.0.0",
     "depName": "forgejo/runner",
-    "file": "ansible/roles/forgejo_runner/defaults/main.yml",
+    "file": "ansible/vars/forgejo-runner.yml",
     "manager": "regex"
    },
    {
@@ -698,7 +698,7 @@
     "currentValue": "13.0.0",
     "datasource": "forgejo-releases",
     "depName": "forgejo/runner",
-    "file": "ansible/roles/forgejo_runner/defaults/main.yml",
+    "file": "ansible/vars/forgejo-runner.yml",
     "manager": "regex",
     "skip": "",
     "updates": [

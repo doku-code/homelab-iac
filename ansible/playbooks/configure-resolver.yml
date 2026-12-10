@@ -7,5 +7,7 @@
   hosts: observability:phase:authentik:disposable
   become: true
   gather_facts: false
+  vars_files:
+    - ../vars/internal-resolvers.yml
   roles:
-    - internal_resolvers
+    - doku.infra.internal_resolvers

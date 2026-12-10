@@ -327,7 +327,7 @@ components:
   dep: cloudflare/cloudflared
 - component: Forgejo runner (CI runner)
   runs: VM ci-runner
-  file: ansible/roles/forgejo_runner/defaults/main.yml
+  file: ansible/vars/forgejo-runner.yml
   pin: '^forgejo_runner_version: "(?P<version>[^"]+)"$'
   dep: forgejo/runner
   constraint: the CI and deployment runners move together (tests/deploy-runner.py)
@@ -352,7 +352,7 @@ components:
     defaults and vars; moving these two into a vars file is a change to the workstation's playbook, left to its owner
 - component: CI runner images (labels homelab-iac, forgejo-theme)
   runs: VM ci-runner
-  file: ansible/roles/forgejo_runner/defaults/main.yml
+  file: ansible/vars/forgejo-runner-ct301.yml
   pin: 'homelab-iac:docker://git\.doku-lab\.net/doku-code/ci-base:(?P<version>\S+)'
   class: missing coverage
   reason: >-
@@ -360,7 +360,7 @@ components:
     a fourth form of the annotated manager, with the Forgejo registry's token (config.js host rules)
 - component: CI runner image (label cem)
   runs: VM ci-runner
-  file: ansible/roles/forgejo_runner/defaults/main.yml
+  file: ansible/vars/forgejo-runner-ct301.yml
   pin: 'cem:docker://git\.doku-lab\.net/cem/cem-ci:(?P<version>\S+)'
   class: missing coverage
   reason: the image of another repository in a runner label, as the row above

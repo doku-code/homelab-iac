@@ -219,7 +219,7 @@ def tasks():
 
 def test_role():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-    ct301 = yaml.safe_load((ROOT / "ansible/roles/forgejo_runner/defaults/main.yml").read_text())
+    ct301 = yaml.safe_load((ROOT / "ansible/vars/forgejo-runner.yml").read_text())
     assert defaults["deploy_runner_version"] == ct301["forgejo_runner_version"]
     assert defaults["deploy_runner_checksum"] == ct301["forgejo_runner_checksum"]
     assert re.fullmatch(r"[0-9a-f]{64}", defaults["opentofu_sha256"])

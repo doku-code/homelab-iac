@@ -1,0 +1,8 @@
+---
+# This homelab's inputs of doku.infra.forgejo_runner, shared by every playbook that applies it.
+# Renovate proposes the version; forgejo_runner_checksum below (and deploy_runner_version/_checksum, kept equal by
+# tests/deploy-runner.py) are updated by hand in the same pull request from the release's .sha256 file.
+# renovate: datasource=forgejo-releases depName=forgejo/runner extractVersion=^v(?<version>.+)$
+forgejo_runner_version: "13.0.0"
+forgejo_runner_checksum: "sha256:cfcfe65e9ed5c9a4b344acfdbc3c32210b274c005a5888f46967c4d988177707"
+forgejo_runner_registry_url: git.doku-lab.net

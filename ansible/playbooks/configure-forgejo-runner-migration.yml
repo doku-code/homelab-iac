@@ -3,6 +3,9 @@
   hosts: forgejo_runner_migration
   become: false
   gather_facts: true
+  vars_files:
+    - ../vars/forgejo-runner.yml
+    - ../vars/forgejo-runner-ct301.yml
   vars:
     infisical_url: "https://secrets.doku-lab.net"
     infisical_environment: "dev"
@@ -114,4 +117,4 @@
       no_log: true
 
   roles:
-    - forgejo_runner
+    - doku.infra.forgejo_runner

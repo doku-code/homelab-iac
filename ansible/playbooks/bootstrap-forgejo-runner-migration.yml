@@ -3,6 +3,8 @@
   hosts: forgejo_runner_migration
   become: false
   gather_facts: true
+  vars_files:
+    - ../vars/forgejo-runner.yml
   vars:
     forgejo_runner_home: /var/lib/forgejo-runner
     forgejo_runner_service_state: stopped
@@ -25,4 +27,4 @@
         connections: {}
 
   roles:
-    - forgejo_runner
+    - doku.infra.forgejo_runner

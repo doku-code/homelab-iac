@@ -37,6 +37,8 @@
   become: true
   gather_facts: true
   force_handlers: true
+  vars_files:
+    - ../vars/forgejo-runner.yml
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
     headless_baseline_hostname: "{{ stage_a_hostname }}"
@@ -406,7 +408,7 @@
       when: ci_runner_slice is changed
   roles:
     - doku.infra.headless_baseline
-    - forgejo_runner
+    - doku.infra.forgejo_runner
   tasks:
     - name: Keep SSH key-only and without root login
       ansible.builtin.copy:
