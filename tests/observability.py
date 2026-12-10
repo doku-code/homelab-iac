@@ -20,6 +20,9 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_protected_vm  # noqa: E402
+
 OBS = ROOT / "services/observability"
 ROLE = ROOT / "ansible/roles/alloy_agent"
 VM_ROLE = ROOT / "ansible/roles/observability"
@@ -1280,6 +1283,8 @@ def dashboard_folders():
 
 
 def main():
+    # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
+    assert_protected_vm(ROOT / "terraform/stacks/observability", "observability", "the VM holds the measurement history")
     dashboard_folders()
     os_patching()
     resolver_probe()

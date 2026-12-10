@@ -20,12 +20,12 @@ run "storage_vm_contract" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_vm.storage.node_name == "pve-core" && proxmox_virtual_environment_vm.storage.vm_id == 350 &&
-      proxmox_virtual_environment_vm.storage.started && proxmox_virtual_environment_vm.storage.on_boot &&
-      length(proxmox_virtual_environment_vm.storage.disk) == 2 &&
-      proxmox_virtual_environment_vm.storage.disk[0].interface == "scsi0" && proxmox_virtual_environment_vm.storage.disk[0].size == 16 &&
-      proxmox_virtual_environment_vm.storage.disk[1].interface == "scsi1" && proxmox_virtual_environment_vm.storage.disk[1].size == 300 &&
-      proxmox_virtual_environment_vm.storage.disk[1].discard == "on" &&
+      module.storage.vm.node_name == "pve-core" && module.storage.vm.vm_id == 350 &&
+      module.storage.vm.started && module.storage.vm.on_boot &&
+      length(module.storage.vm.disk) == 2 &&
+      module.storage.vm.disk[0].interface == "scsi0" && module.storage.vm.disk[0].size == 16 &&
+      module.storage.vm.disk[1].interface == "scsi1" && module.storage.vm.disk[1].size == 300 &&
+      module.storage.vm.disk[1].discard == "on" &&
       output.address == "192.168.0.50"
     )
     error_message = "storage-01 is VM 350 on pve-core with a 16 GiB OS disk and a separate 300 GiB data disk."
@@ -40,9 +40,9 @@ run "accepts_pve_compute_and_its_second_disk" {
   }
   assert {
     condition = (
-      proxmox_virtual_environment_vm.storage.node_name == "pve-compute" &&
-      alltrue([for d in proxmox_virtual_environment_vm.storage.disk : d.datastore_id == "lab-vms"]) &&
-      proxmox_virtual_environment_vm.storage.initialization[0].datastore_id == "lab-vms"
+      module.storage.vm.node_name == "pve-compute" &&
+      alltrue([for d in module.storage.vm.disk : d.datastore_id == "lab-vms"]) &&
+      module.storage.vm.initialization[0].datastore_id == "lab-vms"
     )
     error_message = "On pve-compute both disks and the cloud-init drive are on lab-vms."
   }
@@ -70,4 +70,21 @@ run "rejects_lab_vms_outside_pve_compute" {
     disk_datastore = "lab-vms"
   }
   expect_failures = [var.disk_datastore]
+}
+
+# WP #353: the module renders what the former inline resource set, so the move plans no change of the guest.
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      toset(module.storage.vm.tags) == toset(["storage", "terraform"]) &&
+      module.storage.vm.description == "Shared NFS storage for k3s user data (homelab-iac terraform/stacks/storage, M006). Holds data: never recreate." &&
+      module.storage.vm.agent[0].timeout == "2m" && module.storage.vm.cpu[0].type == "x86-64-v3" &&
+      module.storage.vm.disk[0].discard == "on" && module.storage.vm.disk[0].ssd && module.storage.vm.disk[0].iothread &&
+      module.storage.vm.disk[1].file_format == "raw" && module.storage.vm.disk[1].datastore_id == "local-lvm" &&
+      module.storage.vm.disk[1].ssd && module.storage.vm.disk[1].iothread &&
+      !module.storage.vm.network_device[0].firewall && module.storage.vm.network_device[0].queues == 2
+    )
+    error_message = "The module call must render every argument the former inline storage VM set (no plan change on the move)."
+  }
 }

@@ -1067,7 +1067,7 @@ def test_make_guards():
 
 def test_playbook_and_ci():
     (play,) = yaml.safe_load((ROOT / "ansible/playbooks/configure-disposable-vm.yml").read_text())
-    assert play["hosts"] == "disposable" and play["roles"] == ["doku.infra.headless_baseline", "internal_resolvers", "alloy_agent"]
+    assert play["hosts"] == "disposable" and play["roles"] == ["doku.infra.headless_baseline", "doku.infra.internal_resolvers", "alloy_agent"]
     assert play["vars"]["alloy_agent_external_labels"] == {"lifecycle": "disposable"}
     assert play["vars"]["stage_a_hostname"] == "{{ inventory_hostname }}"
     assert "lab-disp-0[1-4]" in play["pre_tasks"][0]["ansible.builtin.assert"]["that"][0]

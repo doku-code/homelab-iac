@@ -416,6 +416,7 @@ runner-live-check:
 	@test -n "$${INFISICAL_CLIENT_ID:-}" || (echo "Set INFISICAL_CLIENT_ID in the runtime environment"; exit 1)
 	@test -n "$${INFISICAL_CLIENT_SECRET:-}" || (echo "Set INFISICAL_CLIENT_SECRET in the runtime environment"; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(ANSIBLE) $(RUNNER_PLAYBOOK) --check --diff --limit forgejo-runner-migration -i $(RUNNER_INVENTORY)
 
 runner-bootstrap-access:
@@ -456,16 +457,19 @@ runner-migration-apply:
 
 runner-configure:
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(ANSIBLE) $(RUNNER_PLAYBOOK) -i $(RUNNER_INVENTORY) --limit forgejo-runner-migration --diff
 
 runner-migration-bootstrap:
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(ANSIBLE) ansible/playbooks/bootstrap-forgejo-runner-migration.yml -i $(MIGRATION_RUNNER_INVENTORY) --limit forgejo-runner-migration --diff
 
 runner-migration-configure:
 	@test -n "$${INFISICAL_CLIENT_ID:-}" || (echo "Set INFISICAL_CLIENT_ID in the runtime environment"; exit 1)
 	@test -n "$${INFISICAL_CLIENT_SECRET:-}" || (echo "Set INFISICAL_CLIENT_SECRET in the runtime environment"; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(ANSIBLE) ansible/playbooks/configure-forgejo-runner-migration.yml -i $(MIGRATION_RUNNER_INVENTORY) --limit forgejo-runner-migration --diff
 
 workstations-bootstrap:
@@ -1161,7 +1165,7 @@ k3s-cluster-plan:
 	@test -f "$(K3S_CLUSTER_DIR)/terraform.tfstate" || test "$(K3S_CLUSTER_NEW_STATE)" = yes || (echo "No $(K3S_CLUSTER_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (K3S_CLUSTER_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
 	@test ! -e "$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)" || mv -f "$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)" "$(K3S_CLUSTER_DIR)/k3s.previous.tfplan"
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(K3S_CLUSTER_DIR) plan -input=false -out=$(K3S_CLUSTER_PLAN) $(if $(K3S_CLUSTER_REPLACE),'-replace=proxmox_virtual_environment_vm.node["$(K3S_CLUSTER_REPLACE)"]'))
+	$(call MGMT_RUN,$(TOFU) -chdir=$(K3S_CLUSTER_DIR) plan -input=false -out=$(K3S_CLUSTER_PLAN) $(if $(K3S_CLUSTER_REPLACE),'-replace=module.node["$(K3S_CLUSTER_REPLACE)"].proxmox_virtual_environment_vm.this'))
 	$(call NETBOX_ALLOCATION,k3s,$(K3S_CLUSTER_PLAN))
 	@shasum -a 256 "$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)"
 
@@ -1751,6 +1755,7 @@ resolver-check:
 resolver-configure:
 	@test "$(RESOLVER_CONFIGURE_APPROVED)" = yes || (echo "Approve the resolver routing with RESOLVER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; mkdir -p "$(CURDIR)/.local"; args=(); \
 	for root in $(RESOLVER_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
 	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; \

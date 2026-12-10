@@ -11,12 +11,12 @@ source: https://github.com/systemd/systemd/tree/v257.13/src/resolve and man/reso
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-09
 tags: [reference, external, cli, dns]
 related: [ADR-026, GUIDE-name-resolution-on-guests]
 related_tasks: [TASK-091]
 related_milestones: [M015]
-related_implementations: [ansible/roles/internal_resolvers, ansible/roles/observability]
+related_implementations: [ansible/vars/internal-resolvers.yml, ansible/roles/observability]
 ---
 
 <!--
@@ -123,7 +123,7 @@ internal entry (or one at the second after an earlier switch) and stay there whi
 
 ## Usage example
 
-`/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf`, written by the role `internal_resolvers`:
+`/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf`, written by the role `doku.infra.internal_resolvers`:
 
 ```
 [Network]

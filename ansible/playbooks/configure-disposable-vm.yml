@@ -19,9 +19,11 @@
           - inventory_hostname is match('^lab-disp-0[1-4]$')
           - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
         fail_msg: "configure-disposable-vm.yml configures lab-disp-01..04 (192.168.0.241-.244) only."
+  vars_files:
+    - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
   roles:
     - doku.infra.headless_baseline
-    - internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
+    - doku.infra.internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
     - alloy_agent
   tasks:
     - name: Keep SSH key-only and without root login

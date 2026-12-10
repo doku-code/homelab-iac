@@ -24,12 +24,12 @@ run "three_members_on_three_hosts" {
   command = plan
   assert {
     condition = (
-      length(proxmox_virtual_environment_vm.node) == 3 && length(proxmox_download_file.debian) == 3 &&
-      proxmox_virtual_environment_vm.node["pg-03"].node_name == "pve-infra" &&
-      proxmox_virtual_environment_vm.node["pg-01"].vm_id == 361 &&
-      length(proxmox_virtual_environment_vm.node["pg-01"].disk) == 2 &&
-      proxmox_virtual_environment_vm.node["pg-01"].disk[1].interface == "scsi1" &&
-      proxmox_virtual_environment_vm.node["pg-01"].disk[1].size == 40 &&
+      length(module.node) == 3 && length(proxmox_download_file.debian) == 3 &&
+      module.node["pg-03"].vm.node_name == "pve-infra" &&
+      module.node["pg-01"].vm.vm_id == 361 &&
+      length(module.node["pg-01"].vm.disk) == 2 &&
+      module.node["pg-01"].vm.disk[1].interface == "scsi1" &&
+      module.node["pg-01"].vm.disk[1].size == 40 &&
       proxmox_download_file.debian["pve-lab"].file_name == "postgresql-debian-13-genericcloud-amd64-20261116-2664.qcow2"
     )
     error_message = "Three members, one per Proxmox host, each with a separate data disk and its own image copy."
@@ -88,12 +88,12 @@ run "a_member_names_its_own_disk_datastore" {
   }
   assert {
     condition = (
-      alltrue([for d in proxmox_virtual_environment_vm.node["pg-03"].disk : d.datastore_id == "lab-vms"]) &&
-      proxmox_virtual_environment_vm.node["pg-03"].initialization[0].datastore_id == "lab-vms" &&
-      alltrue([for d in proxmox_virtual_environment_vm.node["pg-01"].disk : d.datastore_id == "core-vms"]) &&
-      proxmox_virtual_environment_vm.node["pg-01"].initialization[0].datastore_id == "core-vms" &&
-      alltrue([for d in proxmox_virtual_environment_vm.node["pg-02"].disk : d.datastore_id == "local-lvm"]) &&
-      proxmox_virtual_environment_vm.node["pg-02"].initialization[0].datastore_id == "local-lvm"
+      alltrue([for d in module.node["pg-03"].vm.disk : d.datastore_id == "lab-vms"]) &&
+      module.node["pg-03"].vm.initialization[0].datastore_id == "lab-vms" &&
+      alltrue([for d in module.node["pg-01"].vm.disk : d.datastore_id == "core-vms"]) &&
+      module.node["pg-01"].vm.initialization[0].datastore_id == "core-vms" &&
+      alltrue([for d in module.node["pg-02"].vm.disk : d.datastore_id == "local-lvm"]) &&
+      module.node["pg-02"].vm.initialization[0].datastore_id == "local-lvm"
     )
     error_message = "A member's own disk_datastore holds both disks and the cloud-init drive; the others keep var.disk_datastore."
   }
@@ -121,4 +121,20 @@ run "rejects_core_vms_outside_pve_core" {
     }
   }
   expect_failures = [var.nodes]
+}
+
+# WP #353: the module renders what the former inline resource set, so the move plans no change of the members.
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      toset(module.node["pg-01"].vm.tags) == toset(["postgresql", "terraform"]) &&
+      module.node["pg-01"].vm.description == "PostgreSQL/Patroni member (homelab-iac terraform/stacks/postgresql, M007). Holds data: never recreate." &&
+      module.node["pg-01"].vm.agent[0].timeout == "2m" &&
+      length(module.node["pg-01"].vm.disk) == 2 && module.node["pg-01"].vm.disk[0].discard == "on" && module.node["pg-01"].vm.disk[0].ssd && module.node["pg-01"].vm.disk[0].iothread &&
+      module.node["pg-01"].vm.disk[1].interface == "scsi1" && module.node["pg-01"].vm.disk[1].file_format == "raw" && module.node["pg-01"].vm.disk[1].discard == "on" &&
+      module.node["pg-01"].vm.disk[1].ssd && module.node["pg-01"].vm.disk[1].iothread && module.node["pg-01"].vm.disk[1].datastore_id == module.node["pg-01"].vm.disk[0].datastore_id
+    )
+    error_message = "The module call must render every argument the former inline PostgreSQL VM set (no plan change on the move)."
+  }
 }

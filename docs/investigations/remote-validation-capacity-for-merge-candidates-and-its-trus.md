@@ -6,10 +6,10 @@ type: investigation
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-09
 tags: [investigation, ci, merge-gate, runners, security, performance]
 topics: [merge-gate, runner-pool, trust]
-source_paths: [scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, .githooks/pre-push, .forgejo/workflows, ansible/playbooks/configure-ci-runner.yml, ansible/roles/forgejo_runner, terraform/stacks/ci-runner-pool, services/ci-images/base/Dockerfile]
+source_paths: [scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, .githooks/pre-push, .forgejo/workflows, ansible/playbooks/configure-ci-runner.yml, ansible/vars/forgejo-runner.yml, terraform/stacks/ci-runner-pool, services/ci-images/base/Dockerfile]
 related_tasks: [TASK-118, TASK-112, TASK-113, TASK-064, TASK-080]
 related: [M024, ADR-025, ADR-028, ADR-008, ADR-021, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, INV-ci-cd-baseline-and-runner-topology-2026-12-04, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
 ---

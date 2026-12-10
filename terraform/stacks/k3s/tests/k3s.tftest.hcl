@@ -22,17 +22,17 @@ run "first_server_contract" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_vm.node["k3s-server-01"].node_name == "pve-lab" &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].vm_id == 310 &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].started &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].on_boot &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].cpu[0].cores == 6 &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].memory[0].dedicated == 12288 &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].disk[0].size == 64 &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].disk[0].import_from == "mock-images:import/debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].initialization[0].ip_config[0].ipv4[0].address == "192.168.0.40/24" &&
-      startswith(proxmox_virtual_environment_vm.node["k3s-server-01"].initialization[0].user_account[0].keys[0], "ssh-ed25519 ") &&
-      contains(proxmox_virtual_environment_vm.node["k3s-server-01"].tags, "k3s-server") &&
+      module.node["k3s-server-01"].vm.node_name == "pve-lab" &&
+      module.node["k3s-server-01"].vm.vm_id == 310 &&
+      module.node["k3s-server-01"].vm.started &&
+      module.node["k3s-server-01"].vm.on_boot &&
+      module.node["k3s-server-01"].vm.cpu[0].cores == 6 &&
+      module.node["k3s-server-01"].vm.memory[0].dedicated == 12288 &&
+      module.node["k3s-server-01"].vm.disk[0].size == 64 &&
+      module.node["k3s-server-01"].vm.disk[0].import_from == "mock-images:import/debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
+      module.node["k3s-server-01"].vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.40/24" &&
+      startswith(module.node["k3s-server-01"].vm.initialization[0].user_account[0].keys[0], "ssh-ed25519 ") &&
+      contains(module.node["k3s-server-01"].vm.tags, "k3s-server") &&
       length(proxmox_download_file.debian) == 1
     )
     error_message = "The first k3s server must be VM 310 on pve-lab, 6 vCPU / 12 GiB / 64 GiB, .40, workstation key."
@@ -104,12 +104,12 @@ run "a_node_names_its_own_disk_datastore" {
   }
   assert {
     condition = (
-      proxmox_virtual_environment_vm.node["k3s-server-01"].disk[0].datastore_id == "lab-vms" &&
-      proxmox_virtual_environment_vm.node["k3s-server-01"].initialization[0].datastore_id == "lab-vms" &&
-      proxmox_virtual_environment_vm.node["k3s-server-02"].disk[0].datastore_id == "core-vms" &&
-      proxmox_virtual_environment_vm.node["k3s-server-02"].initialization[0].datastore_id == "core-vms" &&
-      proxmox_virtual_environment_vm.node["k3s-server-03"].disk[0].datastore_id == "local-lvm" &&
-      proxmox_virtual_environment_vm.node["k3s-server-03"].initialization[0].datastore_id == "local-lvm"
+      module.node["k3s-server-01"].vm.disk[0].datastore_id == "lab-vms" &&
+      module.node["k3s-server-01"].vm.initialization[0].datastore_id == "lab-vms" &&
+      module.node["k3s-server-02"].vm.disk[0].datastore_id == "core-vms" &&
+      module.node["k3s-server-02"].vm.initialization[0].datastore_id == "core-vms" &&
+      module.node["k3s-server-03"].vm.disk[0].datastore_id == "local-lvm" &&
+      module.node["k3s-server-03"].vm.initialization[0].datastore_id == "local-lvm"
     )
     error_message = "A node's own disk_datastore holds its disk and cloud-init drive; the others keep var.disk_datastore."
   }
@@ -133,4 +133,19 @@ run "rejects_core_vms_outside_pve_core" {
     }
   }
   expect_failures = [var.nodes]
+}
+
+# WP #353: the module renders what the former inline resource set, so the move plans no change of the guests.
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      toset(module.node["k3s-server-01"].vm.tags) == toset(["k3s", "k3s-server", "terraform"]) &&
+      module.node["k3s-server-01"].vm.description == "k3s server (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk." &&
+      module.node["k3s-server-01"].vm.agent[0].timeout == "2m" && module.node["k3s-server-01"].vm.cpu[0].type == "x86-64-v2-AES" &&
+      length(module.node["k3s-server-01"].vm.disk) == 1 && module.node["k3s-server-01"].vm.disk[0].discard == "on" && module.node["k3s-server-01"].vm.disk[0].ssd && module.node["k3s-server-01"].vm.disk[0].iothread &&
+      module.node["k3s-server-01"].vm.network_device[0].firewall && module.node["k3s-server-01"].vm.network_device[0].queues == 0
+    )
+    error_message = "The module call must render every argument the former inline k3s VM set (no plan change on the move)."
+  }
 }

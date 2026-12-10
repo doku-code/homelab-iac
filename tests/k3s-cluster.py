@@ -297,7 +297,7 @@ def test_make_guards():
         bad = make(*reviewed, "K3S_CLUSTER_NEW_STATE=yes", "K3S_CLUSTER_REPLACE=mgmt-control-01", env=workstation)
         assert bad.returncode != 0 and "K3S_CLUSTER_REPLACE" in bad.stderr
         make(*reviewed, "K3S_CLUSTER_NEW_STATE=yes", "K3S_CLUSTER_REPLACE=k3s-server-01", env=workstation)
-        assert '-replace=proxmox_virtual_environment_vm.node["k3s-server-01"]' in calls()
+        assert '-replace=module.node["k3s-server-01"].proxmox_virtual_environment_vm.this' in calls()
 
         assert "K3S_CLUSTER_APPLY_APPROVED" in make("k3s-cluster-apply").stderr
         assert "K3S_CLUSTER_PLAN_SHA256" in make("k3s-cluster-apply", "K3S_CLUSTER_APPLY_APPROVED=yes").stderr

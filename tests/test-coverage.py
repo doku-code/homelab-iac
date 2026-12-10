@@ -48,6 +48,8 @@ MAKEFILES = ("Makefile", "services/windmill/targets.mk")
 EXCEPTIONS = {
     "chart_render.py": "a helper the chart tests import (helm template with the SKIPPED convention), not a test; it "
                        "runs inside each test that imports it",
+    "vm_module.py": "a helper the VM root tests import (which doku-tofu-modules module a root's VM comes from), not a "
+                    "test; it runs inside each test that imports it",
 }
 STEP_PYTHON = re.compile(r'^(?:\.venv/bin/python3?|python3?|"\$MERGE_GATE_CONTROLLER_PYTHON"|\$MERGE_GATE_CONTROLLER_PYTHON)$')
 RECIPE_PYTHON = re.compile(r"^(?:\$MAKEVAR_[A-Z_]*VENV/bin/python3?|python3?)$")  # $(VENV), or another $(..._VENV)

@@ -26,68 +26,58 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_vm" "node" {
-  for_each            = var.nodes
-  node_name           = each.value.node
-  vm_id               = each.value.vm_id
-  name                = each.key
-  description         = "k3s ${each.value.role} (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk."
-  tags                = ["terraform", "k3s", "k3s-${each.value.role}"]
-  started             = true
-  on_boot             = true
-  reboot_after_update = false
-  machine             = "q35"
-  scsi_hardware       = "virtio-scsi-single"
-  boot_order          = ["scsi0"]
-  agent {
-    enabled = true
-    # The Debian generic cloud image has no guest agent until Ansible installs it: wait briefly, not 15 min.
-    timeout = "2m"
+# doku-tofu-modules v1.3.0 (WP #353). headless-vm-disposable: like before, no prevent_destroy (the nodes are cattle,
+# rebuilt with `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>`). Every input below renders what the former inline
+# resource set, per node (CPU type, NIC queues and firewall, datastore), so the plan shows only the moves.
+module "node" {
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  for_each = var.nodes
+
+  profile = {
+    node           = each.value.node
+    vm_id          = each.value.vm_id
+    name           = each.key
+    disk_datastore = coalesce(each.value.disk_datastore, var.disk_datastore)
+    bridge         = var.bridge
+    ipv4           = each.value.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = each.value.cores
+    memory         = each.value.memory
+    disk_gb        = each.value.disk_gb
   }
-  cpu {
-    cores = each.value.cores
-    type  = each.value.cpu_type
-  }
-  memory {
-    dedicated = each.value.memory
-  }
-  disk {
-    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
-    interface    = "scsi0"
-    import_from  = proxmox_download_file.debian[each.value.node].id
-    size         = each.value.disk_gb
-    discard      = "on"
-    ssd          = true
-    iothread     = true
-  }
-  network_device {
-    bridge   = var.bridge
-    model    = "virtio"
-    firewall = each.value.nic_firewall
-    queues   = each.value.nic_queues
-  }
-  initialization {
-    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
-    ip_config {
-      ipv4 {
-        address = each.value.ipv4
-        gateway = var.gateway
-      }
-    }
-    dns {
-      servers = var.dns_servers
-    }
-    user_account {
-      username = var.admin_username
-      keys     = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    type = "l26"
-  }
-  lifecycle {
-    # The image is only read when the VM is created. A VM moved to another node (live migration) must not be
-    # touched because its image copy now comes from that node.
-    ignore_changes = [started, disk[0].import_from]
-  }
+  image_id       = proxmox_download_file.debian[each.value.node].id
+  ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  username       = var.admin_username
+  tags           = ["k3s", "k3s-${each.value.role}"]
+  description    = "k3s ${each.value.role} (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk."
+  started        = true
+  on_boot        = true
+  # The Debian generic cloud image has no guest agent until Ansible installs it: wait briefly, not 15 min.
+  agent_timeout    = "2m"
+  cpu_type         = each.value.cpu_type
+  disk_discard     = "on"
+  disk_ssd         = true
+  disk_iothread    = true
+  network_firewall = each.value.nic_firewall
+  network_queues   = each.value.nic_queues
+}
+
+# One block per node of terraform.tfvars (moved cannot iterate). A block whose address is not in the state is
+# ignored. A node missing here leaves its old address an orphan: the plan deletes it and creates the module's address.
+# The guard is the no-change proof before the merge (scripts/tofu-plan-policy.py --no-change), which refuses any create
+# or delete.
+moved {
+  from = proxmox_virtual_environment_vm.node["k3s-server-01"]
+  to   = module.node["k3s-server-01"].proxmox_virtual_environment_vm.this
+}
+
+moved {
+  from = proxmox_virtual_environment_vm.node["k3s-server-02"]
+  to   = module.node["k3s-server-02"].proxmox_virtual_environment_vm.this
+}
+
+moved {
+  from = proxmox_virtual_environment_vm.node["k3s-server-03"]
+  to   = module.node["k3s-server-03"].proxmox_virtual_environment_vm.this
 }

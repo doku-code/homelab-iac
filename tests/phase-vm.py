@@ -9,6 +9,10 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_protected_vm  # noqa: E402
+
 ROLE = ROOT / "ansible/roles/phase_console"
 SECRETS = {"phase_secret_key": "k" * 64, "phase_server_secret": "s" * 64, "phase_redis_password": "r" * 32, "phase_database_password": "d" * 32}
 
@@ -92,6 +96,8 @@ def main():
         hidden = ("PHASE_SECRET_KEY", "PHASE_SERVER_SECRET", "PHASE_REDIS_PASSWORD", "PG_APP_PHASE_PASSWORD")
         return subprocess.run(["make", *args], cwd=ROOT, capture_output=True, text=True,
                               env={k: v for k, v in {**os.environ, **(env or {})}.items() if k not in hidden or env})
+    # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
+    assert_protected_vm(ROOT / "terraform/stacks/phase", "phase", "the VM holds the secret store")
     for target, variable in (("phase-plan", "PHASE_ALLOCATION_REVIEWED"), ("phase-apply", "PHASE_APPLY_APPROVED"), ("phase-configure", "PHASE_CONFIGURE_APPROVED")):
         refused = make(target)
         assert refused.returncode != 0 and variable in refused.stderr, target

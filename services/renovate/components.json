@@ -696,7 +696,7 @@
    ],
    "desired": "13.0.0",
    "files": [
-    "ansible/roles/forgejo_runner/defaults/main.yml"
+    "ansible/vars/forgejo-runner.yml"
    ],
    "id": "forgejo-runner-ci-runner",
    "image": null,
@@ -756,7 +756,7 @@
    "deps": [],
    "desired": "1.0.0",
    "files": [
-    "ansible/roles/forgejo_runner/defaults/main.yml"
+    "ansible/vars/forgejo-runner-ct301.yml"
    ],
    "id": "ci-runner-images-labels-homelab-iac-forgejo-theme",
    "image": null,
@@ -770,7 +770,7 @@
    "deps": [],
    "desired": "1.0.3",
    "files": [
-    "ansible/roles/forgejo_runner/defaults/main.yml"
+    "ansible/vars/forgejo-runner-ct301.yml"
    ],
    "id": "ci-runner-image-label-cem",
    "image": null,
@@ -1029,7 +1029,7 @@
   {
    "app": null,
    "class": null,
-   "component": "bpg/proxmox provider (15 OpenTofu roots)",
+   "component": "bpg/proxmox provider (8 OpenTofu roots)",
    "constraint": true,
    "deps": [
     "proxmox"
@@ -1037,45 +1037,45 @@
    "desired": "0.112.0",
    "files": [
     "terraform/stacks/k3s/versions.tf",
-    "terraform/stacks/authentik/versions.tf",
     "terraform/stacks/ci-disposable/versions.tf",
-    "terraform/stacks/dns/versions.tf",
     "terraform/stacks/edge/versions.tf",
     "terraform/stacks/home-assistant/versions.tf",
-    "terraform/stacks/k3s/versions.tf",
     "terraform/stacks/media/versions.tf",
-    "terraform/stacks/observability/versions.tf",
-    "terraform/stacks/phase/versions.tf",
-    "terraform/stacks/postgresql/versions.tf",
     "terraform/stacks/pve-management-control/versions.tf",
     "terraform/stacks/pve-media/versions.tf",
     "terraform/stacks/pve-media-storage/versions.tf",
-    "terraform/stacks/storage/versions.tf",
     "terraform/stacks/vaultwarden/versions.tf"
    ],
-   "id": "bpg-proxmox-provider-15-opentofu-roots",
+   "id": "bpg-proxmox-provider-8-opentofu-roots",
    "image": null,
    "risk": "ordinary"
   },
   {
    "app": null,
    "class": "missing coverage",
-   "component": "doku-tofu-modules (headless-vm; ci-runner, ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider",
+   "component": "doku-tofu-modules (headless-vm; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, k3s, observability, phase, postgresql, storage, validation-guest) and its provider",
    "constraint": false,
    "deps": [
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
     "proxmox"
    ],
-   "desired": "v1.2.0",
+   "desired": "v1.3.0",
    "files": [
     "terraform/stacks/deploy-runner/main.tf",
+    "terraform/stacks/authentik/*.tf",
     "terraform/stacks/ci-runner/*.tf",
     "terraform/stacks/ci-runner-pool/*.tf",
     "terraform/stacks/disposable-vm/*.tf",
+    "terraform/stacks/dns/*.tf",
+    "terraform/stacks/k3s/*.tf",
+    "terraform/stacks/observability/*.tf",
+    "terraform/stacks/phase/*.tf",
+    "terraform/stacks/postgresql/*.tf",
+    "terraform/stacks/storage/*.tf",
     "terraform/stacks/deploy-runner/versions.tf",
     "terraform/stacks/validation-guest/*.tf"
    ],
-   "id": "doku-tofu-modules-headless-vm-ci-runner-ci-runner-pool-deplo",
+   "id": "doku-tofu-modules-headless-vm-authentik-ci-runner-ci-runner",
    "image": null,
    "risk": "ordinary"
   },
@@ -1270,9 +1270,9 @@
    "component": "doku-infra collection (ours)",
    "constraint": false,
    "deps": [
-    "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz"
+    "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.2.0/doku-infra-0.2.0.tar.gz"
    ],
-   "desired": "0.1.0",
+   "desired": "0.2.0",
    "files": [
     "ansible/requirements.yml"
    ],

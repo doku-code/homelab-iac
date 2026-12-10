@@ -22,7 +22,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
-ROLE = ROOT / "ansible/roles/internal_resolvers"
+ROLE = ROOT / "ansible/collections/ansible_collections/doku/infra/roles/internal_resolvers"
+INPUTS = ROOT / "ansible/vars/internal-resolvers.yml"
 PLAYBOOKS = ROOT / "ansible/playbooks"
 ANSIBLE = str(ROOT / ".venv/bin/ansible-playbook")
 PAIR = ["192.168.0.70", "192.168.0.71"]
@@ -101,20 +102,20 @@ def roots():
         roles = roles_of(playbook) if playbook else []
         if kind == "vm":
             assert set(PAIR) <= set(mixed[root]), root
-            assert roles.index("internal_resolvers") == roles.index("doku.infra.headless_baseline") + 1, \
+            assert roles.index("doku.infra.internal_resolvers") == roles.index("doku.infra.headless_baseline") + 1, \
                 f"{playbook}: the resolvers right after the baseline, so a new guest is born with them"
         else:
-            assert "internal_resolvers" not in roles, f"{playbook}: {root} runs no systemd-networkd ({kind})"
+            assert "doku.infra.internal_resolvers" not in roles, f"{playbook}: {root} runs no systemd-networkd ({kind})"
     # The DNS guests ask public resolvers only, so they never depend on themselves; their playbook leaves them alone.
-    assert default_lists("dns") == [["9.9.9.9", "1.1.1.1"]] and "internal_resolvers" not in roles_of("configure-dns.yml")
+    assert default_lists("dns") == [["9.9.9.9", "1.1.1.1"]] and "doku.infra.internal_resolvers" not in roles_of("configure-dns.yml")
     (play,) = yaml.safe_load((PLAYBOOKS / "configure-resolver.yml").read_text())
-    assert play["hosts"] == "observability:phase:authentik:disposable" and play["roles"] == ["internal_resolvers"] and play["become"] is True
+    assert play["hosts"] == "observability:phase:authentik:disposable" and play["roles"] == ["doku.infra.internal_resolvers"] and play["become"] is True
     assert not (ROOT / "ansible/roles/resolver_routing").exists(), "option (b)'s role is gone"
     return mixed
 
 
 def defaults_and_template():
-    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    defaults = {**yaml.safe_load((ROLE / "defaults/main.yml").read_text()), **yaml.safe_load(INPUTS.read_text())}
     assert defaults["internal_resolvers_servers"] == PAIR, "the pair only: no shared address, no public resolver"
     assert defaults["internal_resolvers_network_dir"] == "/etc/systemd/network" and defaults["internal_resolvers_owner"] == "root"
     handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
@@ -123,7 +124,7 @@ def defaults_and_template():
     names = [t["name"] for t in tasks] + [t["name"] for t in tasks[-1]["block"]]
     # Every check before the first change (review finding 4).
     first_change = names.index("Create the drop-in directory")
-    for check in ("Refuse a DNS guest, a guest that is one of the servers, and a public server in the list",
+    for check in ("Refuse an excluded host, a host that is one of the servers, and a public server in the list",
                   "Refuse anything but one interface with a default route", "Refuse a link that no .network file configures",
                   "Refuse a link configured by DHCPv4"):
         assert names.index(check) < first_change, check
@@ -136,14 +137,15 @@ def ansible(base, task_vars=None, check=False, host="guest", host_vars=None, exp
                          "children": {"dns": {"hosts": {"dns-01": {"ansible_connection": "local", "ansible_host": "192.168.0.70",
                                                                    "ansible_python_interpreter": str(ROOT / ".venv/bin/python")}}}}}}
     (base / "inventory.json").write_text(json.dumps(inventory))
-    (base / "play.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "roles": ["internal_resolvers"]}]))
+    (base / "play.yml").write_text(yaml.safe_dump([{"hosts": host, "gather_facts": False, "vars_files": [str(INPUTS)],
+                                               "roles": ["doku.infra.internal_resolvers"]}]))
     (base / "vars.json").write_text(json.dumps({"internal_resolvers_network_dir": str(base / "network"),
                                                 "internal_resolvers_wait_retries": 4, "internal_resolvers_wait_delay": 0,
                                                 "internal_resolvers_owner": os.getuid() and __import__("pwd").getpwuid(os.getuid()).pw_name or "root",
                                                 **(task_vars or {})}))
     args = [ANSIBLE, "-i", str(base / "inventory.json"), str(base / "play.yml"), "-e", f"@{base / 'vars.json'}"] + (["--check", "--diff"] if check else [])
     result = subprocess.run(args, capture_output=True, text=True, cwd=ROOT,
-                            env={**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_ROLES_PATH": str(ROOT / "ansible/roles"),
+                            env={**os.environ, "ANSIBLE_NOCOLOR": "1",
                                  "PATH": f"{base / 'bin'}:{os.environ['PATH']}", "STUB": str(base)})
     output = result.stdout + result.stderr
     assert (result.returncode == 0) == expect_ok, output[-2500:]
@@ -256,7 +258,7 @@ def end_to_end():
         with tempfile.TemporaryDirectory() as d:
             base = guest(d)
             output, _ = ansible(base, expect_ok=False, **kwargs)
-            assert "never on a DNS guest" in output and not [c for c in log(base) if c != "ip link"], kwargs
+            assert "never on a host of a group in internal_resolvers_excluded_groups" in output and not [c for c in log(base) if c != "ip link"], kwargs
 
     # Every case has its own stub guest in its own directory: they run side by side.
     cases = [check_mode_on_a_fresh_guest, for_real_then_idempotent, without_networkd, two_default_routes]

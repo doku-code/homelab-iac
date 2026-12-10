@@ -15,6 +15,10 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_protected_vm  # noqa: E402
+
 DIR = ROOT / "services/authentik"
 ROLE = ROOT / "ansible/roles/authentik"
 HOST = "auth.doku-lab.net"
@@ -529,6 +533,8 @@ def tools():
 
 
 def main():
+    # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
+    assert_protected_vm(ROOT / "terraform/stacks/authentik", "identity", "the VM holds the identity provider")
     role()
     access_database_and_make()
     blueprints()

@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-09
 tags: [guide, dns, observability, reliability]
 topics: [dns, systemd-resolved, systemd-networkd, resolver, probes]
 related: [ADR-026, ADR-020, REF-systemd-resolved-257-server-switching-and-routing-domains, TASK-091]
-source_paths: [ansible/roles/internal_resolvers, ansible/playbooks/configure-resolver.yml, ansible/roles/alloy_agent, ansible/roles/observability, services/observability/alerts.yml]
+source_paths: [ansible/vars/internal-resolvers.yml, ansible/playbooks/configure-resolver.yml, ansible/roles/alloy_agent, ansible/roles/observability, services/observability/alerts.yml]
 ---
 
 # Name resolution on guests
@@ -114,7 +114,7 @@ answer would be.
 
 ### The VMs' link lists the internal pair alone
 
-`ansible/roles/internal_resolvers`, in this order, nothing changed before the last check passes:
+The role `doku.infra.internal_resolvers` (inputs: `ansible/vars/internal-resolvers.yml`), in this order, nothing changed before the last check passes:
 
 1. Refuses a DNS guest (group `dns`, or `ansible_host` among the servers) and a public address in its list.
 2. Skips a guest where `systemd-networkd` is not active (containers): reported, nothing written.
