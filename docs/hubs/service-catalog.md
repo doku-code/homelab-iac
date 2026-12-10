@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Service catalog
 
-> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
+> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [db5fda57618b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/db5fda57618b5d0ecff1a7cac4d253add61f7639/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -34,7 +34,7 @@ on <https://argocd.doku-lab.net>.
 | [ingress](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/ingress/) |  | `cert-manager` | cert-manager v1.21.3 |  |  |
 | [monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/observability/) |  | `monitoring` | kube-state-metrics 9.1.1, alloy 1.16.0 |  |  |
 | [netbox](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/netbox/) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
-| [openproject](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/) | <https://openproject.doku-lab.net>, <https://s3.doku-lab.net> | `openproject` | openproject 15.0.0 | its own | shared PostgreSQL |
+| [openproject](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/) | <https://openproject.doku-lab.net>, <https://s3.doku-lab.net> | `openproject` | openproject 15.0.0 | Authentik identity over LDAP | shared PostgreSQL |
 | [renovate](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/) |  | `renovate` | manifests of this repository |  |  |
 | [scheduling](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/scheduling/) |  | `kube-system` | manifests of this repository |  |  |
 | [storage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/storage/) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
