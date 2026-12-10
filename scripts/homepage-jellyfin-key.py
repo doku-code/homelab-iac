@@ -4,10 +4,12 @@
 Never prints anything else of the key. Jellyfin's keys are not scoped: this one can do what an administrator
 can, so it lives only in the secret store and in the dashboard's Secret.
 Environment: JELLYFIN_URL, MEDIA_ADMIN_USER, MEDIA_ADMIN_PASSWORD (store path /media)."""
-import json
 import os
 import sys
-import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 URL = os.environ.get("JELLYFIN_URL", "http://192.168.0.81:8096").rstrip("/")
 CLIENT = 'MediaBrowser Client="homelab-iac", Device="workstation", DeviceId="homelab-iac-homepage-key", Version="1"'
@@ -15,13 +17,12 @@ APP = "homepage"
 
 
 def call(method, path, body=None, token=None):
-    headers = {"Authorization": CLIENT + (f', Token="{token}"' if token else ""), "Accept": "application/json"}
-    data = None
-    if body is not None:
-        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
-    with urllib.request.urlopen(urllib.request.Request(URL + path, data=data, headers=headers, method=method), timeout=20) as answer:
-        text = answer.read()
-    return json.loads(text) if text else None
+    try:
+        answer = http_json.request(method, URL + path, body=body, auth=CLIENT + (f', Token="{token}"' if token else ""),
+                                   timeout=20)
+    except http_json.RedirectRefused as error:
+        sys.exit(f"jellyfin: {method} {path.split('?')[0]}: {error.reason}")
+    return answer.ok(URL + path).json(invalid="raise")
 
 
 def key_of(token):

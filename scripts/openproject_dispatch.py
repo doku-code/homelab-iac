@@ -69,18 +69,16 @@ wait also 5, no event.
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
-import fcntl
 import json
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
 import yaml
 
+import local_state
 import openproject_api as op
 import openproject_cycle as cy
 import openproject_ready as rd
@@ -390,38 +388,15 @@ WAKE_KINDS = tuple(s.lower() for s in WAKE_STATUSES)
 
 
 def save_state(path: Path, state: dict, notes: list):
-    tmp = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
-                                         delete=False) as handle:
-            tmp = handle.name
-            json.dump({"format": STATE_FORMAT, **state}, handle, indent=1, sort_keys=True)
-            handle.write("\n")
-        os.replace(tmp, path)
-        tmp = None
+        local_state.write_json_atomic(path, {"format": STATE_FORMAT, **state})
     except OSError as error:
         notes.append(f"state {path.name}: not saved ({type(error).__name__})")
-    finally:
-        if tmp:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
 
 
-@contextlib.contextmanager
 def locked(path: Path):
     """Yields True while this run holds the lock (beside the state file), False at once when another run holds it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_name(LOCK_NAME), "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    return local_state.exclusive(path.with_name(LOCK_NAME))
 
 
 # -- reading ----------------------------------------------------------------------------------------------------------
@@ -443,24 +418,17 @@ def check_pool(client: op.Client, config: dict, pool: int):
 def pool_work(client: op.Client, pool: int, status_ids: list[int]) -> list[dict]:
     """The one work-package query: assignee the pool account, the actionable statuses, bounded (API v3 on 18.0.1 refuses
     `select` here, so the full representation, read for ids and links only). A short page while `total` says more
-    remain, or more than the bound: refused (the run acts on nothing)."""
+    remain, an answer without its total, or more than the bound: refused (the run acts on nothing;
+    openproject_api.whole)."""
     filters = [{"assignee": {"operator": "=", "values": [str(pool)]}},
                {"status": {"operator": "=", "values": [str(s) for s in status_ids]}}]
-    found = []
-    for offset in range(1, MAX_PAGES + 1):
-        page = client.get("work_packages", {"sortBy": [["id", "asc"]], "filters": filters, "pageSize": PAGE_SIZE,
-                                            "offset": offset}) or {}
-        elements = (page.get("_embedded") or {}).get("elements") or []
-        found += elements
-        total = page.get("total")
-        # without a total, a full page may have a successor: never taken as complete
-        more = len(found) < total if isinstance(total, int) else len(elements) == PAGE_SIZE
-        if len(elements) < PAGE_SIZE and more:
-            raise rd.Refused(f"work packages: a page of {len(elements)} where {PAGE_SIZE} were asked, "
-                             f"{len(found)} of {total} read: nothing done")
-        if not elements or len(elements) < PAGE_SIZE or not more:
-            return found
-    raise rd.Refused(f"work packages: more than {MAX_PAGES * PAGE_SIZE} assigned to the pool: nothing done")
+    try:
+        return op.whole(lambda page: client.get("work_packages", {"sortBy": [["id", "asc"]], "filters": filters, **page}),
+                        "work packages", page_size=PAGE_SIZE, max_pages=MAX_PAGES)
+    except op.Incomplete as error:
+        if error.kind == "bound":
+            raise rd.Refused(f"work packages: more than {MAX_PAGES * PAGE_SIZE} assigned to the pool: nothing done") from None
+        raise rd.Refused(f"{error}: nothing done") from None
 
 
 def changed_to(activity: dict) -> str | None:

@@ -15,7 +15,7 @@ A tool acts as the account whose token is sent: the role decides what it may do.
 - Bounds: every request has a socket timeout; an answer is read up to MAX_BYTES, and the reading stops once
   DEADLINE seconds have passed (checked between reads, each of which may wait up to the socket timeout: the bound is
   DEADLINE plus one timeout). No request is retried (a tool call may write) and no redirect is followed for POST
-  (openproject_api.SafeRedirects).
+  (scripts/http_json.py, through openproject_api).
 - `call(tool, arguments, refusal_codes)` returns an Outcome: `ok` with the tool's structured result, `refused`, or
   `unclassified` (never a pass; the reason is named). Only two answers are a refusal:
   - a tool result whose content is exactly `{"error": "<message>"}` with `isError` false: what every OpenProject 18.0.1

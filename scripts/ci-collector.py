@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import fcntl
 import http.client
 import importlib.util
 import json
@@ -47,10 +46,12 @@ import re
 import statistics
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import local_state  # noqa: E402 - the scripts' state files and locks (scripts/local_state.py)
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 FORGEJO = "https://git.doku-lab.net"
@@ -128,46 +129,29 @@ class ApiError(Exception):
     pass
 
 
-class RedirectRefused(Exception):
-    pass
-
-
 # --- reading ---------------------------------------------------------------------------------------------------------
-
-class _Redirects(urllib.request.HTTPRedirectHandler):
-    """An authenticated request follows a redirect only to https on the same host; its token is an unredirected
-    header, so even then it is not sent again."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if "Authorization" in req.unredirected_hdrs:
-            old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-            if new.scheme != "https" or new.netloc != old.netloc:
-                fp.close()  # the 30x answer is not read further
-                raise RedirectRefused(f"HTTP {code} to {new.scheme}://{new.netloc}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
 
 class Api:
     """GET against Forgejo's API; (status, JSON). The token goes only to FORGEJO and only when asked for."""
 
     def __init__(self, base: str, token: str | None, timeout: float = 20.0, handlers=()):
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
-        self.opener = urllib.request.build_opener(_Redirects, *handlers)
+        # The scripts' redirect rule (scripts/http_json.py): same origin only, a GET; the token is an unredirected
+        # header, so even then it is not sent again.
+        self.opener = http_json.opener("same-origin", handlers=handlers)
 
     def get(self, path: str, authenticated: bool = False):
-        request = urllib.request.Request(self.base + "/api/v1" + path,
-                                         headers={"Accept": "application/json", "User-Agent": "homelab-ci-collector"})
-        if authenticated:
-            if not self.token or self.base != FORGEJO:
-                raise ApiError("no token for this repository (CI_COLLECTOR_TOKEN, sent to git.doku-lab.net only)")
-            request.add_unredirected_header("Authorization", "token " + self.token)
+        if authenticated and (not self.token or self.base != FORGEJO):
+            raise ApiError("no token for this repository (CI_COLLECTOR_TOKEN, sent to git.doku-lab.net only)")
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
-                return response.status, json.loads(response.read() or b"null")
-        except urllib.error.HTTPError as error:
-            return error.code, None
-        except RedirectRefused as error:
-            raise ApiError(f"{path}: redirect refused ({error}); the token was not sent there") from None
+            answer = http_json.request("GET", self.base + "/api/v1" + path, via=self.opener, timeout=self.timeout,
+                                       headers={"User-Agent": "homelab-ci-collector"},
+                                       auth="token " + self.token if authenticated else None)
+            if answer.status >= 400:
+                return answer.status, None
+            return answer.status, answer.json(invalid="raise")
+        except http_json.RedirectRefused as error:
+            raise ApiError(f"{path}: redirect refused (HTTP {error.code} to {error.target}); the token was not sent there") from None
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(f"{path}: {type(error).__name__}") from None
 
@@ -533,10 +517,7 @@ def load_json(path: Path, default):
 
 
 def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    local_state.write_json_atomic(path, data)
 
 
 def load_pusher():
@@ -552,8 +533,8 @@ def reset_rollup_cache(import_url: str, timeout: float = 10.0) -> str:
         return "skipped: the import URL does not end in " + IMPORT_SUFFIX
     url = import_url[: -len(IMPORT_SUFFIX)] + RESET_ROLLUP_CACHE_PATH
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 - the configured VictoriaMetrics
-            return f"done (HTTP {response.status})"
+        answer = http_json.request("GET", url, accept=None, timeout=timeout).ok(url)   # the configured VictoriaMetrics
+        return f"done (HTTP {answer.status})"
     except Exception as error:  # noqa: BLE001 - never fails the run
         return f"failed ({type(error).__name__})"
 
@@ -572,11 +553,8 @@ def run(args, api=None, push=None, now=None, reset=reset_rollup_cache) -> int:
         if not result["rows"]:
             print(f"ci-collector: no workflow has {BASELINE_MIN + 1} successful runs in the state yet")
         return 0
-    local.mkdir(parents=True, exist_ok=True)
-    with open(local / "lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with local_state.exclusive(local / "lock") as held:
+        if not held:
             print("ci-collector: another collection is running (lock held); nothing done")
             return 0
         state = load_json(local / "state.json", {})  # read again under the lock

@@ -168,7 +168,7 @@ def test_incomplete_writes_nothing():
     assert out.rstrip().endswith("nothing written") and written(tmp) == []
     # A work package created between two pages: the total moves, the run stops.
     fake, _, _ = world()
-    fake.max_page_size = 2
+    saved, ex.PAGE_SIZE = ex.PAGE_SIZE, 2   # pages of two, so the work packages take several
 
     def moving(method, url, headers, body, timeout):
         answer = fake(method, url, headers, body, timeout)
@@ -177,13 +177,17 @@ def test_incomplete_writes_nothing():
         return answer
     client = text_guard.GuardedClient(st.URL, token_env="OPENPROJECT_LEAD_TOKEN", transport=moving,
                                       token="PLACEHOLDER-LEAD-TOKEN-0123456789", sleep=lambda s: None)
-    code, out = export(client, tmp)
+    try:
+        code, out = export(client, tmp)
+    finally:
+        ex.PAGE_SIZE = saved
     assert code == 1 and "incomplete: work_packages: the total changed from" in out and written(tmp) == [], out
-    # A capped page size alone is no fault: offsets are pages, every page is read up to the total.
+    # A server that caps the page size below what was asked: refused like every other tool's short page
+    # (openproject_api.whole, #362: the strictest of the four readers' rules), nothing written.
     fake, clients, _ = world()
     fake.max_page_size = 2
     code, out = export(clients["lead"], tmp)
-    assert code == 0, out
+    assert code == 1 and "a page of 2 where 100 were asked" in out and written(tmp) == [], out
 
 
 def test_refusals():

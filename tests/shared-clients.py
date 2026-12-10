@@ -234,11 +234,65 @@ def one_address():
     assert "job_metrics.VICTORIAMETRICS_URL" in (ROOT / "scripts/disposable-vm.py").read_text()
 
 
+# State files and run locks (#362, inventory L1): scripts/local_state.py, and these files that keep their own for a
+# stated reason. A new script that writes a record by rename or takes an flock uses the module.
+STATE_OUTSIDE = {
+    "merge-gate-report.py": "a merge-gate file: the gate copies its files into a trusted directory (#362 limitations)",
+    "secrets.py": "the secret-store entry point, outside #362",
+}
+STATE_CODE = re.compile(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(|NamedTemporaryFile\(")
+
+
+def one_state_module():
+    holders = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if STATE_CODE.search(p.read_text()))
+    assert holders == sorted(["local_state.py", *STATE_OUTSIDE]), (
+        f"a private atomic write or flock outside scripts/local_state.py: {holders}")
+    for name in ("openproject_cycle.py", "openproject_dispatch.py", "ci-collector.py", "pbs-proxmox.py", "disposable-vm.py"):
+        assert "local_state." in (ROOT / "scripts" / name).read_text(), f"{name} uses scripts/local_state.py"
+
+
+# HTTP (#362, inventory H1, H2, R1): scripts/http_json.py holds the one redirect rule and the one redaction of a value
+# in its JSON-escaped forms; these scripts send through it.
+HTTP_CALLERS = ("authentik-admin.py", "windmill-admin.py", "forgejo-external-wiki.py", "media-connect.py", "wiki-admin.py",
+                "garage-buckets.py", "ci-collector.py", "sdk-release-upload.py", "netbox-sync.py", "sso-check.py",
+                "home-assistant-config.py", "homepage-jellyfin-key.py")
+REDIRECT_RULES = ("sso-check.py", "openproject_web.py", "garage-selftest.py", "forgejo-external-wiki.py",
+                  "sdk-release-upload.py", "ci-collector.py", "openproject_api.py")
+REDACTIONS = ("media-connect.py", "sdk-release-upload.py", "wiki-browser-check.py")
+JSON_ESCAPED = re.compile(r"json\.dumps\([^()]*\)\[1:-1\]")
+
+
+def one_http_module():
+    scripts = {p.name: p.read_text() for p in (ROOT / "scripts").glob("*.py")}
+    rules = sorted(name for name, text in scripts.items() if "HTTPRedirectHandler" in text)
+    assert rules == ["http_json.py"], f"a redirect handler outside scripts/http_json.py: {rules}"
+    escaped = sorted(name for name, text in scripts.items() if JSON_ESCAPED.search(text))
+    assert escaped == ["http_json.py"], f"a JSON-escaped redaction outside scripts/http_json.py: {escaped}"
+    for name in sorted({*HTTP_CALLERS, *REDIRECT_RULES, *REDACTIONS}):
+        assert "http_json." in scripts[name], f"{name} uses scripts/http_json.py"
+    for name in HTTP_CALLERS:
+        assert not re.search(r"urllib\.request\.Request\(|urlopen\(", scripts[name]), f"{name}: a request beside scripts/http_json.py"
+
+
+def one_truenas_session():
+    """TrueNAS (#362, inventory T1): the exporter's session and the job wait live in scripts/truenas_session.py."""
+    scripts = {p.name: p.read_text() for p in (ROOT / "scripts").glob("*.py")}
+    loaders = sorted(name for name, text in scripts.items() if "spec_from_file_location(\"truenas_exporter\"" in text)
+    assert loaders == ["truenas_session.py"], f"the exporter's client loaded outside scripts/truenas_session.py: {loaders}"
+    waits = sorted(name for name, text in scripts.items() if '"core.get_jobs"' in text)
+    assert waits == ["truenas_session.py"], f"a TrueNAS job wait outside scripts/truenas_session.py: {waits}"
+    for name in ("truenas-apps.py", "truenas-storage.py", "truenas-vms.py"):
+        assert "truenas_session.connect(die)" in scripts[name], f"{name} connects through scripts/truenas_session.py"
+
+
 def main():
     reader_offline()
     callers_offline()
     metrics_offline()
     one_address()
+    one_state_module()
+    one_http_module()
+    one_truenas_session()
     # From here on loopback HTTP servers.
     if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
         print("SKIPPED HTTP cases against loopback servers: no loopback in the merge gate's steps unit (CI runs it)")

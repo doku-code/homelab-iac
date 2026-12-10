@@ -19,6 +19,8 @@ from pathlib import Path
 
 import yaml
 
+import openproject_api as op
+
 ROOT = Path(__file__).resolve().parent.parent
 PATH = ROOT / "services/openproject/structure.yaml"
 FORMAT = "homelab-iac-openproject-structure/1"
@@ -48,6 +50,19 @@ OPERATORS = ("=", "!", "*", "!*", "o", "c", "~", "!~", ">t-", "<t-", "t-", "w", 
 SORT_KEYS = ("id", "priority", "updatedAt", "createdAt", "status", "subject", "type", "project", "assignee")
 FORGEJO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/([a-z0-9][a-z0-9._-]{0,62})$")
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+
+
+# The environment variables that hold an OpenProject token, by account: the tools may use these and no other
+# (openproject_api.Client checks only a name's form; which accounts exist is this program's policy).
+TOKEN_ENVS = {"admin": "OPENPROJECT_ADMIN_TOKEN", "lead": "OPENPROJECT_LEAD_TOKEN",
+              "worker": "OPENPROJECT_WORKER_TOKEN", "reader": "OPENPROJECT_READER_TOKEN"}
+
+
+def client(token_env: str, **kwargs) -> op.Client:
+    """An API client with one of TOKEN_ENVS' tokens; any other variable is refused before the environment is read."""
+    if token_env not in TOKEN_ENVS.values():
+        raise op.OpenProjectError("CONFIG", "token", None, detail=f"unknown token variable {token_env!r}")
+    return op.Client(token_env=token_env, **kwargs)
 
 
 class ConfigError(ValueError):

@@ -10,13 +10,15 @@ stops at "needs a second factor", which is then the expected result. Credentials
 (AUTHENTIK_BOOTSTRAP_PASSWORD, store path /authentik) and are never printed. Nothing is changed anywhere, apart
 from what a first sign-in does by itself: the application creates its record of the person.
 """
-import http.cookiejar
 import json
 import os
 import sys
-import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 AUTHENTIK = os.environ.get("AUTHENTIK_URL", "https://auth.doku-lab.net")
 USER = "akadmin"
@@ -27,30 +29,16 @@ class Stop(Exception):
     pass
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class Browser:
-    """Cookies and redirects handled by hand, so every hop can be inspected."""
+    """Cookies and redirects handled by hand, so every hop can be inspected (scripts/http_json.py, redirects "never")."""
 
     def __init__(self):
-        self.jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(self.jar))
+        self.opener = http_json.opener("never", cookies=True)
+        self.jar = next(h.cookiejar for h in self.opener.handlers if isinstance(h, urllib.request.HTTPCookieProcessor))
 
     def request(self, method, url, body=None, headers=None, form=None):
-        data = None if body is None else json.dumps(body).encode()
-        if form is not None:
-            data = urllib.parse.urlencode(form).encode()
-        request = urllib.request.Request(url, data=data, method=method, headers={"Accept": "application/json", **(headers or {})})
-        if data is not None:
-            request.add_header("Content-Type", "application/x-www-form-urlencoded" if form is not None else "application/json")
-        try:
-            with self.opener.open(request, timeout=60) as response:
-                return response.status, dict(response.headers), response.read().decode(errors="replace")
-        except urllib.error.HTTPError as error:
-            return error.code, dict(error.headers), error.read().decode(errors="replace")
+        answer = http_json.request(method, url, body=body, form=form, headers=headers, via=self.opener)
+        return answer.status, answer.headers, answer.body.decode(errors="replace")
 
     def cookie(self, name):
         return next((c.value for c in self.jar if c.name == name), None)

@@ -358,8 +358,10 @@ NETBOX_HTTP = {
 }
 SCANNED = ("scripts", "services", "windmill", "ansible/roles", "ansible/playbooks", "terraform", "modules", "stacks")
 SCANNED_FILES = ("*.py", "*.sh", "*.j2", "*.yml", "*.yaml", "*.mk")  # and the root Makefile
-# Raw HTTP: urllib, http.client, requests and httpx (any verb), curl, and Ansible's uri module.
-HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp\.client\b|^\s*(?:import|from) (?:requests|httpx)\b"
+# Raw HTTP: urllib, the scripts' client over it (scripts/http_json.py), http.client, requests and httpx (any verb),
+# curl, and Ansible's uri module.
+HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp_json\.request\(|\bhttp\.client\b"
+                       r"|^\s*(?:import|from) (?:requests|httpx)\b"
                        r"|\b(?:requests|httpx)\.(?:get|post|put|patch|delete|head|request|Session|Client)\b|\bcurl\s"
                        r"|(?:^|\s)(?:ansible\.builtin\.)?uri:", re.M)
 # A Proxmox API client: the token header, the API path (a uri task or a curl call names it) or the proxmoxer library.

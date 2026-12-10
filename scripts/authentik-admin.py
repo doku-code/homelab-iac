@@ -9,13 +9,15 @@ What Authentik holds is declared in services/authentik/blueprints; this tool cre
 The API token of the first administrator comes from the environment only (AUTHENTIK_BOOTSTRAP_TOKEN, store path
 /authentik) and is never printed.
 """
-import json
 import os
 import sys
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 URL = os.environ.get("AUTHENTIK_URL", "https://auth.doku-lab.net")
 PREFIX = "Homelab - "  # metadata.name of every blueprint of this repository
@@ -27,24 +29,15 @@ def die(message):
 
 
 def call(method, path, token, body=None, expect=(200, 201, 204)):
-    data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(f"{URL}/api/v3{path}", data=data, method=method,
-                                     headers={"Accept": "application/json", "Authorization": f"Bearer {token}"})
-    if data is not None:
-        request.add_header("Content-Type", "application/json")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            status, text = response.status, response.read().decode()
-    except urllib.error.HTTPError as error:
-        status, text = error.code, error.read().decode()
+        answer = http_json.request(method, f"{URL}/api/v3{path}", body=body, auth=f"Bearer {token}")
+    except http_json.RedirectRefused as error:   # an answer, not a passing outage: the script's own failure
+        die(f"{method} {path}: {error.reason}")
     except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
         return None, str(error)
-    if expect is not None and status not in expect:
-        die(f"{method} {path}: HTTP {status} {text[:300]}")
-    try:
-        return status, json.loads(text) if text else None
-    except ValueError:
-        return status, text
+    if expect is not None and answer.status not in expect:
+        die(f"{method} {path}: HTTP {answer.status} {answer.text[:300]}")
+    return answer.status, answer.json()
 
 
 def listing(path, token, **query):
