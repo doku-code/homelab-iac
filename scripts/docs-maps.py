@@ -231,9 +231,14 @@ def blueprints():
     forward = {name.lower() for name in make_list("AUTHENTIK_FORWARD_AUTH")}
     modes = {}
     for path in sorted((ROOT / "services/authentik/blueprints").glob("homelab-*.yaml")):
-        name = path.stem[len("homelab-"):]
-        for url in re.findall(r"meta_launch_url: https://([a-z0-9.-]+)", path.read_text()):
-            modes[url] = "Authentik, in front of the service" if name in forward else "Authentik (OpenID Connect)"
+        name, text = path.stem[len("homelab-"):], path.read_text()
+        for url in re.findall(r"meta_launch_url: https://([a-z0-9.-]+)", text):
+            if name in forward:
+                modes[url] = "Authentik, in front of the service"
+            elif "authentik_providers_ldap.ldapprovider" in text:
+                modes[url] = "Authentik identity over LDAP"
+            else:
+                modes[url] = "Authentik (OpenID Connect)"
     return modes
 
 
@@ -321,6 +326,8 @@ def view_sign_in(page):
             mode = "OpenID Connect client"
         elif name.upper() in forward:
             mode = "Authentik in front of the service (forward auth)"
+        elif "authentik_providers_ldap.ldapprovider" in path.read_text():
+            mode = "LDAP provider and its outpost (the application asks over LDAPS)"
         else:
             mode = "shared: groups, outpost"
         rows.append((link(f"`{path.name}`", path.relative_to(ROOT).as_posix(), page), ", ".join(f"<{u}>" for u in urls), mode))

@@ -22,10 +22,28 @@ authentik_settings:
 # the list has one home. Each one's secret is read from the controller's environment as SSO_<NAME>_CLIENT_SECRET.
 authentik_clients: ""
 # Read from the controller's environment (store paths /authentik and /postgresql), never from Git.
-authentik_secret_names: "{{ ['AUTHENTIK_SECRET_KEY', 'AUTHENTIK_BOOTSTRAP_PASSWORD', 'AUTHENTIK_BOOTSTRAP_TOKEN'] + (authentik_clients.split() | map('regex_replace', '^(.*)$', 'SSO_\\1_CLIENT_SECRET') | list) }}"
+# LDAP_OPENPROJECT_BIND_PASSWORD and LDAP_OUTPOST_TOKEN: the LDAP bind account's password and the LDAP outpost's
+# token, which services/authentik/blueprints/homelab-openproject.yaml reads from the worker's environment.
+authentik_secret_names: "{{ ['AUTHENTIK_SECRET_KEY', 'AUTHENTIK_BOOTSTRAP_PASSWORD', 'AUTHENTIK_BOOTSTRAP_TOKEN', 'LDAP_OPENPROJECT_BIND_PASSWORD', 'LDAP_OUTPOST_TOKEN'] +(authentik_clients.split() | map('regex_replace', '^(.*)$', 'SSO_\\1_CLIENT_SECRET') | list) }}"
 authentik_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_AUTHENTIK_PASSWORD') }}"
 # Who may reach Authentik's port: the edge proxy pair (people, and applications exchanging tokens through
 # https://auth.doku-lab.net), the k3s servers (Traefik's forward authentication and the sign-in paths of the
 # names served in the cluster) and the workstation.
 authentik_lan: 192.168.0.0/24
 authentik_clients_allowed: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
+
+# The LDAP outpost (OpenProject's sign-in): the publisher's image of the same release beside the server, connected
+# with the token of the store (deployed by this role, not by Authentik: there is no Docker socket). LDAPS only (the
+# plain port 3389 is not published), on the same port inside and outside the container so that the firewall's rule
+# names one port; reachable from the k3s nodes only (pods leave their node with the node's address).
+authentik_ldap_port: 6636
+authentik_ldap_clients: [192.168.0.40/29, 192.168.0.48/31]
+# The address OpenProject connects to and the certificate names; the role refuses a VM with another address.
+authentik_ldap_address: 192.168.0.54
+# The key pair is generated on the VM once (ten years) and kept: deleting the two files makes a new one at the next
+# run, after which OpenProject needs the new certificate (make openproject-secrets, then a restart). The certificate is
+# copied to the workstation for that target: public, but not committed (a rebuilt VM has a new one).
+authentik_ldap_certificate_days: 3650
+authentik_ldap_certificate_copy: "{{ playbook_dir }}/../../.local/authentik/openproject-ldap.crt"
+# The images' user (USER 1000 in the publisher's Dockerfiles): the worker reads the key pair as this user.
+authentik_container_uid: 1000

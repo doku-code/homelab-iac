@@ -34,6 +34,7 @@ with a web interface gets its blueprint in the change that deploys it; every ser
 | [`homelab-hubble.yaml`](../../services/authentik/blueprints/homelab-hubble.yaml) | <https://hubble.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-media.yaml`](../../services/authentik/blueprints/homelab-media.yaml) | <https://media.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-netbox.yaml`](../../services/authentik/blueprints/homelab-netbox.yaml) | <https://netbox.doku-lab.net> | OpenID Connect client |
+| [`homelab-openproject.yaml`](../../services/authentik/blueprints/homelab-openproject.yaml) | <https://openproject.doku-lab.net> | LDAP provider and its outpost (the application asks over LDAPS) |
 | [`homelab-outpost.yaml`](../../services/authentik/blueprints/homelab-outpost.yaml) |  | shared: groups, outpost |
 | [`homelab-pbs.yaml`](../../services/authentik/blueprints/homelab-pbs.yaml) | <https://pbs.doku-lab.net> | OpenID Connect client |
 | [`homelab-proxmox.yaml`](../../services/authentik/blueprints/homelab-proxmox.yaml) | <https://pve-management.doku-lab.net> | OpenID Connect client |
@@ -54,7 +55,7 @@ The table lists paths, never values.
 | Path in the secret store | Read by |
 |---|---|
 | `/` | `make homepage-deploy`, `make netbox-discover`, `make observability-configure` |
-| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make homepage-pbs-token-check`, `make netbox-deploy`, `make observability-configure`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
+| `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make homepage-pbs-token-check`, `make netbox-deploy`, `make observability-configure`, `make openproject-secrets`, `make pbs-configure`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
 | `/forgejo-packages` | `make sdk-release-upload` |

@@ -38,8 +38,15 @@ SECRETS = {
     "openproject-secret-key-base": {"secret-key-base"},
     "openproject-database": {"password"},
     "openproject-s3-credentials": {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID", "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY"},
-    "openproject-seed-admin": {"OPENPROJECT_SEED_ADMIN_USER_PASSWORD"},
+    "openproject-seed-admin": {"OPENPROJECT_SEED_ADMIN_USER_PASSWORD", "OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDPASSWORD",
+                               "OPENPROJECT_SEED_LDAP_AUTHENTIK_TLS__CERTIFICATE"},
 }
+# The LDAP connection (EnvData::LdapSeeder at v18.0.1): the keys it accepts, and the Authentik side it must match.
+LDAP_PREFIX = "OPENPROJECT_SEED_LDAP_AUTHENTIK_"
+LDAP_KEYS = {"host", "port", "security", "tls_verify", "tls_certificate", "sync_users", "filter", "basedn", "binduser", "bindpassword",
+             "login_mapping", "firstname_mapping", "lastname_mapping", "mail_mapping", "admin_mapping", "groupfilter"}
+LDAP_BASE = "dc=ldap,dc=doku-lab,dc=net"
+IDENTITY_VM = "192.168.0.54"
 # The chart's own Secrets: settings only, no credential (the inline admin password "admin" is overridden, see below).
 CHART_SECRETS = {"openproject-core", "openproject-s3", "openproject-memcached", "openproject-environment"}
 # Every Secret chart 15.0.0 can render, whatever the values (templates/secret_*.yaml; release name openproject).
@@ -53,6 +60,7 @@ PINNED = re.compile(r"\d+\.\d+(\.\d+)?(-[a-z0-9.]+)?@sha256:[0-9a-f]{64}")
 SYNTHETIC = {  # shapes of the real values (scripts/ensure-secrets.py, Garage's keys), not values
     "OPENPROJECT_SECRET_KEY_BASE": "a1" * 32, "OPENPROJECT_ADMIN_PASSWORD": "Aa1-" + "b2" * 32, "PG_APP_OPENPROJECT_PASSWORD": "c3" * 32,
     "OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID": "GK" + "d4" * 12, "OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY": "e5" * 32,
+    "LDAP_OPENPROJECT_BIND_PASSWORD": "f6" * 32,
 }
 # Download failures only (no network, the repository refusing); any other helm error fails the test.
 UNREACHABLE = re.compile(r"no such host|dial tcp|connection refused|i/o timeout|network is unreachable|failed to do request|"
@@ -175,7 +183,7 @@ def secrets_by_reference(data):
     admin = op["admin_user"]
     assert "password" not in admin and admin["secret"] == "" and "secretKeys" not in admin, "never through admin_user.password or .secret"
     assert admin["password_reset"] == "false" and admin["mail"].endswith(".invalid"), "no real person's address"
-    assert op["oidc"] == {"enabled": False}, "no single sign-on: an Enterprise feature (docs/guides/openproject.md)"
+    assert op["oidc"] == {"enabled": False}, "no OpenID Connect: an Enterprise feature (docs/guides/openproject.md)"
     assert "auth" not in data["hocuspocus"], "hocuspocus is off: no secret for it"
     environment = data["environment"]
     assert not [k for k in environment if re.search(r"PASSWORD|SECRET|TOKEN|KEY__ID|ACCESS__KEY|SECRET_KEY_BASE", k)], "no credential in values"
@@ -185,6 +193,34 @@ def secrets_by_reference(data):
     assert not re.search(r"OPENID__CONNECT|OPENPROJECT_SAML|ENTERPRISE_TOKEN|OMNIAUTH", text), "no provider seeded around the licence"
     assert data["seederJob"]["annotations"] == {"argocd.argoproj.io/hook": "Sync", "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation"}, \
         "the seeder as a Sync hook, recreated at each sync (a PreSync hook would wait for the chart's Secrets forever)"
+    ldap_connection(environment)
+
+
+def ldap_connection(environment):
+    """Sign-in with the Authentik identity over LDAPS: verified TLS to the identity VM's outpost, members of one group,
+    accounts created at the first sign-in, the administrator flag from Authentik; secrets from the Secret, not values."""
+    ldap = {k[len(LDAP_PREFIX):].replace("__", "\0").replace("_", ".").replace("\0", "_").lower(): v
+            for k, v in environment.items() if k.startswith(LDAP_PREFIX)}
+    assert not [k for k in environment if k.startswith("OPENPROJECT_SEED_LDAP_") and not k.startswith(LDAP_PREFIX)], "one connection"
+    assert set(ldap) <= LDAP_KEYS, f"keys the seeder refuses: {set(ldap) - LDAP_KEYS}"
+    secret_keys = {k[len(LDAP_PREFIX):].lower().replace("__", "_") for k in SECRETS["openproject-seed-admin"] if k.startswith(LDAP_PREFIX)}
+    assert secret_keys == {"bindpassword", "tls_certificate"} and not secret_keys & set(ldap), "password and certificate from the Secret only"
+    assert set(ldap) | secret_keys == LDAP_KEYS - {"groupfilter"}, "every key set: no default of the seeder decides (no group sync: Enterprise)"
+    assert all(isinstance(v, str) for v in ldap.values()), "string values (seed_ldap: string_values)"
+    assert (ldap["host"], ldap["port"], ldap["security"], ldap["tls_verify"]) == (IDENTITY_VM, "6636", "simple_tls", "true"), "LDAPS, verified"
+    assert ldap["binduser"] == f"cn=openproject-ldap-bind,ou=users,{LDAP_BASE}" and ldap["basedn"] == f"ou=users,{LDAP_BASE}"
+    assert ldap["filter"] == f"(memberOf=cn=openproject-users,ou=groups,{LDAP_BASE})", "members of one group only"
+    assert ldap["sync_users"] == "true", "on-the-fly registration: the account is created at the first sign-in"
+    assert (ldap["login_mapping"], ldap["firstname_mapping"], ldap["lastname_mapping"], ldap["mail_mapping"], ldap["admin_mapping"]) == \
+        ("cn", "displayName", "sn", "mail", "ak-superuser"), "attributes the outpost serves (internal/outpost/ldap/entries.go)"
+    assert all(len(ldap[k]) <= 30 for k in ldap if k.endswith("_mapping")), "LdapAuthSource limits attribute names to 30 characters"
+    # The Authentik side names the same group, bind account, base and port.
+    blueprint = (ROOT / "services/authentik/blueprints/homelab-openproject.yaml").read_text()
+    for needle in ("{name: openproject-users}", "{username: openproject-ldap-bind}", f"base_dn: {LDAP_BASE}"):
+        assert needle in blueprint, needle
+    role = yaml.safe_load((ROOT / "ansible/roles/authentik/defaults/main.yml").read_text())
+    assert (role["authentik_ldap_address"], str(role["authentik_ldap_port"])) == (ldap["host"], ldap["port"])
+    assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0", "LDAP creates accounts; nobody registers"
 
 
 def resources(data):
@@ -259,8 +295,11 @@ elif args[args.index("create") + 1] == "namespace":
     print("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + args[args.index("namespace") + 1])
 else:
     name = args[args.index("generic") + 1]
-    (source,) = [a.split("=", 1)[1] for a in args if a.startswith("--from-env-file=")]
-    data = dict(line.split("=", 1) for line in open(source).read().splitlines() if line)
+    env_files = [a.split("=", 1)[1] for a in args if a.startswith("--from-env-file=")]
+    files = [a.split("=", 1)[1].split("=", 1) for a in args if a.startswith("--from-file=")]
+    assert len(env_files) + bool(files) == 1, "kubectl refuses --from-env-file combined with --from-file"
+    data = dict(line.split("=", 1) for source in env_files for line in open(source).read().splitlines() if line)
+    data.update({key: open(path).read() for key, path in files})
     print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name}, "stringData": data}))
 '''
 
@@ -303,6 +342,10 @@ def make_targets():
         log, argv = Path(tmp) / "applied.jsonl", Path(tmp) / "argv.jsonl"
 
         allowed = {"FAKE_PROJECT_REPOS": f"https://charts.example {make_var('OPENPROJECT_REPO')}", "FAKE_PROJECT_NAMESPACES": "wiki openproject"}
+        # The LDAP outpost's certificate as make authentik-deploy copies it (public; a stand-in body here).
+        certificate = Path(tmp) / "openproject-ldap.crt"
+        certificate.write_text("-----BEGIN CERTIFICATE-----\nc3RhbmQtaW4=\n-----END CERTIFICATE-----\n")
+        allowed["OPENPROJECT_LDAP_CERTIFICATE"] = str(certificate)
 
         def run(extra, target="openproject-secrets"):
             for path in (log, argv):
@@ -327,7 +370,10 @@ def make_targets():
         assert {name: set(data) for name, data in written.items()} == SECRETS, written
         assert written["openproject-secret-key-base"]["secret-key-base"] == SYNTHETIC["OPENPROJECT_SECRET_KEY_BASE"]
         assert written["openproject-database"]["password"] == SYNTHETIC["PG_APP_OPENPROJECT_PASSWORD"]
-        assert written["openproject-seed-admin"]["OPENPROJECT_SEED_ADMIN_USER_PASSWORD"] == SYNTHETIC["OPENPROJECT_ADMIN_PASSWORD"]
+        assert written["openproject-seed-admin"] == {
+            "OPENPROJECT_SEED_ADMIN_USER_PASSWORD": SYNTHETIC["OPENPROJECT_ADMIN_PASSWORD"],
+            "OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDPASSWORD": SYNTHETIC["LDAP_OPENPROJECT_BIND_PASSWORD"],
+            "OPENPROJECT_SEED_LDAP_AUTHENTIK_TLS__CERTIFICATE": certificate.read_text()}, "exact values: no newline added to a password"
         assert written["openproject-s3-credentials"] == {"OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID": SYNTHETIC["OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID"],
                                              "OPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY": SYNTHETIC["OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY"]}
         assert all("--context" in a["args"] and "doku-lab" in a["args"] for a in applied)
@@ -342,6 +388,9 @@ def make_targets():
         result, applied, _ = run({"OPENPROJECT_ADMIN_PASSWORD": "has space%s"})
         assert result.returncode != 0 and "OPENPROJECT_ADMIN_PASSWORD" in result.stderr and not applied
         assert "has space" not in result.stderr
+        # Without the outpost's certificate nothing is applied: OpenProject could not verify the LDAP server.
+        result, applied, _ = run({"OPENPROJECT_LDAP_CERTIFICATE": str(Path(tmp) / "missing.crt")})
+        assert result.returncode != 0 and "make authentik-deploy copies it" in result.stderr and not applied
         # Argo CD's project: argocd-access applies that one file; openproject-deploy refuses, before writing anything,
         # while the project does not allow the chart repository and the namespace.
         result, applied, _ = run({"ARGOCD_ACCESS_APPROVED": "yes"}, "argocd-access")
@@ -576,8 +625,16 @@ def network_policies(docs):
 
 def documentation():
     guide = (ROOT / "docs/guides/openproject.md").read_text()
-    for section in ("## Sign-in: local accounts only (exception to ADR-017)", "## Live checklist", "## Rollback", "## Backup", "## Resources",
+    for section in ("## Sign-in: the Authentik identity over LDAP (exception to ADR-017)", "## LDAP sign-in: live order and rollback", "## Live checklist", "## Rollback", "## Backup", "## Resources",
                     "## Recovering from a failed seeder"):
+        assert section in guide, section
+    # The LDAP live order (review round 1): the sync is held before the merge, Authentik's secrets come first, the
+    # rollback empties the connection before deleting it and cleans the VM.
+    ldap = guide[guide.index("## LDAP sign-in: live order and rollback"):]
+    order = [ldap.index(s) for s in ('"path":"/spec/syncPolicy/automated"', "-- make authentik-secrets", "-- make authentik-deploy", "-- make openproject-deploy")]
+    assert order == sorted(order), "hold the sync, then Authentik's secrets, Authentik, then OpenProject"
+    assert "users.empty?" in ldap and "/opt/authentik/ldap.env" in ldap and "/opt/authentik/ldap-tls/" in ldap
+    for section in ("### Deprovisioning a person", "### Residual risks (accepted, not engineered away)"):
         assert section in guide, section
     for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
         assert step in guide, step

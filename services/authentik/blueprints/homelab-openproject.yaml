@@ -1,0 +1,164 @@
+# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+# OpenProject signs people in against Authentik over LDAPS: OpenID Connect and SAML are Enterprise features of
+# OpenProject 18, LDAP sign-in is not (docs/reference/external/openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost.md).
+# The person types their Authentik username and password into OpenProject's own form; OpenProject binds with them
+# to the LDAP outpost of this file, which runs beside the server on the identity VM (ansible/roles/authentik).
+#
+# Who may sign in: members of openproject-users (people: Authentik owns the memberships, ADR-017). The bind account
+# openproject-ldap-bind may bind and search the directory and nothing else; it is in a group of its own, which
+# OpenProject's filter (memberOf openproject-users) never matches, so it can never sign in to OpenProject.
+# Nothing secret is in this file: the bind account's password and the outpost's token are read from the worker's
+# environment (store path /authentik), the TLS key pair from the files the role generates on the VM.
+# Residual risks, accepted and recorded in docs/guides/openproject.md: any pod can test a password through the outpost;
+# whoever reads the bind password can read the whole directory; whoever may edit user attributes in Authentik can set
+# ak-superuser and so make an OpenProject administrator.
+version: 1
+metadata:
+  name: Homelab - OpenProject
+  labels:
+    homelab/application: openproject
+entries:
+  # Authentik's own defaults this file refers to must exist first.
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: {name: Default - Provider invalidation flow}
+      required: true
+
+  # The bind flow of this provider only: the sign-in flows people use in the browser are untouched. Username and
+  # password (one identification stage with its password stage, as the LDAP outpost answers them), then the
+  # account's code-based second factor if it has one (TOTP or a static code, typed after the password and a
+  # semicolon: mfa_support below); an account without such a device passes with its password alone.
+  # Only an outpost may run it (require_outpost: the planner refuses a request that does not carry an outpost's
+  # token, FlowPlanner in authentik/flows/planner.py at 2026.8.5): a browser at /if/flow/openproject-ldap-bind/ gets
+  # nothing, so this password-only path never yields a browser session that would skip a passkey.
+  - model: authentik_flows.flow
+    id: flow
+    identifiers: {slug: openproject-ldap-bind}
+    attrs:
+      name: OpenProject LDAP bind
+      title: OpenProject LDAP bind
+      designation: authentication
+      authentication: require_outpost
+  - model: authentik_stages_password.passwordstage
+    id: password
+    identifiers: {name: openproject-ldap-password}
+    attrs:
+      backends: [authentik.core.auth.InbuiltBackend]
+      failed_attempts_before_cancel: 5
+  - model: authentik_stages_identification.identificationstage
+    id: identification
+    identifiers: {name: openproject-ldap-identification}
+    attrs:
+      user_fields: [username]
+      password_stage: !KeyOf password
+      pretend_user_exists: true
+      show_matched_user: false
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: second_factor
+    identifiers: {name: openproject-ldap-second-factor}
+    attrs:
+      device_classes: [totp, static]
+      not_configured_action: skip
+  - model: authentik_stages_user_login.userloginstage
+    id: login
+    identifiers: {name: openproject-ldap-login}
+  - model: authentik_flows.flowstagebinding
+    identifiers: {target: !KeyOf flow, stage: !KeyOf identification}
+    attrs: {order: 10}
+  - model: authentik_flows.flowstagebinding
+    identifiers: {target: !KeyOf flow, stage: !KeyOf second_factor}
+    attrs: {order: 20}
+  - model: authentik_flows.flowstagebinding
+    identifiers: {target: !KeyOf flow, stage: !KeyOf login}
+    attrs: {order: 30}
+
+  # The people who may sign in to OpenProject. Git owns the group; who is in it is edited in Authentik.
+  - model: authentik_core.group
+    id: users
+    identifiers: {name: openproject-users}
+    attrs:
+      is_superuser: false
+  # The bind account's own group: it may bind, it is never an OpenProject user.
+  - model: authentik_core.group
+    id: bind_group
+    identifiers: {name: openproject-ldap-bind}
+    attrs:
+      is_superuser: false
+
+  # A service account, not a person: binds, and searches the directory for the login OpenProject was given.
+  - model: authentik_core.user
+    identifiers: {username: openproject-ldap-bind}
+    attrs:
+      name: OpenProject LDAP bind
+      type: service_account
+      path: goauthentik.io/service-accounts
+      is_active: true
+      password: !Env LDAP_OPENPROJECT_BIND_PASSWORD
+      groups:
+        - !KeyOf bind_group
+      permissions:
+        - authentik_providers_ldap.search_full_directory
+
+  # The LDAPS key pair: generated on the VM by the role (never in Git, never in the secret store) and read from the
+  # worker's read-only mount. Applying this entry copies the key into Authentik's database (the outpost fetches it
+  # from the API), so it is also in that database's backups. The certificate names the VM's address, which
+  # OpenProject verifies.
+  - model: authentik_crypto.certificatekeypair
+    id: certificate
+    identifiers: {name: openproject-ldap}
+    attrs:
+      certificate_data: !File /ldap-tls/tls.crt
+      key_data: !File /ldap-tls/tls.key
+
+  - model: authentik_providers_ldap.ldapprovider
+    id: provider
+    identifiers: {name: openproject}
+    attrs:
+      authorization_flow: !KeyOf flow
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      base_dn: dc=ldap,dc=doku-lab,dc=net
+      certificate: !KeyOf certificate
+      bind_mode: direct
+      search_mode: direct
+      mfa_support: true
+
+  - model: authentik_core.application
+    id: application
+    identifiers: {slug: openproject}
+    attrs:
+      name: OpenProject
+      group: Platform
+      provider: !KeyOf provider
+      meta_launch_url: https://openproject.doku-lab.net/
+      meta_icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/openproject.svg
+      policy_engine_mode: any
+
+  # Only members of openproject-users may bind, and the bind account through its own group.
+  - model: authentik_policies.policybinding
+    identifiers: {target: !KeyOf application, group: !KeyOf users}
+    attrs: {order: 0}
+  - model: authentik_policies.policybinding
+    identifiers: {target: !KeyOf application, group: !KeyOf bind_group}
+    attrs: {order: 1}
+
+  # The LDAP outpost, deployed by the role beside the server (no Docker socket, no service connection): the
+  # Compose service `ldap` connects with the token below.
+  - model: authentik_outposts.outpost
+    id: outpost
+    identifiers: {name: openproject-ldap}
+    attrs:
+      type: ldap
+      service_connection: null
+      providers:
+        - !KeyOf provider
+      config:
+        authentik_host: https://auth.doku-lab.net
+  # Authentik creates the outpost's token, with a random key, when it creates the outpost; this entry sets the key
+  # from the store, so the container and Authentik hold the same value and either can be rebuilt.
+  - model: authentik_core.token
+    identifiers: {identifier: !Format ["ak-outpost-%s-api", !KeyOf outpost]}
+    attrs:
+      key: !Env LDAP_OUTPOST_TOKEN
+      intent: api
+      expiring: false
+      user: !Find [authentik_core.user, [name, Outpost openproject-ldap Service-Account], [type, internal_service_account]]
