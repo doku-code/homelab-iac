@@ -16,6 +16,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_protected_vm  # noqa: E402
+
 ROLE = ROOT / "ansible/collections/ansible_collections/doku/infra/roles/nfs_server"
 VARS = ROOT / "ansible/vars/storage.yml"
 
@@ -64,9 +67,23 @@ def test_storage_class_and_clients():
     assert "nfs-common" in (ROOT / "ansible/roles/k3s/tasks/main.yml").read_text(), "k3s nodes need the NFS client"
     makefile = (ROOT / "Makefile").read_text()
     assert re.search(r"^STORAGE_CSI_CHART_VERSION := \d+\.\d+\.\d+$", makefile, re.M), "the CSI chart is pinned"
-    main_tf = (ROOT / "terraform/stacks/storage/main.tf").read_text()
     # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
-    assert "//modules/headless-vm?ref=" in main_tf and "headless-vm-disposable" not in main_tf, "the storage VM holds data"
+    assert_protected_vm(ROOT / "terraform/stacks/storage", "storage", "the storage VM holds data")
+    # The check reads the module block's own source line: a comment, the -disposable module or an inline VM fails it.
+    url = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm"
+    with tempfile.TemporaryDirectory(prefix="storage-module-") as directory:
+        for body in (f'# {url}?ref={"0" * 40}\nmodule "storage" {{\n  source = "{url}-disposable?ref={"0" * 40}"\n}}\n',
+                     f'module "storage" {{\n  source = "git::https://example.org/x.git//modules/headless-vm?ref={"0" * 40}"\n}}\n',
+                     f'module "storage" {{\n  source = "{url}?ref=v1.3.0"\n}}\n',
+                     f'module "storage" {{\n  source = "{url}?ref={"0" * 40}"\n}}\nresource "proxmox_virtual_environment_vm" "x" {{}}\n'):
+            Path(directory, "main.tf").write_text(body)
+            try:
+                assert_protected_vm(directory, "storage", "fixture")
+            except AssertionError:
+                continue
+            raise AssertionError(f"accepted: {body}")
+        Path(directory, "main.tf").write_text(f'module "storage" {{\n  source = "{url}?ref={"0" * 40}" # v1.3.0\n}}\n')
+        assert_protected_vm(directory, "storage", "fixture")
 
 
 def test_make_guards():

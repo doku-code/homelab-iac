@@ -14,6 +14,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_protected_vm  # noqa: E402
+
 ROLE = ROOT / "ansible/roles/patroni_postgresql"
 MEMBERS = {"pg-01": "192.168.0.61", "pg-02": "192.168.0.62", "pg-03": "192.168.0.63"}
 SYNTHETIC = {name: f"synthetic-{name}-" + "x" * 32 for name in ("SUPERUSER", "REPLICATION", "REWIND", "RESTAPI")}
@@ -185,9 +188,8 @@ def test_role():
     playbook = yaml.safe_load((ROOT / "ansible/playbooks/configure-postgresql.yml").read_text())[0]
     assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["doku.infra.headless_baseline", "patroni_postgresql"]
     assert "serial" not in playbook, "etcd forms only when all members start together"
-    main_tf = (ROOT / "terraform/stacks/postgresql/main.tf").read_text()
     # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
-    assert "//modules/headless-vm?ref=" in main_tf and "headless-vm-disposable" not in main_tf, "the members hold data"
+    assert_protected_vm(ROOT / "terraform/stacks/postgresql", "node", "the members hold data")
 
 
 def test_make_guards():

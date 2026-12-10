@@ -63,24 +63,24 @@ Proxmox stores them sorted, and its live plan on the module was "No changes" (le
 
 ### Every live root
 
-| Root | Guests (example tfvars) | Address today | Module today | Diff with headless-vm v1.2.0 | Target |
+| Root | Guests (example tfvars) | Address (2026-12-10) | Module (2026-12-10) | Diff with headless-vm v1.2.0 | Target |
 |---|---|---|---|---|---|
 | `pve-management-control` | VM × 1 (`count`, `workstation_enabled`) | `proxmox_virtual_environment_vm.workstation[0]` | none | not expressible: [table B](#b-vm-roots-outside-the-headless-cloud-image-shape) | stays a resource (recommended) |
-| `deploy-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` | headless-vm v1.2.0 | none (live plan "No changes", 2026-12-07) | done |
-| `ci-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` (moved from `proxmox_virtual_environment_vm.runner`) | headless-vm-disposable v1.3.0 | v1.2.0: `disk[0].iothread` true → false; v1.3.0: none | done (pilot), plan pending |
+| `deploy-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` | headless-vm v1.3.0 | none (live plan "No changes", 2026-12-07) | done (pin moved to v1.3.0, WP #353) |
+| `ci-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` (moved from `proxmox_virtual_environment_vm.runner`) | headless-vm-disposable v1.3.0 | v1.2.0: `disk[0].iothread` true → false; v1.3.0: none | done (pilot, WP #350) |
 | `ci-disposable` | VM × 0–1 (CI probe) | `proxmox_virtual_environment_vm.probe` | none | not expressible: table B | stays a resource (recommended) |
-| `k3s` | VM × 3 (`for_each`) | `proxmox_virtual_environment_vm.node["<name>"]` | none | iothread; `firewall` and `queues` where `nic_firewall = false` / `nic_queues > 0` | headless-vm-disposable |
-| `storage` | VM × 1 | `proxmox_virtual_environment_vm.storage` | none | iothread; firewall; queues; **data disk scsi1 removed** | headless-vm |
-| `postgresql` | VM × 3 (`for_each`) | `proxmox_virtual_environment_vm.node["<name>"]` | none | iothread; firewall/queues per member; **data disk scsi1 removed** | headless-vm |
-| `dns` | VM × 2 (primary, standby) | `proxmox_virtual_environment_vm.dns["<name>"]` | none | iothread | headless-vm-disposable |
+| `k3s` | VM × 3 (`for_each`) | `module.node["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm-disposable v1.3.0 | iothread; `firewall` and `queues` where `nic_firewall = false` / `nic_queues > 0` | done (WP #353) |
+| `storage` | VM × 1 | `module.storage.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall; queues; **data disk scsi1 removed** | done (WP #353) |
+| `postgresql` | VM × 3 (`for_each`) | `module.node["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall/queues per member; **data disk scsi1 removed** | done (WP #353) |
+| `dns` | VM × 2 (primary, standby) | `module.dns["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm-disposable v1.3.0 | iothread | done (WP #353) |
 | `edge` | CT × 2 (`for_each`) | `proxmox_virtual_environment_container.edge["<name>"]` | none | no container module | container module |
-| `phase` | VM × 1 | `proxmox_virtual_environment_vm.phase` | none | iothread; firewall true ← false | headless-vm |
+| `phase` | VM × 1 | `module.phase.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall true ← false | done (WP #353; gains prevent_destroy) |
 | `vaultwarden` | CT × 1 | `proxmox_virtual_environment_container.vault` | none | no container module | container module |
-| `authentik` | VM × 1 | `proxmox_virtual_environment_vm.identity` | none | iothread; firewall | headless-vm |
-| `observability` | VM × 1 | `proxmox_virtual_environment_vm.observability` | none | iothread; firewall | headless-vm |
+| `authentik` | VM × 1 | `module.identity.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
+| `observability` | VM × 1 | `module.observability.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
 | `media` | CT × 5 (`for_each`) | `proxmox_virtual_environment_container.service["<name>"]` | none | no container module | container module |
 | `home-assistant` | VM × 1 | `proxmox_virtual_environment_vm.home_assistant` | none | not expressible: table B | stays a resource (recommended) |
-| `disposable-vm` | VM × 0–1 | `module.vm.proxmox_virtual_environment_vm.this` | headless-vm-disposable v1.2.0 | none | done |
+| `disposable-vm` | VM × 0–1 | `module.vm.proxmox_virtual_environment_vm.this` | headless-vm-disposable v1.3.0 | none | done (pin moved to v1.3.0, WP #353) |
 | `pve-media` | no guest (`proxmox_download_file` only) | — | — | — | — |
 | `pve-media-storage` | no guest (`proxmox_storage_nfs`) | — | — | — | — |
 
@@ -125,8 +125,9 @@ observability (OB). "=" means the root sets the module's value; a ✗ is a diff 
 Per root, the inputs that would make the plan unchanged: CR `disk_iothread`; DN `disk_iothread`; PH, AU, OB
 `disk_iothread`, `network_firewall`; K3 `disk_iothread`, `network_firewall`, `network_queues`; ST and PG those three
 plus `data_disks`. Variant: K3 and DN are rebuildable on purpose (no `prevent_destroy`): headless-vm-disposable.
-CR, PH, AU, OB carry no guard today and keep none: headless-vm-disposable as well (the lead's decision, see Open
-questions).
+CR carries no guard and keeps none (headless-vm-disposable). PH, AU and OB hold state (the secret store, the identity
+provider, the measurement history): headless-vm, so they gain `prevent_destroy` with the move (the lead's review of
+WP #353, see Open questions).
 
 ### B. VM roots outside the headless cloud-image shape
 
@@ -252,5 +253,6 @@ revert, and prove it the same way: the guest is never touched, only addresses in
 
 - Decision for the lead: do `pve-management-control`, `home-assistant` and `ci-disposable` stay plain resources
   (recommended), or does the module grow ISO, UEFI, passthrough and no-cloud-init options?
-- Decided by the lead (WP #350, 2026-12-10): a root without `prevent_destroy` today (ci-runner, phase, authentik,
-  observability, k3s, dns) moves onto headless-vm-disposable; storage and postgresql onto headless-vm.
+- Decided by the lead (WP #350 and the review of WP #353, 2026-12-10): ci-runner, k3s and dns, rebuildable, move onto
+  headless-vm-disposable; storage, postgresql, phase, authentik and observability, which hold state, onto headless-vm
+  (the last three gain `prevent_destroy` with the move).

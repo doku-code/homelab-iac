@@ -69,7 +69,9 @@ module "node" {
 }
 
 # One block per member of terraform.tfvars (moved cannot iterate). A block whose address is not in the state is
-# ignored; a member missing here would plan a replacement, which prevent_destroy and the lead's proof refuse.
+# ignored. A member missing here leaves its old address an orphan: the plan deletes it and creates the module's address,
+# and prevent_destroy is never consulted (it guards only the new address). The only guard is the no-change proof before
+# the merge (scripts/tofu-plan-policy.py --no-change), which refuses any create or delete.
 moved {
   from = proxmox_virtual_environment_vm.node["pg-01"]
   to   = module.node["pg-01"].proxmox_virtual_environment_vm.this
