@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture decisions
 
-> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [56f159cca97d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/56f159cca97d7ddb8bbd6aadfe05429e9d1e0c9c/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
+> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [d07b25803ecb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d07b25803ecb3cdb0ff772fd5d04c0fce17e8e1b/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview)
 
@@ -54,6 +54,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-028 | [Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) | proposed | 2026-12-07 |  |
 | ADR-029 | [Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) | proposed | 2026-12-07 |  |
 | ADR-030 | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) | proposed | 2026-12-07 | replaces ADR-022 |
+| ADR-031 | [OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject](/docs/decisions/adr-031-openproject-coordinates-independent-project-agents-a-dispatc) | accepted | 2026-12-09 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](/docs/hubs/architecture-map), "Responsibilities".
