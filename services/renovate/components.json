@@ -1036,7 +1036,6 @@
    ],
    "desired": "0.112.0",
    "files": [
-    "terraform/stacks/k3s/versions.tf",
     "terraform/stacks/ci-disposable/versions.tf",
     "terraform/stacks/home-assistant/versions.tf",
     "terraform/stacks/pve-management-control/versions.tf",

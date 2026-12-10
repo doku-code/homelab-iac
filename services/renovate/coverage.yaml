@@ -494,10 +494,10 @@ components:
     updates itself from its own interface; the pin is the installation media's
 - component: bpg/proxmox provider (5 OpenTofu roots)
   runs: workstation (OpenTofu)
-  file: terraform/stacks/k3s/versions.tf
+  file: terraform/stacks/ci-disposable/versions.tf
   pin: 'source  = "bpg/proxmox"\n\s+version = "(?P<version>[^"]+)"'
   dep: proxmox
-  covers: [terraform/stacks/ci-disposable/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf]
+  covers: [terraform/stacks/home-assistant/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf]
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)

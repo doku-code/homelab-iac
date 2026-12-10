@@ -73,12 +73,12 @@ Proxmox stores them sorted, and its live plan on the module was "No changes" (le
 | `storage` | VM × 1 | `module.storage.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall; queues; **data disk scsi1 removed** | done (WP #353) |
 | `postgresql` | VM × 3 (`for_each`) | `module.node["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall/queues per member; **data disk scsi1 removed** | done (WP #353) |
 | `dns` | VM × 2 (primary, standby) | `module.dns["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm-disposable v1.3.0 | iothread | done (WP #353) |
-| `edge` | CT × 2 (`for_each`) | `module.edge["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | no container module | done (WP #354) |
+| `edge` | CT × 2 (`for_each`) | `module.edge["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | none | done (WP #354) |
 | `phase` | VM × 1 | `module.phase.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall true ← false | done (WP #353; gains prevent_destroy) |
-| `vaultwarden` | CT × 1 | `module.vault.proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | no container module | done (WP #354) |
+| `vaultwarden` | CT × 1 | `module.vault.proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | none | done (WP #354) |
 | `authentik` | VM × 1 | `module.identity.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
 | `observability` | VM × 1 | `module.observability.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
-| `media` | CT × 5 (`for_each`) | `module.service["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container-host-mounts v1.3.0 | no container module | done (WP #354) |
+| `media` | CT × 5 (`for_each`) | `module.service["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container-host-mounts v1.3.0 | none | done (WP #354) |
 | `home-assistant` | VM × 1 | `proxmox_virtual_environment_vm.home_assistant` | none | not expressible: table B | stays a resource (recommended) |
 | `disposable-vm` | VM × 0–1 | `module.vm.proxmox_virtual_environment_vm.this` | headless-vm-disposable v1.3.0 | none | done (pin moved to v1.3.0, WP #353) |
 | `pve-media` | no guest (`proxmox_download_file` only) | — | — | — | — |
