@@ -234,11 +234,29 @@ def one_address():
     assert "job_metrics.VICTORIAMETRICS_URL" in (ROOT / "scripts/disposable-vm.py").read_text()
 
 
+# State files and run locks (#362, inventory L1): scripts/local_state.py, and these files that keep their own for a
+# stated reason. A new script that writes a record by rename or takes an flock uses the module.
+STATE_OUTSIDE = {
+    "merge-gate-report.py": "a merge-gate file: the gate copies its files into a trusted directory (#362 limitations)",
+    "secrets.py": "the secret-store entry point, outside #362",
+}
+STATE_CODE = re.compile(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(|NamedTemporaryFile\(")
+
+
+def one_state_module():
+    holders = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if STATE_CODE.search(p.read_text()))
+    assert holders == sorted(["local_state.py", *STATE_OUTSIDE]), (
+        f"a private atomic write or flock outside scripts/local_state.py: {holders}")
+    for name in ("openproject_cycle.py", "openproject_dispatch.py", "ci-collector.py", "pbs-proxmox.py", "disposable-vm.py"):
+        assert "local_state." in (ROOT / "scripts" / name).read_text(), f"{name} uses scripts/local_state.py"
+
+
 def main():
     reader_offline()
     callers_offline()
     metrics_offline()
     one_address()
+    one_state_module()
     # From here on loopback HTTP servers.
     if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
         print("SKIPPED HTTP cases against loopback servers: no loopback in the merge gate's steps unit (CI runs it)")

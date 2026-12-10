@@ -53,18 +53,16 @@ agents.yaml or structure.yaml, 3 OpenProject unreachable (nothing started: every
 """
 from __future__ import annotations
 
-import contextlib
 import datetime
-import fcntl
 import json
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
 import yaml
 
+import local_state
 import openproject_api as op
 import openproject_cycle as cy
 import openproject_ready as rd
@@ -330,38 +328,15 @@ WAKE_KINDS = tuple(s.lower() for s in WAKE_STATUSES)
 
 
 def save_state(path: Path, state: dict, notes: list):
-    tmp = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
-                                         delete=False) as handle:
-            tmp = handle.name
-            json.dump({"format": STATE_FORMAT, **state}, handle, indent=1, sort_keys=True)
-            handle.write("\n")
-        os.replace(tmp, path)
-        tmp = None
+        local_state.write_json_atomic(path, {"format": STATE_FORMAT, **state})
     except OSError as error:
         notes.append(f"state {path.name}: not saved ({type(error).__name__})")
-    finally:
-        if tmp:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
 
 
-@contextlib.contextmanager
 def locked(path: Path):
     """Yields True while this run holds the lock (beside the state file), False at once when another run holds it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_name(LOCK_NAME), "a") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    return local_state.exclusive(path.with_name(LOCK_NAME))
 
 
 # -- reading ----------------------------------------------------------------------------------------------------------

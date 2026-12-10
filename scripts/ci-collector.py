@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import fcntl
 import http.client
 import importlib.util
 import json
@@ -51,6 +50,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import local_state  # noqa: E402 - the scripts' state files and locks (scripts/local_state.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 FORGEJO = "https://git.doku-lab.net"
@@ -533,10 +535,7 @@ def load_json(path: Path, default):
 
 
 def write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    local_state.write_json_atomic(path, data)
 
 
 def load_pusher():
@@ -572,11 +571,8 @@ def run(args, api=None, push=None, now=None, reset=reset_rollup_cache) -> int:
         if not result["rows"]:
             print(f"ci-collector: no workflow has {BASELINE_MIN + 1} successful runs in the state yet")
         return 0
-    local.mkdir(parents=True, exist_ok=True)
-    with open(local / "lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with local_state.exclusive(local / "lock") as held:
+        if not held:
             print("ci-collector: another collection is running (lock held); nothing done")
             return 0
         state = load_json(local / "state.json", {})  # read again under the lock

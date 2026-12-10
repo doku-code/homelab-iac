@@ -20,7 +20,6 @@ Exit codes: 0 done, 1 tool failure, 2 refused by a guard, 3 conflict (lock, leas
 
 import argparse
 import datetime
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -37,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_metrics  # noqa: E402 - VictoriaMetrics' address (scripts/job_metrics.py)
+import local_state  # noqa: E402 - the scripts' state files and locks (scripts/local_state.py)
 from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client
 STACK = ROOT / "terraform/stacks/disposable-vm"
 PLAYBOOK = ROOT / "ansible/playbooks/configure-disposable-vm.yml"
@@ -292,31 +292,17 @@ def check_lease(lease):
         raise Failure(EXIT_GUARD, "lease id has an unexpected form")
 
 
-class Lock:
-    """An exclusive flock on a file; waits up to `timeout` seconds, then exit 3."""
+class Lock(local_state.Lock):
+    """An exclusive flock on a file (scripts/local_state.py); waits up to `timeout` seconds, then exit 3."""
 
     def __init__(self, path, deps, what):
-        self.path, self.deps, self.what, self.handle = Path(path), deps, what, None
+        super().__init__(path, dir_mode=0o700)
+        self.deps, self.what = deps, what
 
     def acquire(self, timeout):
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        handle = open(self.path, "a")
-        deadline = self.deps.clock() + timeout
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.handle = handle
-                return self
-            except BlockingIOError:
-                if self.deps.clock() >= deadline:
-                    handle.close()
-                    raise Failure(EXIT_CONFLICT, f"{self.what} is locked by another run ({self.path})") from None
-                self.deps.sleep(2)
-
-    def release(self):
-        if self.handle is not None:
-            self.handle.close()
-            self.handle = None
+        if not super().acquire(timeout, poll=2, sleep=self.deps.sleep, clock=self.deps.clock):
+            raise Failure(EXIT_CONFLICT, f"{self.what} is locked by another run ({self.path})")
+        return self
 
 
 def write_private(path, text):
