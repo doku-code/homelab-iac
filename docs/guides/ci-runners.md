@@ -9,13 +9,13 @@ tags:
 - runner
 - forgejo
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-10T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-10 · **Source:** Homelab/homelab-iac · commit [94054e867df6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/94054e867df6e2573fd7312ae60ea5dc6b2da0f3/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -601,7 +601,9 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   failure rates over any window, from fewer series and without cumulative counters to rebuild after the state is
   lost. `.local/ci-collector/report.json` holds the last run's outcome per repository (`missing` for a 404, `error`,
   runs counted, re-runs, runs left for the next pass, unknown status words, runs abandoned, job times missing or
-  dropped).
+  dropped). The report, the state and the baseline are written whole through a private temporary name, mode 0600
+  (`scripts/local_state.py`): their one reader is the account that runs the collector (the operator's user timer,
+  `make ci-collector`); the metrics leave by the push, nothing reads or scrapes these files.
 - **State and progress.** `.local/ci-collector/state.json`: per repository the highest run id processed, the runs in
   progress and the end time of the recent runs counted, and the last gate report read. It advances only after
   VictoriaMetrics accepted the push, so a failed push is retried whole. At most `runs_per_pass` (35) runs per
