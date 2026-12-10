@@ -361,14 +361,14 @@ def check_launch_cap_and_stall():
     run(fake, sessions, client, agents)
     assert [c[0] for c in sessions.launched()] == ["send"], sessions.calls
     state = json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())
-    assert state["launches"] == {"401": {"lock": 8, "count": 1}} and state["stalled"] == [], state
+    assert state["launches"] == {"401": {"lock": 8, "count": 1, "total": 3}} and state["stalled"] == [], state
     # a failed launch counts nothing and is a problem (exit 1)
     fake.wps[401]["lockVersion"] = 9
     sessions.idle()
     sessions.failing = {"send"}
     code, out = run(fake, sessions, client, agents)
     assert code == 1 and "problem: homelab-iac: agent agent-homelab-iac not launched" in out, out
-    assert json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())["launches"] == {"401": {"lock": 8, "count": 1}}
+    assert json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())["launches"] == {"401": {"lock": 8, "count": 1, "total": 3}}
 
 
 def check_lock():
@@ -401,7 +401,7 @@ def check_wake_rules():
     fake.notify(4, 603, POOL, 9004, details=["Status changed from Implementation to Blocked"])
     fake.notify(5, 601, OPERATOR, 9005)
     fake.notify(6, 601, POOL, 9006, details=["Status changed from Ready to Implementation"])   # a claim: no wake
-    sessions.lead_rows = [{"name": "lead", "sessionId": "abc-123", "status": "busy", "cwd": str(ROOT)}]
+    sessions.lead_rows = [{"kind": "background", "name": "lead", "sessionId": "abc-123", "status": "busy", "cwd": str(ROOT)}]
     code, out = run(fake, sessions, client, agents)
     assert "a session of the lead's account is busy in the checkout; wake deferred (3 event(s))" in out and \
         not [c for c in sessions.calls if c[0] == "wake"], out
@@ -496,7 +496,7 @@ def check_wake_limits():
     link.symlink_to(ROOT)
     for row in ({"kind": "interactive", "status": "busy", "cwd": str(ROOT) + "/"},
                 {"kind": "interactive", "status": "waiting", "cwd": str(link)},
-                {"kind": "bg", "state": "working", "projectPath": str(ROOT)}):
+                {"kind": "background", "state": "working", "projectPath": str(ROOT)}):
         fake.notify(10 + len(fake.notifications), 901, OPERATOR, 9200 + len(fake.notifications))
         sessions.lead_rows = [row]
         sessions.calls.clear()
@@ -527,11 +527,32 @@ def check_cap_across_busy():
     assert len(sends) == 2, sends
     assert "stalled: #950 launched 2 times in an unchanged state" in out, out
     state = json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())
-    assert state["launches"] == {"950": {"lock": 3, "count": 2}} and state["stalled"] == ["950:3"], state
+    assert state["launches"] == {"950": {"lock": 3, "count": 2, "total": 2}} and state["stalled"] == ["950:3"], state
     # a work package that left the query (Review) is forgotten
     fake.wps[950]["_links"]["status"] = href("statuses", 4, "Review")
     run(fake, sessions, client, agents)
     assert json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())["launches"] == {}
+
+
+def check_total_bound():
+    """Review round 2: a status toggled back and forth gives a new lockVersion each run; the launches of one work
+    package are bounded over all its states, and the bound is reported once."""
+    fake, sessions, client, agents = world(orchestrator={"wake": True})
+    fake.add(970, "Implementation", lock=100)
+    sessions.clones.add("agent-homelab-iac")
+    sessions.rows = [{"name": "agent-homelab-iac", "sessionId": "s", "status": "idle"}]
+    sends = []
+    for turn in range(dp.MAX_TOTAL + 4):
+        fake.wps[970]["lockVersion"] = 100 + turn
+        for row in sessions.rows:
+            row["status"] = "idle"
+        sessions.calls.clear()
+        code, out = run(fake, sessions, client, agents)
+        sends += [c for c in sessions.launched() if c[0] == "send"]
+    assert len(sends) == dp.MAX_TOTAL, len(sends)
+    assert f"launched {dp.MAX_LAUNCHES} times in an unchanged state, or {dp.MAX_TOTAL} times in all" in out, out
+    state = json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())
+    assert state["stalled"] == ["970:total"] and state["launches"]["970"]["total"] == dp.MAX_TOTAL, state
 
 
 def check_assignment_line():
@@ -640,7 +661,7 @@ def check_order_and_after_start():
     assert code == 1 and "nothing started" not in text, text
     assert "stopped after starting or resuming agent-doku-tofu-modules, agent-homelab-iac" in text, text
     state = json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())
-    assert state["launches"] == {"980": {"lock": 1, "count": 1}, "981": {"lock": 1, "count": 1}}, state
+    assert state["launches"] == {"980": {"lock": 1, "count": 1, "total": 1}, "981": {"lock": 1, "count": 1, "total": 1}}, state
 
 
 def check_query_bounds():
@@ -808,6 +829,7 @@ def main():
     check_wake_rules()
     check_wake_limits()
     check_cap_across_busy()
+    check_total_bound()
     check_assignment_line()
     check_sessions_environment()
     check_order_and_after_start()

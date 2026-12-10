@@ -2538,6 +2538,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-031",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -3642,6 +3646,10 @@
           "field": "superseded_by"
         },
         {
+          "from": "ADR-031",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-agent-worker-rules",
           "field": "related"
         },
@@ -3662,6 +3670,50 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "ADR-031",
+      "title": "OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject",
+      "summary": "Project agents start from bootstrap only and read their work in OpenProject; a deterministic dispatcher on a timer starts them and wakes the orchestrator; an operator decision counts by author id on its decision work package",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "accepted",
+      "path": "docs/decisions/ADR-031-openproject-coordinates-independent-project-agents-a-dispatc.md",
+      "tags": [
+        "openproject",
+        "orchestration",
+        "agents",
+        "authorization"
+      ],
+      "component": "engineering-platform",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-021",
+          "ADR-030",
+          "GUIDE-agent-worker-rules",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-openproject-structure"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "ARCH-backup-and-recovery",
@@ -4954,6 +5006,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-031",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
           "field": "related"
         },
@@ -5428,6 +5484,10 @@
         },
         {
           "from": "ADR-022",
+          "field": "related"
+        },
+        {
+          "from": "ADR-031",
           "field": "related"
         },
         {
@@ -6889,6 +6949,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ADR-031",
+          "field": "related"
+        },
         {
           "from": "GUIDE-agent-worker-rules",
           "field": "related"
@@ -22848,7 +22912,8 @@
       "ADR-027",
       "ADR-028",
       "ADR-029",
-      "ADR-030"
+      "ADR-030",
+      "ADR-031"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -23119,6 +23184,7 @@
     ],
     "agents": [
       "ADR-021",
+      "ADR-031",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
@@ -23201,7 +23267,8 @@
       "TASK-103"
     ],
     "authorization": [
-      "ADR-021"
+      "ADR-021",
+      "ADR-031"
     ],
     "automation": [
       "TASK-025"
@@ -23811,6 +23878,7 @@
     "openproject": [
       "ADR-027",
       "ADR-030",
+      "ADR-031",
       "GUIDE-agent-worker-rules",
       "GUIDE-openproject",
       "GUIDE-openproject-cutover-runbook",
@@ -23854,6 +23922,7 @@
       "ADR-021",
       "ADR-027",
       "ADR-030",
+      "ADR-031",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "GUIDE-openproject-cutover-runbook",

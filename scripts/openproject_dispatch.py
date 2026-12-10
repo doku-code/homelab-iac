@@ -18,7 +18,7 @@ work package when the same kind of wake already went out for it. Never the whole
 
 Actionable for a project agent (services/openproject/agents.yaml, per repository project of the hierarchy), only when
 the lead's newest cycle line on the work package is the project-agent assignment (`dokulab-cycle: assign
-session=<that project's agent>`): a work package assigned to a worker session (`make openproject-assign
+project-agent`, no session): a work package assigned to a worker session (`make openproject-assign
 SESSION=<slug>`, the same pool account) is never the dispatcher's. Then:
 - Ready;
 - Implementation, when no session of that project's agent is busy;
@@ -77,6 +77,7 @@ STATE_DIR = rd.LOCAL / "openproject"
 LOCK_NAME = "dispatch.lock"
 MAX_BUSY = 4
 MAX_LAUNCHES = 2
+MAX_TOTAL = 12       # launches of one work package over all its states, until it leaves the query (Review, released)
 PAGE_SIZE = 100
 MAX_PAGES = 5               # 500 work packages assigned to the pool: far beyond one agent per project
 ACTIONABLE = ("Ready", "Implementation", "Blocked")
@@ -301,7 +302,7 @@ def empty_state() -> dict:
 
 
 def load_state(path: Path, notes: list) -> dict:
-    """{launches: {wp id: {lock, count}}, stalled: ["id:lock" reported], notifications: {id: kind or ""},
+    """{launches: {wp id: {lock, count, total}}, stalled: ["id:lock" or "id:total" reported], notifications: {id: kind or ""},
     woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None}; a missing,
     unreadable or older file is lost state (an unchanged state may then be launched twice more)."""
     try:
@@ -310,7 +311,10 @@ def load_state(path: Path, notes: list) -> dict:
             notes.append(f"state {path.name}: not this format; treated as lost")
             return empty_state()
         last = data.get("last_wake")
-        return {"launches": {str(int(k)): {"lock": int(v["lock"]), "count": int(v["count"])}
+        if last and datetime.datetime.fromisoformat(last).tzinfo is None:
+            last = datetime.datetime.fromisoformat(last).replace(tzinfo=datetime.timezone.utc).isoformat()
+        return {"launches": {str(int(k)): {"lock": int(v["lock"]), "count": int(v["count"]),
+                                           "total": int(v.get("total", v["count"]))}
                              for k, v in data["launches"].items()},
                 "stalled": sorted({str(s) for s in data["stalled"]}),
                 "notifications": {str(int(k)): (v if v in KINDS else "") for k, v in data["notifications"].items()},
@@ -394,7 +398,8 @@ def pool_work(client: op.Client, pool: int, status_ids: list[int], notes: list) 
                 elements = (page.get("_embedded") or {}).get("elements") or []
                 found += elements
                 total = page.get("total")
-                more = isinstance(total, int) and len(found) < total
+                # without a total, a full page may have a successor: never taken as complete
+                more = len(found) < total if isinstance(total, int) else len(elements) == PAGE_SIZE
                 if len(elements) < PAGE_SIZE and more:
                     raise rd.Refused(f"work packages: a page of {len(elements)} where {PAGE_SIZE} were asked, "
                                      f"{len(found)} of {total} read: nothing done")
@@ -618,11 +623,16 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         if agent in busy_agents:
             lines.append(f"  {key}: agent {agent} is busy ({ids} wait)")
             continue
-        fresh = [w for w in work[key] if not (launches.get(str(w["id"]), {}).get("lock") == w["lock"]
-                                              and launches[str(w["id"])]["count"] >= MAX_LAUNCHES)]
-        stalled_now |= {f"{w['id']}:{w['lock']}" for w in work[key] if w not in fresh}
+        # two bounds per work package while it stays in the query: MAX_LAUNCHES in one unchanged state, and
+        # MAX_TOTAL over all its states (a status toggled back and forth changes the lockVersion each time)
+        spent = [w for w in work[key] if launches.get(str(w["id"]), {}).get("total", 0) >= MAX_TOTAL]
+        fresh = [w for w in work[key] if w not in spent
+                 and not (launches.get(str(w["id"]), {}).get("lock") == w["lock"]
+                          and launches[str(w["id"])]["count"] >= MAX_LAUNCHES)]
+        stalled_now |= {f"{w['id']}:total" if w in spent else f"{w['id']}:{w['lock']}" for w in work[key] if w not in fresh}
         if not fresh:
-            lines.append(f"  {key}: stalled: {ids} launched {MAX_LAUNCHES} times in an unchanged state")
+            lines.append(f"  {key}: stalled: {ids} launched {MAX_LAUNCHES} times in an unchanged state"
+                         + (f", or {MAX_TOTAL} times in all" if spent else ""))
             continue
         if busy_total >= agents["max_busy"]:
             lines.append(f"  {key}: {busy_total} busy worker session(s), the limit is {agents['max_busy']}: {ids} wait")
@@ -654,7 +664,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         for w in fresh:
             entry = launches.get(str(w["id"]))
             count = entry["count"] + 1 if entry and entry["lock"] == w["lock"] else 1
-            launches[str(w["id"])] = {"lock": w["lock"], "count": count}
+            launches[str(w["id"])] = {"lock": w["lock"], "count": count, "total": (entry or {}).get("total", 0) + 1}
         save_state(path, state, notes)   # after each launch: a later failure cannot launch it again uncounted
         lines.append(f"  {key}: {how} agent {agent} ({spec['model']}, {spec['effort']}) for {fresh_ids}")
 
@@ -685,7 +695,9 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 lines.append(f"  orchestrator: a session of the lead's account is busy in the checkout; wake deferred "
                              f"({len(events)} event(s))")
             else:
-                same = [r for r in mine if r.get("name") == orch["session"] and r.get("kind") != "interactive"
+                # only a row the CLI marks as a background session is resumed (read live on 2.1.335: `kind` is
+                # "background" or "interactive"); anything else, an unknown kind included, starts a new session
+                same = [r for r in mine if r.get("name") == orch["session"] and r.get("kind") == "background"
                         and SESSION_ID.match(str(r.get("sessionId") or ""))]
                 resume = str(same[-1]["sessionId"]) if same else None
                 try:
@@ -707,6 +719,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                                 state["pool_wakes"].setdefault(str(wid), {})[classified[nid]] = aid
     if apply:   # a stalled state stays reported while the query returns it unchanged (busy or not)
         current = {f"{int(wp.get('id') or 0)}:{int(wp.get('lockVersion') or 0)}" for wp in wps}
+        current |= {f"{int(wp.get('id') or 0)}:total" for wp in wps}   # the total bound's report, while it is returned
         state["stalled"] = [s for s in state["stalled"] if s in current]
         save_state(path, state, notes)
     else:   # a plan keeps only what it learnt (each notification's kind), so the next run does not read it again

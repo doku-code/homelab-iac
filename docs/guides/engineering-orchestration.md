@@ -445,7 +445,11 @@ backlog, no description. Every read precedes the first start.
   starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium, and a fixed message
   of work package ids and event kinds that says it is automated and not the operator; never while any session of the
   lead's account in the checkout is busy, interactive ones included (`claude agents --json --all`; paths compared
-  resolved; a row without a directory counts). An interactive session is never resumed. The dispatcher never marks a
+  resolved; a row without a directory counts). Only a row whose `kind` is `background` is ever resumed; read live on
+  Claude Code 2.1.335 (2026-12-10): an interactive session is listed with `kind: interactive`, `cwd`, `name`,
+  `sessionId` and `status`, a background one with `kind: background`, `state` and `status`. A work package is
+  launched at most twice in one unchanged state and at most twelve times while it stays assigned in Ready,
+  Implementation or Blocked; then it is reported once as stalled. The dispatcher never marks a
   notification read: `make openproject-ack` does; the state file keeps which ones were classified and which woke the
   lead.
 - **Commands** are argument lists with an allow-listed environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`,

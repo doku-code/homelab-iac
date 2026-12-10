@@ -221,6 +221,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-028 | proposed | [Package and image publication credentials live in Phase and are used from the workstation](decisions/ADR-028-package-and-image-publication-credentials-live-in-phase-and.md) | ci | No runner configuration and no Forgejo secret holds a package or image publication credential: CI builds and checks, the workstation uploads through a gated Make target (TASK-113). |
 | ADR-029 | proposed | [Git and Forgejo hold the documentation; Wiki.js is its one portal](decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | engineering-platform | Git and Forgejo are authoritative for documentation, Wiki.js is its one generated portal, OpenProject holds work state; no second publication; Wiki tabs link to the portal |
 | ADR-030 | proposed | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | engineering-platform | From the cutover (TASK-097) OpenProject owns the work packages and their planning, Git and Forgejo desired state, code, decisions and evidence; supersedes ADR-022 |
+| ADR-031 | accepted | [OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject](decisions/ADR-031-openproject-coordinates-independent-project-agents-a-dispatc.md) | engineering-platform | Project agents start from bootstrap only and read their work in OpenProject; a deterministic dispatcher on a timer starts them and wakes the orchestrator; an operator decision counts by author id on its decision work package |
 
 ## External references
 
@@ -468,7 +469,7 @@ _No commit records. Generate with `harness history sync`._
 - **adoption**: INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, TASK-109
 - **adr**: TASK-108
 - **age**: ADR-004, TASK-011
-- **agents**: ADR-021, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
+- **agents**: ADR-021, ADR-031, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
 - **alloy**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, TASK-020, TASK-120
@@ -480,7 +481,7 @@ _No commit records. Generate with `harness history sync`._
 - **audit**: INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-107
 - **authentication**: ADR-017
 - **authentik**: ADR-017, GUIDE-map-identity, GUIDE-tracing-a-failed-request, M014, M026, TASK-026, TASK-027, TASK-029, TASK-045, TASK-099, TASK-101, TASK-102, TASK-103
-- **authorization**: ADR-021
+- **authorization**: ADR-021, ADR-031
 - **automation**: TASK-025
 - **backup**: ADR-012, ADR-024, ARCH-backup-and-recovery, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M023, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-003, TASK-004, TASK-010, TASK-093
 - **baseline**: INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12
@@ -576,10 +577,10 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
-- **openproject**: ADR-027, ADR-030, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
+- **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
-- **orchestration**: ADR-021, ADR-027, ADR-030, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
+- **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022, ADR-030
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
@@ -665,7 +666,7 @@ _No commit records. Generate with `harness history sync`._
 - **ci**: ADR-028
 - **data-services**: ADR-023, ARCH-data-services
 - **database**: ADR-013, ADR-015
-- **engineering-platform**: ADR-027, ADR-029, ADR-030
+- **engineering-platform**: ADR-027, ADR-029, ADR-030, ADR-031
 - **execution**: ADR-008, ADR-014, ADR-025
 - **identity**: ADR-017
 - **infrastructure**: ADR-003
