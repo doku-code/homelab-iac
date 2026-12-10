@@ -613,7 +613,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         return 0
     if args.command == "checks":
         try:
-            clients = role_clients or {role: op.from_environment(env) for role, env in openproject_checks.TOKEN_ENV.items()}
+            clients = role_clients or {role: oc.client(env) for role, env in openproject_checks.TOKEN_ENV.items()}
             return openproject_checks.run(clients, out, endpoints=role_endpoints)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
@@ -628,7 +628,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         try:
             if args.status is not None:
                 return dp.status(agents, out, prefix=args.prefix, sessions=sessions)
-            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            lead = (role_clients or {}).get("lead") or oc.client(openproject_ready.TOKEN_ENV)
             return dp.dispatch(lead, config, agents, out, apply=args.apply or (args.timer and agents["apply"]),
                                prefix=args.prefix, sessions=sessions)
         except op.Unreachable as error:
@@ -640,7 +640,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     if args.command in ("ready", "cycle", "ack", "assign", "release", "notifications"):
         cy = openproject_cycle
         try:
-            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            lead = (role_clients or {}).get("lead") or oc.client(openproject_ready.TOKEN_ENV)
             if args.command == "ready":
                 return openproject_ready.run(lead, config, out, json_path=args.json)
             if args.command == "cycle":
@@ -671,15 +671,15 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             return 1
     if args.command == "text-check":
         try:
-            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_text_check.TOKEN_ENV)
+            lead = (role_clients or {}).get("lead") or oc.client(openproject_text_check.TOKEN_ENV)
             return openproject_text_check.run(lead, config, args.prefix, out, dump=args.dump,
                                               version=args.openproject_version)
         except (op.OpenProjectError, op.NoToken, openproject_text_check.Refused) as error:
             print(f"error: {error}", file=out)
             return 1
     try:
-        client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
-        op.identity(client, admin=True)
+        client = client or oc.client(oc.TOKEN_ENVS["admin"])
+        op.identity(client, admin=True, want="the administrator token (OPENPROJECT_ADMIN_TOKEN)")
         if args.command == "apply":
             return apply(client, config, root, out)
         plan = make_plan(client, config, root)

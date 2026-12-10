@@ -282,7 +282,7 @@ def test_text_into_openproject():
     """Every text the tools send passes plain(), neutral() or gfm() (the guarded client refuses anything else, in
     every test); Git's descriptions keep their Markdown but no link form, mention, macro or tag outside code; the
     footer's values are neutral."""
-    guard = text_guard.GuardedClient(URL, token_env=op.MIGRATION_TOKEN_ENV, transport=fake_openproject.Fake(token=TOKEN),
+    guard = text_guard.GuardedClient(URL, token_env="OPENPROJECT_LEAD_TOKEN", transport=fake_openproject.Fake(token=TOKEN),
                                      token=TOKEN, sleep=lambda s: None)
     for payload, why in (({"subject": "raw"}, "subject"), ({"description": {"raw": "raw"}}, "description.raw"),
                          ({"description": {"raw": opt.plain("x")}}, "plain() for formatted text"),

@@ -665,7 +665,7 @@ def run(clients: dict[str, op.Client], out, data: dict | None = None, endpoints:
     expected = expected or load_mcp()
     data = data or load(expected=expected)
     for role in ROLES:
-        op.identity(clients[role], admin=False)
+        op.identity(clients[role], admin=False, want=f"a non-administrator account ({TOKEN_ENV[role]})")
     ctx = Context(clients["lead"], data["project"], clients, data.get("sandbox"))
     if mcp_rows(data):
         endpoints = endpoints or {role: mcp.beside(clients[role]) for role in ROLES}
