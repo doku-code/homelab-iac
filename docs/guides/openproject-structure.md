@@ -158,6 +158,19 @@ activity's author id, on the decision work package. The orchestrator closing tha
 agents; it is not the decision, and no comment's text is.
 Where the operation's approval boundary needs the operator at the terminal, the decision says so.
 
+**Priority and dependencies** (the lead sets both; the operator may change either):
+
+| Priority | Means |
+|---|---|
+| Immediate | a platform risk (data, recovery, the workstation), or it blocks the operator or the program now; its description says what is at risk |
+| High | next: something or someone waits for it |
+| Normal | planned |
+| Low | optional; done when nothing above it is ready |
+
+A work package that waits for another one is linked to it with a native `blocks` relation, also between two
+repositories' projects (a consumer in `homelab-iac` blocked by a release in a module or SDK project). The order of
+work is read from priority and these links, not from a list in a report.
+
 The administration tool does not set a type's default description, so the skeletons are not prefilled (18.0.1 offers it
 by hand at Types → type → Defaults; the tool would need a step for that form).
 
