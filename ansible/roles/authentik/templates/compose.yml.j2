@@ -1,7 +1,8 @@
 # Managed by Ansible (role authentik). Authentik {{ authentik_version }}, after the publisher's compose file
-# with three differences: the database is the shared PostgreSQL (no postgresql service), the worker gets no
-# Docker socket (no outpost is deployed by Authentik: the embedded one serves forward authentication), and TLS
-# is the edge proxy pair's (only the HTTP port is published).
+# with four differences: the database is the shared PostgreSQL (no postgresql service), the worker gets no
+# Docker socket (Authentik deploys no outpost: the embedded one serves forward authentication, the LDAP one is the
+# service `ldap` below), and TLS is the edge proxy pair's (only the HTTP port is published), except LDAPS, which the
+# LDAP outpost serves itself.
 name: authentik
 
 services:
@@ -14,7 +15,7 @@ services:
       - "{{ authentik_port }}:9000"
 
   # Applies the blueprints. They sit where the chart mounted its ConfigMap, so Authentik sees the same
-  # blueprint instances as before the move.
+  # blueprint instances as before the move. The LDAPS key pair is read by the blueprint homelab-openproject.yaml.
   worker:
     image: ghcr.io/goauthentik/server:{{ authentik_version }}
     command: worker
@@ -22,3 +23,16 @@ services:
     env_file: authentik.env
     volumes:
       - ./blueprints:/blueprints/mounted/cm-authentik-blueprints:ro
+      - ./ldap-tls:/ldap-tls:ro
+
+  # The LDAP outpost of OpenProject's sign-in (publisher's "manual deployment" with Docker Compose): reaches the
+  # server inside the project's network, serves LDAPS with the provider's key pair. Its health check is the image's
+  # own (`/ldap healthcheck`, a local request): no bind, no credential.
+  ldap:
+    image: ghcr.io/goauthentik/ldap:{{ authentik_version }}
+    restart: unless-stopped
+    env_file: ldap.env
+    ports:
+      - "{{ authentik_ldap_port }}:6636"
+    depends_on:
+      - server

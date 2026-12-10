@@ -144,6 +144,7 @@ openproject:
   # The administrator seeded on the empty database (login `admin`): the local break-glass account. Its password is
   # OPENPROJECT_SEED_ADMIN_USER_PASSWORD of the Secret openproject-seed-admin, the last envFrom source of every
   # container, so it overrides the chart's inline default. `secret` stays empty: the chart would read it with lookup.
+  # The same Secret carries the LDAP connection's bind password and certificate (the chart takes one such Secret).
   extraEnvVarsSecret: openproject-seed-admin
   admin_user:
     password_reset: "false"
@@ -173,6 +174,31 @@ environment:
   # Garage's name for the content security policy (fog's host is set, so OpenProject does not assume AWS S3).
   OPENPROJECT_REMOTE__STORAGE__DOWNLOAD__HOST: s3.doku-lab.net
   OPENPROJECT_REMOTE__STORAGE__UPLOAD__HOST: s3.doku-lab.net
+  # Sign-in with the Authentik identity over LDAPS (docs/guides/openproject.md "Sign-in"; Community Edition: LDAP
+  # sign-in needs no Enterprise token, only the group synchronisation does, and none is configured). The connection
+  # "authentik", written by the seeder at every sync from these variables (EnvData::LdapSeeder, v18.0.1) and read-only
+  # in the interface. Its bind password and the certificate OpenProject verifies the outpost against
+  # (OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDPASSWORD, _TLS__CERTIFICATE) are in the Secret openproject-seed-admin. The LDAP
+  # outpost runs on the identity VM (services/authentik/blueprints/homelab-openproject.yaml, ansible/roles/authentik).
+  # simple_tls is LDAPS; verification checks the chain against the certificate and the address it names.
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_HOST: 192.168.0.54
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_PORT: "6636"
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_SECURITY: simple_tls
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_TLS__VERIFY: "true"
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDUSER: cn=openproject-ldap-bind,ou=users,dc=ldap,dc=doku-lab,dc=net
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_BASEDN: ou=users,dc=ldap,dc=doku-lab,dc=net
+  # Members of openproject-users only; the bind account is in a group of its own and never matches.
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_FILTER: (memberOf=cn=openproject-users,ou=groups,dc=ldap,dc=doku-lab,dc=net)
+  # Accounts created at the first successful sign-in (on-the-fly registration).
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_SYNC__USERS: "true"
+  # Authentik's directory has no given name: displayName and sn both hold the full name unless the person's Authentik
+  # account carries its own attributes displayName (given name) and sn (family name), which take their place.
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_LOGIN__MAPPING: cn
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_FIRSTNAME__MAPPING: displayName
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_LASTNAME__MAPPING: sn
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_MAIL__MAPPING: mail
+  # Administrator in OpenProject exactly when Authentik superuser (TRUE/FALSE), set again at every sign-in.
+  OPENPROJECT_SEED_LDAP_AUTHENTIK_ADMIN__MAPPING: ak-superuser
 
 # The seeder (migrations, then the seed) as an Argo CD Sync hook, deleted and created again at every sync: under
 # Argo CD the Helm revision is always 1, so the chart's Job name never changes and a plain Job could not be updated.
