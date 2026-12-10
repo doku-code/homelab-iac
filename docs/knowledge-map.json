@@ -214,6 +214,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related"
+        },
+        {
           "from": "INV-pve-management-bootstrap",
           "field": "related"
         },
@@ -605,6 +609,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related"
+        },
+        {
           "from": "INV-legacy-inventory",
           "field": "related"
         },
@@ -711,6 +719,10 @@
         },
         {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related"
+        },
+        {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
           "field": "related"
         },
         {
@@ -8785,6 +8797,77 @@
         ],
         "related_tasks": [
           "TASK-107"
+        ]
+      },
+      "backrefs": []
+    },
+    {
+      "id": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "title": "Guest definitions of the live roots against doku-tofu-modules headless-vm v1.2.0 and a container module",
+      "summary": "Gap table of every live OpenTofu root that defines a Proxmox VM or container against headless-vm v1.2.0, the inputs the modules lack, the pilot choice and the no-change plan method (WP #350).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "headless-vm",
+        "container-module",
+        "moved-blocks",
+        "no-change-plan"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks",
+        "tests/collection-adoption.py",
+        "scripts/tofu-plan-policy.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md",
+      "tags": [
+        "investigation",
+        "opentofu",
+        "proxmox",
+        "modules",
+        "doku-tofu-modules"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Guest definitions of the live roots against headless-vm v1.2.0 and a container module",
+        "Question",
+        "Method",
+        "Findings",
+        "The module at v1.2.0",
+        "Every live root",
+        "A. The eight cloud-image VM roots, argument by argument",
+        "B. VM roots outside the headless cloud-image shape",
+        "C. The container roots (no container module exists)",
+        "Requirements for the modules",
+        "Pilot",
+        "Method note: proving 0/0/0 before merge, and the rollback",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-003",
+          "ADR-007",
+          "ADR-008"
+        ],
+        "related_tasks": [
+          "TASK-057",
+          "TASK-083",
+          "TASK-109"
+        ],
+        "source_paths": [
+          "terraform/stacks",
+          "tests/collection-adoption.py",
+          "scripts/tofu-plan-policy.py"
         ]
       },
       "backrefs": []
@@ -17803,6 +17886,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
+        },
+        {
           "from": "M018",
           "field": "related_tasks"
         },
@@ -19634,6 +19721,10 @@
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
+        },
+        {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
         }
       ]
     },
@@ -21424,6 +21515,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -23056,6 +23151,7 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -23567,6 +23663,9 @@
       "TASK-108",
       "TASK-111"
     ],
+    "doku-tofu-modules": [
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module"
+    ],
     "edge": [
       "ADR-020",
       "M015",
@@ -23784,6 +23883,7 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -23922,6 +24022,9 @@
       "ARCH-data-services",
       "REF-plane-external-s3-garage"
     ],
+    "modules": [
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module"
+    ],
     "monitoring": [
       "GUIDE-wiki",
       "TASK-037",
@@ -24004,6 +24107,7 @@
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
       "GUIDE-proxmox-hosts",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
@@ -24204,6 +24308,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
