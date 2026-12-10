@@ -4064,6 +4064,10 @@
           "field": "related"
         },
         {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -6980,6 +6984,10 @@
           "field": "related"
         },
         {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        },
+        {
           "from": "REF-openproject-18-admin-forms",
           "field": "related"
         },
@@ -8591,7 +8599,12 @@
           "TASK-097"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
@@ -9433,6 +9446,70 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+      "title": "Tooling inventory of scripts: repetition and extraction candidates (2026-12)",
+      "summary": "Every file in scripts/ with its callers, tests and verdict; the mechanisms written several times, measured; the smallest extraction per group, OpenProject tooling first (work package #360).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "repetition",
+        "extraction",
+        "shared-modules",
+        "openproject-client",
+        "dead-code"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md",
+      "tags": [
+        "investigation",
+        "tooling",
+        "scripts",
+        "openproject",
+        "refactoring"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Tooling inventory of scripts: repetition and extraction candidates (2026-12)",
+        "Question",
+        "Method",
+        "Verdicts",
+        "Findings",
+        "Table",
+        "Repetition inside the repository",
+        "OpenProject tooling (first)",
+        "Across the scripts",
+        "Inferences",
+        "Proposal",
+        "OpenProject tooling: package or policy",
+        "Packages",
+        "Dead files",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "ARCH-dokulab-program",
+          "GUIDE-openproject-structure"
+        ],
+        "source_paths": [
+          "scripts/"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -23062,7 +23139,8 @@
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
-      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "known-issue": [
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
@@ -23790,7 +23868,8 @@
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
-      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "ipam": [
       "ADR-016",
@@ -23985,6 +24064,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-plane-decommissioning",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
@@ -24269,6 +24349,9 @@
       "ADR-023",
       "ARCH-data-services"
     ],
+    "refactoring": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
+    ],
     "reference": [
       "DOC-infrastructure-inventory",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
@@ -24369,6 +24452,9 @@
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],
+    "scripts": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
+    ],
     "sdk": [
       "ARCH-dokulab-program",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
@@ -24460,6 +24546,9 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "TASK-039",
       "TASK-129"
+    ],
+    "tooling": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "toolkit": [
       "TASK-110"
