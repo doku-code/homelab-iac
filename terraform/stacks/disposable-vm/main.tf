@@ -16,9 +16,9 @@ locals {
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }
 
-# doku-tofu-modules v1.3.0, pinned by commit because a tag can move (audit A1-06).
+# doku-tofu-modules v1.4.0, pinned by commit because a tag can move (audit A1-06).
 module "vm" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
 
   profile = {
     node           = var.node
@@ -44,4 +44,6 @@ module "vm" {
   # provider waits its default 15 minutes for an agent that cannot appear yet (TASK-083). guest_agent_address is
   # still verified after Ansible by scripts/disposable-vm.py.
   agent_timeout = "30s"
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#262).
+  serial_device = true
 }

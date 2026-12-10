@@ -19,9 +19,9 @@ implements it.
 - `backend "local" {}` without a path. The orchestrator runs
   `tofu init -backend-config=path=<repo>/.local/disposable/<name>/terraform.tfstate` with
   `TF_DATA_DIR=<repo>/.local/disposable/<name>/tf-data`: one state and one provider cache per lease, no workspaces.
-- Provider `bpg/proxmox` through `modules/headless-vm-disposable` of doku-tofu-modules **v1.3.0** (TASK-057,
+- Provider `bpg/proxmox` through `modules/headless-vm-disposable` of doku-tofu-modules **v1.4.0** (TASK-057,
   without `prevent_destroy`), sourced as
-  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7` (the commit of tag v1.3.0: a tag can move,
+  `git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38` (the commit of tag v1.4.0: a tag can move,
   audit A1-06).
   Endpoint and token from the environment (`PROXMOX_VE_ENDPOINT`, `PROXMOX_VE_API_TOKEN`); no provider credential
   or endpoint variable.
@@ -46,7 +46,8 @@ orchestrator's pattern (8–64 letters, digits or dashes), `ssh_public_key` must
 
 Fixed in the root: datastore `local-lvm`, bridge `vmbr0`, gateway `192.168.0.1`, resolvers `192.168.0.70`,
 `192.168.0.71`, `9.9.9.9`, user `debian`, `started = true`, `on_boot = false`, tags `terraform` (added by the
-module) and `disposable`.
+module) and `disposable`, one socket serial device (`serial_device = true`, new in v1.4.0: the cloud image's
+`serial-getty@ttyS0` restarts every 10 seconds without it).
 
 ## What the plan must contain
 
@@ -83,7 +84,7 @@ TF_DATA_DIR="$(mktemp -d)" sh -c 'tofu -chdir=terraform/stacks/disposable-vm ini
 ```
 
 Without access to the module repository, run the same in a temporary copy whose module source is rewritten to a
-local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7`); never commit
+local mirror (`git::file:///path/to/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38`); never commit
 that rewrite.
 
 `tests/fixtures/disposable-vm/root-plan-create.json` is `tofu show -json` of a create plan of this root for the
