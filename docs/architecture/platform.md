@@ -122,7 +122,8 @@ corosync link and one SSD per node mean no physical HA is claimed (M011).
 ### Repository layout
 
 Infrastructure code keeps the `terraform/` tree: new roots are OpenTofu roots under
-`terraform/stacks/<host>-<purpose>/` reusing `terraform/modules/*`; legacy roots stay on Terraform
+`terraform/stacks/<host>-<purpose>/` calling the shared modules
+([shared building blocks](../guides/shared-building-blocks.md)); legacy roots stay on Terraform
 until migrated ([ADR-007](../decisions/ADR-007-archive-legacy-workflow-keep-live-roots.md)).
 Ansible roles under `ansible/roles/`, workflows under `.forgejo/workflows/`, Kubernetes manifests and
 Helm values reconciled by Argo CD in a directory chosen in M004/M009.

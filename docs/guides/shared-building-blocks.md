@@ -1,0 +1,72 @@
+---
+id: GUIDE-shared-building-blocks
+title: "Shared building blocks: modules, the collection and the packages"
+summary: What homelab-iac takes from shared repositories, where it is pinned, and how to add a guest or a role the modular way
+type: guide
+status: current
+importance: 3
+created: 2026-12-10
+updated: 2026-12-10
+tags: [guide]
+related: []
+---
+
+# Shared building blocks: modules, the collection and the packages
+
+What more than one project can use lives in its own repository, with its own tests and releases; homelab-iac pins a
+release. When a shared piece lacks something, extend it there, release it, then bump the pin here. Do not implement it
+locally.
+
+## What is shared and where it is pinned
+
+| Shared piece | Source | Pinned in |
+|---|---|---|
+| Guest modules `headless-vm` (with `prevent_destroy`), `headless-vm-disposable`, `lxc-container`, `lxc-container-host-mounts` | `doku-automation/doku-tofu-modules` | each root's `source`: `?ref=` a full commit, the tag in a comment |
+| Roles `doku.infra.*` | `doku-automation/doku-ansible-collection` | `ansible/requirements.yml`: release URL, `sha256`, `files_sha256`; installed by `make collections` |
+| Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: version and both hashes |
+| Clients inside this repository (HTTP, Proxmox reads, state files) | `scripts/` | one copy each (`tests/shared-clients.py`) |
+
+Renovate lists these pins in its [coverage inventory](../../services/renovate/README.md) but proposes no update for
+them: a bump is made by hand, from the release.
+
+## Add a guest
+
+1. A new OpenTofu root under `terraform/stacks/`. Call a module; write no VM or container resource. A guest that holds
+   state goes on `headless-vm` (`prevent_destroy`), one that is rebuilt from code on `headless-vm-disposable`.
+
+   ```hcl
+   module "vm" {
+     source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=<40 hex>" # vX.Y.Z
+   }
+   ```
+
+   Take the commit and the inputs from an existing root and from the module's own README.
+2. Add the root to the module consumers' rule in `renovate.json` and to the module's row in
+   `services/renovate/coverage.yaml`, then run `make docs-maps`. The module pins the Proxmox provider, so the root's
+   provider moves with the module.
+3. Continue with [adding a service](adding-a-service.md): NetBox, DNS, monitoring and the rest.
+
+A guest the modules cannot express (an appliance, an installer from an ISO) is first a request to extend the module.
+If it stays a resource, it is an entry in `INLINE_VM_ROOTS` or `INLINE_CONTAINER_ROOTS` with its reason and work package
+(`tests/collection-adoption.py`).
+
+## Add a role
+
+- Specific to one service of this homelab: a role under `ansible/roles/`.
+- Useful beyond it: add it to `doku.infra` (a work package in that project), release, bump the pin, and call it as
+  `doku.infra.<role>`. Addresses, names and secrets stay here, in `ansible/vars/` and the secret store.
+- A role the collection owns is never copied back or called by its bare name.
+
+## Bump a pin
+
+- Modules: change the commit and the tag comment in each root, run its tests, and prove an unchanged plan before apply.
+- Collection: the new URL, version and both digests in `ansible/requirements.yml`, the `dep` in `coverage.yaml`, then
+  `make collections` and `tests/collection-adoption.py`.
+- Libraries: the steps at the top of `requirements-doku.txt`.
+
+## What validation refuses
+
+`tests/collection-adoption.py` fails for: a VM or container resource in a root or local module that is not a listed
+exception; a listed exception that is gone; a module reference that is neither a local path nor `doku-tofu-modules` at
+a full commit; a role of the collection in the repository or called unqualified; a `doku_*` module, or a definition of a
+name the repository imports from one; and a shared pin the coverage inventory does not name.
