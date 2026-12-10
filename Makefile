@@ -2997,12 +2997,16 @@ openproject-dispatch-check:
 # The interactive lead's wait (#363), run as its background task: one poll every OPENPROJECT_WAIT_SECONDS, each a new
 # process with a fresh token read, no model; ends (exit 0) when an operator wrote on a work package or the pool account
 # moved one to Review or Blocked, printing ids and kinds only. OpenProject not answering (3) is polled again; any other
-# code ends the loop. AFTER=<notification id> ignores the notifications up to it (kept unread on purpose).
+# code ends the loop. AFTER=<notification id> ignores the notifications up to it (kept unread on purpose): digits only,
+# from the command line only (never the environment), refused by Make before any shell sees it.
 OPENPROJECT_WAIT_SECONDS ?= 180
+OPENPROJECT_NONDIGITS = $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))
 .PHONY: openproject-wait
 openproject-wait:
+	$(if $(filter-out undefined,$(origin AFTER)),$(if $(filter command line,$(origin AFTER)),,$(error AFTER is taken from the command line only: make openproject-wait AFTER=<notification id>)))
+	$(if $(filter command line,$(origin AFTER)),$(if $(or $(call OPENPROJECT_NONDIGITS,$(AFTER)),$(filter-out 1,$(words $(AFTER)))),$(error AFTER must be a notification id, digits only)))
 	@while :; do \
-	  $(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) wait$(if $(AFTER), --after '$(AFTER)')$(OPENPROJECT_CYCLE_PREFIX); \
+	  $(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) wait$(if $(filter command line,$(origin AFTER)), --after $(AFTER))$(OPENPROJECT_CYCLE_PREFIX); \
 	  rc=$$?; case $$rc in 0) exit 0;; 3|5) sleep $(OPENPROJECT_WAIT_SECONDS);; *) exit $$rc;; esac; \
 	done
 # Installs and starts the timer for this user (units in services/openproject/dispatch/), on the pattern of

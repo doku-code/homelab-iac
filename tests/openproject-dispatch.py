@@ -31,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - the Make loop check ends with every process it starts
 import scratch  # noqa: E402
 
 TMP = Path(scratch.install(Path(__file__).stem))
@@ -543,6 +544,123 @@ def check_one_lead():
         print(f"    one lead, case {i}: {line}")
 
 
+def check_review_363():
+    """#363 review round 1: a deferred wake is recorded (ids, kinds, since when) and a deferred stalled state ends the
+    wait; `--status` shows it and the lead's sessions in the checkout (kind and state only); rows without a directory
+    or a kind defer; a failing session listing wakes nothing and changes no state; the wait checks the pool account."""
+    clock = [datetime.datetime(2026, 12, 10, 5, 0, tzinfo=datetime.timezone.utc)]
+    dp.now = lambda: clock[0]
+    fake, sessions, client, agents = world(orchestrator={"wake": True})
+    wakes = lambda: [c for c in sessions.calls if c[0] == "wake"]  # noqa: E731
+    state_file = lambda: json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())  # noqa: E731
+    fake.add(970, "Ready", lock=3)
+    interactive = {"kind": "interactive", "name": "lead", "sessionId": "int-9", "status": "idle", "cwd": str(ROOT)}
+    sessions.lead_rows = [interactive]
+    for _ in (1, 2):
+        sessions.idle()
+        run(fake, sessions, client, agents)
+    sessions.idle()
+    sessions.calls.clear()
+    code, out = run(fake, sessions, client, agents)
+    assert "stalled: #970 launched 2 times" in out and wakes() == [], out
+    assert "wake deferred to its wait (1 event(s))" in out, out
+    assert state_file()["deferred"] == {"since": "2026-12-10T05:00:00+00:00", "events": [[970, "stalled"]]}, state_file()
+    print(f"    stalled beside an interactive lead: {[l for l in out.splitlines() if 'orchestrator' in l][0].strip()}")
+    # a later run keeps the first deferral's time
+    clock[0] += datetime.timedelta(minutes=9)
+    sessions.idle()
+    run(fake, sessions, client, agents)
+    assert state_file()["deferred"]["since"] == "2026-12-10T05:00:00+00:00", state_file()
+    # --status: since when, and the lead's sessions in the checkout, kind and state only
+    out = io.StringIO()
+    sessions.lead_rows = [interactive, {"kind": "background", "name": "lead", "sessionId": "bg-7", "state": "working",
+                                        "cwd": str(ROOT)}, {"kind": "interactive", "status": "busy", "cwd": "/elsewhere"}]
+    assert dp.status(agents, out, sessions=sessions) == 0
+    text = out.getvalue()
+    assert "  deferred since 2026-12-10T05:00:00+00:00: 1 event(s) (#970 stalled)\n" in text, text
+    assert "  lead sessions in the checkout: 2\n    interactive idle\n    background busy\n" in text, text
+    assert "int-9" not in text and "bg-7" not in text, "kind and state only"
+    print("    status: " + " | ".join(l.strip() for l in text.splitlines() if "deferred" in l or "lead session" in l))
+    # the wait ends on the deferred stalled state with no notification at all
+    out = io.StringIO()
+    assert dp.wait(client, config(), agents, out) == 0, out.getvalue()
+    assert out.getvalue() == ("wait: #970 stalled (deferred since 2026-12-10T05:00:00+00:00); run make openproject-cycle "
+                              "(then the stalled work package's release, reassignment or status)\n"), out.getvalue()
+    print(f"    the wait printed: {out.getvalue().strip()}")
+    # the interactive lead ends: the background lead is woken for it and the record is cleared
+    sessions.lead_rows = []
+    sessions.calls.clear()
+    sessions.idle()
+    run(fake, sessions, client, agents)
+    assert len(wakes()) == 1 and "#970 stalled" in wakes()[0][3], wakes()
+    assert state_file()["deferred"] == {"since": None, "events": []}, state_file()
+    assert dp.wait(client, config(), agents, io.StringIO()) == dp.NOTHING
+    # rows without a directory, or without a kind, count as interactive: deferred
+    for row in ({"kind": "interactive", "status": "idle"}, {"status": "idle"}, {"status": "idle", "cwd": str(ROOT)},
+                {"name": "lead", "sessionId": "x-1", "status": "idle", "cwd": str(ROOT)}):
+        fake.notify(200 + len(fake.notifications), 970, OPERATOR, 9700 + len(fake.notifications))
+        sessions.lead_rows, sessions.calls = [row], []
+        code, out = run(fake, sessions, client, agents)
+        assert wakes() == [] and "an interactive session of the lead's account is in the checkout" in out, (row, out)
+    # the session listing fails during a run: no wake, exit 1, the state file unchanged
+    before = (dp.STATE_DIR / "dispatch-state.json").read_bytes()
+
+    def broken():
+        raise RuntimeError("claude agents exited 1")
+    sessions.lead, sessions.calls = broken, []
+    sessions.idle()
+    sessions.rows = [{"name": "agent-homelab-iac", "status": "busy"}]   # nothing to launch
+    out = io.StringIO()
+    old_dir = dp.STATE_DIR
+    code = ops.main(["dispatch", "--apply", "--agents", str(agents_file(orchestrator={"wake": True}))], out=out,
+                    role_clients={"lead": client}, sessions=sessions)
+    dp.STATE_DIR = old_dir
+    assert code == 1 and wakes() == [] and "error: claude agents exited 1" in out.getvalue(), out.getvalue()
+    assert (dp.STATE_DIR / "dispatch-state.json").read_bytes() == before, "state unchanged"
+    # the wait runs the dispatcher's pool check: a pool account with another role is refused (exit 1)
+    fake.pool_roles = ["DokuLab Worker", "DokuLab Lead"]
+    out = io.StringIO()
+    assert ops.main(["wait", "--agents", str(agents_file())], out=out, role_clients={"lead": client}) == 1, out.getvalue()
+    assert out.getvalue().startswith("error: "), out.getvalue()
+    dp.now = lambda: datetime.datetime.now(datetime.timezone.utc)
+
+
+def check_wait_loop():
+    """#363 review round 1, items 3 and 5: the Make loop on each exit code (0 ends, 3 and 5 poll again, any other ends
+    with it) and AFTER: digits only, from the command line only, refused before the shell runs anything."""
+    stub = TMP / "doku-secrets-stub"
+    stub.write_text('#!/bin/sh\nn=$(cat "$STUB_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$STUB_COUNT"\n'
+                    'echo "args: $*" >> "$STUB_COUNT.args"\nset -- $STUB_CODES; shift $((n-1)); exit ${1:-0}\n')
+    stub.chmod(0o755)
+
+    def loop(codes, *extra, env_after=None):
+        count = TMP / f"count-{len(list(TMP.glob('count-*')))}"
+        env = {k: v for k, v in os.environ.items() if k not in ("AFTER", "MAKEFLAGS", "MAKELEVEL")}
+        env.update(STUB_COUNT=str(count), STUB_CODES=" ".join(map(str, codes)))
+        if env_after is not None:
+            env["AFTER"] = env_after
+        result = reaper.run(["make", "-s", "--no-print-directory", "-C", str(ROOT), "openproject-wait",
+                                 f"DOKU_SECRETS={stub}", "OPENPROJECT_STRUCTURE=structure", "OPENPROJECT_WAIT_SECONDS=0",
+                                 *extra], capture_output=True, text=True, env=env, timeout=60)
+        calls = int(count.read_text()) if count.exists() else 0
+        args = Path(f"{count}.args").read_text() if calls else ""
+        return result.returncode, calls, args, result.stderr
+
+    assert loop([5, 3, 5, 0])[:2] == (0, 4), "3 and 5 poll again, 0 ends"
+    # any other code ends the loop at once with that code (make itself then exits 2 and names it: "Error 7")
+    for codes, ends in (([5, 7, 0], 7), ([1], 1), ([2], 2), ([4], 4)):
+        code, calls, _, err = loop(codes)
+        assert code != 0 and calls == len(codes) - (1 if codes[-1] == 0 else 0) and f"Error {ends}" in err, \
+            (codes, code, calls, err)
+    code, calls, args, _ = loop([0], "AFTER=42")
+    assert code == 0 and args == "args: run /openproject-lead -- structure wait --after 42\n", args
+    for bad in ("1;touch x", "4 2", "'", "$(id)", "-1", "", "0x10"):
+        code, calls, _, err = loop([0], f"AFTER={bad}")
+        assert code != 0 and calls == 0 and "AFTER must be a notification id, digits only" in err, (bad, code, err)
+    code, calls, _, err = loop([0], env_after="42")
+    assert code != 0 and calls == 0 and "AFTER is taken from the command line only" in err, err
+
+
 def check_wait():
     """#363 item 1: one poll ends (0) on an operator's notification or a pool status change to Review or Blocked, not on
     a comment by the pool alone (5); ids and kinds only; unreachable is 3 (the loop polls again); --after skips."""
@@ -922,6 +1040,8 @@ def main():
     check_wake_limits()
     check_one_lead()
     check_wait()
+    check_review_363()
+    check_wait_loop()
     check_cap_across_busy()
     check_total_bound()
     check_assignment_line()

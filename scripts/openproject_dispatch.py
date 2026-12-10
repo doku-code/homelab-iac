@@ -4,7 +4,8 @@ guide: docs/guides/engineering-orchestration.md "The dispatcher").
     openproject-structure.py dispatch [--prefix scratch-]           # make openproject-dispatch (plan: starts nothing)
     openproject-structure.py dispatch --apply [--prefix scratch-]   # make openproject-dispatch-apply (acts)
     openproject-structure.py dispatch --timer                       # the timer: acts only when agents.yaml says apply: true
-    openproject-structure.py dispatch --status [--prefix scratch-]  # the state file and the sessions; no OpenProject read
+    openproject-structure.py dispatch --status [--prefix scratch-]  # the state file and the sessions (the lead's in the
+                                                                    # checkout: kind and state); no OpenProject read
     openproject-structure.py wait [--after N] [--prefix scratch-]   # one poll of make openproject-wait (#363)
 
 As the lead's service account (OPENPROJECT_LEAD_TOKEN), like the cycle: an administrator, or an account that is not
@@ -44,14 +45,16 @@ account in the main checkout (orchestrator model and effort of agents.yaml) with
 and event kinds only, which says that it is automated and is not the operator. One lead at a time (#363): never while
 an interactive session of the lead's account exists in that checkout, busy or idle (that session's `make
 openproject-wait` delivers the events; a row whose `kind` is not "background" counts as interactive: fails closed),
-nor while a background one there is busy (paths compared resolved). A notification is never marked read here (the
+nor while a background one there is busy (paths compared resolved). A deferral is recorded in the state file (work
+package ids, kinds, the first deferral's time) until a wake carries it. A notification is never marked read here (the
 orchestrator's `ack` does that); the state file keeps which ones were classified and which woke it.
 
 The wait (`wait`, #363): one poll, no model, no state file; `make openproject-wait` runs it every
 OPENPROJECT_WAIT_SECONDS (180) as the interactive lead's background task, each poll a new process with a fresh token
-read. It reads users/me and the lead's unread notifications, classifies each with the dispatcher's own `classify`
-(an operator's anything; a pool status change to Review or Blocked; never a comment alone; without the wake's
-once-per-kind memory: an unread notification counts until it is acknowledged) and prints work package ids,
+read. It reads users/me, the pool account's memberships (the dispatcher's check), the lead's unread notifications,
+classifies each with the dispatcher's own `classify` (an operator's anything; a pool status change to Review or
+Blocked; never a comment alone; without the wake's once-per-kind memory: an unread notification counts until it is
+acknowledged), and the dispatcher's state file for a stalled state deferred to it; it prints work package ids,
 notification ids and kinds only. Exit 0: an event (the loop ends); 5 (NOTHING): none; 3: OpenProject did not answer
 (the loop polls again). `--after N` ignores notifications up to id N (those the lead keeps unread on purpose).
 
@@ -308,12 +311,25 @@ def state_path(prefix: str | None) -> Path:
 
 
 def empty_state() -> dict:
-    return {"launches": {}, "stalled": [], "notifications": {}, "woken": [], "pool_wakes": {}, "last_wake": None}
+    return {"launches": {}, "stalled": [], "notifications": {}, "woken": [], "pool_wakes": {}, "last_wake": None,
+            "deferred": {"since": None, "events": []}}
+
+
+def _deferred(data) -> dict:
+    """The events a wake deferred to the interactive lead's wait: work package ids, kinds and the first deferral's
+    time, nothing else (an entry of another shape is dropped)."""
+    data = data if isinstance(data, dict) else {}
+    events = sorted({(int(w), k) for w, k in data.get("events") or []
+                     if isinstance(w, int) and not isinstance(w, bool) and w > 0 and k in KINDS})
+    since = data.get("since")
+    since = datetime.datetime.fromisoformat(since).isoformat() if since and events else None
+    return {"since": since, "events": [list(e) for e in events]}
 
 
 def load_state(path: Path, notes: list) -> dict:
     """{launches: {wp id: {lock, count, total}}, stalled: ["id:lock" or "id:total" reported], notifications: {id: kind or ""},
-    woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None}; a missing,
+    woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None, deferred: {since:
+    ISO time or None, events: [[wp id, kind]]}}; a missing,
     unreadable or older file is lost state (an unchanged state may then be launched twice more)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -331,7 +347,8 @@ def load_state(path: Path, notes: list) -> dict:
                 "woken": sorted({int(n) for n in data["woken"]}),
                 "pool_wakes": {str(int(w)): {k: int(a) for k, a in kinds.items() if k in WAKE_KINDS}
                                for w, kinds in data["pool_wakes"].items()},
-                "last_wake": datetime.datetime.fromisoformat(last).isoformat() if last else None}
+                "last_wake": datetime.datetime.fromisoformat(last).isoformat() if last else None,
+                "deferred": _deferred(data.get("deferred"))}
     except FileNotFoundError:
         return empty_state()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -490,12 +507,14 @@ def unread_notifications(client: op.Client) -> list[dict]:
                              params={"sortBy": [["id", "asc"]]}))
 
 
-def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0) -> int:
+def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, prefix: str | None = None) -> int:
     """One poll of the interactive lead's wait: 0 and one line of ids and kinds when an unread notification after
-    `after` is an event the dispatcher would wake for, NOTHING otherwise. Writes nothing, keeps no state."""
+    `after` is an event the dispatcher would wake for, or the dispatcher's state file holds a stalled state it
+    deferred; NOTHING otherwise. Writes nothing; reads the dispatcher's state file only."""
     me = int(rd.lead_identity(client, config)["id"])
     if me != agents["lead"]:
         raise rd.Refused(f"users/me is #{me}, not agents.yaml's lead_user_id {agents['lead']}")
+    check_pool(client, config, agents["pool"])
     operators = {int(u) for u in config.get("operator_user_ids") or []}
     unread = unread_notifications(client)
     reader, notes, events = Reader(client), [], []
@@ -508,13 +527,19 @@ def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0) -> 
         wid = _num((item.get("_links") or {}).get("resource"))
         if kind in KINDS and wid is not None and wid > 0:
             events.append((wid, kind, int(nid)))
+    # a stalled agent is no notification: the dispatcher's deferral record carries it (until its state changes)
+    deferred = load_state(state_path(prefix), notes)["deferred"]
+    stalled = sorted({w for w, k in deferred["events"] if k == "stalled"})
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)
-    if not events:
+    if not events and not stalled:
         print(f"wait: no event ({len(unread)} unread notification(s))", file=out)
         return NOTHING
-    print("wait: " + ", ".join(f"#{w} {k} (notification {n})" for w, k, n in sorted(set(events))) +
-          f"; run make openproject-cycle (then make openproject-ack, or AFTER={max(n for _, _, n in events)})", file=out)
+    shown = [f"#{w} {k} (notification {n})" for w, k, n in sorted(set(events))]
+    shown += [f"#{w} stalled (deferred since {deferred['since']})" for w in stalled]
+    then = (f"make openproject-ack, or AFTER={max(n for _, _, n in events)}" if events else
+            "the stalled work package's release, reassignment or status")
+    print(f"wait: {', '.join(shown)}; run make openproject-cycle (then {then})", file=out)
     return 0
 
 
@@ -711,6 +736,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             events.append((wid, classified[nid], f"n{nid}"))
     for key in sorted(stalled_now - set(state["stalled"])):
         events.append((int(key.split(":")[0]), "stalled", f"s{key}"))
+    deferred: list | None = []   # what this run defers to the lead's sessions; None: the record stays as it was
     if events:
         text = wake_message([(w, k) for w, k, _ in events])
         orch = agents["orchestrator"]
@@ -719,6 +745,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         if not orch["wake"]:
             lines.append(f"  orchestrator: {len(events)} event(s); wake disabled in agents.yaml")
         elif held:
+            deferred = None
             lines.append(f"  orchestrator: {len(events)} event(s) held back until {last + orch['interval']:%H:%MZ} "
                          "(minimum interval between wakes)")
         elif not apply:
@@ -726,10 +753,13 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         else:
             mine = [r for r in sessions.lead() if same_dir(r, orch["checkout"])]
             if any(r.get("kind") != "background" for r in mine):
-                # one lead at a time: the interactive lead's `make openproject-wait` delivers the events (#363)
+                # one lead at a time: the interactive lead's `make openproject-wait` delivers the events (#363); the
+                # state file records them, so the wait sees a stalled one too and `--status` shows since when
+                deferred = [(w, k) for w, k, _ in events]
                 lines.append(f"  orchestrator: an interactive session of the lead's account is in the checkout; wake "
                              f"deferred to its wait ({len(events)} event(s))")
             elif any(session_state(r) in BUSY for r in mine):
+                deferred = [(w, k) for w, k, _ in events]
                 lines.append(f"  orchestrator: the lead's background session is busy in the checkout; wake deferred "
                              f"({len(events)} event(s))")
             else:
@@ -741,6 +771,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 try:
                     sessions.wake(orch["session"], resume, text, orch["checkout"], orch["model"], orch["effort"])
                 except RuntimeError as error:
+                    deferred = None
                     problems.append(f"orchestrator not woken ({error})")
                 else:
                     lines.append(f"  orchestrator: {'resumed' if resume else 'started'} {orch['session']} for "
@@ -759,6 +790,10 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         current = {f"{int(wp.get('id') or 0)}:{int(wp.get('lockVersion') or 0)}" for wp in wps}
         current |= {f"{int(wp.get('id') or 0)}:total" for wp in wps}   # the total bound's report, while it is returned
         state["stalled"] = [s for s in state["stalled"] if s in current]
+        if deferred is not None:
+            before = state["deferred"]
+            since = before["since"] if before["events"] and before["since"] else now().isoformat()
+            state["deferred"] = _deferred({"since": since, "events": deferred})
         save_state(path, state, notes)
     else:   # a plan keeps only what it learnt (each notification's kind), so the next run does not read it again
         kept = load_state(path, [])
@@ -807,6 +842,24 @@ def status(agents: dict, out, prefix: str | None = None, sessions: Sessions | No
     print(f"  {sum(session_state(r) in BUSY for r in rows)} busy worker session(s); {len(state['stalled'])} stalled "
           f"state(s) reported; {len(state['woken'])} unread notification(s) already woke the orchestrator; last wake "
           f"{state['last_wake'] or 'never'}", file=out)
+    deferred = state["deferred"]
+    if deferred["events"]:
+        print(f"  deferred since {deferred['since']}: {len(deferred['events'])} event(s) "
+              f"({', '.join(f'#{w} {k}' for w, k in deferred['events'])})", file=out)
+    else:
+        print("  deferred: nothing", file=out)
+    # the lead's own sessions in the checkout, kind and state only: read before acting (a busy background lead and an
+    # interactive one would be two leads)
+    try:
+        leads = [r for r in sessions.lead() if same_dir(r, agents["orchestrator"]["checkout"])]
+    except (RuntimeError, OSError) as error:
+        leads = None
+        notes.append(f"lead sessions not listed ({error})")
+    if leads is not None:
+        print(f"  lead sessions in the checkout: {len(leads)}", file=out)
+        for row in leads:
+            kind = row.get("kind") if row.get("kind") in ("background", "interactive") else "unknown kind"
+            print(f"    {kind} {session_state(row)}", file=out)
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)
     return 0

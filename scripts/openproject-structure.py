@@ -629,7 +629,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             return 2
         try:
             lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
-            return dp.wait(lead, config, agents, out, after=max(args.after, 0))
+            return dp.wait(lead, config, agents, out, after=max(args.after, 0), prefix=args.prefix)
         except op.Unreachable:
             # retried by the loop (make openproject-wait), not an exit of the wait
             print("wait: OpenProject did not answer; polling again", file=out)
