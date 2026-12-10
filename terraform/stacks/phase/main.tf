@@ -19,68 +19,39 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_vm" "phase" {
-  node_name           = var.vm.node
-  vm_id               = var.vm.vm_id
-  name                = var.vm.name
-  description         = "Phase Console, the secret store (homelab-iac terraform/stacks/phase, ADR-020). Rebuildable from Git; its database is on the shared PostgreSQL."
-  tags                = ["terraform", "secrets"]
-  started             = true
-  on_boot             = true
-  reboot_after_update = false
-  machine             = "q35"
-  scsi_hardware       = "virtio-scsi-single"
-  boot_order          = ["scsi0"]
+# doku-tofu-modules v1.3.0 (WP #353). headless-vm-disposable: like before, no prevent_destroy. Every input below renders
+# what the former inline resource set (the NIC firewall stays off), so the plan shows only the move.
+module "phase" {
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
 
-  agent {
-    enabled = true
-    timeout = "2m"
+  profile = {
+    node           = var.vm.node
+    vm_id          = var.vm.vm_id
+    name           = var.vm.name
+    disk_datastore = var.disk_datastore
+    bridge         = var.bridge
+    ipv4           = var.vm.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = var.vm.cores
+    memory         = var.vm.memory
+    disk_gb        = var.vm.os_disk_gb
   }
-  # A baseline every node of the cluster offers: the VM moves to pve-management once that node's network
-  # port is repaired (performance audit of 2026-12-01, finding H1).
-  cpu {
-    cores = var.vm.cores
-    type  = "x86-64-v2-AES"
-  }
-  memory {
-    dedicated = var.vm.memory
-  }
-  disk {
-    datastore_id = var.disk_datastore
-    interface    = "scsi0"
-    import_from  = proxmox_download_file.debian.id
-    size         = var.vm.os_disk_gb
-    discard      = "on"
-    ssd          = true
-    iothread     = true
-  }
-  # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the VM's nftables rules are the firewall.
-  network_device {
-    bridge   = var.bridge
-    model    = "virtio"
-    firewall = false
-  }
-  initialization {
-    datastore_id = var.disk_datastore
-    ip_config {
-      ipv4 {
-        address = var.vm.ipv4
-        gateway = var.gateway
-      }
-    }
-    dns {
-      servers = var.dns_servers
-    }
-    user_account {
-      username = var.admin_username
-      keys     = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    type = "l26"
-  }
-  lifecycle {
-    # The image is only read at creation.
-    ignore_changes = [started, disk[0].import_from]
-  }
+  image_id         = proxmox_download_file.debian.id
+  ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  username         = var.admin_username
+  tags             = ["secrets"]
+  description      = "Phase Console, the secret store (homelab-iac terraform/stacks/phase, ADR-020). Rebuildable from Git; its database is on the shared PostgreSQL."
+  started          = true
+  on_boot          = true
+  agent_timeout    = "2m"
+  disk_discard     = "on"
+  disk_ssd         = true
+  disk_iothread    = true
+  network_firewall = false # no Proxmox firewall bridge in the path: the VM's nftables rules are the firewall
+}
+
+moved {
+  from = proxmox_virtual_environment_vm.phase
+  to   = module.phase.proxmox_virtual_environment_vm.this
 }
