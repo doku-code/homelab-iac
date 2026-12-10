@@ -768,13 +768,13 @@ deploy-runner-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-deploy-runner.yml --diff
 
 # ─────────────────────────────────────────────
-# CI runner ci-runner-01 (TASK-033, OpenTofu, ADR-025): the trusted runner, for the private Homelab repositories
+# CI runner ci-runner-01 (TASK-033, OpenTofu, ADR-025): the trusted runner, for the private repositories
 # and the publication process; no registration a fork pull request can reach. No infrastructure credentials ever
 # reach it (ADR-008); deployments stay on deploy-runner-01.
 # ─────────────────────────────────────────────
 CI_RUNNER_DIR := terraform/stacks/ci-runner
 CI_RUNNER_PLAN := ci-runner.tfplan
-CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN
+CI_RUNNER_SECRETS := REGISTRY_USERNAME REGISTRY_READ_TOKEN CEM_CONNECTION_UUID CEM_CONNECTION_TOKEN CUSTOM_THEME_CONNECTION_UUID CUSTOM_THEME_CONNECTION_TOKEN OSS_ARCHIVE_CONNECTION_UUID OSS_ARCHIVE_CONNECTION_TOKEN TRAME_CONNECTION_UUID TRAME_CONNECTION_TOKEN
 # The publication process: off unless CI_RUNNER_PUBLISH=enabled (then its registration, store path /forgejo-runner/publish,
 # is required too); a configure without it stops the process and removes its registration from the VM.
 CI_RUNNER_PUBLISH ?= disabled

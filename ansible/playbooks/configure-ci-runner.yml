@@ -9,9 +9,9 @@
 #   /forgejo-runner/<host>         a pool runner: <HOST>_<env>_CONNECTION_UUID / _TOKEN, e.g. CI_RUNNER_02_HOMELAB_IAC_…
 #
 # Placement by trust (ADR-025):
-#   ci-runner-01  the trusted runner: the private Homelab repositories (cem, forgejo-custom-theme, oss-archive), whose
-#                 code only their collaborators write, and the publication process. No registration that a fork
-#                 pull request can reach.
+#   ci-runner-01  the trusted runner: the private repositories (Homelab/cem, forgejo-custom-theme and oss-archive,
+#                 doku-code/trame), whose code only their collaborators write, and the publication process. No
+#                 registration that a fork pull request can reach.
 #   pool          ci-runner-02, …: every validation registration of a public repository or organization (homelab-iac,
 #                 doku-automation, doku-platform), fork pull requests included. No publication material, no host path.
 # A registration marked `public` never lands on a runner that holds a publication registration (asserted below). The
@@ -89,6 +89,15 @@
         volumes: [oss-archive-cache]
         labels:
           - "oss-archive:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
+      # The operator's personal project: its workflows choose their own job container image.
+      trame:
+        env: TRAME
+        scope: repos/doku-code/trame
+        public: false
+        hosts: [ci-runner-01]
+        labels:
+          - "trame:docker://{{ ci_runner_ci_base_image }}"
           - "validation:docker://{{ ci_runner_ci_base_image }}"
       # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
       doku-automation:
