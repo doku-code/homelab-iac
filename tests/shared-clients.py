@@ -285,6 +285,51 @@ def one_truenas_session():
         assert "truenas_session.connect(die)" in scripts[name], f"{name} connects through scripts/truenas_session.py"
 
 
+def _top_level_names(tree: ast.Module) -> set[str]:
+    """Every name a module defines at its top level, conditionals and try blocks included; not inside a def or class."""
+    names: set[str] = set()
+    todo = list(tree.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+        for child in ast.walk(node) if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) else ():
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                names.add(child.id)
+        for field in ("body", "orelse", "finalbody", "handlers"):
+            todo.extend(getattr(node, field, []) or [])
+    return names
+
+
+def sibling_attributes_exist():
+    """A script that uses `module.name` of a sibling module under scripts/ names something that module defines: a
+    function removed on one branch and still called on another merges without a conflict and fails only when the
+    call is reached (WP #362 and #363: the wait's client)."""
+    sources = {path: path.read_text() for path in sorted((ROOT / "scripts").glob("*.py"))}
+    trees = {path.stem: ast.parse(text) for path, text in sources.items()}
+    defined = {stem: _top_level_names(tree) for stem, tree in trees.items()}
+    missing = []
+    for path, text in sources.items():
+        tree = trees[path.stem]
+        aliases = {}
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in defined:
+                        aliases[alias.asname or alias.name] = alias.name
+        rebound = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        rebound |= {arg.arg for node in ast.walk(tree) if isinstance(node, ast.arguments)
+                    for arg in node.args + node.kwonlyargs + node.posonlyargs}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases
+                    and node.value.id not in rebound and node.attr not in defined[aliases[node.value.id]]):
+                missing.append(f"{path.name}:{node.lineno} {node.value.id}.{node.attr} (scripts/{aliases[node.value.id]}.py)")
+    assert not missing, "a sibling module's name that it does not define:\n  " + "\n  ".join(missing)
+
+
 def main():
     reader_offline()
     callers_offline()
@@ -293,6 +338,7 @@ def main():
     one_state_module()
     one_http_module()
     one_truenas_session()
+    sibling_attributes_exist()
     # From here on loopback HTTP servers.
     if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
         print("SKIPPED HTTP cases against loopback servers: no loopback in the merge gate's steps unit (CI runs it)")
