@@ -95,7 +95,9 @@ class NoToken(RuntimeError):
 RedirectRefused = http_json.RedirectRefused   # code, target: the status and the host it named
 
 
-# The scripts' redirect rule (scripts/http_json.py): only a GET or HEAD, only within its origin.
+# The scripts' redirect rule (scripts/http_json.py): only a GET or HEAD, only within its origin. A GET redirected to
+# another origin is refused: the client before #362 followed it without the token, for attachment downloads that the
+# object store serves; a future download gets its own explicit path for that, not a private redirect handler here.
 _OPENER = http_json.opener("same-origin")
 
 
