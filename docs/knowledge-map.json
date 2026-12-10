@@ -2082,6 +2082,10 @@
           "field": "related"
         },
         {
+          "from": "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
+          "field": "related"
+        },
+        {
           "from": "TASK-026",
           "field": "related_decisions"
         },
@@ -6486,7 +6490,7 @@
     {
       "id": "GUIDE-openproject",
       "title": "OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback",
-      "summary": "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092)",
+      "summary": "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage, Phase secrets, Authentik identity over LDAPS (ADR-017 exception), live checklist, backup, rollback (TASK-092)",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6499,11 +6503,15 @@
         "s3",
         "secrets",
         "backup",
-        "mcp"
+        "mcp",
+        "ldap",
+        "sign-in"
       ],
       "applies_to": [],
       "source_paths": [
         "services/openproject/values.yaml",
+        "services/authentik/blueprints/homelab-openproject.yaml",
+        "ansible/roles/authentik/templates/compose.yml.j2",
         "services/openproject/access.yaml",
         "services/argocd/apps/openproject.yaml",
         "services/garage/buckets.yaml",
@@ -6524,7 +6532,9 @@
         "k3s",
         "argocd",
         "postgresql",
-        "garage"
+        "garage",
+        "authentik",
+        "ldap"
       ],
       "component": null,
       "technology": null,
@@ -6535,7 +6545,7 @@
       "headings": [
         "OpenProject Community Edition",
         "What runs where",
-        "Sign-in: local accounts only (exception to ADR-017)",
+        "Sign-in: the Authentik identity over LDAP (exception to ADR-017)",
         "Secrets",
         "Deployment",
         "Live checklist",
@@ -6543,7 +6553,8 @@
         "Resources",
         "Backup",
         "Recovering from a failed seeder",
-        "Rollback"
+        "Rollback",
+        "LDAP sign-in: live order and rollback"
       ],
       "relations": {
         "related": [
@@ -6555,11 +6566,14 @@
           "ADR-021",
           "ADR-023",
           "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
           "GUIDE-garage",
           "GUIDE-plane"
         ],
         "source_paths": [
           "services/openproject/values.yaml",
+          "services/authentik/blueprints/homelab-openproject.yaml",
+          "ansible/roles/authentik/templates/compose.yml.j2",
           "services/openproject/access.yaml",
           "services/argocd/apps/openproject.yaml",
           "services/garage/buckets.yaml",
@@ -6577,6 +6591,10 @@
         },
         {
           "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
           "field": "related"
         }
       ]
@@ -12582,6 +12600,77 @@
           "services/garage/buckets.yaml",
           "ansible/vars/postgresql-apps.yml",
           "scripts/garage-buckets.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
+      "title": "OpenProject 18.0.1 LDAP and Authentik 2026.8.5 LDAP outpost",
+      "summary": "OpenProject 18.0.1 CE LDAP sign-in (no Enterprise gate, env-seeded connection, TLS, mappings) against Authentik 2026.8.5's LDAP outpost (deployment, token, bind flow, search right)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost.md",
+      "tags": [
+        "reference",
+        "external",
+        "openproject",
+        "authentik",
+        "ldap"
+      ],
+      "component": null,
+      "technology": "OpenProject, Authentik, LDAP",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/opf/openproject/tree/v18.0.1 and https://github.com/goauthentik/authentik/tree/version/2026.8.5",
+      "version": "OpenProject 18.0.1 (tag v18.0.1, commit 2add9473); Authentik 2026.8.5 (tag version/2026.8.5, commit 4ec0d19b); net-ldap 0.21.0",
+      "headings": [
+        "OpenProject 18.0.1 LDAP and Authentik 2026.8.5 LDAP outpost",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "OpenProject 18.0.1",
+        "Is LDAP sign-in an Enterprise feature?",
+        "Seeding the connection from the environment",
+        "What a sign-in does",
+        "Authentik 2026.8.5",
+        "Directory the LDAP outpost serves",
+        "Deployment without a Docker socket, and its token",
+        "LDAPS certificate",
+        "Bind flow and a second factor",
+        "Search permission",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-openproject",
+          "ADR-017",
+          "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar"
+        ],
+        "related_implementations": [
+          "services/authentik/blueprints/homelab-openproject.yaml",
+          "services/openproject/values.yaml",
+          "ansible/roles/authentik/templates/compose.yml.j2"
         ]
       },
       "backrefs": [
@@ -22769,6 +22858,7 @@
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
@@ -23160,9 +23250,11 @@
     "authentik": [
       "ADR-017",
       "GUIDE-map-identity",
+      "GUIDE-openproject",
       "GUIDE-tracing-a-failed-request",
       "M014",
       "M026",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "TASK-026",
       "TASK-027",
       "TASK-029",
@@ -23409,6 +23501,7 @@
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
@@ -23642,6 +23735,10 @@
     "layout": [
       "TASK-006"
     ],
+    "ldap": [
+      "GUIDE-openproject",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost"
+    ],
     "lead": [
       "TASK-121"
     ],
@@ -23792,6 +23889,7 @@
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "TASK-092",
@@ -24087,6 +24185,7 @@
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
+      "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",

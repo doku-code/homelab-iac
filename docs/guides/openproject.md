@@ -1,16 +1,16 @@
 ---
 id: GUIDE-openproject
 title: "OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback"
-summary: "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage attachments, Phase secrets, local accounts only (ADR-017 exception), live checklist, backup scope, rollback (TASK-092)"
+summary: "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage, Phase secrets, Authentik identity over LDAPS (ADR-017 exception), live checklist, backup, rollback (TASK-092)"
 type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-08
-tags: [guide, openproject, k3s, argocd, postgresql, garage]
-topics: [openproject, project-management, k3s, argocd, postgresql, garage, s3, secrets, backup, mcp]
-source_paths: [services/openproject/values.yaml, services/openproject/access.yaml, services/argocd/apps/openproject.yaml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, ansible/roles/patroni_postgresql/tasks/apps.yml, scripts/garage-buckets.py, scripts/ensure-secrets.py, tests/openproject.py]
-related: [TASK-072, TASK-070, ADR-011, ADR-015, ADR-017, ADR-021, ADR-023, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, GUIDE-garage, GUIDE-plane]
+updated: 2026-12-09
+tags: [guide, openproject, k3s, argocd, postgresql, garage, authentik, ldap]
+topics: [openproject, project-management, k3s, argocd, postgresql, garage, s3, secrets, backup, mcp, ldap, sign-in]
+source_paths: [services/openproject/values.yaml, services/authentik/blueprints/homelab-openproject.yaml, ansible/roles/authentik/templates/compose.yml.j2, services/openproject/access.yaml, services/argocd/apps/openproject.yaml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, ansible/roles/patroni_postgresql/tasks/apps.yml, scripts/garage-buckets.py, scripts/ensure-secrets.py, tests/openproject.py]
+related: [TASK-072, TASK-070, ADR-011, ADR-015, ADR-017, ADR-021, ADR-023, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, GUIDE-garage, GUIDE-plane]
 ---
 
 # OpenProject Community Edition
@@ -54,24 +54,65 @@ No pod mounts a service-account token: the chart has no value for that, so its a
 as, with `automountServiceAccountToken: false`. OpenProject never calls the Kubernetes API and nothing is bound to the
 account.
 
-## Sign-in: local accounts only (exception to ADR-017)
+## Sign-in: the Authentik identity over LDAP (exception to ADR-017)
 
 OpenID Connect and SAML are Enterprise features of OpenProject (plan Professional, `sso_auth_providers`). The code
 would accept a provider seeded through the environment without a token, but that is against the documented licensing:
-**not used, by the operator's decision.** This is a recorded **exception to
-[ADR-017](../decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)**, as for Plane:
-OpenProject has no blueprint, is in neither `AUTHENTIK_CLIENTS` nor `AUTHENTIK_FORWARD_AUTH`, and has no forward
-authentication in front of it (it has a login of its own, and its API and `/mcp` are called with tokens). The route
-is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit if the licence changes.
+**not used, by the operator's decision.** LDAP sign-in is part of Community Edition (only the LDAP *group
+synchronisation* is Enterprise, and none is configured), so since the operator's decision of 2026-12-09 ("option 2")
+people sign in **with their Authentik username and password, over LDAPS**. This is a recorded **exception to
+[ADR-017](../decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)**: OpenProject is in
+neither `AUTHENTIK_CLIENTS` nor `AUTHENTIK_FORWARD_AUTH` and has no forward authentication or OpenID Connect in front
+of it (it has a login of its own, and its API and `/mcp` are called with tokens); the route stays LAN-only.
+`tests/authentik.py` (`LDAP_SIGN_IN`) and `tests/openproject.py` (`ldap_connection`) check both sides. Facts, sources and
+what is unverified: [LDAP reference](../reference/external/openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost.md).
+
+**How it works.** Not a redirect: the person types the Authentik username and password into OpenProject's own form.
+OpenProject binds as the service account `openproject-ldap-bind`, searches `ou=users,dc=ldap,dc=doku-lab,dc=net` for
+`cn=<login>` among the members of `openproject-users`, then binds as that person with the typed password. Authentik's
+LDAP outpost answers both binds by running the provider's own flow `openproject-ldap-bind` (username, password, then
+the account's TOTP or static code if it has one: typed after the password and a semicolon, `password;123456`); the
+browser sign-in flows are not touched. The first successful sign-in creates the OpenProject account (on-the-fly
+registration); every sign-in updates its names, address and administrator flag from Authentik.
+
+| Part | Where |
+|---|---|
+| Provider, flow, groups, bind account, outpost, its token, key pair | [`services/authentik/blueprints/homelab-openproject.yaml`](../../services/authentik/blueprints/homelab-openproject.yaml) |
+| LDAP outpost (container `ldap`, image `ghcr.io/goauthentik/ldap` of the server's release) | identity VM, Compose project of `ansible/roles/authentik`, LDAPS on `192.168.0.54:6636` (plain LDAP not published) |
+| LDAPS key pair | made on the VM by the role (`/opt/authentik/ldap-tls`, P-256, ten years, names `IP:192.168.0.54`); the key never leaves the VM; the certificate is copied to `.local/authentik/openproject-ldap.crt` |
+| Firewall | the VM's forward chain admits LDAPS from the k3s nodes only (`192.168.0.40/29`, `192.168.0.48/31`; pods leave their node with its address) |
+| OpenProject's connection `authentik` | `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` in `services/openproject/values.yaml`, written by the seeder at every sync, read-only in the interface; bind password and certificate in the Secret `openproject-seed-admin` |
+
+- **Who may sign in**: members of the Authentik group `openproject-users`, and nobody else (the application's policy
+  refuses the bind; OpenProject's filter does not find the account). Git owns the group, Authentik owns who is in it:
+  the lead adds the operator's account once (step 5 below). The bind account is in its own group, which the filter
+  never matches.
+- **Administrator**: `ak-superuser` is mapped to OpenProject's administrator flag: an Authentik superuser is an
+  OpenProject administrator, anyone else is not, re-evaluated at every sign-in (a flag set by hand on an LDAP account
+  is reset at its next sign-in). An Authentik superuser already controls every identity, so the mapping adds no
+  privilege.
+- **Names**: Authentik's directory has no given name: `displayName` (first name) and `sn` (last name) both hold the full
+  name, so OpenProject shows it twice, unless the person's Authentik account carries the attributes `displayName` and
+  `sn` itself (they take the place of the defaults).
+- **TLS**: LDAPS (`simple_tls`), certificate verified (`TLS__VERIFY=true`): the chain against the outpost's own
+  certificate, and the address it names.
+- **Stay as they were**: the local `admin` and password sign-in of local accounts (Authentik down means LDAP accounts
+  cannot sign in; `admin` still can); the service accounts (lead, worker, reader, migration) stay local with their API
+  tokens; self-registration stays off. An LDAP account's API tokens work like a local one's.
+- **No probe binds**: the outpost's health check is the image's own (`/ldap healthcheck`, local); no monitoring
+  binds with anyone's credentials. OpenProject logs the bind DN and the search only at debug level, never a password.
+- **A local account with the same login** blocks LDAP sign-in for that login (on-the-fly registration never takes
+  over an existing login), and an address already used by another account makes the creation fail. See step 6 below
+  for the operator's account `operator`.
 
 - Self-registration is **off** (`OPENPROJECT_SELF__REGISTRATION=0`, forced: read-only in the UI); login is required.
-  People get accounts from the administrator.
+  People get accounts from the administrator, or at their first LDAP sign-in.
 - The administrator `admin` is seeded once, with the password from Phase `/openproject`
   (`OPENPROJECT_ADMIN_PASSWORD`, generated by `make openproject-secrets-init`, never printed), no forced reset, and the
   placeholder address `openproject-admin@doku-lab.invalid` (not a person). It is the local administrator every service
   keeps.
 - **No mail is sent**: no SMTP server is configured, so there are no invitations, no lost-password mails and no mail
-  notifications (in-app notifications only). Every account is created with a password by an administrator.
+  notifications (in-app notifications only). Every local account is created with a password by an administrator.
 - The operator's personal account is code (TASK-097): `openproject-structure apply` creates it invited, **not an
   administrator**, with the role DokuLab Operator in DokuLab's projects; its address comes from the secret store, never
   from Git. The operator sets its password once, signed in as `admin`, and chooses their own at the first sign-in:
@@ -86,6 +127,8 @@ is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit i
 |---|---|---|---|
 | `OPENPROJECT_SECRET_KEY_BASE` | `/openproject` | `make openproject-secrets-init` | `openproject-secret-key-base` / `secret-key-base` |
 | `OPENPROJECT_ADMIN_PASSWORD` | `/openproject` | `make openproject-secrets-init` (`--mixed`: OpenProject's default password rules want upper, lower, digit and special) | `openproject-seed-admin` / `OPENPROJECT_SEED_ADMIN_USER_PASSWORD` |
+| `LDAP_OPENPROJECT_BIND_PASSWORD` | `/authentik` | `make authentik-secrets` (Authentik's blueprint sets it as the bind account's password) | `openproject-seed-admin` / `OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDPASSWORD` |
+| — (public certificate, not in Phase) | `.local/authentik/openproject-ldap.crt` | `make authentik-deploy` (copied from the identity VM) | `openproject-seed-admin` / `OPENPROJECT_SEED_LDAP_AUTHENTIK_TLS__CERTIFICATE` |
 | `PG_APP_OPENPROJECT_PASSWORD` | `/postgresql` | `make openproject-secrets-init` | `openproject-database` / `password` |
 | `OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID`, `…_SECRET_ACCESS_KEY` | `/openproject` | `make garage-buckets-apply` (Garage creates the key) | `openproject-s3-credentials` / `OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID`, `…SECRET__ACCESS__KEY` |
 
@@ -93,7 +136,10 @@ is LAN-only instead. `tests/authentik.py` (`NO_SSO`) checks all of it. Revisit i
 never on a command line or in the output; it prints the names. The chart's `lookup`-based values (generated secret
 key base, admin password secret) are not used: Argo CD renders offline, where they would change at every render.
 **`PG_APP_OPENPROJECT_PASSWORD` must be in `/postgresql` before the next `make postgresql-configure`**, since that
-target creates every role of `ansible/vars/postgresql-apps.yml`.
+target creates every role of `ansible/vars/postgresql-apps.yml`. Since the LDAP sign-in, `make openproject-secrets` and
+`make openproject-deploy` also need `/authentik` loaded (`scripts/secrets.py run /openproject /postgresql /authentik -- …`)
+and the certificate copy that `make authentik-deploy` leaves in `.local/authentik/`; each refuses, naming what is
+missing, before writing anything.
 
 ## Deployment
 
@@ -130,7 +176,7 @@ The lead runs these on the workstation, in this order (each target refuses witho
    older copy would drop a repository or namespace another service added since (`kubectl --context doku-lab diff -f
    services/argocd/access.yaml` shows what would change). Check: `kubectl --context doku-lab -n argocd get appproject platform -o jsonpath='{.spec.sourceRepos}'`
    lists the repository.
-7. `scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes` —
+7. `scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes` —
    refuses with one line, before writing anything, while the project does not allow the repository and the namespace;
    then the Secrets, the Argo CD application, and waits for Synced/Healthy. The first sync runs every migration and the
    seed: expect several minutes.
@@ -260,3 +306,59 @@ alert.
   TASK-070 until then means `pg_dump` by hand).
 - Since the cutover a rollback of OpenProject has no Plane to fall back to (decommissioned, TASK-126): restore
   OpenProject's database and attachments instead ([backup](#backup)).
+
+## LDAP sign-in: live order and rollback
+
+Applied by the lead from the main checkout after the merge, in this order; each step has its check. Nothing here
+changes a sign-in flow people use in the browser, the local `admin`, or the service accounts.
+
+1. **Secrets.** `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes`
+   generates `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced).
+   Check: `scripts/secrets.py inventory` lists both names.
+2. **Authentik.** `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`
+   (`AUTHENTIK_ANSIBLE_ARGS=--check` first shows the firewall, Compose and template diffs; the two environment files
+   are not shown). It writes the firewall with the LDAPS rule, generates the key pair, starts the `ldap` container and
+   waits until every blueprint, `Homelab - OpenProject` included, is applied. Checks: `make authentik-status` (with
+   `/authentik`) shows the blueprint applied and the application `openproject` open to `openproject-users` and
+   `openproject-ldap-bind`; on the VM `docker compose -f /opt/authentik/compose.yml ps ldap` is healthy and
+   `docker compose … logs ldap` shows the provider loaded and no `403`; from a k3s node
+   `openssl s_client -connect 192.168.0.54:6636 -CAfile <copied certificate> </dev/null` ends with
+   `Verify return code: 0 (ok)`, and from the workstation the same connection is refused (firewall). The copy is at
+   `.local/authentik/openproject-ldap.crt`.
+3. **The bind works** (no person's credentials): from a k3s node, `ldapsearch -H ldaps://192.168.0.54:6636 -D
+   cn=openproject-ldap-bind,ou=users,dc=ldap,dc=doku-lab,dc=net -W -b ou=users,dc=ldap,dc=doku-lab,dc=net
+   '(memberOf=cn=openproject-users,ou=groups,dc=ldap,dc=doku-lab,dc=net)' cn` with `LDAPTLS_CACERT` set to the
+   certificate and the bind password typed at the prompt (read it in the store's web interface, never through an agent
+   session). Before step 5 it lists nobody.
+4. **OpenProject.** `scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes`
+   (writes `openproject-seed-admin` with the bind password and the certificate, syncs; the seeder creates the connection
+   `authentik`). Then `kubectl --context doku-lab -n openproject rollout restart deployment/openproject-web
+   deployment/openproject-worker-default`: a changed Secret is read at a pod's start. Checks: the seeder's log
+   (`kubectl … logs job/openproject-seeder-1`) has `Creating new LDAP connection authentik from ENV` (later syncs:
+   `Updating existing`); signed in as `admin`, *Administration → Authentication → LDAP connections* lists `authentik`
+   (read-only) and its *Test* button reports success (a bind as the service account only).
+5. **Membership.** In Authentik's administration, add the operator's account to the group `openproject-users`
+   (people are Authentik's, ADR-017). If the operator's account is not an Authentik superuser, it will not be an
+   OpenProject administrator: either it is one (the mapping), or decide to drop `ADMIN__MAPPING` and set the flag by
+   hand once after the first sign-in (with the mapping kept, a hand-set flag is reset at the next sign-in).
+6. **The existing account `operator`** (TASK-097, made by `openproject-structure apply`) holds the operator's address.
+   OpenProject refuses a second account with the same address, and never takes over an existing login. Before the
+   operator signs in, the lead chooses one, signed in as `admin`: give the account `operator` the authentication
+   source `authentik` (*Administration → Users → operator*) **if** the operator's Authentik username is `operator`; or
+   rename the Authentik-side login to match; or keep the two accounts apart with different addresses. Without a choice
+   the first LDAP sign-in fails with "invalid user or password" and OpenProject's log says the user could not be created.
+7. **The operator's single step**: sign in at `https://openproject.doku-lab.net` with the Authentik username and
+   password (and `;` plus the current code if the Authentik account has a TOTP device). Check: *Administration →
+   Users* shows the account with the authentication source `authentik`, and the administrator flag as in step 5.
+
+**Rollback**, in the reverse order, each step independent:
+
+- OpenProject: remove the `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` lines from `values.yaml` and sync; the seeder no longer
+  writes the connection, but does not delete it: delete `authentik` under *LDAP connections* as `admin` (its accounts
+  then cannot sign in until given a local password or removed). Local accounts and `admin` are unaffected throughout.
+- Authentik: removing the blueprint file stops it being applied but deletes nothing (blueprints never delete); stop
+  the outpost with `docker compose -f /opt/authentik/compose.yml stop ldap` and, as `akadmin`, delete the application,
+  provider, outpost, flow and stages, the two groups and the bind account. The firewall rule goes with the role's
+  previous template (`make authentik-deploy` from the commit before this change).
+- A compromised bind password or token: replace the value at `/authentik` (`scripts/secrets.py set /authentik`), then
+  steps 2 and 4 again. A new key pair: delete `/opt/authentik/ldap-tls/tls.*` on the VM, then steps 2 and 4.
