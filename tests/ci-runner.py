@@ -43,7 +43,7 @@ INPUTS = ROOT / "ansible/vars/forgejo-runner.yml"
 CI_BASE_NAME = "git.doku-lab.net/doku-code/ci-base"
 SOCKET = "/run/podman/podman.sock"
 OPTIONS = "--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-parent=ci-jobs.slice"
-RUNNER_01 = {f"{p}_CONNECTION_{f}" for p in ("CEM", "CUSTOM_THEME", "OSS_ARCHIVE") for f in ("UUID", "TOKEN")}
+RUNNER_01 = {f"{p}_CONNECTION_{f}" for p in ("CEM", "CUSTOM_THEME", "OSS_ARCHIVE", "TRAME") for f in ("UUID", "TOKEN")}
 PUBLISH = {f"PUBLISH_HOMELAB_IAC_CONNECTION_{f}" for f in ("UUID", "TOKEN")}
 RUNNER_02 = {f"CI_RUNNER_02_{p}_CONNECTION_{f}" for p in ("HOMELAB_IAC", "DOKU_AUTOMATION", "DOKU_PLATFORM") for f in ("UUID", "TOKEN")}
 REGISTRY = {"REGISTRY_USERNAME", "REGISTRY_READ_TOKEN"}
@@ -82,14 +82,14 @@ def static_checks(play, text):
             assert "validation" not in names, f"{name}: validation always means ci-base"
     # Old labels keep working: each registration of TASK-033/049 keeps its label wherever it is served.
     old = {"homelab-iac": "homelab-iac", "cem": "cem", "forgejo-custom-theme": "forgejo-theme", "oss-archive": "oss-archive",
-           "doku-automation": "doku-ci", "doku-platform": "doku-platform-ci"}
+           "trame": "trame",           "doku-automation": "doku-ci", "doku-platform": "doku-platform-ci"}
     for name, label in old.items():
         assert connections[name]["hosts"] and any(l.startswith(label + ":") for l in connections[name]["labels"]), name
     # Placement by trust: what a fork pull request can reach (public, Forgejo 17.0.1 on 2026-12-05) is on the pool,
-    # the private Homelab repositories and publication on ci-runner-01.
+    # the private repositories and publication on ci-runner-01.
     public = {name for name, c in connections.items() if c["public"] is True}
     assert public == {"homelab-iac", "doku-automation", "doku-platform"}, public
-    assert {name for name, c in connections.items() if c["public"] is False} == {"cem", "forgejo-custom-theme", "oss-archive"}
+    assert {name for name, c in connections.items() if c["public"] is False} == {"cem", "forgejo-custom-theme", "oss-archive", "trame"}
     assert all(c["hosts"] == ["ci-runner-02"] for n, c in connections.items() if n in public)
     assert all(c["hosts"] == ["ci-runner-01"] for n, c in connections.items() if n not in public)
     assert list(publish) == ["homelab-iac"] and publish["homelab-iac"]["hosts"] == ["ci-runner-01"]
@@ -651,7 +651,7 @@ def executed_checks(play):
         assert rendered["ci-runner-02-main"]["config"]["container"]["valid_volumes"] == [], "no volume a pool job may mount"
         assert rendered["ci-runner-02-main"]["keep_volumes"] == []
         first, second = rendered["ci-runner-01-main"]["config"]["server"]["connections"], rendered["ci-runner-02-main"]["config"]["server"]["connections"]
-        assert set(first) == {"cem", "forgejo-custom-theme", "oss-archive"}
+        assert set(first) == {"cem", "forgejo-custom-theme", "oss-archive", "trame"}
         assert set(second) == {"homelab-iac", "doku-automation", "doku-platform"}
         # Each runner its own registrations: ci-runner-01 keeps its store names, ci-runner-02 reads its own.
         assert first["cem"]["uuid"] == secrets["CEM_CONNECTION_UUID"] and first["cem"]["token"] == secrets["CEM_CONNECTION_TOKEN"]

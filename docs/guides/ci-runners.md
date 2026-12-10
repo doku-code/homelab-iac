@@ -23,7 +23,7 @@ The fork pull-request gate: [Forgejo 17 reference](../reference/external/forgejo
 
 | Runner | Root | Process | Labels | Registrations (store) |
 |---|---|---|---|---|
-| ci-runner-01, VM 303, .33, pve-compute — **trusted** | `terraform/stacks/ci-runner` | `forgejo-runner` (main) | `cem`, `forgejo-theme`, `oss-archive`, `validation` (private repositories only) | `/forgejo-runner/connections`: `CEM_…`, `CUSTOM_THEME_…`, `OSS_ARCHIVE_CONNECTION_UUID/_TOKEN` |
+| ci-runner-01, VM 303, .33, pve-compute — **trusted** | `terraform/stacks/ci-runner` | `forgejo-runner` (main) | `cem`, `forgejo-theme`, `oss-archive`, `trame`, `validation` (private repositories only) | `/forgejo-runner/connections`: `CEM_…`, `CUSTOM_THEME_…`, `OSS_ARCHIVE_…`, `TRAME_CONNECTION_UUID/_TOKEN` |
 | | | `forgejo-runner-publish`, **off by default** | `homelab-publish` (the Podman socket may be mounted) | `/forgejo-runner/publish`: `PUBLISH_HOMELAB_IAC_CONNECTION_UUID/_TOKEN` |
 | ci-runner-02, VM 304, .34 — **pool** | `terraform/stacks/ci-runner-pool` | `forgejo-runner` (main) | `validation`, `homelab-iac`, `doku-ci`, `doku-platform-ci` (public repositories, fork pull requests) | `/forgejo-runner/ci-runner-02`: `CI_RUNNER_02_<ENV>_CONNECTION_UUID/_TOKEN` |
 | deploy-runner-01, VM 302 | `terraform/stacks/deploy-runner` | host mode | `homelab-deploy` | `/deploy-runner` (ADR-014) |
@@ -181,7 +181,8 @@ minutes.
    | ci-runner-02 | organization `doku-platform` | `POST /orgs/doku-platform/actions/runners` | `/forgejo-runner/ci-runner-02` | `CI_RUNNER_02_DOKU_PLATFORM_CONNECTION_UUID`, `…_TOKEN` |
    | ci-runner-01 (publish) | repository `Homelab/homelab-iac` | `POST /repos/Homelab/homelab-iac/actions/runners` | `/forgejo-runner/publish` | `PUBLISH_HOMELAB_IAC_CONNECTION_UUID`, `…_TOKEN` (needed only at step 10) |
 
-   ci-runner-01 keeps its cem, forgejo-custom-theme and oss-archive registrations. Its homelab-iac, doku-automation
+   ci-runner-01 keeps its cem, forgejo-custom-theme and oss-archive registrations (the private repository
+  `doku-code/trame` has one there too, added later). Its homelab-iac, doku-automation
    and doku-platform registrations are retired at step 7.
 4. **ci-runner-02's size** (read-only): try the size on its node first.
 
@@ -241,13 +242,14 @@ minutes.
    scope exists and that its owner's visibility is `private`, not `limited`:
 
    ```sh
-   for scope in repos/Homelab/cem repos/Homelab/forgejo-custom-theme repos/Homelab/oss-archive; do
+   for scope in repos/Homelab/cem repos/Homelab/forgejo-custom-theme repos/Homelab/oss-archive repos/doku-code/trame; do
      curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/$scope" | jq -r '"\(.full_name) private=\(.private)"' || echo "MISSING $scope"
    done
    curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") https://git.doku-lab.net/api/v1/orgs/Homelab | jq -r '"Homelab visibility=\(.visibility)"'
+   curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") https://git.doku-lab.net/api/v1/orgs/doku-code | jq -r '"doku-code visibility=\(.visibility)"'
    ```
 
-   Pass: three `private=true` lines and `visibility=private` (or `public` with private repositories), recorded in
+   Pass: four `private=true` lines and `visibility=private` (or `public` with private repositories), recorded in
    TASK-078. With the egress rule on, `sudo nft list table inet ci_runner_egress` shows the three accepts and the
    drop on ci-runner-02, and `sudo nft list tables` on ci-runner-01 lists no `ci_runner_egress`. In Forgejo the three records
    `ci-runner-02/…` are idle. homelab-iac and the organizations are now served by both ci-runner-01 (old
@@ -407,7 +409,7 @@ homelab-iac, the SDKs, the collection or doku-tofu-modules calls it; the Makefil
 workstation). Before the first new version the lead greps the private repositories, which this clone cannot read:
 
 ```sh
-for repo in Homelab/cem Homelab/forgejo-custom-theme Homelab/oss-archive doku-platform/renovate-config; do
+for repo in Homelab/cem Homelab/forgejo-custom-theme Homelab/oss-archive doku-code/trame doku-platform/renovate-config; do
   git clone -q --depth 1 "https://git.doku-lab.net/$repo.git" ".local/probe/$repo" &&
   grep -rn infisical ".local/probe/$repo/.forgejo" ".local/probe/$repo/.gitea" ".local/probe/$repo/.github" 2>/dev/null; done
 ```

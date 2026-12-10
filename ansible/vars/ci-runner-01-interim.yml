@@ -45,6 +45,15 @@ ci_runner_connections:
     labels:
     - oss-archive:docker://{{ ci_runner_ci_base_image }}
     - validation:docker://{{ ci_runner_ci_base_image }}
+  trame:
+    env: TRAME
+    scope: repos/doku-code/trame
+    public: false
+    hosts:
+    - ci-runner-01
+    labels:
+    - trame:docker://{{ ci_runner_ci_base_image }}
+    - validation:docker://{{ ci_runner_ci_base_image }}
   doku-automation:
     env: DOKU_AUTOMATION
     scope: orgs/doku-automation
