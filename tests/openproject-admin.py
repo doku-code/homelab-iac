@@ -149,8 +149,10 @@ lead = run.fake.role_named("DokuLab Lead")[0]
 worker = run.fake.role_named("DokuLab Worker")[0]
 check(len(run.fake.workflows[task["workflow"]][(lead, "always")]) == 132, "apply: the lead has every transition (12×11)")
 check(run.fake.workflows[task["workflow"]][(worker, "assignee")] ==
-      {(run.fake.status_named("Implementation")["id"], run.fake.status_named("Review")["id"])},
-      "apply: the worker has Implementation → Review as assignee only")
+      {(run.fake.status_named(a)["id"], run.fake.status_named(b)["id"])
+       for a, b in (("Ready", "Implementation"), ("Implementation", "Review"), ("Implementation", "Blocked"),
+                    ("Blocked", "Implementation"))},
+      "apply: the worker has claim, review request, block and resume as assignee only")
 check(not run.fake.workflows[task["workflow"]].get((worker, "always")), "apply: the worker has no Default-tab transition")
 details = next(g for g in run.fake.forms[task["form"]]["groups"] if g["key"] == "details")
 check(sum(k.startswith("custom_field") for k in details["items"]) == 2, "apply: both fields in the Task form's Details group")

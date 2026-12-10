@@ -1,0 +1,16 @@
+# The OpenProject dispatcher (work package #322; docs/guides/engineering-orchestration.md "The dispatcher"). Installed
+# for the lead's user on the workstation by `make openproject-dispatch-install`, which writes that user's PATH here: the
+# secret store's client and Claude Code live in directories a service does not search by itself. It acts only when
+# services/openproject/agents.yaml says apply: true; otherwise it plans and prints (journalctl --user -u
+# openproject-dispatch). Off: systemctl --user stop openproject-dispatch.timer.
+[Unit]
+Description=Find actionable OpenProject work for project agents (plan unless agents.yaml says apply)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@
+Environment=PATH=@PATH@
+ExecStart=/usr/bin/make --no-print-directory openproject-dispatch-timer
+# Above every single command's limit (openproject_dispatch.py LIST_TIMEOUT, CALL_TIMEOUT: 2 min).
+TimeoutStartSec=15min

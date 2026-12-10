@@ -181,7 +181,7 @@ def secrets_by_reference(data):
     assert not [k for k in environment if re.search(r"PASSWORD|SECRET|TOKEN|KEY__ID|ACCESS__KEY|SECRET_KEY_BASE", k)], "no credential in values"
     assert environment["OPENPROJECT_SELF__REGISTRATION"] == "0", "0 is disabled (Setting::SelfRegistration, v18.0.1)"
     assert environment["OPENPROJECT_LOGIN__REQUIRED"] == "true"
-    text = "".join(p.read_text() for p in DIR.rglob("*"))
+    text = "".join(p.read_text() for p in DIR.rglob("*") if p.is_file())
     assert not re.search(r"OPENID__CONNECT|OPENPROJECT_SAML|ENTERPRISE_TOKEN|OMNIAUTH", text), "no provider seeded around the licence"
     assert data["seederJob"]["annotations"] == {"argocd.argoproj.io/hook": "Sync", "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation"}, \
         "the seeder as a Sync hook, recreated at each sync (a PreSync hook would wait for the chart's Secrets forever)"

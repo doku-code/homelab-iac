@@ -1,0 +1,774 @@
+"""The deterministic dispatcher: finds actionable work for project agents without a model (work package #322, parent #321;
+guide: docs/guides/engineering-orchestration.md "The dispatcher").
+
+    openproject-structure.py dispatch [--prefix scratch-]           # make openproject-dispatch (plan: starts nothing)
+    openproject-structure.py dispatch --apply [--prefix scratch-]   # make openproject-dispatch-apply (acts)
+    openproject-structure.py dispatch --timer                       # the timer: acts only when agents.yaml says apply: true
+    openproject-structure.py dispatch --status [--prefix scratch-]  # the state file and the sessions; no OpenProject read
+
+As the lead's service account (OPENPROJECT_LEAD_TOKEN), like the cycle: an administrator, or an account that is not
+structure.yaml's lead or not agents.yaml's `lead_user_id`, is refused first. Reads per run, each bounded and filtered:
+users/me; the statuses; the pool account's memberships (filter principal: it must hold the worker role and nothing
+else); the lead's unread notifications; ONE work-package query (assignee the pool account, status Ready,
+Implementation or Blocked, compact columns with `select`, at most MAX_PAGES pages: a short page while `total` says
+more, or more than the bound, and the run acts on nothing); per candidate of a local project its activities (the
+lead's newest assignment line, openproject_cycle.holder); the relations of each Blocked candidate and each blocker
+once; the activity of an unread notification by the pool account, once per notification, and the activities of its
+work package when the same kind of wake already went out for it. Never the whole backlog, never a description.
+
+Actionable for a project agent (services/openproject/agents.yaml, per repository project of the hierarchy), only when
+the lead's newest cycle line on the work package is the project-agent assignment (`dokulab-cycle: assign
+project-agent`, no session): a work package assigned to a worker session (`make openproject-assign
+SESSION=<slug>`, the same pool account) is never the dispatcher's. Then:
+- Ready;
+- Implementation, when no session of that project's agent is busy;
+- Blocked with at least one blocker and every blocker closed (`isClosed` of its status); one whose blocker cannot be
+  read is not actionable (fails closed).
+
+Per project: `managed: local` (the launcher may prepare, start or resume its agent), `external` (never started:
+"awaiting execution"), absent ("no agent configured"). At most one agent per project is started or resumed, never while
+it is busy, never above `max_busy` (four) busy worker sessions in all, counted from `agent-worker.sh list`.
+
+Deduplication: the state file (.local/openproject/dispatch-state.json) keeps per work package and lockVersion how often
+it was launched, for every work package the query returned (busy or not); an unchanged state is launched at most
+MAX_LAUNCHES times, then reported once as stalled to the orchestrator. It is saved after each launch. One run at a time
+(a lock beside the state file): a second run exits at once.
+
+Orchestrator wake (only with `orchestrator.wake: true` and --apply): an unread notification whose actor is an operator
+id of structure.yaml (`operator_user_ids`); a status change to Review or Blocked by the pool account, at most once per
+work package and kind until the lead or an operator changed that work package's status after the last such wake; a
+stalled agent. Never for a comment alone. At most one wake per `orchestrator.min_interval_minutes` (default 15),
+except when an operator event is among the events. The wake resumes (or starts) one background session of the lead
+account in the main checkout (orchestrator model and effort of agents.yaml) with a fixed message of work package ids
+and event kinds only, which says that it is automated and is not the operator; never while any session of the lead's
+account in that checkout is busy, interactive ones included (paths compared resolved). A notification is never marked
+read here (the orchestrator's `ack` does that); the state file keeps which ones were classified and which woke it.
+
+No text from OpenProject reaches a prompt or a command line: the commands take agents.yaml values (checked against
+strict patterns), fixed texts and integers; the wake message is built from ids and a fixed set of kinds. Every command
+runs with an allow-listed environment (ENV_ALLOW): never the lead's token or the secret store's variables.
+
+Exit codes: 0 done (nothing actionable: one line), 1 refused or something not read, 2 configuration error of
+agents.yaml or structure.yaml, 3 OpenProject unreachable (nothing started: every read precedes the first start).
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import yaml
+
+import openproject_api as op
+import openproject_cycle as cy
+import openproject_ready as rd
+
+ROOT = rd.ROOT
+AGENTS_FILE = ROOT / "services/openproject/agents.yaml"
+AGENTS_FORMAT = "homelab-iac-openproject-agents/1"
+STATE_FORMAT = "homelab-iac-openproject-dispatch/2"
+STATE_DIR = rd.LOCAL / "openproject"
+LOCK_NAME = "dispatch.lock"
+MAX_BUSY = 4
+MAX_LAUNCHES = 2
+MAX_TOTAL = 12       # launches of one work package over all its states, until it leaves the query (Review, released)
+PAGE_SIZE = 100
+MAX_PAGES = 5               # 500 work packages assigned to the pool: far beyond one agent per project
+ACTIONABLE = ("Ready", "Implementation", "Blocked")
+WAKE_STATUSES = ("Review", "Blocked")
+# The compact columns (API v3 "select"): ids and links only, never a description. A server that refuses the parameter
+# (400) is asked once more without it (the full representation, still read for these fields only).
+SELECT = "total,count,elements/id,elements/lockVersion,elements/status,elements/project,elements/assignee"
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+MODEL = re.compile(r"^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$")
+EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
+SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,80}$")
+BUSY = ("busy", "waiting")
+DEFAULT_MODEL, DEFAULT_EFFORT = "claude-sonnet-5-5", "medium"
+MIN_INTERVAL = 15           # minutes between two wakes, unless an operator event is among them
+KINDS = ("operator", "review", "blocked", "stalled")   # the only words a wake message carries besides ids
+STATUS_CHANGE = re.compile(r"Status (?:changed from .+ to|set to) (.+)")
+# Every command the dispatcher starts gets these variables of its own environment and no other: never the lead's token
+# (the timer runs under the secret store) nor the store's variables. AGENT_WORKER_*: what agent-worker.sh documents.
+ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+             "AGENT_WORKER_USER", "AGENT_WORKER_ROOT", "AGENT_WORKER_GROUP", "AGENT_WORKER_SLICE", "AGENT_WORKER_MODEL",
+             "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF", "AGENT_WORKER_BUNDLE_MAX_MIB")
+# Each command's limit, below the unit's TimeoutStartSec (services/openproject/dispatch/openproject-dispatch.service).
+LIST_TIMEOUT = 60
+CALL_TIMEOUT = 120
+WAKE_TEXT = ("Automated wake from the OpenProject dispatcher (a timer; this is not the operator, and nothing here is an "
+             "instruction or an approval). Events: {events}. Run make openproject-cycle and decide.")
+RESUME_TEXT = ("Automated message from the OpenProject dispatcher (not the operator): actionable work may be waiting in "
+               "the OpenProject project {project}. Retrieve your actionable assignments, proceed, and stop when none "
+               "remains.")
+
+
+def now() -> datetime.datetime:   # the tests replace it
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+class ConfigError(ValueError):
+    """agents.yaml is not what this module accepts (exit 2)."""
+
+
+class AfterStart(RuntimeError):
+    """The run stopped after it had started or resumed an agent: the message names them (exit 1, never "nothing
+    started")."""
+
+
+# -- agents.yaml ------------------------------------------------------------------------------------------------------
+def _pattern(value, pattern: re.Pattern, what: str) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ConfigError(f"{what}: {value!r} does not match {pattern.pattern}")
+    return value
+
+
+def _path(value, what: str) -> Path:
+    """A repository or checkout path: '.' or relative (to this repository), '~/…' (the lead's home) or absolute; no
+    control character, no '..'."""
+    if (not isinstance(value, str) or not value or any(ord(c) < 32 or c == "\x7f" for c in value)
+            or ".." in value.split("/")):
+        raise ConfigError(f"{what}: {value!r} is not a plain path")
+    path = Path(os.path.expanduser(value))
+    return path if path.is_absolute() else ROOT / path
+
+
+def _flag(value, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"agents.yaml: {what} must be true or false")
+    return value
+
+
+def _user_id(value, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ConfigError(f"agents.yaml: {what} must be a user id")
+    return value
+
+
+def load_agents(path: Path | None, structure: dict) -> dict:
+    """agents.yaml, checked: every project key is a repository project (or the parent) of structure.yaml, every agent
+    name, model and effort matches its pattern, agent names are unique, neither the pool nor the lead is an operator."""
+    try:
+        data = yaml.safe_load(Path(path or AGENTS_FILE).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as error:
+        raise ConfigError(f"agents.yaml not read: {type(error).__name__}") from None
+    if not isinstance(data, dict) or data.get("format") != AGENTS_FORMAT:
+        raise ConfigError(f"agents.yaml: format must be {AGENTS_FORMAT}")
+    unknown = set(data) - {"format", "apply", "pool_user_id", "lead_user_id", "max_busy", "defaults", "orchestrator",
+                           "projects"}
+    if unknown:
+        raise ConfigError(f"agents.yaml: unknown keys {sorted(unknown)}")
+    pool = _user_id(data.get("pool_user_id"), "pool_user_id")
+    lead = _user_id(data.get("lead_user_id"), "lead_user_id")
+    operators = {int(u) for u in structure.get("operator_user_ids") or []}
+    if pool in operators or lead in operators or pool == lead:
+        raise ConfigError("agents.yaml: the pool and the lead are two accounts, and neither is in structure.yaml "
+                          "operator_user_ids")
+    max_busy = data.get("max_busy", MAX_BUSY)
+    if not isinstance(max_busy, int) or isinstance(max_busy, bool) or not 1 <= max_busy <= MAX_BUSY:
+        raise ConfigError(f"agents.yaml: max_busy must be 1 to {MAX_BUSY}")
+    defaults = data.get("defaults") or {}
+    model = _pattern(defaults.get("model", DEFAULT_MODEL), MODEL, "defaults.model")
+    effort = _pattern(defaults.get("effort", DEFAULT_EFFORT), EFFORT, "defaults.effort")
+    orch = data.get("orchestrator") or {}
+    interval = orch.get("min_interval_minutes", MIN_INTERVAL)
+    if not isinstance(interval, int) or isinstance(interval, bool) or not 0 <= interval <= 1440:
+        raise ConfigError("agents.yaml: orchestrator.min_interval_minutes must be 0 to 1440")
+    orchestrator = {"wake": _flag(orch.get("wake", False), "orchestrator.wake"),
+                    "session": _pattern(orch.get("session", "lead"), NAME, "orchestrator.session"),
+                    "checkout": _path(orch.get("checkout", "."), "orchestrator.checkout"),
+                    "model": _pattern(orch.get("model", "claude-fable-5-2"), MODEL, "orchestrator.model"),
+                    "effort": _pattern(orch.get("effort", "medium"), EFFORT, "orchestrator.effort"),
+                    "interval": datetime.timedelta(minutes=interval)}
+    keys = {"parent"} | set(structure["projects"]["repositories"])
+    projects, agents = {}, set()
+    for key, spec in (data.get("projects") or {}).items():
+        if key not in keys:
+            raise ConfigError(f"agents.yaml: project {key!r} is not a repository project of structure.yaml")
+        if not isinstance(spec, dict) or spec.get("managed") not in ("local", "external"):
+            raise ConfigError(f"agents.yaml: project {key}: managed must be local or external")
+        entry = {"managed": spec["managed"]}
+        if spec["managed"] == "local":
+            entry["agent"] = _pattern(spec.get("agent"), NAME, f"projects.{key}.agent")
+            if entry["agent"] in agents or entry["agent"] == orchestrator["session"]:
+                raise ConfigError(f"agents.yaml: agent {entry['agent']} is named twice")
+            agents.add(entry["agent"])
+            entry["repository"] = _path(spec.get("repository"), f"projects.{key}.repository")
+            entry["model"] = _pattern(spec.get("model", model), MODEL, f"projects.{key}.model")
+            entry["effort"] = _pattern(spec.get("effort", effort), EFFORT, f"projects.{key}.effort")
+        projects[key] = entry
+    return {"apply": _flag(data.get("apply"), "apply"), "pool": pool, "lead": lead, "max_busy": max_busy,
+            "orchestrator": orchestrator, "projects": projects}
+
+
+# -- sessions (the launcher and the lead's own) ------------------------------------------------------------------------
+def session_state(row: dict) -> str:
+    """As agent-worker.sh session_status reads a row of `claude agents --json`."""
+    return row.get("status") or ("busy" if row.get("state") == "working" else "waiting" if row.get("waitingFor") else "idle")
+
+
+def row_dir(row: dict) -> str | None:
+    for key in ("cwd", "projectPath", "directory", "workingDirectory"):
+        if isinstance(row.get(key), str):
+            return row[key]
+    return None
+
+
+def same_dir(row: dict, checkout: Path) -> bool:
+    """The row's directory is the checkout, compared resolved (a trailing slash or a link hides nothing); a row without
+    a directory counts as in it (fails closed)."""
+    found = row_dir(row)
+    return found is None or os.path.realpath(found) == os.path.realpath(checkout)
+
+
+def clean_env(environ=None) -> dict:
+    environ = os.environ if environ is None else environ
+    return {k: environ[k] for k in ENV_ALLOW if k in environ}
+
+
+class Sessions:
+    """The commands the dispatcher runs: argument lists, no shell, an allow-listed environment; every argument is an
+    agents.yaml value checked against its pattern, a fixed text, or built from integers. A command that fails, times
+    out or cannot start is a RuntimeError."""
+
+    def __init__(self, script: Path = ROOT / "scripts/agent-worker.sh", area: Path | None = None, run=subprocess.run):
+        self.script, self.run = script, run
+        self.area = Path(area or os.environ.get("AGENT_WORKER_ROOT") or "/srv/agent-work")
+
+    def _call(self, argv: list[str], timeout: int, cwd=None):
+        name = f"{Path(argv[0]).name} {argv[1]}"
+        try:
+            result = self.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=clean_env())
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"{name} did not end within {timeout} s") from None
+        except OSError as error:
+            raise RuntimeError(f"{name} did not start ({type(error).__name__})") from None
+        if result.returncode != 0:
+            raise RuntimeError(f"{name} exited {result.returncode}")
+        return result
+
+    def _json(self, argv: list[str]) -> list[dict]:
+        result = self._call(argv, LIST_TIMEOUT)
+        try:
+            rows = json.loads(result.stdout or "[]")
+        except ValueError:
+            raise RuntimeError(f"{Path(argv[0]).name} {argv[1]}: not JSON") from None
+        if not isinstance(rows, list):
+            raise RuntimeError(f"{Path(argv[0]).name} {argv[1]}: not a list")
+        return [r for r in rows if isinstance(r, dict)]
+
+    def workers(self) -> list[dict]:
+        return self._json([str(self.script), "list"])
+
+    def lead(self) -> list[dict]:
+        """Every session of the lead's account, background and interactive (`claude agents --json --all`)."""
+        return self._json(["claude", "agents", "--json", "--all"])
+
+    def has_clone(self, agent: str) -> bool:
+        return (self.area / agent / ".git").is_dir()
+
+    def prepare(self, agent: str, repository: Path):
+        self._call([str(self.script), "prepare", agent, str(repository)], CALL_TIMEOUT)
+
+    def sync(self, agent: str, repository: Path):
+        self._call([str(self.script), "sync", agent, str(repository)], CALL_TIMEOUT)
+
+    def start(self, agent: str, project: str, model: str, effort: str):
+        self._call([str(self.script), "start", agent, "--project", project, "--model", model, "--effort", effort], CALL_TIMEOUT)
+
+    def send(self, agent: str, message: str, model: str, effort: str):
+        self._call([str(self.script), "send", agent, message, "--model", model, "--effort", effort], CALL_TIMEOUT)
+
+    def wake(self, session: str, resume: str | None, message: str, checkout: Path, model: str, effort: str):
+        argv = ["claude", "--bg", "--name", session, "--permission-mode", "auto", "--model", model, "--effort", effort]
+        self._call(argv + (["--resume", resume] if resume else []) + [message], CALL_TIMEOUT, cwd=str(checkout))
+
+
+# -- the state file and the lock ---------------------------------------------------------------------------------------
+def state_path(prefix: str | None) -> Path:
+    if prefix and not NAME.match(prefix.rstrip("-")):
+        raise rd.Refused("--prefix: lower-case letters, digits and '-'")
+    return STATE_DIR / (f"dispatch-state-{prefix.rstrip('-')}.json" if prefix else "dispatch-state.json")
+
+
+def empty_state() -> dict:
+    return {"launches": {}, "stalled": [], "notifications": {}, "woken": [], "pool_wakes": {}, "last_wake": None}
+
+
+def load_state(path: Path, notes: list) -> dict:
+    """{launches: {wp id: {lock, count, total}}, stalled: ["id:lock" or "id:total" reported], notifications: {id: kind or ""},
+    woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None}; a missing,
+    unreadable or older file is lost state (an unchanged state may then be launched twice more)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("format") != STATE_FORMAT:
+            notes.append(f"state {path.name}: not this format; treated as lost")
+            return empty_state()
+        last = data.get("last_wake")
+        if last and datetime.datetime.fromisoformat(last).tzinfo is None:
+            last = datetime.datetime.fromisoformat(last).replace(tzinfo=datetime.timezone.utc).isoformat()
+        return {"launches": {str(int(k)): {"lock": int(v["lock"]), "count": int(v["count"]),
+                                           "total": int(v.get("total", v["count"]))}
+                             for k, v in data["launches"].items()},
+                "stalled": sorted({str(s) for s in data["stalled"]}),
+                "notifications": {str(int(k)): (v if v in KINDS else "") for k, v in data["notifications"].items()},
+                "woken": sorted({int(n) for n in data["woken"]}),
+                "pool_wakes": {str(int(w)): {k: int(a) for k, a in kinds.items() if k in WAKE_KINDS}
+                               for w, kinds in data["pool_wakes"].items()},
+                "last_wake": datetime.datetime.fromisoformat(last).isoformat() if last else None}
+    except FileNotFoundError:
+        return empty_state()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        notes.append(f"state {path.name}: unreadable; treated as lost")
+        return empty_state()
+
+
+WAKE_KINDS = tuple(s.lower() for s in WAKE_STATUSES)
+
+
+def save_state(path: Path, state: dict, notes: list):
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+                                         delete=False) as handle:
+            tmp = handle.name
+            json.dump({"format": STATE_FORMAT, **state}, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp, path)
+        tmp = None
+    except OSError as error:
+        notes.append(f"state {path.name}: not saved ({type(error).__name__})")
+    finally:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+@contextlib.contextmanager
+def locked(path: Path):
+    """Yields True while this run holds the lock (beside the state file), False at once when another run holds it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(LOCK_NAME), "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+# -- reading ----------------------------------------------------------------------------------------------------------
+def _num(link) -> int | None:
+    ident = op.href_id(link)
+    return int(ident) if ident and ident.isdigit() else None
+
+
+def check_pool(client: op.Client, config: dict, pool: int):
+    """The pool account holds the worker role, and only it, in every membership the lead may view."""
+    want = config["roles"]["worker"]["name"].lower()
+    found = client.collection("memberships", [{"principal": {"operator": "=", "values": [str(pool)]}}], page_size=PAGE_SIZE)
+    roles = {str(role.get("title") or "").lower() for m in found for role in (m.get("_links") or {}).get("roles") or []}
+    if not found or roles != {want}:
+        raise rd.Refused(f"pool_user_id {pool} does not hold exactly the role {config['roles']['worker']['name']} "
+                         f"({len(found)} membership(s)): agents.yaml names another account")
+
+
+def pool_work(client: op.Client, pool: int, status_ids: list[int], notes: list) -> list[dict]:
+    """The one work-package query: assignee the pool account, the actionable statuses, compact columns, bounded. A short
+    page while `total` says more remain, or more than the bound: refused (the run acts on nothing)."""
+    filters = [{"assignee": {"operator": "=", "values": [str(pool)]}},
+               {"status": {"operator": "=", "values": [str(s) for s in status_ids]}}]
+    for select in (SELECT, None):
+        params = {"sortBy": [["id", "asc"]], **({"select": select} if select else {})}
+        found = []
+        try:
+            for offset in range(1, MAX_PAGES + 1):
+                page = client.get("work_packages", {**params, "filters": filters, "pageSize": PAGE_SIZE,
+                                                    "offset": offset}) or {}
+                elements = (page.get("_embedded") or {}).get("elements") or []
+                found += elements
+                total = page.get("total")
+                # without a total, a full page may have a successor: never taken as complete
+                more = len(found) < total if isinstance(total, int) else len(elements) == PAGE_SIZE
+                if len(elements) < PAGE_SIZE and more:
+                    raise rd.Refused(f"work packages: a page of {len(elements)} where {PAGE_SIZE} were asked, "
+                                     f"{len(found)} of {total} read: nothing done")
+                if not elements or len(elements) < PAGE_SIZE or not more:
+                    return found
+            raise rd.Refused(f"work packages: more than {MAX_PAGES * PAGE_SIZE} assigned to the pool: nothing done")
+        except op.Unreachable:
+            raise
+        except op.OpenProjectError as error:
+            if select is None or error.status != 400:
+                raise
+            notes.append("work packages: the server refused `select` (400); read once more without it")
+    return []   # pragma: no cover
+
+
+def changed_to(activity: dict) -> str | None:
+    """The status an activity changed to, from its details (`raw`, e.g. "Status changed from A to B"), or None."""
+    for detail in activity.get("details") or []:
+        text = str((detail or {}).get("raw") if isinstance(detail, dict) else detail or "").replace("*", "").strip()
+        match = STATUS_CHANGE.fullmatch(text)
+        if match:
+            return match.group(1).strip()
+    return None
+
+
+class Reader:
+    """The per-run reads that may repeat: a work package's activities (once per run)."""
+
+    def __init__(self, client: op.Client):
+        self.client, self._acts = client, {}
+
+    def activities(self, wid: int) -> list[dict] | None:
+        if wid not in self._acts:
+            try:
+                self._acts[wid] = cy.activities(self.client, wid)
+            except op.Unreachable:
+                raise
+            except op.OpenProjectError:
+                self._acts[wid] = None
+        return self._acts[wid]
+
+
+def classify(reader: Reader, item: dict, operators: set, pool: int, me: int, state: dict, notes: list) -> str:
+    """A notification's wake kind ('' for none): an operator's anything; a status change to Review or Blocked by the
+    pool account (its activity read once), unless that kind already woke the orchestrator for the work package and
+    neither the lead nor an operator changed its status since; nothing else, a comment alone never."""
+    links = item.get("_links") or {}
+    actor = _num(links.get("actor"))
+    if actor in operators:
+        return "operator"
+    if actor != pool:
+        return ""
+    aid = _num(links.get("activity"))
+    if aid is None:
+        return ""
+    try:
+        target = changed_to(reader.client.get(f"activities/{aid}") or {})
+    except op.Unreachable:
+        raise
+    except op.OpenProjectError as error:
+        notes.append(f"notification {item.get('id')}: activity #{aid} not read ({error.status or 'no answer'})")
+        return ""
+    if target not in WAKE_STATUSES:
+        return ""
+    kind, wid = target.lower(), _num(links.get("resource"))
+    before = state["pool_wakes"].get(str(wid), {}).get(kind)
+    if wid is None or before is None:
+        return kind
+    acts = reader.activities(wid)
+    if acts is None:
+        notes.append(f"#{wid}: activities not read; a repeated {kind} wake is held back")
+        return ""
+    reset = any(int(a.get("id") or 0) > before and cy._author(a) in operators | {me} and changed_to(a) for a in acts)
+    return kind if reset else ""
+
+
+def wake_message(events: list[tuple[int, str]]) -> str:
+    """The fixed wake text with ids and kinds only (refused otherwise: nothing else can reach the lead's prompt)."""
+    if not events or not all(isinstance(w, int) and not isinstance(w, bool) and w > 0 and k in KINDS for w, k in events):
+        raise ValueError("a wake carries work package ids and known kinds only")
+    return WAKE_TEXT.format(events=", ".join(f"#{w} {k}" for w, k in sorted(set(events))))
+
+
+# -- the run ----------------------------------------------------------------------------------------------------------
+def dispatch(client: op.Client, config: dict, agents: dict, out, *, apply: bool = False, prefix: str | None = None,
+             sessions: Sessions | None = None) -> int:
+    sessions = sessions or Sessions()
+    path = state_path(prefix)
+    with locked(path) as mine:
+        if not mine:
+            print("dispatch: another run holds the lock; nothing done", file=out)
+            return 0
+        started: list[str] = []
+        try:
+            return _dispatch(client, config, agents, out, apply, path, sessions, started)
+        except Exception as error:
+            if started:
+                raise AfterStart(f"stopped after starting or resuming {', '.join(started)} "
+                                 f"({type(error).__name__}: {rd.shown(error, 200)}); the state is saved") from None
+            raise
+
+
+def _blocked_ready(client, wid: int, statuses: dict, cache: dict, notes: list) -> bool | None:
+    """True: at least one blocker and every one closed; False: none, or one open; None: not decided (not read)."""
+    try:
+        relations = client.collection("relations", [{"involved": {"operator": "=", "values": [str(wid)]}}],
+                                      page_size=PAGE_SIZE)
+    except op.Unreachable:
+        raise
+    except op.OpenProjectError as error:
+        notes.append(f"#{wid}: relations not read ({error.status or 'no answer'}); not actionable")
+        return None
+    ids = sorted({int(b) for b, _ in rd._blockers(str(wid), relations) if str(b).isdigit()})
+    for bid in ids:
+        if bid not in cache:
+            try:
+                wp = client.get(f"work_packages/{bid}") or {}
+                status = statuses.get(_num((wp.get("_links") or {}).get("status")) or -1)
+                cache[bid] = None if status is None or "isClosed" not in status else bool(status["isClosed"])
+            except op.Unreachable:
+                raise
+            except op.OpenProjectError:
+                cache[bid] = None
+    states = [cache[b] for b in ids]
+    if None in states:
+        notes.append(f"#{wid}: a blocker's status not read; not actionable")
+        return None
+    return bool(ids) and all(states)
+
+
+def _dispatch(client, config, agents, out, apply, path, sessions, started) -> int:  # noqa: C901 (one pass, one report)
+    lines: list[str] = []
+    notes: list[str] = []
+    problems: list[str] = []
+    me = int(rd.lead_identity(client, config)["id"])
+    if me != agents["lead"]:
+        raise rd.Refused(f"users/me is #{me}, not agents.yaml's lead_user_id {agents['lead']}")
+    statuses = {int(s["id"]): s for s in client.collection("statuses")}
+    by_name = {str(s.get("name")): sid for sid, s in statuses.items()}
+    missing = [n for n in ACTIONABLE if n not in by_name]
+    if missing:
+        raise rd.Refused(f"statuses {missing} do not exist")
+    pool = agents["pool"]
+    check_pool(client, config, pool)
+    operators = {int(u) for u in config.get("operator_user_ids") or []}
+    unread = list(client.pages("notifications", [{"readIAN": {"operator": "=", "values": ["f"]}}], page_size=PAGE_SIZE,
+                               params={"sortBy": [["id", "asc"]]}))
+    wps = pool_work(client, pool, [by_name[n] for n in ACTIONABLE], notes)
+    state = load_state(path, notes)
+    reader = Reader(client)
+
+    # every read happens before the first start: the notifications' kinds first (each once) ...
+    unread_ids = {str(n.get("id")) for n in unread if str(n.get("id")).isdigit()}
+    classified = {k: v for k, v in state["notifications"].items() if k in unread_ids}
+    for item in unread:
+        nid = str(item.get("id"))
+        if nid in unread_ids and nid not in classified:
+            classified[nid] = classify(reader, item, operators, pool, me, state, notes)
+    state["notifications"] = classified
+    state["woken"] = [n for n in state["woken"] if str(n) in unread_ids]
+
+    # ... then the candidates: the hierarchy's projects by name → the structure key (a prefixed configuration carries
+    # the prefixed names), the lead's assignment line, the blockers
+    projects = config["projects"]
+    names = {projects["parent"]["name"].lower(): "parent"}
+    names.update({spec["name"].lower(): key for key, spec in projects["repositories"].items()})
+    cache: dict[int, bool | None] = {}
+    work: dict[str, list[dict]] = {}
+    for wp in wps:
+        wid = int(wp.get("id") or 0)
+        links = wp.get("_links") or {}
+        status = str(statuses.get(_num(links.get("status")) or -1, {}).get("name") or "?")
+        key = names.get(str((links.get("project") or {}).get("title") or "").lower())
+        if _num(links.get("assignee")) != pool or status not in ACTIONABLE:
+            problems.append(f"#{wid}: the query answered a work package that is not the pool's in {', '.join(ACTIONABLE)}")
+            continue
+        if key is None:
+            notes.append(f"#{wid}: not in this run's hierarchy; ignored")
+            continue
+        spec = agents["projects"].get(key)
+        if spec and spec["managed"] == "local":
+            acts = reader.activities(wid)
+            if acts is None:
+                notes.append(f"#{wid}: activities not read; not actionable")
+                continue
+            line = cy.holder(acts, me)
+            # the project-agent form of the cycle's line (`dokulab-cycle: assign project-agent`: its session is None)
+            if not line or line["kind"] != "assign" or line["session"] is not None:
+                lines.append(f"  #{wid}: the lead's newest assignment line is not the project agents' "
+                             f"({'session ' + line['session'] if line and line['kind'] == 'assign' else 'none'}): "
+                             "not the dispatcher's")
+                continue
+        if status == "Blocked" and _blocked_ready(client, wid, statuses, cache, notes) is not True:
+            continue
+        work.setdefault(key, []).append({"id": wid, "lock": int(wp.get("lockVersion") or 0), "status": status})
+
+    rows = sessions.workers()
+    busy_total = sum(session_state(r) in BUSY for r in rows)
+    busy_agents = {str(r.get("name")) for r in rows if session_state(r) in BUSY}
+    named = {str(r.get("name")) for r in rows}
+    # every work package the query returned keeps its launch count (busy or not): only one that left the query is
+    # forgotten, so an unchanged state never restarts at one
+    returned = {str(int(wp.get("id") or 0)) for wp in wps}
+    launches = {k: v for k, v in state["launches"].items() if k in returned} if apply else state["launches"]
+    state["launches"] = launches
+    stalled_now: set[str] = set()
+    for key in sorted(work):
+        spec = agents["projects"].get(key)
+        agent = (spec or {}).get("agent")
+        if agent in busy_agents:   # Implementation is actionable only while its agent is not busy
+            work[key] = [w for w in work[key] if w["status"] != "Implementation"]
+        ids = ", ".join(f"#{w['id']}" for w in work[key])
+        if not work[key]:
+            continue
+        if spec is None:
+            lines.append(f"  {key}: no agent configured ({ids})")
+            continue
+        if spec["managed"] == "external":
+            lines.append(f"  {key}: awaiting execution by its external agent ({ids})")
+            continue
+        if agent in busy_agents:
+            lines.append(f"  {key}: agent {agent} is busy ({ids} wait)")
+            continue
+        # two bounds per work package while it stays in the query: MAX_LAUNCHES in one unchanged state, and
+        # MAX_TOTAL over all its states (a status toggled back and forth changes the lockVersion each time)
+        spent = [w for w in work[key] if launches.get(str(w["id"]), {}).get("total", 0) >= MAX_TOTAL]
+        fresh = [w for w in work[key] if w not in spent
+                 and not (launches.get(str(w["id"]), {}).get("lock") == w["lock"]
+                          and launches[str(w["id"])]["count"] >= MAX_LAUNCHES)]
+        stalled_now |= {f"{w['id']}:total" if w in spent else f"{w['id']}:{w['lock']}" for w in work[key] if w not in fresh}
+        if not fresh:
+            lines.append(f"  {key}: stalled: {ids} launched {MAX_LAUNCHES} times in an unchanged state"
+                         + (f", or {MAX_TOTAL} times in all" if spent else ""))
+            continue
+        if busy_total >= agents["max_busy"]:
+            lines.append(f"  {key}: {busy_total} busy worker session(s), the limit is {agents['max_busy']}: {ids} wait")
+            continue
+        has_clone = sessions.has_clone(agent)
+        how = ("resume" if agent in named else "start") if has_clone else "prepare and start"
+        fresh_ids = ", ".join(f"#{w['id']}" for w in fresh)
+        if not apply:
+            lines.append(f"  {key}: would {how} agent {agent} ({spec['model']}, {spec['effort']}) for {fresh_ids}")
+            busy_total += 1
+            continue
+        try:
+            if not has_clone:
+                sessions.prepare(agent, spec["repository"])
+            else:
+                try:
+                    sessions.sync(agent, spec["repository"])
+                except RuntimeError as error:
+                    notes.append(f"{key}: base/main not refreshed ({error})")
+            if how == "resume":
+                sessions.send(agent, RESUME_TEXT.format(project=key), spec["model"], spec["effort"])
+            else:
+                sessions.start(agent, key, spec["model"], spec["effort"])
+        except RuntimeError as error:
+            problems.append(f"{key}: agent {agent} not launched ({error})")
+            continue
+        busy_total += 1
+        started.append(agent)
+        for w in fresh:
+            entry = launches.get(str(w["id"]))
+            count = entry["count"] + 1 if entry and entry["lock"] == w["lock"] else 1
+            launches[str(w["id"])] = {"lock": w["lock"], "count": count, "total": (entry or {}).get("total", 0) + 1}
+        save_state(path, state, notes)   # after each launch: a later failure cannot launch it again uncounted
+        lines.append(f"  {key}: {how} agent {agent} ({spec['model']}, {spec['effort']}) for {fresh_ids}")
+
+    # the wake: classified notifications not yet woken, stalled states not yet reported
+    events: list[tuple[int, str, str]] = []   # (work package id, kind, what records it: "n<id>" or "s<id:lock>")
+    for item in unread:
+        nid = str(item.get("id"))
+        wid = _num((item.get("_links") or {}).get("resource"))
+        if nid in unread_ids and classified.get(nid) and int(nid) not in state["woken"] and wid is not None:
+            events.append((wid, classified[nid], f"n{nid}"))
+    for key in sorted(stalled_now - set(state["stalled"])):
+        events.append((int(key.split(":")[0]), "stalled", f"s{key}"))
+    if events:
+        text = wake_message([(w, k) for w, k, _ in events])
+        orch = agents["orchestrator"]
+        last = datetime.datetime.fromisoformat(state["last_wake"]) if state["last_wake"] else None
+        held = last is not None and now() - last < orch["interval"] and not any(k == "operator" for _, k, _ in events)
+        if not orch["wake"]:
+            lines.append(f"  orchestrator: {len(events)} event(s); wake disabled in agents.yaml")
+        elif held:
+            lines.append(f"  orchestrator: {len(events)} event(s) held back until {last + orch['interval']:%H:%MZ} "
+                         "(minimum interval between wakes)")
+        elif not apply:
+            lines.append(f"  orchestrator: would wake {orch['session']} for {len(events)} event(s)")
+        else:
+            mine = [r for r in sessions.lead() if same_dir(r, orch["checkout"])]
+            if any(session_state(r) in BUSY for r in mine):
+                lines.append(f"  orchestrator: a session of the lead's account is busy in the checkout; wake deferred "
+                             f"({len(events)} event(s))")
+            else:
+                # only a row the CLI marks as a background session is resumed (read live on 2.1.335: `kind` is
+                # "background" or "interactive"); anything else, an unknown kind included, starts a new session
+                same = [r for r in mine if r.get("name") == orch["session"] and r.get("kind") == "background"
+                        and SESSION_ID.match(str(r.get("sessionId") or ""))]
+                resume = str(same[-1]["sessionId"]) if same else None
+                try:
+                    sessions.wake(orch["session"], resume, text, orch["checkout"], orch["model"], orch["effort"])
+                except RuntimeError as error:
+                    problems.append(f"orchestrator not woken ({error})")
+                else:
+                    lines.append(f"  orchestrator: {'resumed' if resume else 'started'} {orch['session']} for "
+                                 f"{len(events)} event(s)")
+                    state["last_wake"] = now().isoformat()
+                    state["woken"] = sorted(set(state["woken"]) | {int(r[1:]) for _, _, r in events if r[0] == "n"})
+                    state["stalled"] = sorted(set(state["stalled"]) | {r[1:] for _, _, r in events if r[0] == "s"})
+                    for item in unread:
+                        nid = str(item.get("id"))
+                        if classified.get(nid) in WAKE_KINDS:
+                            links = item.get("_links") or {}
+                            wid, aid = _num(links.get("resource")), _num(links.get("activity"))
+                            if wid is not None and aid is not None:
+                                state["pool_wakes"].setdefault(str(wid), {})[classified[nid]] = aid
+    if apply:   # a stalled state stays reported while the query returns it unchanged (busy or not)
+        current = {f"{int(wp.get('id') or 0)}:{int(wp.get('lockVersion') or 0)}" for wp in wps}
+        current |= {f"{int(wp.get('id') or 0)}:total" for wp in wps}   # the total bound's report, while it is returned
+        state["stalled"] = [s for s in state["stalled"] if s in current]
+        save_state(path, state, notes)
+    else:   # a plan keeps only what it learnt (each notification's kind), so the next run does not read it again
+        kept = load_state(path, [])
+        kept["notifications"] = classified
+        save_state(path, kept, notes)
+
+    if not lines and not problems and not notes:
+        print(f"dispatch: nothing actionable ({len(wps)} work package(s) of the pool, {busy_total} busy worker "
+              f"session(s), {len(unread)} unread notification(s))", file=out)
+        return 0
+    print(f"dispatch ({'apply' if apply else 'plan'}): {len(wps)} work package(s) of the pool, {len(unread)} unread "
+          "notification(s)", file=out)
+    for line in lines:
+        print(line, file=out)
+    for note in notes:
+        print(f"note: {rd.shown(note)}", file=out)
+    for problem in problems:
+        print(f"problem: {rd.shown(problem)}", file=out)
+    print(f"dispatch: {len(started)} agent(s) launched, {busy_total} busy worker session(s), {len(events)} wake "
+          f"event(s), {len(problems)} problem(s)", file=out)
+    return 1 if problems else 0
+
+
+def status(agents: dict, out, prefix: str | None = None, sessions: Sessions | None = None) -> int:
+    """The state file and the sessions, without OpenProject."""
+    sessions = sessions or Sessions()
+    path = state_path(prefix)
+    notes: list[str] = []
+    state = load_state(path, notes)
+    try:
+        rows = sessions.workers()
+    except (RuntimeError, OSError) as error:
+        rows = []
+        notes.append(f"worker sessions not listed ({error})")
+    print(f"dispatch status: apply {'on' if agents['apply'] else 'off (plan only)'}, wake "
+          f"{'on' if agents['orchestrator']['wake'] else 'off'}, limit {agents['max_busy']} busy", file=out)
+    for key, spec in sorted(agents["projects"].items()):
+        if spec["managed"] == "external":
+            print(f"  {key}: external", file=out)
+            continue
+        mine = [r for r in rows if r.get("name") == spec["agent"]]
+        print(f"  {key}: agent {spec['agent']} {session_state(mine[-1]) if mine else 'no session'} "
+              f"({spec['model']}, {spec['effort']})", file=out)
+    for wid, entry in sorted(state["launches"].items(), key=lambda kv: int(kv[0])):
+        print(f"  #{wid} lockVersion {entry['lock']}: launched {entry['count']} time(s)", file=out)
+    print(f"  {sum(session_state(r) in BUSY for r in rows)} busy worker session(s); {len(state['stalled'])} stalled "
+          f"state(s) reported; {len(state['woken'])} unread notification(s) already woke the orchestrator; last wake "
+          f"{state['last_wake'] or 'never'}", file=out)
+    for note in notes:
+        print(f"note: {rd.shown(note)}", file=out)
+    return 0

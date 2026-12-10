@@ -2959,11 +2959,11 @@ openproject-ack:
 	@test -n "$(IDS)" || (echo "openproject-ack needs IDS=\"<notification id> ...\" (from make openproject-cycle)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ack --ids '$(IDS)'$(OPENPROJECT_CYCLE_PREFIX)
 openproject-assign:
-	@test -n "$(WP)" && test -n "$(SESSION)" || (echo "openproject-assign needs WP=<id> SESSION=<slug> [REPO=<repository>] [BRANCH=<branch>]" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) assign --wp '$(WP)' --session '$(SESSION)'$(if $(REPO), --repo '$(REPO)')$(if $(BRANCH), --branch '$(BRANCH)')$(OPENPROJECT_CYCLE_PREFIX)
+	@test -n "$(WP)" || (echo "openproject-assign needs WP=<id> [SESSION=<slug> [REPO=<repository>] [BRANCH=<branch>]]; without SESSION: the project agents" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) assign --wp '$(WP)'$(if $(SESSION), --session '$(SESSION)')$(if $(REPO), --repo '$(REPO)')$(if $(BRANCH), --branch '$(BRANCH)')$(OPENPROJECT_CYCLE_PREFIX)
 openproject-release:
-	@test -n "$(WP)" && test -n "$(SESSION)" && test -n "$(STATUS)" || (echo "openproject-release needs WP=<id> SESSION=<slug> STATUS=<status, e.g. Ready>" >&2; exit 1)
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) release --wp '$(WP)' --session '$(SESSION)' --status '$(STATUS)'$(OPENPROJECT_CYCLE_PREFIX)
+	@test -n "$(WP)" && test -n "$(STATUS)" || (echo "openproject-release needs WP=<id> [SESSION=<slug>] STATUS=<status, e.g. Ready>; without SESSION: a project-agent assignment" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) release --wp '$(WP)'$(if $(SESSION), --session '$(SESSION)') --status '$(STATUS)'$(OPENPROJECT_CYCLE_PREFIX)
 
 # The lead's own notification settings (structure.yaml lead_notifications) through my_preferences, with the lead's
 # token: plan, then apply with OPENPROJECT_NOTIFICATIONS_APPROVED=yes; read back; idempotent.
@@ -2973,6 +2973,38 @@ openproject-notifications-plan:
 openproject-notifications-apply:
 	@test "$(OPENPROJECT_NOTIFICATIONS_APPROVED)" = yes || (echo "Writing the lead's notification settings needs OPENPROJECT_NOTIFICATIONS_APPROVED=yes (look at openproject-notifications-plan first)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) notifications --apply
+
+# The dispatcher (work package #322, docs/guides/engineering-orchestration.md "The dispatcher"), as the lead: finds
+# actionable work of the project-agent pool and, with --apply, starts or resumes one agent per project
+# (services/openproject/agents.yaml) and wakes the orchestrator. openproject-dispatch plans and starts nothing;
+# openproject-dispatch-apply acts once; openproject-dispatch-timer is what the timer runs (acts only when agents.yaml
+# says apply: true); openproject-dispatch-status reads only the state file and the sessions (no token).
+# `systemctl --user list-timers openproject-dispatch.timer`; log: `journalctl --user -u openproject-dispatch`; off:
+# `systemctl --user stop openproject-dispatch.timer`.
+.PHONY: openproject-dispatch openproject-dispatch-apply openproject-dispatch-timer openproject-dispatch-status \
+  openproject-dispatch-install openproject-dispatch-check
+openproject-dispatch:
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch$(OPENPROJECT_CYCLE_PREFIX)
+openproject-dispatch-apply:
+	@test "$(OPENPROJECT_DISPATCH_APPROVED)" = yes || (echo "Starting project agents and waking the orchestrator needs OPENPROJECT_DISPATCH_APPROVED=yes (look at make openproject-dispatch first)" >&2; exit 1)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch --apply$(OPENPROJECT_CYCLE_PREFIX)
+openproject-dispatch-timer:
+	@$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch --timer
+openproject-dispatch-status:
+	@$(VENV)/bin/python scripts/openproject-structure.py dispatch --status$(OPENPROJECT_CYCLE_PREFIX)
+openproject-dispatch-check:
+	$(VENV)/bin/python tests/openproject-dispatch.py
+# Installs and starts the timer for this user (units in services/openproject/dispatch/), on the pattern of
+# netbox-autosync-install; it runs without an open session (linger).
+openproject-dispatch-install:
+	@test "$(OPENPROJECT_DISPATCH_TIMER_APPROVED)" = yes || (echo "Approve the dispatcher timer on this workstation with OPENPROJECT_DISPATCH_TIMER_APPROVED=yes" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@command -v phase >/dev/null && command -v claude >/dev/null || (echo "phase and claude must be on PATH when installing" >&2; exit 1)
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):$$(dirname "$$(command -v claude)"):/usr/local/bin:/usr/bin:/bin#" services/openproject/dispatch/openproject-dispatch.service | install -m 0644 /dev/stdin "$(HOME)/.config/systemd/user/openproject-dispatch.service"
+	@install -m 0644 services/openproject/dispatch/openproject-dispatch.timer "$(HOME)/.config/systemd/user/openproject-dispatch.timer"
+	@sudo loginctl enable-linger "$(USER)"
+	@systemctl --user daemon-reload && systemctl --user enable --now openproject-dispatch.timer
+	@systemctl --user list-timers openproject-dispatch.timer --no-pager | sed -n 1,2p
 
 # The durable export of the work packages (TASK-097; it replaced Plane's export at the cutover), read-only:
 # the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'

@@ -469,6 +469,132 @@ printf '%s\\0' "$@" >> {calls}
     assert 'sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")' in helper
 
 
+def check_project_agent():
+    """#322: start from bootstrap information only (the agent's name, the project identifier, the contract as a file of
+    the lead's that the worker reads), strict patterns, model and effort on start and every send, sync of the lead's ref
+    as base/main, fetch of a wp/<id>-<words> branch."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        home, stubs, area, lead = tmp / "home", tmp / "stubs", tmp / "area", tmp / "lead"
+        for d in (home, stubs, area, lead):
+            d.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        install_stubs(stubs)
+        calls = tmp / "claude.calls"
+        (stubs / "claude").write_text(f"""#!/usr/bin/env bash
+if [ "$1" = agents ]; then echo '[{{"name": "pa", "sessionId": "s-1", "status": "idle"}}]'; exit 0; fi
+printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
+""")
+        (stubs / "claude").chmod(0o755)
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
+               "AGENT_WORKER_GROUP": group, "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}",
+               "SUDO_LOG": str(tmp / "sudo.log"), "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
+        for key in ("AGENT_WORKER_MODEL", "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF"):
+            env.pop(key, None)
+        git = lambda *a, cwd=lead: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
+                                                  capture_output=True, text=True).stdout.strip()
+        # The lead's repository holds the helper and, on main, the contract.
+        git("init", "-q")
+        (lead / "scripts").mkdir()
+        (lead / "scripts/agent-worker.sh").write_text((ROOT / "scripts/agent-worker.sh").read_text())
+        (lead / "scripts/agent-worker.sh").chmod(0o755)
+        (lead / "docs/guides").mkdir(parents=True)
+        (lead / "docs/guides/agent-worker-rules.md").write_text("the contract as main has it\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        (lead / "docs/guides/agent-worker-rules.md").write_text("an uncommitted edit\n")
+        helper = lambda *a, **e: subprocess.run([str(lead / "scripts/agent-worker.sh"), *a], cwd=lead,  # noqa: E731
+                                                env={**env, **e}, capture_output=True, text=True)
+
+        def started():
+            text = calls.read_text() if calls.exists() else ""
+            calls.unlink(missing_ok=True)
+            return [line.split("\0") for line in text.split("\0\n") if line] if text else []
+
+        assert helper("prepare", "pa", str(lead)).returncode == 0
+        clone = area / "pa"
+        # Refusals: before anything runs as the worker.
+        for args, why in ((("start", "pa"), "start needs --project"), (("start", "pa", "--project", "Bad;x"), "invalid project"),
+                          (("start", "pa", "--project", "x y"), "invalid project"),
+                          (("start", "pa", "--project", "homelab-iac", "--model", "gpt-4; id"), "invalid model"),
+                          (("start", "pa", "--project", "homelab-iac", "--effort", "extreme"), "invalid effort"),
+                          (("start", "pa", "--project"), "--project needs a value"),
+                          (("start", "pa", "--projekt", "x"), "unknown option"),
+                          (("send", "pa", "m", "--model", "$(id)"), "invalid model"),
+                          (("send", "pa", "m", "extra"), "unknown argument"),
+                          (("fetch", "pa", str(lead), "--branch", "wp/12-Foo"), "invalid work package branch"),
+                          (("fetch", "pa", str(lead), "--branch", "task/pa"), "invalid work package branch"),
+                          (("fetch", "pa", str(lead), "--branch", "wp/12-a;b"), "invalid work package branch"),
+                          (("sync", "pa", str(lead), "main..x"), "invalid ref"),
+                          (("sync", "pa", str(lead), "-x"), "invalid ref"),
+                          (("sync", "pa", str(clone)), "is in the work area"),
+                          (("sync", "pa", str(lead), "nosuch"), "no ref nosuch")):
+            result = helper(*args)
+            assert result.returncode == 2 and why in result.stderr, (args, result)
+        assert started() == []
+        # Bootstrap: fixed text with the name, the identifier and the contract file; the defaults' model and effort.
+        result = helper("start", "pa", "--project", "doku-tofu-modules")
+        assert result.returncode == 0, result
+        (argv,) = started()
+        assert argv[:9] == ["--bg", "--name", "pa", "--permission-mode", "auto", "--model", "claude-sonnet-5-5",
+                            "--effort", "medium"], argv
+        prompt = argv[9]
+        contract = re.search(r"contract in (\S+) \(", prompt).group(1)
+        assert prompt == (f"You are the project agent pa of the OpenProject project doku-tofu-modules. Read AGENTS.md and the "
+                          f"project agent contract in {contract} (main's docs/guides/agent-worker-rules.md, given by the "
+                          "lead). Connect to OpenProject (MCP server openproject), retrieve your actionable assignments in "
+                          "the project doku-tofu-modules, proceed, and stop when none remains."), prompt
+        contract = Path(contract)
+        assert contract.parent == area and contract.name.startswith(".contract.pa.")
+        assert contract.read_text() == "the contract as main has it\n", "main's committed text, not the working tree"
+        assert contract.stat().st_mode & 0o777 == 0o640
+        # A second start replaces the slug's contract file (the earlier one removed; never a planted name followed).
+        (area / ".contract.pa.planted").symlink_to(tmp / "home/.gitconfig")
+        assert helper("start", "pa", "--project", "doku-tofu-modules", "--model", "claude-opus-5-5", "--effort", "high").returncode == 0
+        (argv,) = started()
+        assert argv[5:9] == ["--model", "claude-opus-5-5", "--effort", "high"], argv
+        assert not contract.exists() and (area / ".contract.pa.planted").is_symlink()
+        assert "[user]" in (home / ".gitconfig").read_text()
+        # The environment overrides the defaults; send passes model and effort on every resume.
+        assert helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5").returncode == 0
+        (argv,) = started()
+        assert argv == ["--bg", "--name", "pa", "--resume", "s-1", "--model", "claude-opus-5-5", "--effort", "medium", "go on"], argv
+        assert helper("send", "pa", "again", "--effort", "low").returncode == 0
+        (argv,) = started()
+        assert argv[5:9] == ["--model", "claude-sonnet-5-5", "--effort", "low"], argv
+        # The brief-file form stays (until the bootstrap path is verified).
+        brief = tmp / "brief.md"
+        brief.write_text("a brief\n")
+        assert helper("start", "pa", str(brief)).returncode == 0
+        (argv,) = started()
+        assert argv[-1] == "a brief" and argv[5:9] == ["--model", "claude-sonnet-5-5", "--effort", "medium"], argv
+        # sync: the lead's main reaches the clone as base/main through a bundle; the worker's branch is not touched.
+        (lead / "docs/guides/agent-worker-rules.md").write_text("the contract as main has it\n")
+        (lead / "new.txt").write_text("new\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "main moved on")
+        task_head = git("rev-parse", "task/pa", cwd=clone)
+        result = helper("sync", "pa", str(lead))
+        assert result.returncode == 0 and "base/main" in result.stdout, result
+        assert git("rev-parse", "refs/remotes/base/main", cwd=clone) == git("rev-parse", "main")
+        assert git("rev-parse", "task/pa", cwd=clone) == task_head
+        assert not list(area.glob(".sync.pa.*")) and not list(tmp.glob("agent-worker.pa.sync.*")), "the bundles are removed"
+        assert f"git -c core.fsmonitor=false -C {clone} fetch --quiet --no-tags {area}/.sync.pa." in (tmp / "sudo.log").read_text()
+        # fetch --branch: a work package branch, into its own ref; the default still takes task/<slug>.
+        git("checkout", "-q", "-b", "wp/262-serial-console", cwd=clone)
+        (clone / "w.txt").write_text("w\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "feat: work package 262", cwd=clone)
+        result = helper("fetch", "pa", str(lead), "--branch", "wp/262-serial-console")
+        assert result.returncode == 0 and "feat: work package 262" in result.stdout, result
+        assert git("rev-parse", "refs/remotes/worker-wp/pa/262-serial-console") == git("rev-parse", "HEAD", cwd=clone)
+        result = helper("fetch", "pa", str(lead), "--branch", "wp/263-missing")
+        assert result.returncode == 2 and "no branch wp/263-missing" in result.stderr, result
+        assert helper("fetch", "pa", str(lead)).returncode == 0
+        assert git("rev-parse", "refs/remotes/worker/pa") == task_head
+
+
 def check_role_check_mode():
     """--check runs through: every read a later task depends on runs in check mode (check_mode: false, changed_when:
     false); every task that acts (starts a unit, installs) is skipped in check mode, and nothing consumes its result
@@ -726,6 +852,7 @@ def main():
         assert configs().returncode == 0
 
     check_fetch()
+    check_project_agent()
     check_role_check_mode()
     check_budget()
     check_budget_proofs()
