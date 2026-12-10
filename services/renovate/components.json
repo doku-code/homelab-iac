@@ -1029,7 +1029,7 @@
   {
    "app": null,
    "class": null,
-   "component": "bpg/proxmox provider (16 OpenTofu roots)",
+   "component": "bpg/proxmox provider (15 OpenTofu roots)",
    "constraint": true,
    "deps": [
     "proxmox"
@@ -1039,7 +1039,6 @@
     "terraform/stacks/k3s/versions.tf",
     "terraform/stacks/authentik/versions.tf",
     "terraform/stacks/ci-disposable/versions.tf",
-    "terraform/stacks/ci-runner/versions.tf",
     "terraform/stacks/dns/versions.tf",
     "terraform/stacks/edge/versions.tf",
     "terraform/stacks/home-assistant/versions.tf",
@@ -1054,14 +1053,14 @@
     "terraform/stacks/storage/versions.tf",
     "terraform/stacks/vaultwarden/versions.tf"
    ],
-   "id": "bpg-proxmox-provider-16-opentofu-roots",
+   "id": "bpg-proxmox-provider-15-opentofu-roots",
    "image": null,
    "risk": "ordinary"
   },
   {
    "app": null,
    "class": "missing coverage",
-   "component": "doku-tofu-modules (headless-vm; ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider",
+   "component": "doku-tofu-modules (headless-vm; ci-runner, ci-runner-pool, deploy-runner, disposable-vm, validation-guest) and its provider",
    "constraint": false,
    "deps": [
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
@@ -1070,12 +1069,13 @@
    "desired": "v1.2.0",
    "files": [
     "terraform/stacks/deploy-runner/main.tf",
+    "terraform/stacks/ci-runner/*.tf",
     "terraform/stacks/ci-runner-pool/*.tf",
     "terraform/stacks/disposable-vm/*.tf",
     "terraform/stacks/deploy-runner/versions.tf",
     "terraform/stacks/validation-guest/*.tf"
    ],
-   "id": "doku-tofu-modules-headless-vm-ci-runner-pool-deploy-runner-d",
+   "id": "doku-tofu-modules-headless-vm-ci-runner-ci-runner-pool-deplo",
    "image": null,
    "risk": "ordinary"
   },
