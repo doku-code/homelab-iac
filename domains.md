@@ -26,7 +26,7 @@ editor: markdown
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 23 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 40 |
-| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 29 |
+| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 30 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 17 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 23 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 32 |

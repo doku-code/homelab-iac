@@ -14,7 +14,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # Target homelab platform architecture
 
-> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [3373384c17c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3373384c17c6bdbf2e0e13bc75d1aa1b7aca1809/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
+> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [638b6972fcc1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/638b6972fcc15ae938018d5489f839eb4d94a848/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -124,7 +124,8 @@ corosync link and one SSD per node mean no physical HA is claimed (M011).
 ### Repository layout
 
 Infrastructure code keeps the `terraform/` tree: new roots are OpenTofu roots under
-`terraform/stacks/<host>-<purpose>/` reusing `terraform/modules/*`; legacy roots stay on Terraform
+`terraform/stacks/<host>-<purpose>/` calling the shared modules
+([shared building blocks](/docs/guides/shared-building-blocks)); legacy roots stay on Terraform
 until migrated ([ADR-007](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots)).
 Ansible roles under `ansible/roles/`, workflows under `.forgejo/workflows/`, Kubernetes manifests and
 Helm values reconciled by Argo CD in a directory chosen in M004/M009.

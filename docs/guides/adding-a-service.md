@@ -14,7 +14,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Adding a service
 
-> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
+> **ID:** GUIDE-adding-a-service · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [638b6972fcc1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/638b6972fcc15ae938018d5489f839eb4d94a848/docs/guides/adding-a-service.md) · `docs/guides/adding-a-service.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/adding-a-service.md)
 >
 > **Related:** [TASK-062 — Service integration contract: Homepage, catalog and platform integration for every deployed service](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-062-service-integration-contract-homepage-catalog-and-platform-i.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)
 
@@ -25,6 +25,8 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
 (`tests/service-integration.py` fails without it), and authentication follows ADR-017 as `AGENTS.md` states it.
 
 ## Where the deployment goes
+
+Guests come from the shared modules and generic roles from `doku.infra`: [shared building blocks](/docs/guides/shared-building-blocks).
 
 - In k3s (ADR-011): `services/<service>/` (manifests or Helm values with a `kustomization.yaml`) and an Argo CD
   Application in `services/argocd/apps/`; a Make target only if it needs a Secret from the secret store.
