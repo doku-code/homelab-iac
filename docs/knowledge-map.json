@@ -4064,6 +4064,10 @@
           "field": "related"
         },
         {
+          "from": "INV-local-ansible-roles-against-the-doku-infra-collection",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -8874,6 +8878,66 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-local-ansible-roles-against-the-doku-infra-collection",
+      "title": "Local Ansible roles against the doku.infra collection",
+      "summary": "Each of the 25 local roles: what it configures, where it is used, generic or one service's own, and the interface requested from the collection for the first two to move (internal_resolvers, forgejo_runner).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "doku.infra",
+        "ansible-roles",
+        "collection-adoption"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles",
+        "ansible/playbooks",
+        "ansible/requirements.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/local-ansible-roles-against-the-doku-infra-collection.md",
+      "tags": [
+        "investigation",
+        "ansible",
+        "collection"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Local Ansible roles against the doku.infra collection",
+        "Question",
+        "Method",
+        "Findings",
+        "Interface requested from the collection",
+        "`doku.infra.internal_resolvers`",
+        "`doku.infra.forgejo_runner`",
+        "Consumer side",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program"
+        ],
+        "related_tasks": [
+          "TASK-060"
+        ],
+        "source_paths": [
+          "ansible/roles",
+          "ansible/playbooks",
+          "ansible/requirements.yml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-new-proxmox-cluster-inventory",
@@ -18012,6 +18076,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-local-ansible-roles-against-the-doku-infra-collection",
+          "field": "related_tasks"
+        },
+        {
           "from": "M018",
           "field": "related_tasks"
         }
@@ -23057,6 +23125,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
@@ -23298,6 +23367,7 @@
     "ansible": [
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "TASK-009",
       "TASK-014",
@@ -23453,6 +23523,9 @@
       "ADR-010",
       "INV-new-proxmox-cluster-inventory",
       "TASK-013"
+    ],
+    "collection": [
+      "INV-local-ansible-roles-against-the-doku-infra-collection"
     ],
     "compose": [
       "ADR-006"
@@ -23785,6 +23858,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-legacy-inventory",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
