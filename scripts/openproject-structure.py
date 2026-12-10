@@ -630,7 +630,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             print(f"configuration error: {error}", file=out)
             return 2
         try:
-            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            lead = (role_clients or {}).get("lead") or oc.client(openproject_ready.TOKEN_ENV)
             return dp.wait(lead, config, agents, out, after=max(args.after, 0), prefix=args.prefix, seen=seen)
         except op.Unreachable:
             # retried by the loop (make openproject-wait), not an exit of the wait
