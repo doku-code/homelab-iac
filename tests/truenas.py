@@ -290,7 +290,8 @@ def main():
     assert refused.returncode == 1 and "TRUENAS_APPS_APPROVED=yes" in refused.stderr
     no_key = subprocess.run(script + ["plan"], capture_output=True, text=True, env=env)
     assert no_key.returncode == 1 and "TRUENAS_API_KEY" in no_key.stderr
-    source = (ROOT / "scripts/truenas-apps.py").read_text()
+    # its own calls and the job wait's (scripts/truenas_session.py, #362)
+    source = (ROOT / "scripts/truenas-apps.py").read_text() + (ROOT / "scripts/truenas_session.py").read_text()
     called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
     assert called == {"app.query", "app.config", "app.update", "app.upgrade", "app.create", "core.get_jobs", "filesystem.stat"}, \
         "no delete, nothing outside the apps but a read of the host paths"

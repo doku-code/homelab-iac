@@ -14,16 +14,17 @@ Placeholders are filled from the environment: the store path /truenas, or the on
 (scripts/secrets.py run /truenas /garage -- …); export writes an app's secrets back to that path.
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import truenas_session  # noqa: E402 - the scripts' TrueNAS session and job wait (scripts/truenas_session.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 APPS = ROOT / "services/truenas/apps"
@@ -38,14 +39,8 @@ def die(message, code=1):
 
 
 def connect():
-    """The WebSocket client lives with the exporter, which must stay a single file."""
-    os.environ.setdefault("TRUENAS_VERIFY", "false")  # the certificate TrueNAS was installed with
-    spec = importlib.util.spec_from_file_location("truenas_exporter", ROOT / "services/observability/truenas-exporter.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    if not os.environ.get("TRUENAS_API_KEY"):
-        die("set TRUENAS_API_KEY in the environment (scripts/secrets.py run /truenas -- …)")
-    return module.connect()
+    """The exporter's WebSocket session (scripts/truenas_session.py); without TRUENAS_API_KEY: die."""
+    return truenas_session.connect(die)
 
 
 def live_config(session, name):
@@ -227,14 +222,7 @@ def compare(session, documents):
 
 
 def wait(session, job, what):
-    for _ in range(360):
-        (state,) = session.call("core.get_jobs", [["id", "=", job]])
-        if state["state"] in ("SUCCESS", "FAILED", "ABORTED"):
-            if state["state"] != "SUCCESS":
-                die(f"{what}: {state['state']}: {(state.get('error') or '')[:400]}")
-            return
-        time.sleep(5)
-    die(f"{what}: still running after 30 minutes")
+    truenas_session.wait(session, job, what, 30, die)
 
 
 def cmd_export(names):

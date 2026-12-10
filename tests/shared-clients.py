@@ -274,6 +274,17 @@ def one_http_module():
         assert not re.search(r"urllib\.request\.Request\(|urlopen\(", scripts[name]), f"{name}: a request beside scripts/http_json.py"
 
 
+def one_truenas_session():
+    """TrueNAS (#362, inventory T1): the exporter's session and the job wait live in scripts/truenas_session.py."""
+    scripts = {p.name: p.read_text() for p in (ROOT / "scripts").glob("*.py")}
+    loaders = sorted(name for name, text in scripts.items() if "spec_from_file_location(\"truenas_exporter\"" in text)
+    assert loaders == ["truenas_session.py"], f"the exporter's client loaded outside scripts/truenas_session.py: {loaders}"
+    waits = sorted(name for name, text in scripts.items() if '"core.get_jobs"' in text)
+    assert waits == ["truenas_session.py"], f"a TrueNAS job wait outside scripts/truenas_session.py: {waits}"
+    for name in ("truenas-apps.py", "truenas-storage.py", "truenas-vms.py"):
+        assert "truenas_session.connect(die)" in scripts[name], f"{name} connects through scripts/truenas_session.py"
+
+
 def main():
     reader_offline()
     callers_offline()
@@ -281,6 +292,7 @@ def main():
     one_address()
     one_state_module()
     one_http_module()
+    one_truenas_session()
     # From here on loopback HTTP servers.
     if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
         print("SKIPPED HTTP cases against loopback servers: no loopback in the merge gate's steps unit (CI runs it)")

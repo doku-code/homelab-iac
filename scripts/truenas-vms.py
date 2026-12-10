@@ -53,7 +53,6 @@ limit): a value outside DISPLAY_PASSWORD_LENGTH is refused here, naming the vari
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import argparse
-import importlib.util
 import os
 import re
 import sys
@@ -61,6 +60,9 @@ import time
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import truenas_session  # noqa: E402 - the scripts' TrueNAS session and job wait (scripts/truenas_session.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 VMS = ROOT / "services/truenas/vms"
@@ -268,14 +270,8 @@ def die(message, code=1):
 
 
 def connect():
-    """The WebSocket client lives with the exporter, which must stay a single file."""
-    os.environ.setdefault("TRUENAS_VERIFY", "false")  # the certificate TrueNAS was installed with
-    if not os.environ.get("TRUENAS_API_KEY"):
-        die("set TRUENAS_API_KEY in the environment (scripts/secrets.py run /truenas -- …)")
-    spec = importlib.util.spec_from_file_location("truenas_exporter", ROOT / "services/observability/truenas-exporter.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.connect()
+    """The exporter's WebSocket session (scripts/truenas_session.py); without TRUENAS_API_KEY: die."""
+    return truenas_session.connect(die)
 
 
 def validate(name, document):
