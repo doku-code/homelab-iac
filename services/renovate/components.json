@@ -1029,31 +1029,27 @@
   {
    "app": null,
    "class": null,
-   "component": "bpg/proxmox provider (8 OpenTofu roots)",
+   "component": "bpg/proxmox provider (5 OpenTofu roots)",
    "constraint": true,
    "deps": [
     "proxmox"
    ],
    "desired": "0.112.0",
    "files": [
-    "terraform/stacks/k3s/versions.tf",
     "terraform/stacks/ci-disposable/versions.tf",
-    "terraform/stacks/edge/versions.tf",
     "terraform/stacks/home-assistant/versions.tf",
-    "terraform/stacks/media/versions.tf",
     "terraform/stacks/pve-management-control/versions.tf",
     "terraform/stacks/pve-media/versions.tf",
-    "terraform/stacks/pve-media-storage/versions.tf",
-    "terraform/stacks/vaultwarden/versions.tf"
+    "terraform/stacks/pve-media-storage/versions.tf"
    ],
-   "id": "bpg-proxmox-provider-8-opentofu-roots",
+   "id": "bpg-proxmox-provider-5-opentofu-roots",
    "image": null,
    "risk": "ordinary"
   },
   {
    "app": null,
    "class": "missing coverage",
-   "component": "doku-tofu-modules (headless-vm; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, k3s, observability, phase, postgresql, storage, validation-guest) and its provider",
+   "component": "doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, media, observability, phase, postgresql, storage, validation-guest, vaultwarden) and its provider",
    "constraint": false,
    "deps": [
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
@@ -1067,15 +1063,18 @@
     "terraform/stacks/ci-runner-pool/*.tf",
     "terraform/stacks/disposable-vm/*.tf",
     "terraform/stacks/dns/*.tf",
+    "terraform/stacks/edge/*.tf",
     "terraform/stacks/k3s/*.tf",
+    "terraform/stacks/media/*.tf",
     "terraform/stacks/observability/*.tf",
     "terraform/stacks/phase/*.tf",
     "terraform/stacks/postgresql/*.tf",
     "terraform/stacks/storage/*.tf",
+    "terraform/stacks/vaultwarden/*.tf",
     "terraform/stacks/deploy-runner/versions.tf",
     "terraform/stacks/validation-guest/*.tf"
    ],
-   "id": "doku-tofu-modules-headless-vm-authentik-ci-runner-ci-runner",
+   "id": "doku-tofu-modules-headless-vm-lxc-container-authentik-ci-run",
    "image": null,
    "risk": "ordinary"
   },

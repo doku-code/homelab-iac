@@ -331,6 +331,14 @@ INLINE_VM_ROOTS = {
                     "legacy Terraform root (ADR-007), its directory never touched"),
     "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check",
 }
+# Roots with their own `resource "proxmox_virtual_environment_container"` body: only legacy roots. Every live one calls
+# doku-tofu-modules lxc-container or lxc-container-host-mounts (WP #354).
+INLINE_CONTAINER_ROOTS = {
+    **dict.fromkeys(("terraform/stacks/pve-compute-forgejo-runner", "terraform/stacks/pve-compute-forgejo-runner-migration",
+                     "terraform/stacks/pve-core-garage", "terraform/stacks/pve-core-tfstate",
+                     "terraform/stacks/pve-core-windmill", "terraform/stacks/pve-tailscale-routers"),
+                    "legacy root behind LEGACY_ENDPOINT_GUARD or RETIRED_ROOT (ADR-007), its directory never touched"),
+}
 # Raw HTTP clients. Proxmox: scripts/proxmox_read.py. NetBox: doku-netbox (doku_netbox.client.NetBox, its CLI).
 PROXMOX_CLIENTS = {
     "scripts/proxmox_read.py": "the shared GET-only Proxmox client of the scripts",
@@ -365,6 +373,7 @@ HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp_json\.reque
 # A Proxmox API client: the token header, the API path (a uri task or a curl call names it) or the proxmoxer library.
 PROXMOX_API = re.compile(r"PVEAPIToken|api2/json|\bproxmoxer\b")
 VM_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_vm"', re.M)
+CONTAINER_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_container"', re.M)
 MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
 
 
@@ -381,10 +390,12 @@ def scanned(*patterns):
 
 
 def test_no_new_copies():
-    found_modules, found_roots, users = set(), set(), set()
+    found_modules, found_roots, users, container_roots = set(), set(), set(), set()
     for path, _ in scanned("*.tf"):
         text = path.read_text()
         directory = path.parent.relative_to(ROOT).as_posix()
+        if CONTAINER_RESOURCE.search(text):
+            container_roots.add(directory)
         if VM_RESOURCE.search(text):
             (found_modules if "/modules/" in f"/{directory}/" else found_roots).add(directory)
         for source in MODULE_SOURCE.findall(text):
@@ -396,6 +407,10 @@ def test_no_new_copies():
     assert found_roots == set(INLINE_VM_ROOTS), (
         f"new inline proxmox_virtual_environment_vm: {sorted(found_roots - set(INLINE_VM_ROOTS))} (use doku-tofu-modules "
         f"headless-vm); gone, remove from INLINE_VM_ROOTS: {sorted(set(INLINE_VM_ROOTS) - found_roots)}")
+    assert container_roots == set(INLINE_CONTAINER_ROOTS), (
+        f"new inline proxmox_virtual_environment_container: {sorted(container_roots - set(INLINE_CONTAINER_ROOTS))} (use "
+        f"doku-tofu-modules lxc-container); gone, remove from INLINE_CONTAINER_ROOTS: "
+        f"{sorted(set(INLINE_CONTAINER_ROOTS) - container_roots)}")
 
     proxmox, netbox = set(), set()
     for path, relative in scanned(*SCANNED_FILES):
@@ -468,7 +483,7 @@ def run_tests():
     test_no_new_copies()
     print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; the Galaxy install retried; nfs_server files byte-identical, "
           f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
-          "playbooks use the collection; no new local VM module, inline VM root, Proxmox or NetBox HTTP client, "
+          "playbooks use the collection; no new local VM module, inline VM or container root, Proxmox or NetBox HTTP client, "
           "or role the collection owns")
 
 

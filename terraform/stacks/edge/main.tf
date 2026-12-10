@@ -26,60 +26,51 @@ resource "proxmox_download_file" "template" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_container" "edge" {
+# doku-tofu-modules v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
+# template, so a plan still shows a mount point or device added on the host; no prevent_destroy, as before (the
+# containers hold no data). Every input below renders what the former inline resource set, so the plan shows only the
+# moves.
+module "edge" {
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
   for_each = var.containers
 
-  node_name     = each.value.node
-  vm_id         = each.value.vm_id
-  description   = "${each.key}: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data."
-  tags          = ["terraform", "edge"]
-  unprivileged  = true
-  started       = true
-  start_on_boot = true
+  profile = {
+    node           = each.value.node
+    vm_id          = each.value.vm_id
+    name           = each.key
+    disk_datastore = coalesce(each.value.disk_datastore, var.disk_datastore)
+    bridge         = var.bridge
+    ipv4           = each.value.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = each.value.cores
+    memory         = each.value.memory
+    swap           = each.value.swap
+    disk_gb        = each.value.disk_gb
+  }
+  template_file_id = proxmox_download_file.template[each.value.node].id
+  ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  tags             = ["edge"]
+  description      = "${each.key}: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data."
+  started          = true
+  on_boot          = true
+  nesting          = true # systemd in an unprivileged Debian 13 container needs nesting.
+  # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the container's own nftables rules are
+  # the firewall, and the shared address must be free to move between the two containers.
+  network_firewall = false
+  os_type          = "debian"
+}
 
-  # systemd in an unprivileged Debian 13 container needs nesting.
-  features {
-    nesting = true
-  }
-  cpu {
-    cores = each.value.cores
-  }
-  memory {
-    dedicated = each.value.memory
-    swap      = each.value.swap
-  }
-  disk {
-    datastore_id = coalesce(each.value.disk_datastore, var.disk_datastore)
-    size         = each.value.disk_gb
-  }
-  # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the container's own nftables
-  # rules are the firewall, and the shared address must be free to move between the two containers.
-  network_interface {
-    name     = "eth0"
-    bridge   = var.bridge
-    firewall = false
-  }
-  initialization {
-    hostname = each.key
-    dns {
-      servers = var.dns_servers
-    }
-    ip_config {
-      ipv4 {
-        address = each.value.ipv4
-        gateway = var.gateway
-      }
-    }
-    user_account {
-      keys = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    template_file_id = proxmox_download_file.template[each.value.node].id
-    type             = "debian"
-  }
-  lifecycle {
-    # The template is only read at creation.
-    ignore_changes = [started, operating_system[0].template_file_id]
-  }
+# One block per container of terraform.tfvars (moved cannot iterate). A block whose address is not in the state is
+# ignored. A container missing here leaves its old address an orphan: the plan deletes it and creates the module's
+# address. The guard is the no-change proof before the merge (scripts/tofu-plan-policy.py --no-change), which refuses
+# any create or delete.
+moved {
+  from = proxmox_virtual_environment_container.edge["infra-edge-01"]
+  to   = module.edge["infra-edge-01"].proxmox_virtual_environment_container.this
+}
+
+moved {
+  from = proxmox_virtual_environment_container.edge["infra-edge-02"]
+  to   = module.edge["infra-edge-02"].proxmox_virtual_environment_container.this
 }
