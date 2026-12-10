@@ -125,6 +125,13 @@ def role():
     generate = tasks["Generate the LDAPS key pair"]["ansible.builtin.command"]
     assert generate["creates"].endswith("/ldap-tls/tls.crt") and "-nodes" in generate["argv"] and "rsa:" not in str(generate["argv"])
     assert "subjectAltName=IP:{{ authentik_ldap_address }}" in generate["argv"]
+    # A first --check on a fresh VM: no chdir into the directory that does not exist yet, and the tasks that need the
+    # files wait for them.
+    assert "chdir" not in generate and all(a.startswith("{{ authentik_directory }}/") for a in generate["argv"] if a.endswith((".key", ".crt")))
+    assert tasks["Look for the LDAPS key pair"]["register"] == "authentik_ldap_keypair"
+    assert tasks["Generate the LDAPS key pair"]["when"] == "not authentik_ldap_keypair.stat.exists"
+    for name in ("Keep the LDAPS key readable by the containers' user only", "Copy the LDAPS certificate to the workstation"):
+        assert tasks[name]["when"] == "authentik_ldap_keypair.stat.exists or not ansible_check_mode", name
     modes = tasks["Keep the LDAPS key readable by the containers' user only"]["loop"]
     assert {m["name"]: m["mode"] for m in modes} == {"tls.key": "0400", "tls.crt": "0444"}
     assert tasks["Create the directory of the LDAPS key pair"]["ansible.builtin.file"]["mode"] == "0500"
@@ -407,6 +414,9 @@ def ldap_blueprint(name):
     (flow,) = by_model["authentik_flows.flow"]
     assert attrs["authorization_flow"] == Tag("KeyOf", flow["id"]) and flow["identifiers"]["slug"] == f"{name}-ldap-bind", "a bind flow of its own"
     assert flow["attrs"]["designation"] == "authentication"
+    # Only an outpost may run the bind flow (FlowAuthenticationRequirement.REQUIRE_OUTPOST at 2026.8.5): in a browser
+    # it would be a password-only sign-in that skips a passkey and ends in a full session.
+    assert flow["attrs"]["authentication"] == "require_outpost", "the bind flow is for the outpost only"
     assert not [e for e in entries if e["model"].startswith("authentik_flows.") and "default" in str(e["identifiers"])], "no default flow is changed"
     bound = sorted((b["attrs"]["order"], ids[b["identifiers"]["stage"].value]["model"]) for b in by_model["authentik_flows.flowstagebinding"])
     assert [m for _, m in bound] == ["authentik_stages_identification.identificationstage", "authentik_stages_authenticator_validate.authenticatorvalidatestage",

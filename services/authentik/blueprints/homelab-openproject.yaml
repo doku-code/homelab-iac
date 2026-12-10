@@ -9,6 +9,9 @@
 # OpenProject's filter (memberOf openproject-users) never matches, so it can never sign in to OpenProject.
 # Nothing secret is in this file: the bind account's password and the outpost's token are read from the worker's
 # environment (store path /authentik), the TLS key pair from the files the role generates on the VM.
+# Residual risks, accepted and recorded in docs/guides/openproject.md: any pod can test a password through the outpost;
+# whoever reads the bind password can read the whole directory; whoever may edit user attributes in Authentik can set
+# ak-superuser and so make an OpenProject administrator.
 version: 1
 metadata:
   name: Homelab - OpenProject
@@ -25,6 +28,9 @@ entries:
   # password (one identification stage with its password stage, as the LDAP outpost answers them), then the
   # account's code-based second factor if it has one (TOTP or a static code, typed after the password and a
   # semicolon: mfa_support below); an account without such a device passes with its password alone.
+  # Only an outpost may run it (require_outpost: the planner refuses a request that does not carry an outpost's
+  # token, FlowPlanner in authentik/flows/planner.py at 2026.8.5): a browser at /if/flow/openproject-ldap-bind/ gets
+  # nothing, so this password-only path never yields a browser session that would skip a passkey.
   - model: authentik_flows.flow
     id: flow
     identifiers: {slug: openproject-ldap-bind}
@@ -32,7 +38,7 @@ entries:
       name: OpenProject LDAP bind
       title: OpenProject LDAP bind
       designation: authentication
-      authentication: none
+      authentication: require_outpost
   - model: authentik_stages_password.passwordstage
     id: password
     identifiers: {name: openproject-ldap-password}
@@ -93,8 +99,10 @@ entries:
       permissions:
         - authentik_providers_ldap.search_full_directory
 
-  # The LDAPS key pair: generated on the VM by the role (never in Git, never in the store) and read from the
-  # worker's read-only mount. The certificate names the VM's address, which OpenProject verifies.
+  # The LDAPS key pair: generated on the VM by the role (never in Git, never in the secret store) and read from the
+  # worker's read-only mount. Applying this entry copies the key into Authentik's database (the outpost fetches it
+  # from the API), so it is also in that database's backups. The certificate names the VM's address, which
+  # OpenProject verifies.
   - model: authentik_crypto.certificatekeypair
     id: certificate
     identifiers: {name: openproject-ldap}
