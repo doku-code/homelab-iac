@@ -124,6 +124,7 @@
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**",
         "terraform/stacks/dns/**",
+        "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
         "terraform/stacks/validation-guest/**"
       ],
