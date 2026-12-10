@@ -12,4 +12,5 @@ Type=oneshot
 WorkingDirectory=@REPOSITORY@
 Environment=PATH=@PATH@
 ExecStart=/usr/bin/make --no-print-directory openproject-dispatch-timer
-TimeoutStartSec=5min
+# Above every single command's limit (openproject_dispatch.py LIST_TIMEOUT, CALL_TIMEOUT: 2 min).
+TimeoutStartSec=15min

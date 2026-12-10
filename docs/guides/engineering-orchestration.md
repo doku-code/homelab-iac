@@ -415,13 +415,19 @@ A project agent is one worker session per repository project of OpenProject; the
 ### The dispatcher
 
 `scripts/openproject_dispatch.py` (`openproject-structure.py dispatch`) finds actionable work without a model, as the
-lead's account (an administrator's token is refused). Reads per run, all filtered and bounded: users/me, the statuses,
-the pool account's memberships (it must hold exactly the role DokuLab Worker), the lead's unread notifications, one
-work-package query (assignee the pool account from `agents.yaml`, status Ready, Implementation or Blocked, compact
-columns with API v3 `select`; a server that refuses `select` is asked once more without it), the relations of each
-Blocked one with each blocker once, and the activity of an unread notification by the pool account, once per
-notification. No whole backlog, no description.
+lead's account (an administrator's token, another login or another id than `agents.yaml` `lead_user_id` is refused).
+Reads per run, all filtered and bounded: users/me, the statuses, the pool account's memberships (it must hold exactly
+the role DokuLab Worker), the lead's unread notifications, one work-package query (assignee the pool account from
+`agents.yaml`, status Ready, Implementation or Blocked, compact columns with API v3 `select`; a server that refuses
+`select` is asked once more without it; a short page while `total` says more, or more than 500, and the run acts on
+nothing), the activities of each candidate of a local project, the relations of each Blocked candidate with each
+blocker once, and the activity of an unread notification by the pool account, once per notification. No whole
+backlog, no description. Every read precedes the first start.
 
+- **Assignment**: a work package is the dispatcher's only when the lead's newest cycle line on it is the project
+  agent's assignment, `dokulab-cycle: assign session=<the project's agent of agents.yaml>` (`make openproject-assign
+  WP=<n> SESSION=<agent>`). A work package assigned to a worker session (`SESSION=<slug>`, the same pool account) is
+  reported and never started.
 - **Actionable**: Ready; Implementation while that project's agent is not busy; Blocked with at least one blocker and
   every blocker closed (one that cannot be read: not actionable).
 - **Per project** (`services/openproject/agents.yaml`): `managed: local` (prepare, `sync` and `start`, or `send` to
@@ -429,17 +435,24 @@ notification. No whole backlog, no description.
   project, never while it is busy, never above four busy worker sessions in all (`agent-worker.sh list`; a `waiting`
   session counts as busy).
 - **Deduplication**: `.local/openproject/dispatch-state.json` keeps per work package and lockVersion how often it was
-  launched; an unchanged state is launched at most twice, then reported once as stalled. A lock beside it: a second
-  run exits at once.
+  launched, for every work package the query returns (a run in which the agent is busy does not reset it); an
+  unchanged state is launched at most twice, then reported once as stalled. The state is saved after each launch. A
+  lock beside it: a second run exits at once.
 - **Orchestrator wake**, only with `orchestrator.wake: true` in `agents.yaml`: an unread notification by an operator id
-  of `structure.yaml`, a status change to Review or Blocked by the pool account, a stalled agent; never a comment
-  alone. It resumes (or starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium,
-  and a fixed message of work package ids and event kinds that says it is automated and not the operator; not while a
-  lead session there is busy (a session row without a directory counts). The dispatcher never marks a notification
-  read: `make openproject-ack` does; the state file keeps which ones were classified and which already woke the lead.
-  Only background sessions are visible to `claude agents`: an interactive lead session is not seen as busy.
-- Nothing actionable: one line, exit 0, nothing started. Exit 1 a problem, 2 `agents.yaml` or `structure.yaml`
-  refused, 3 OpenProject unreachable.
+  of `structure.yaml`; a status change to Review or Blocked by the pool account, once per work package and kind until
+  the lead or an operator changed that work package's status; a stalled agent; never a comment alone. At most one
+  wake per `orchestrator.min_interval_minutes` (15), unless an operator event is among the events. It resumes (or
+  starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium, and a fixed message
+  of work package ids and event kinds that says it is automated and not the operator; never while any session of the
+  lead's account in the checkout is busy, interactive ones included (`claude agents --json --all`; paths compared
+  resolved; a row without a directory counts). An interactive session is never resumed. The dispatcher never marks a
+  notification read: `make openproject-ack` does; the state file keeps which ones were classified and which woke the
+  lead.
+- **Commands** are argument lists with an allow-listed environment (`PATH`, `HOME`, `USER`, `LANG`, `TMPDIR`,
+  `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the launcher's `AGENT_WORKER_*`): never the lead's token or the
+  secret store's variables; each has a limit of two minutes, below the unit's `TimeoutStartSec`.
+- Nothing actionable: one line, exit 0, nothing started. Exit 1 a problem (also a run that stopped after a start: it
+  names the agents started), 2 `agents.yaml` or `structure.yaml` refused, 3 OpenProject unreachable (nothing started).
 
 | Make target | What it does |
 |---|---|
