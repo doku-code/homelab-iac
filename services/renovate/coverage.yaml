@@ -599,7 +599,7 @@ components:
   runs: workstation, CI
   file: ansible/requirements.yml
   pin: '^\s+version: (?P<version>\S+)$'
-  dep: https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.1.0/doku-infra-0.1.0.tar.gz
+  dep: https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.2.0/doku-infra-0.2.0.tar.gz
   class: intentionally pinned
   reason: a release asset by URL with `sha256` and `files_sha256` (make collections); bumped with the release (README.md)
 - component: DokuLab SDKs (doku-secrets, doku-netbox)

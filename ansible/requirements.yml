@@ -3,12 +3,12 @@
 # asset is downloaded to .local/collections/, refused unless its SHA-256 equals `sha256` below, then installed
 # into ansible/collections/ (ansible.cfg collections_path). There its FILES.json (the release's list of every
 # file with its SHA-256) must equal `files_sha256`, checked by make collections and tests/collection-adoption.py:
-# a 0.1.0 built from changed sources and installed over the release fails. Never `ansible-galaxy collection
+# a release rebuilt from changed sources and installed over the release fails. Never `ansible-galaxy collection
 # install -r` this file: ansible-galaxy would install the asset without checking the digest. Third-party
 # collections: collections/requirements.yml. Upgrade: README.md, "Controller setup".
 collections:
   - name: https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.2.0/doku-infra-0.2.0.tar.gz
     type: url
     version: 0.2.0
-    sha256: FILL-IN-FROM-THE-RELEASE
-    files_sha256: FILL-IN-FROM-THE-RELEASE
+    sha256: 6ea234f100edd203d5e1b05f43b1518b063dff4b48b2e9410277091a0dc0ef7d
+    files_sha256: fcacd1bd055da6e5ede1219355309546655a296b589df08b8a627ce5c9ca6f45

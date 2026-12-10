@@ -124,7 +124,7 @@ def defaults_and_template():
     names = [t["name"] for t in tasks] + [t["name"] for t in tasks[-1]["block"]]
     # Every check before the first change (review finding 4).
     first_change = names.index("Create the drop-in directory")
-    for check in ("Refuse a DNS guest, a guest that is one of the servers, and a public server in the list",
+    for check in ("Refuse an excluded host, a host that is one of the servers, and a public server in the list",
                   "Refuse anything but one interface with a default route", "Refuse a link that no .network file configures",
                   "Refuse a link configured by DHCPv4"):
         assert names.index(check) < first_change, check
@@ -258,7 +258,7 @@ def end_to_end():
         with tempfile.TemporaryDirectory() as d:
             base = guest(d)
             output, _ = ansible(base, expect_ok=False, **kwargs)
-            assert "never on a host of an excluded group" in output and not [c for c in log(base) if c != "ip link"], kwargs
+            assert "never on a host of a group in internal_resolvers_excluded_groups" in output and not [c for c in log(base) if c != "ip link"], kwargs
 
     # Every case has its own stub guest in its own directory: they run side by side.
     cases = [check_mode_on_a_fresh_guest, for_real_then_idempotent, without_networkd, two_default_routes]
