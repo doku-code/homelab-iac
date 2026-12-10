@@ -2783,6 +2783,9 @@ def test_operator_account():
     assert all(u["login"] != login for u in fake.users.values())
     posted = sorted(b["login"] for m, u, b in sent if u.endswith("/api/v3/users"))
     assert posted == sorted(u["login"] for u in cfg["users"].values()), posted
+    # every account this tool creates: not an administrator, and without a password
+    assert all(b["admin"] is False and "password" not in b for m, u, b in sent if u.endswith("/api/v3/users"))
+    assert not [u["login"] for u in fake.users.values() if u.get("admin") and u["login"] != "admin"]
     assert len(fake.memberships) == len(fake.projects) * len(cfg["members"])
 
     # once it exists, an administrator: accepted; one membership per project with the operator's role only; nothing
