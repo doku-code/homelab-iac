@@ -72,15 +72,15 @@ class Fake:
         self.timeline: list[tuple[str, str]] = []   # shared with FakeSessions: reads and commands in their order
 
     def add(self, wid, status="Ready", project="homelab-iac", assignee=POOL, lock=1, line="agent"):
-        """A work package; `line`: "agent" writes the lead's project-agent assignment line (session = the project's
-        agent), a slug writes a session-form line, None writes none."""
+        """A work package; `line`: "agent" writes the lead's project-agent assignment line (no session), a slug writes
+        a session-form line, None writes none."""
         sid = next(k for k, (n, _) in STATUSES.items() if n == status)
         self.wps[wid] = {"id": wid, "lockVersion": lock, "subject": INJECTION, "description": {"raw": INJECTION},
                          "_links": {"status": href("statuses", sid, status), "project": href("projects", 40, project),
                                     "assignee": href("users", assignee) if assignee else {"href": None}}}
         if line:
-            session = AGENTS.get(project, "nobody") if line == "agent" else line
-            self.act(wid, LEAD, f"dokulab-cycle: assign session={session} repo={project} branch=wp/{wid}-x")
+            self.act(wid, LEAD, "dokulab-cycle: assign project-agent" if line == "agent"
+                     else f"dokulab-cycle: assign session={line} repo={project} branch=wp/{wid}-x")
 
     def act(self, wid, user, comment="", details=(), aid=None) -> int:
         aid = aid or 50000 + sum(len(v) for v in self.journal.values()) + len(self.activities)
@@ -540,16 +540,16 @@ def check_assignment_line():
     fake.add(960, "Implementation", line="op-dispatch")   # a worker session's assignment: same pool account
     fake.add(961, "Ready", line=None)                      # no line at all
     fake.add(962, "Ready")                                 # assigned to the agent, then released
-    fake.act(962, LEAD, "dokulab-cycle: release session=agent-homelab-iac")
+    fake.act(962, LEAD, "dokulab-cycle: release project-agent")
     fake.add(963, "Ready", line="op-dispatch")             # a session line, then the agent's: the newest counts
-    fake.act(963, LEAD, "dokulab-cycle: assign session=agent-homelab-iac repo=homelab-iac branch=wp/963-x")
+    fake.act(963, LEAD, "dokulab-cycle: assign project-agent")
     fake.add(964, "Ready", line=None)                      # the agent's line written by another account counts for nothing
-    fake.act(964, POOL, "dokulab-cycle: assign session=agent-homelab-iac repo=homelab-iac branch=wp/964-x")
+    fake.act(964, POOL, "dokulab-cycle: assign project-agent")
     code, out = run(fake, sessions, client, agents)
-    assert ("#960: the lead's newest assignment line is not agent-homelab-iac's (session op-dispatch): "
+    assert ("#960: the lead's newest assignment line is not the project agents' (session op-dispatch): "
             "not the dispatcher's") in out, out
     for wid in (961, 962, 964):
-        assert f"#{wid}: the lead's newest assignment line is not agent-homelab-iac's (none)" in out, out
+        assert f"#{wid}: the lead's newest assignment line is not the project agents' (none)" in out, out
     assert "prepare and start agent agent-homelab-iac (claude-sonnet-5-5, medium) for #963\n" in out, out
     assert len([c for c in sessions.launched() if c[0] == "start"]) == 1, sessions.calls
     reads = [r[1] for r in fake.requests if r[1].endswith("/activities")]

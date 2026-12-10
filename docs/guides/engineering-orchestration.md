@@ -425,8 +425,8 @@ blocker once, and the activity of an unread notification by the pool account, on
 backlog, no description. Every read precedes the first start.
 
 - **Assignment**: a work package is the dispatcher's only when the lead's newest cycle line on it is the project
-  agent's assignment, `dokulab-cycle: assign session=<the project's agent of agents.yaml>` (`make openproject-assign
-  WP=<n> SESSION=<agent>`). A work package assigned to a worker session (`SESSION=<slug>`, the same pool account) is
+  agents' assignment, `dokulab-cycle: assign project-agent` (`make openproject-assign WP=<n>`, without a session). A
+  work package assigned to a worker session (`SESSION=<slug>`, the same pool account) is
   reported and never started.
 - **Actionable**: Ready; Implementation while that project's agent is not busy; Blocked with at least one blocker and
   every blocker closed (one that cannot be read: not actionable).

@@ -581,8 +581,9 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 notes.append(f"#{wid}: activities not read; not actionable")
                 continue
             line = cy.holder(acts, me)
-            if not line or line["kind"] != "assign" or line["session"] != spec["agent"]:
-                lines.append(f"  #{wid}: the lead's newest assignment line is not {spec['agent']}'s "
+            # the project-agent form of the cycle's line (`dokulab-cycle: assign project-agent`: its session is None)
+            if not line or line["kind"] != "assign" or line["session"] is not None:
+                lines.append(f"  #{wid}: the lead's newest assignment line is not the project agents' "
                              f"({'session ' + line['session'] if line and line['kind'] == 'assign' else 'none'}): "
                              "not the dispatcher's")
                 continue
