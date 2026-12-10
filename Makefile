@@ -2994,6 +2994,17 @@ openproject-dispatch-status:
 	@$(VENV)/bin/python scripts/openproject-structure.py dispatch --status$(OPENPROJECT_CYCLE_PREFIX)
 openproject-dispatch-check:
 	$(VENV)/bin/python tests/openproject-dispatch.py
+# The interactive lead's wait (#363), run as its background task: one poll every OPENPROJECT_WAIT_SECONDS, each a new
+# process with a fresh token read, no model; ends (exit 0) when an operator wrote on a work package or the pool account
+# moved one to Review or Blocked, printing ids and kinds only. OpenProject not answering (3) is polled again; any other
+# code ends the loop. AFTER=<notification id> ignores the notifications up to it (kept unread on purpose).
+OPENPROJECT_WAIT_SECONDS ?= 180
+.PHONY: openproject-wait
+openproject-wait:
+	@while :; do \
+	  $(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) wait$(if $(AFTER), --after '$(AFTER)')$(OPENPROJECT_CYCLE_PREFIX); \
+	  rc=$$?; case $$rc in 0) exit 0;; 3|5) sleep $(OPENPROJECT_WAIT_SECONDS);; *) exit $$rc;; esac; \
+	done
 # Installs and starts the timer for this user (units in services/openproject/dispatch/), on the pattern of
 # netbox-autosync-install; it runs without an open session (linger).
 openproject-dispatch-install:
