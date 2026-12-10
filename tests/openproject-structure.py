@@ -2992,6 +2992,33 @@ def test_whole_and_identity():
         raise AssertionError("repeated ids")
     except op.Incomplete as error:
         assert error.kind == "count" and "3 element(s) read, 2 distinct" in str(error), error
+    # ready and the cycle (openproject_ready._results): a total that moves is read once more from the first page; a
+    # second move, or any other refusal, is one problem (ready and the cycle exit 1) with what was read
+    import openproject_ready as rd
+
+    rows = [{"id": i} for i in range(1, rd.PAGE_SIZE + 3)]   # two pages
+    n = len(rows)
+
+    class Scripted:
+        def __init__(self, totals, cap=None):
+            self.totals, self.cap, self.calls = list(totals), cap, []
+
+        def get(self, path, params):
+            self.calls.append(params["offset"])
+            page = rows[(params["offset"] - 1) * rd.PAGE_SIZE: params["offset"] * rd.PAGE_SIZE][: self.cap]
+            return {"id": 5, "_embedded": {"results": {"_embedded": {"elements": page}, "total": self.totals.pop(0)}}}
+    for totals, cap, calls, problem in (([n, n], None, [1, 2], None),
+                                        ([n + 1, n, n, n], None, [1, 2, 1, 2], None),
+                                        ([n + 1, n, n + 1, n], None, [1, 2, 1, 2], "read twice, it moved both times"),
+                                        ([n], 3, [1], "a page of 3 where")):
+        scripted, problems = Scripted(totals, cap), []
+        elements, _, read = rd._results(scripted, 5, problems)
+        assert scripted.calls == calls and read == len(calls), (totals, scripted.calls)
+        if problem is None:
+            assert problems == [] and elements == rows, (totals, problems)
+        else:
+            assert len(problems) == 1 and problem in problems[0] and problems[0].endswith("the rest is not read"), problems
+            assert ("read twice" in problems[0]) == (cap is None), problems
     nested = pages(items, 10, shape=lambda a: {"_embedded": {"results": a}})[0]
     assert op.whole(nested, "q", page_size=10, collection_of=lambda q: q["_embedded"]["results"]) == items
     # identity: administrator or not, then the login the caller names; the refusal carries the server's login apart

@@ -97,9 +97,11 @@ def find_query(client: op.Client, name: str) -> dict:
 
 def _results(client: op.Client, query_id, problems: list) -> tuple[list[dict], dict, int]:
     """The query's work packages, page by page (`GET /queries/{id}` with pageSize and offset, a page number: read live
-    2026-12-07), the query itself (its columns name the task identifier's custom field) and the pages read. A page
-    shorter than asked while `total` says more remain, or any other answer openproject_api.whole refuses, is a
-    problem: what was read is shown, marked incomplete, and the rest is not read."""
+    2026-12-07), the query itself (its columns name the task identifier's custom field) and the pages read. A total
+    that moves between pages (a work package changed meanwhile) is read once more from the first page; a page shorter
+    than asked while `total` says more remain, a total that moves again, or any other answer openproject_api.whole
+    refuses, is a problem: what was read is shown, marked incomplete, and the rest is not read (ready and the cycle
+    then exit 1, as for any problem)."""
     last = {"query": {}, "pages": 0}
 
     def get(params):
@@ -107,12 +109,18 @@ def _results(client: op.Client, query_id, problems: list) -> tuple[list[dict], d
         last["pages"] += 1
         return last["query"]
 
-    try:
-        elements = op.whole(get, "query", page_size=PAGE_SIZE, max_pages=MAX_PAGES,
-                            collection_of=lambda q: (q.get("_embedded") or {}).get("results") or {})
-    except op.Incomplete as error:
-        problems.append(f"{error}; the rest is not read")
-        elements = error.partial
+    for attempt in (1, 2):
+        try:
+            elements = op.whole(get, "query", page_size=PAGE_SIZE, max_pages=MAX_PAGES,
+                                collection_of=lambda q: (q.get("_embedded") or {}).get("results") or {})
+            break
+        except op.Incomplete as error:
+            if error.kind == "total" and attempt == 1:
+                continue   # one more reading of the whole collection, from its first page
+            again = "; read twice, it moved both times" if error.kind == "total" else ""
+            problems.append(f"{error}{again}; the rest is not read")
+            elements = error.partial
+            break
     return elements, last["query"], last["pages"]
 
 
