@@ -16,7 +16,7 @@ dateCreated: '2026-12-09T00:00:00.000Z'
 
 # Guest definitions of the live roots against headless-vm v1.2.0 and a container module
 
-> **ID:** INV-guest-definitions-of-the-live-roots-against-doku-tofu-module · **Type:** investigation · **Status:** current · **Updated:** 2026-12-10 · **Source:** Homelab/homelab-iac · commit [2821741b781f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2821741b781f7c8a9cac7978d99b8aaab83e3718/docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md) · `docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md)
+> **ID:** INV-guest-definitions-of-the-live-roots-against-doku-tofu-module · **Type:** investigation · **Status:** current · **Updated:** 2026-12-10 · **Source:** Homelab/homelab-iac · commit [78e218a7e400](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/78e218a7e4002d4f4906476469345b994bf0f4dd/docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md) · `docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md)
 >
 > **Related:** [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [TASK-057 — doku-tofu-modules: the headless-vm OpenTofu module as a versioned Git-tagged module](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-057-doku-tofu-modules-the-headless-vm-opentofu-module-as-a-versi.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [TASK-109 — SDK consumer adoption: homelab-iac uses the published packages, duplicate implementations reconciled and retired](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-109-sdk-consumer-adoption-homelab-iac-uses-the-published-package.md)
 
@@ -78,12 +78,12 @@ Proxmox stores them sorted, and its live plan on the module was "No changes" (le
 | `storage` | VM × 1 | `module.storage.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall; queues; **data disk scsi1 removed** | done (WP #353) |
 | `postgresql` | VM × 3 (`for_each`) | `module.node["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall/queues per member; **data disk scsi1 removed** | done (WP #353) |
 | `dns` | VM × 2 (primary, standby) | `module.dns["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm-disposable v1.3.0 | iothread | done (WP #353) |
-| `edge` | CT × 2 (`for_each`) | `proxmox_virtual_environment_container.edge["<name>"]` | none | no container module | container module |
+| `edge` | CT × 2 (`for_each`) | `module.edge["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | none | done (WP #354) |
 | `phase` | VM × 1 | `module.phase.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall true ← false | done (WP #353; gains prevent_destroy) |
-| `vaultwarden` | CT × 1 | `proxmox_virtual_environment_container.vault` | none | no container module | container module |
+| `vaultwarden` | CT × 1 | `module.vault.proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | none | done (WP #354) |
 | `authentik` | VM × 1 | `module.identity.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
 | `observability` | VM × 1 | `module.observability.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
-| `media` | CT × 5 (`for_each`) | `proxmox_virtual_environment_container.service["<name>"]` | none | no container module | container module |
+| `media` | CT × 5 (`for_each`) | `module.service["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container-host-mounts v1.3.0 | none | done (WP #354) |
 | `home-assistant` | VM × 1 | `proxmox_virtual_environment_vm.home_assistant` | none | not expressible: table B | stays a resource (recommended) |
 | `disposable-vm` | VM × 0–1 | `module.vm.proxmox_virtual_environment_vm.this` | headless-vm-disposable v1.3.0 | none | done (pin moved to v1.3.0, WP #353) |
 | `pve-media` | no guest (`proxmox_download_file` only) | — | — | — | — |
@@ -147,7 +147,7 @@ UEFI, PCI passthrough, no cloud-init, no NIC). These three are each the only gue
 they stay plain resources, recorded in `tests/collection-adoption.py` `INLINE_VM_ROOTS` with that reason; the
 lead decides.
 
-### C. The container roots (no container module exists)
+### C. The container roots before the container module (lxc-container since v1.3.0, WP #354)
 
 | Argument or block | edge (× 2) | vaultwarden (× 1) | media (× 5) |
 |---|---|---|---|
