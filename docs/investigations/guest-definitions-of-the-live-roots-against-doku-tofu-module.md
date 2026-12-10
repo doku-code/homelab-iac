@@ -5,7 +5,7 @@ summary: "Gap table of every live OpenTofu root that defines a Proxmox VM or con
 type: investigation
 status: current
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [investigation, opentofu, proxmox, modules, doku-tofu-modules]
 topics: [headless-vm, container-module, moved-blocks, no-change-plan]
 source_paths: [terraform/stacks, tests/collection-adoption.py, scripts/tofu-plan-policy.py]
@@ -67,7 +67,7 @@ Proxmox stores them sorted, and its live plan on the module was "No changes" (le
 |---|---|---|---|---|---|
 | `pve-management-control` | VM × 1 (`count`, `workstation_enabled`) | `proxmox_virtual_environment_vm.workstation[0]` | none | not expressible: [table B](#b-vm-roots-outside-the-headless-cloud-image-shape) | stays a resource (recommended) |
 | `deploy-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` | headless-vm v1.2.0 | none (live plan "No changes", 2026-12-07) | done |
-| `ci-runner` | VM × 1 | `proxmox_virtual_environment_vm.runner` | none | `disk[0].iothread` true → false | headless-vm (pilot) |
+| `ci-runner` | VM × 1 | `module.runner.proxmox_virtual_environment_vm.this` (moved from `proxmox_virtual_environment_vm.runner`) | headless-vm-disposable v1.3.0 | v1.2.0: `disk[0].iothread` true → false; v1.3.0: none | done (pilot), plan pending |
 | `ci-disposable` | VM × 0–1 (CI probe) | `proxmox_virtual_environment_vm.probe` | none | not expressible: table B | stays a resource (recommended) |
 | `k3s` | VM × 3 (`for_each`) | `proxmox_virtual_environment_vm.node["<name>"]` | none | iothread; `firewall` and `queues` where `nic_firewall = false` / `nic_queues > 0` | headless-vm-disposable |
 | `storage` | VM × 1 | `proxmox_virtual_environment_vm.storage` | none | iothread; firewall; queues; **data disk scsi1 removed** | headless-vm |
@@ -125,8 +125,8 @@ observability (OB). "=" means the root sets the module's value; a ✗ is a diff 
 Per root, the inputs that would make the plan unchanged: CR `disk_iothread`; DN `disk_iothread`; PH, AU, OB
 `disk_iothread`, `network_firewall`; K3 `disk_iothread`, `network_firewall`, `network_queues`; ST and PG those three
 plus `data_disks`. Variant: K3 and DN are rebuildable on purpose (no `prevent_destroy`): headless-vm-disposable.
-CR, PH, AU, OB carry no guard today; headless-vm adds one without a plan diff (the choice ci-runner-pool and
-validation-guest made for rebuildable guests).
+CR, PH, AU, OB carry no guard today and keep none: headless-vm-disposable as well (the lead's decision, see Open
+questions).
 
 ### B. VM roots outside the headless cloud-image shape
 
@@ -164,7 +164,7 @@ lead decides.
 
 ## Requirements for the modules
 
-Written on work package #350 as `Blocked: dependency | doku-tofu-modules | …` lines, self-contained for the module's
+Written on work package #350 (delivered in doku-tofu-modules v1.3.0, WP #351) as `Blocked: dependency | doku-tofu-modules | …` lines, self-contained for the module's
 agent. Summary:
 
 - **headless-vm (and headless-vm-disposable, kept identical)**, a minor release, every input defaulting to the value
@@ -186,28 +186,20 @@ workstation) it has the smallest gap, one attribute (`disk[0].iothread`); phase,
 `firewall`, storage adds a data disk and queues, home-assistant and ci-disposable are outside the module's shape. Its
 data is a cache: a mistake costs a runner rebuild, not data.
 
-**Not done in this change**: with v1.2.0 the plan would set `iothread` from true to false on the running OS disk,
-which the acceptance criteria exclude. The rewrite waits for the release that adds `disk_iothread`. It will be:
+**Done on v1.3.0** (doku-tofu-modules `17faee8`, released 2026-12-10 with `disk_iothread`, `network_firewall`,
+`network_queues`, `data_disks` and the two container modules; WP #351). On v1.2.0 the move would have set `iothread`
+from true to false. The lead's rule: a root without `prevent_destroy` today goes onto `headless-vm-disposable`, so
+the runner keeps its lifecycle. The change, `terraform/stacks/ci-runner/main.tf`:
 
 ```hcl
 module "runner" {
-  source  = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=<commit of the release>"
-  profile = {
-    node = var.profile.node, vm_id = var.profile.vm_id, name = var.profile.name,
-    disk_datastore = var.disk_datastore, bridge = var.bridge, ipv4 = var.profile.ipv4, gateway = var.gateway,
-    dns_servers = var.dns_servers, cores = var.profile.cores, memory = var.profile.memory, disk_gb = var.profile.os_disk_gb
-  }
-  image_id       = proxmox_download_file.debian.id
-  ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
-  username       = var.admin_username
-  tags           = ["ci-runner"]
-  description    = "Forgejo Actions validation runner (homelab-iac terraform/stacks/ci-runner, TASK-033). Holds no infrastructure credentials. Rebuildable from Git."
-  started        = true
-  on_boot        = true
-  agent_timeout  = "2m"
-  disk_discard   = "on"
-  disk_ssd       = true
-  disk_iothread  = true
+  source  = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=v1.3.0"
+  profile = { node, vm_id, name, ipv4, cores, memory from var.profile; disk_gb = var.profile.os_disk_gb;
+              disk_datastore, bridge, gateway, dns_servers from the root's variables }
+  image_id = proxmox_download_file.debian.id    # unchanged address
+  ssh_public_key = <the root's key, Ed25519>    username = var.admin_username
+  tags = ["ci-runner"]    description = <unchanged literal>    started = true    on_boot = true
+  agent_timeout = "2m"    disk_discard = "on"    disk_ssd = true    disk_iothread = true
 }
 
 moved {
@@ -216,11 +208,14 @@ moved {
 }
 ```
 
-`proxmox_download_file.debian` stays in the root (unchanged address). The mocked test
-`tests/ci-runner.tftest.hcl` changes its references from `proxmox_virtual_environment_vm.runner` to
-`module.runner.vm`; `make ci-runner-check` fetches the module at `init` like the ci-runner-pool root it already
-checks; the ci-runner-* Make targets keep their names and guards. `ci-runner` leaves `INLINE_VM_ROOTS` in
-`tests/collection-adoption.py`.
+Offline evidence: `tofu validate` and `tofu test` (6 runs) pass against the module's tree. A new run,
+`module_renders_the_former_resource`, pins every argument the former resource set, and it fails when
+`disk_iothread` is dropped. With the real provider (bpg/proxmox 0.112.0, `plan -refresh=false`, an unreachable
+endpoint, no Proxmox), the planned `after` and `after_unknown` values of the old resource and of the module's
+resource are identical, except for the order of `tags`, which shows no diff (see above). The
+`proxmox_download_file` is identical too. The ci-runner-* Make targets are unchanged. `ci-runner` left
+`INLINE_VM_ROOTS` in `tests/collection-adoption.py`. The plan against the live state is the lead's, by the method
+below.
 
 ## Method note: proving 0/0/0 before merge, and the rollback
 
@@ -256,5 +251,5 @@ revert, and prove it the same way: the guest is never touched, only addresses in
 
 - Decision for the lead: do `pve-management-control`, `home-assistant` and `ci-disposable` stay plain resources
   (recommended), or does the module grow ISO, UEFI, passthrough and no-cloud-init options?
-- Decision for the lead: ci-runner, phase, authentik and observability gain `prevent_destroy` through headless-vm
-  (recommended, as ci-runner-pool and validation-guest), or keep their lifecycle through headless-vm-disposable.
+- Decided by the lead (WP #350, 2026-12-10): a root without `prevent_destroy` today (ci-runner, phase, authentik,
+  observability, k3s, dns) moves onto headless-vm-disposable; storage and postgresql onto headless-vm.

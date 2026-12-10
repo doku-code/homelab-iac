@@ -322,9 +322,8 @@ LOCAL_VM_MODULE_USERS = {"terraform/stacks/pve-lab-k3s"}
 # Roots with their own `resource "proxmox_virtual_environment_vm"` body (audit D2): each switches to the published
 # module when it is next changed, with a no-change plan and `moved` blocks; never as a sweep.
 INLINE_VM_ROOTS = {
-    **dict.fromkeys(("terraform/stacks/authentik", "terraform/stacks/ci-disposable", "terraform/stacks/ci-runner",
-                     "terraform/stacks/dns", "terraform/stacks/home-assistant", "terraform/stacks/k3s",
-                     "terraform/stacks/observability", "terraform/stacks/phase", "terraform/stacks/postgresql",
+    **dict.fromkeys(("terraform/stacks/authentik", "terraform/stacks/ci-disposable", "terraform/stacks/dns",
+                     "terraform/stacks/home-assistant", "terraform/stacks/k3s", "terraform/stacks/observability", "terraform/stacks/phase", "terraform/stacks/postgresql",
                      "terraform/stacks/storage"),
                     "live OpenTofu root with its own profile (disks, passthrough, agent); adopt the module when next changed"),
     "terraform/stacks/pve-management-control": "live root whose state exists only on the workstation; adopt only with "
