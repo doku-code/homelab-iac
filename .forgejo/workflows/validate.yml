@@ -336,6 +336,18 @@ jobs:
       - name: Test the scripts' shared Proxmox read client and job-metrics push offline
         run: .venv/bin/python tests/shared-clients.py
 
+      # Offline: temporary directories only; the atomic state write and the run lock every tool shares.
+      - name: Test the scripts' shared state write and run lock offline
+        run: .venv/bin/python tests/local-state.py
+
+      # Offline: loopback HTTP servers only; the one redirect rule (never another origin, never https to http).
+      - name: Test the scripts' shared HTTP client, its redirect rule and its redaction offline
+        run: .venv/bin/python tests/http-json.py
+
+      # Offline: a stand-in for the exporter's client; no TrueNAS.
+      - name: Test the scripts' shared TrueNAS session and job wait offline
+        run: .venv/bin/python tests/truenas-session.py
+
       # Offline: an in-process stand-in for Forgejo's Actions API in the shapes read live; no listener, no network.
       - name: Test the CI collector against a stand-in Forgejo API offline
         run: .venv/bin/python tests/ci-collector.py
