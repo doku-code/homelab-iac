@@ -120,6 +120,10 @@ Everything else in OpenProject (status, assignment, description, any other comme
   application, a Make target, a DNS answer, a decision) run `make docs-maps` and commit the result.
 - Commits: Conventional Commits `type(scope): description` (`feat`, `fix`, `refactor`, `chore`,
   `docs`, `test`), small and coherent; only the lead session pushes (ADR-021), workers never do.
+- What a shared repository owns is used, not rewritten here (guest modules in doku-tofu-modules, roles in
+  `doku.infra`, the `doku_*` libraries): when it lacks something, extend the shared piece, release it, then bump the
+  pin; do not implement it locally. `tests/collection-adoption.py` enforces it
+  ([shared building blocks](docs/guides/shared-building-blocks.md)).
 - Do not introduce a major tool or dependency without stating the value it adds; reuse mature
   tools rather than writing custom engines.
 - Ask before changing layer ownership, secret architecture, networking or large repository structure.

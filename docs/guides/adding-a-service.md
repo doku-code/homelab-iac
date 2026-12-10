@@ -23,6 +23,8 @@ may stay an open item of the service's task, with an owner; the Homepage card ne
 
 ## Where the deployment goes
 
+Guests come from the shared modules and generic roles from `doku.infra`: [shared building blocks](shared-building-blocks.md).
+
 - In k3s (ADR-011): `services/<service>/` (manifests or Helm values with a `kustomization.yaml`) and an Argo CD
   Application in `services/argocd/apps/`; a Make target only if it needs a Secret from the secret store.
 - Outside k3s (ADR-020): what must survive a cluster outage gets its own guest (OpenTofu root + Ansible role) and
