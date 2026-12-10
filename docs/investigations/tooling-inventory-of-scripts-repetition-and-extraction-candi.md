@@ -16,7 +16,7 @@ dateCreated: '2026-12-09T00:00:00.000Z'
 
 # Tooling inventory of scripts: repetition and extraction candidates (2026-12)
 
-> **ID:** INV-tooling-inventory-of-scripts-repetition-and-extraction-candi · **Type:** investigation · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [698a9b77ea1d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/698a9b77ea1d154cef0a1482acf541f5cc6ef5cc/docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md) · `docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md)
+> **ID:** INV-tooling-inventory-of-scripts-repetition-and-extraction-candi · **Type:** investigation · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [63eae5c0adb4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/63eae5c0adb4b0e6c49154cc13c9c1cdc9212c9a/docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md) · `docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md)
 >
 > **Related:** [Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations](/docs/investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [OpenProject structure as code](/docs/guides/openproject-structure)
 
@@ -251,9 +251,9 @@ example the sandbox or a `doku-engineering` command. If nothing changes, nothing
 
 ### Dead files
 
-Listed only; nothing is deleted in this change.
+Listed only; nothing was deleted with the inventory.
 
-- `scripts/verify-recovery-kit.py` (101 lines). No Make target, workflow, role or script calls it. Only
+- `scripts/verify-recovery-kit.py` (101 lines): **deleted on 2026-12-10** with its test and the `recovery-check` target (the operator's decision on WP #361). No Make target, workflow, role or script called it. Only
   `tests/recovery-kit.py` and archived documents (`docs/archive/codex-2026/`) name it. Its `ROOTS` are legacy roots
   (`deb13-monitoring`, `pve-compute-forgejo-runner`, …).
 - Inside a live file: `openproject_api.MIGRATION_TOKEN_ENV`, accepted for the retired `openproject-migrate.py` (O5).
