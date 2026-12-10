@@ -17,6 +17,14 @@
   loop: "{{ authentik_secret_names }}"
   no_log: true
 
+# The LDAPS certificate names this address and OpenProject connects to it (services/openproject/values.yaml).
+- name: Check that the VM has the address the LDAPS certificate names
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.default_ipv4.address == authentik_ldap_address
+    fail_msg: "The VM's address is not {{ authentik_ldap_address }}: the LDAPS certificate and OpenProject's connection name that address"
+    quiet: true
+
 - name: Install Docker, Compose and the firewall
   ansible.builtin.apt:
     name: [docker.io, docker-compose, nftables]
@@ -98,6 +106,60 @@
     group: root
     mode: "0600"
   no_log: true
+
+- name: Write the LDAP outpost's settings and token
+  ansible.builtin.template:
+    src: ldap.env.j2
+    dest: "{{ authentik_directory }}/ldap.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# The LDAPS key pair of the LDAP outpost (blueprint homelab-openproject.yaml): made on the VM once, never replaced
+# by a run (delete both files to make a new one), readable by the containers' user only. The key does not leave the VM
+# as a file; applying the blueprint copies it into Authentik's database (and so into that database's backups).
+- name: Create the directory of the LDAPS key pair
+  ansible.builtin.file:
+    path: "{{ authentik_directory }}/ldap-tls"
+    state: directory
+    owner: "{{ authentik_container_uid }}"
+    group: root
+    mode: "0500"
+
+- name: Look for the LDAPS key pair
+  ansible.builtin.stat:
+    path: "{{ authentik_directory }}/ldap-tls/tls.crt"
+  register: authentik_ldap_keypair
+
+# Absolute paths, no chdir: in check mode on a fresh VM the directory does not exist yet and the task is only reported.
+- name: Generate the LDAPS key pair
+  ansible.builtin.command:
+    argv: [openssl, req, -x509, -newkey, ec, -pkeyopt, "ec_paramgen_curve:P-256", -nodes, -days, "{{ authentik_ldap_certificate_days }}",
+           -subj, "/CN={{ authentik_ldap_address }}", -addext, "subjectAltName=IP:{{ authentik_ldap_address }}",
+           -keyout, "{{ authentik_directory }}/ldap-tls/tls.key", -out, "{{ authentik_directory }}/ldap-tls/tls.crt"]
+    creates: "{{ authentik_directory }}/ldap-tls/tls.crt"
+  when: not authentik_ldap_keypair.stat.exists
+
+# In check mode, until the first real run has made the files, there is nothing to set or copy yet.
+- name: Keep the LDAPS key readable by the containers' user only
+  ansible.builtin.file:
+    path: "{{ authentik_directory }}/ldap-tls/{{ item.name }}"
+    owner: "{{ authentik_container_uid }}"
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {name: tls.key, mode: "0400"}
+    - {name: tls.crt, mode: "0444"}
+  when: authentik_ldap_keypair.stat.exists or not ansible_check_mode
+
+# OpenProject verifies the outpost against this certificate: make openproject-secrets reads the copy.
+- name: Copy the LDAPS certificate to the workstation
+  ansible.builtin.fetch:
+    src: "{{ authentik_directory }}/ldap-tls/tls.crt"
+    dest: "{{ authentik_ldap_certificate_copy }}"
+    flat: true
+  when: authentik_ldap_keypair.stat.exists or not ansible_check_mode
 
 - name: Write the Compose project
   ansible.builtin.template:

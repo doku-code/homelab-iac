@@ -3024,8 +3024,9 @@ openproject-export:
 # ─────────────────────────────────────────────
 # OpenProject Community Edition (TASK-092): project and work management on k3s (services/openproject), official chart
 # `openproject`, shared PostgreSQL, attachments on Garage, the chart's memcached. Installed and kept in sync by Argo CD
-# (services/argocd/apps/openproject.yaml pins the chart). Local accounts only: single sign-on is an Enterprise feature
-# of OpenProject (exception to ADR-017, docs/guides/openproject.md). Order of a first installation (the guide's
+# (services/argocd/apps/openproject.yaml pins the chart). People sign in with their Authentik username and password
+# over LDAPS (OpenID Connect and SAML are Enterprise features: exception to ADR-017, docs/guides/openproject.md); the
+# local administrator and the service accounts stay local. Order of a first installation (the guide's
 # "Deployment"): openproject-check, openproject-secrets-init, postgresql-configure, garage-buckets-apply, dns-configure,
 # argocd-access, openproject-deploy; then homepage-deploy, observability-agents (probe), observability-configure (alerts).
 # ─────────────────────────────────────────────
@@ -3033,10 +3034,12 @@ openproject-export:
 # renovate: datasource=helm depName=openproject registryUrl=https://charts.openproject.org
 OPENPROJECT_CHART_VERSION := 15.0.0
 OPENPROJECT_REPO := https://charts.openproject.org
-# Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply)
-# and /postgresql (the database role's password).
+# Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply),
+# /postgresql (the database role's password) and /authentik (the LDAP bind account's password, make authentik-secrets).
 OPENPROJECT_SECRET_INPUTS := OPENPROJECT_SECRET_KEY_BASE OPENPROJECT_ADMIN_PASSWORD PG_APP_OPENPROJECT_PASSWORD \
-  OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY
+  OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY LDAP_OPENPROJECT_BIND_PASSWORD
+# The LDAP outpost's certificate, which OpenProject verifies: copied here by make authentik-deploy (public, not in Git).
+OPENPROJECT_LDAP_CERTIFICATE ?= .local/authentik/openproject-ldap.crt
 
 .PHONY: openproject-check openproject-render openproject-secrets-init openproject-secrets openproject-deploy openproject-status
 
@@ -3061,12 +3064,15 @@ openproject-secrets-init:
 
 # Writes the four Secrets services/openproject/values.yaml names, from the environment only; values never on a command
 # line or in the output (printf is a shell builtin; kubectl reads them from a file descriptor). Only the names are printed.
-#   scripts/secrets.py run /openproject /postgresql -- make openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
+# openproject-seed-admin also carries the LDAP connection's bind password and the certificate OpenProject verifies the
+# LDAP outpost against (OPENPROJECT_SEED_LDAP_AUTHENTIK_*; the rest of the connection is in values.yaml).
+#   scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-secrets OPENPROJECT_SECRETS_APPROVED=yes
 openproject-secrets:
 	@test "$(OPENPROJECT_SECRETS_APPROVED)" = yes || (echo "Approve writing the OpenProject Secrets with OPENPROJECT_SECRETS_APPROVED=yes" >&2; exit 1)
-	@for v in $(OPENPROJECT_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /openproject and /postgresql; make openproject-secrets-init and garage-buckets-apply create them)" >&2; exit 1; }; done
+	@for v in $(OPENPROJECT_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /openproject, /postgresql and /authentik; make openproject-secrets-init, garage-buckets-apply and authentik-secrets create them)" >&2; exit 1; }; done
 	@safe='^[A-Za-z0-9._~-]+$$'; for v in $(OPENPROJECT_SECRET_INPUTS); do \
 	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v: letters, digits and . _ ~ - only (the generators write such values)" >&2; exit 1; }; done
+	@grep -qs -- '-----BEGIN CERTIFICATE-----' "$(OPENPROJECT_LDAP_CERTIFICATE)" || { echo "No LDAP certificate at $(OPENPROJECT_LDAP_CERTIFICATE): make authentik-deploy copies it from the identity VM" >&2; exit 1; }
 	@kubectl --context doku-lab create namespace openproject --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
 	@set -euo pipefail; k="kubectl --context doku-lab -n openproject"; \
 	  $$k create secret generic openproject-secret-key-base --dry-run=client -o yaml \
@@ -3077,14 +3083,17 @@ openproject-secrets:
 	    --from-env-file=<(printf 'OPENPROJECT_FOG_CREDENTIALS_AWS__ACCESS__KEY__ID=%s\nOPENPROJECT_FOG_CREDENTIALS_AWS__SECRET__ACCESS__KEY=%s\n' \
 	      "$$OPENPROJECT_ATTACHMENTS_ACCESS_KEY_ID" "$$OPENPROJECT_ATTACHMENTS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic openproject-seed-admin --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'OPENPROJECT_SEED_ADMIN_USER_PASSWORD=%s\n' "$$OPENPROJECT_ADMIN_PASSWORD") | $$k apply -f - >/dev/null; \
+	    --from-file=OPENPROJECT_SEED_ADMIN_USER_PASSWORD=<(printf '%s' "$$OPENPROJECT_ADMIN_PASSWORD") \
+	    --from-file=OPENPROJECT_SEED_LDAP_AUTHENTIK_BINDPASSWORD=<(printf '%s' "$$LDAP_OPENPROJECT_BIND_PASSWORD") \
+	    --from-file=OPENPROJECT_SEED_LDAP_AUTHENTIK_TLS__CERTIFICATE="$(OPENPROJECT_LDAP_CERTIFICATE)" | $$k apply -f - >/dev/null; \
 	  echo "secrets openproject-secret-key-base openproject-database openproject-s3-credentials openproject-seed-admin applied"
 
 # Writes the Secrets, then hands OpenProject to Argo CD and waits until it is in sync and healthy (the first sync runs
 # the migrations and the seed: several minutes). The database with its extensions (make postgresql-configure) and the
 # bucket with its key (make garage-buckets-apply) must exist first, and Argo CD's project must allow the chart
 # repository and the namespace (make argocd-access): the target refuses otherwise, before writing anything.
-#   scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
+#   scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
+# (/authentik and the certificate copy since the LDAP sign-in, #324: openproject-secrets refuses without them)
 openproject-deploy:
 	@test "$(OPENPROJECT_DEPLOY_APPROVED)" = yes || (echo "Approve the OpenProject deployment with OPENPROJECT_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@set -euo pipefail; p="kubectl --context doku-lab -n argocd get appproject platform -o jsonpath"; \
@@ -3357,7 +3366,10 @@ AUTHENTIK_PLAN := authentik.tfplan
 AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
 AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
-AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)
+# OpenProject signs in over LDAP instead (an Enterprise licence would be needed for OpenID Connect): the LDAP bind
+# account's password and the LDAP outpost's token (services/authentik/blueprints/homelab-openproject.yaml).
+AUTHENTIK_LDAP_SECRETS := LDAP_OPENPROJECT_BIND_PASSWORD LDAP_OUTPOST_TOKEN
+AUTHENTIK_SECRET_INPUTS := AUTHENTIK_SECRET_KEY AUTHENTIK_BOOTSTRAP_PASSWORD AUTHENTIK_BOOTSTRAP_TOKEN $(AUTHENTIK_LDAP_SECRETS) $(foreach c,$(AUTHENTIK_CLIENTS),SSO_$(c)_CLIENT_SECRET)
 AUTHENTIK_ADMIN := $(VENV)/bin/python scripts/authentik-admin.py
 
 .PHONY: authentik-check authentik-secrets authentik-plan authentik-apply authentik-hostkeys authentik-deploy authentik-status sso-check proxmox-sso
