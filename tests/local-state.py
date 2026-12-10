@@ -88,7 +88,8 @@ def test_lock(base: Path):
         assert held, "released when the block ends"
     private = local_state.Lock(base / "private/dir/x.lock", dir_mode=0o700)
     assert private.acquire()
-    assert stat.S_IMODE((base / "private/dir").stat().st_mode) == 0o700 & ~_umask()
+    # The permission bits only: a set-group-ID bit inherited from the parent (the merge gate's run area) is not ours.
+    assert stat.S_IMODE((base / "private/dir").stat().st_mode) & 0o777 == 0o700 & ~_umask()
     private.release()
     # another process holding the lock blocks this one; its exit frees it
     holder = subprocess.Popen([sys.executable, "-I", "-c", HOLD, str(path)], stdin=subprocess.PIPE,
