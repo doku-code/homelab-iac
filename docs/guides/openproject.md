@@ -72,25 +72,28 @@ OpenProject binds as the service account `openproject-ldap-bind`, searches `ou=u
 `cn=<login>` among the members of `openproject-users`, then binds as that person with the typed password. Authentik's
 LDAP outpost answers both binds by running the provider's own flow `openproject-ldap-bind` (username, password, then
 the account's TOTP or static code if it has one: typed after the password and a semicolon, `password;123456`); the
-browser sign-in flows are not touched. The first successful sign-in creates the OpenProject account (on-the-fly
-registration); every sign-in updates its names, address and administrator flag from Authentik.
+browser sign-in flows are not touched. That flow requires an outpost (`authentication: require_outpost`): opened in a
+browser at `/if/flow/openproject-ldap-bind/` it is refused, so it can never hand out a browser session with a password
+alone to an account whose second factor is a passkey. The first successful sign-in creates the OpenProject account
+(on-the-fly registration); every sign-in updates its names, address and administrator flag from Authentik, and so does
+OpenProject's nightly LDAP synchronisation (see [Deprovisioning](#deprovisioning-a-person)).
 
 | Part | Where |
 |---|---|
 | Provider, flow, groups, bind account, outpost, its token, key pair | [`services/authentik/blueprints/homelab-openproject.yaml`](../../services/authentik/blueprints/homelab-openproject.yaml) |
 | LDAP outpost (container `ldap`, image `ghcr.io/goauthentik/ldap` of the server's release) | identity VM, Compose project of `ansible/roles/authentik`, LDAPS on `192.168.0.54:6636` (plain LDAP not published) |
-| LDAPS key pair | made on the VM by the role (`/opt/authentik/ldap-tls`, P-256, ten years, names `IP:192.168.0.54`); the key never leaves the VM; the certificate is copied to `.local/authentik/openproject-ldap.crt` |
+| LDAPS key pair | made on the VM by the role (`/opt/authentik/ldap-tls`, P-256, ten years, names `IP:192.168.0.54`); applying the blueprint copies the key into Authentik's database (the outpost fetches it from the API), so it is also in that database's backups; the certificate is copied to `.local/authentik/openproject-ldap.crt` |
 | Firewall | the VM's forward chain admits LDAPS from the k3s nodes only (`192.168.0.40/29`, `192.168.0.48/31`; pods leave their node with its address) |
 | OpenProject's connection `authentik` | `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` in `services/openproject/values.yaml`, written by the seeder at every sync, read-only in the interface; bind password and certificate in the Secret `openproject-seed-admin` |
 
 - **Who may sign in**: members of the Authentik group `openproject-users`, and nobody else (the application's policy
   refuses the bind; OpenProject's filter does not find the account). Git owns the group, Authentik owns who is in it:
-  the lead adds the operator's account once (step 5 below). The bind account is in its own group, which the filter
+  the lead adds the operator's account once (step 6 of the live order). The bind account is in its own group, which the filter
   never matches.
 - **Administrator**: `ak-superuser` is mapped to OpenProject's administrator flag: an Authentik superuser is an
-  OpenProject administrator, anyone else is not, re-evaluated at every sign-in (a flag set by hand on an LDAP account
-  is reset at its next sign-in). An Authentik superuser already controls every identity, so the mapping adds no
-  privilege.
+  OpenProject administrator, anyone else is not, re-evaluated at every sign-in and by the nightly synchronisation (a
+  flag set by hand on an LDAP account is reset then). This is what the operator wants (2026-12-09). An Authentik
+  superuser already controls every identity; but see the residual risk of a user attribute of the same name below.
 - **Names**: Authentik's directory has no given name: `displayName` (first name) and `sn` (last name) both hold the full
   name, so OpenProject shows it twice, unless the person's Authentik account carries the attributes `displayName` and
   `sn` itself (they take the place of the defaults).
@@ -100,10 +103,44 @@ registration); every sign-in updates its names, address and administrator flag f
   cannot sign in; `admin` still can); the service accounts (lead, worker, reader, migration) stay local with their API
   tokens; self-registration stays off. An LDAP account's API tokens work like a local one's.
 - **No probe binds**: the outpost's health check is the image's own (`/ldap healthcheck`, local); no monitoring
-  binds with anyone's credentials. OpenProject logs the bind DN and the search only at debug level, never a password.
+  binds with anyone's credentials.
+- **Logs**: the outpost logs **every bind request at its default level (info)** with the bind DN, the client address
+  and a request identifier (`Bind request`, then `User has access` or `Invalid credentials`;
+  `internal/outpost/ldap/bind/request.go` at 2026.8.5), never the password. So the container's log names who signed in
+  to OpenProject, and when. OpenProject logs the search filter and DN only at debug level (its level is info).
 - **A local account with the same login** blocks LDAP sign-in for that login (on-the-fly registration never takes
-  over an existing login), and an address already used by another account makes the creation fail. See step 6 below
-  for the operator's account `operator`.
+  over an existing login), and an address already used by another account makes the creation fail.
+
+### Deprovisioning a person
+
+OpenProject 18.0.1 runs `Ldap::SynchronizationJob` every night at 23:30 (`config/initializers/cronjobs.rb`): for each
+account of the connection it repeats the search with the connection's filter. An account it **finds** gets its names,
+address and administrator flag from Authentik again, so a person **demoted** in Authentik (no longer superuser) loses
+the administrator flag at their next sign-in or that night, whichever comes first. An account it **does not find**
+(removed from `openproject-users`, or deleted in Authentik) is locked only when `OPENPROJECT_LDAP__USERS__SYNC__STATUS`
+is true, and it is not (the default, `ldap_users_sync_status: false`: the job only logs "Ignoring"); so removal from the
+group stops new sign-ins (the bind is refused) but leaves the account, its administrator flag and its **API tokens**
+working. When a person is removed, the lead therefore, signed in as `admin`, **locks** the account (*Administration →
+Users → the account → Lock permanently*): a locked account cannot sign in, and its API tokens are refused ("The user
+account is locked", `lib_static/open_project/authentication/strategies/warden/user_api_token.rb`); delete its tokens
+too if the account is ever unlocked. Setting `OPENPROJECT_LDAP__USERS__SYNC__STATUS=true` would lock such accounts
+each night, but would also re-activate every account the search still finds, overriding a lock set by hand: not done
+without a decision. For a demotion that must take effect at once, remove the administrator
+flag by hand as well (the synchronisation keeps it removed).
+
+### Residual risks (accepted, not engineered away)
+
+- **Password guessing from the cluster**: any pod of the cluster can reach the outpost (the firewall sees the node's
+  address, not the pod's) and test a username and password against Authentik by binding. Each bind is a new flow
+  run, so the password stage's limit of five failures per run does not slow this down, and nothing else limits the
+  rate; every bind is logged with its client address (a node, not the pod).
+- **The bind password is a directory reader**: whoever reads `openproject-seed-admin` in the `openproject` namespace (or
+  `/authentik` in the store) can bind as `openproject-ldap-bind` and list every Authentik user, group and membership the
+  outpost serves (names, usernames, addresses).
+- **`ak-superuser` can be set as a user attribute**: the outpost lets a user's own attributes win over its defaults
+  (`internal/outpost/ldap/entries.go`), so anyone allowed to edit user attributes in Authentik can give an account
+  the attribute `ak-superuser: TRUE` and so make it an OpenProject administrator without making it an Authentik
+  superuser. Only Authentik administrators may edit attributes today.
 
 - Self-registration is **off** (`OPENPROJECT_SELF__REGISTRATION=0`, forced: read-only in the UI); login is required.
   People get accounts from the administrator, or at their first LDAP sign-in.
@@ -113,11 +150,10 @@ registration); every sign-in updates its names, address and administrator flag f
   keeps.
 - **No mail is sent**: no SMTP server is configured, so there are no invitations, no lost-password mails and no mail
   notifications (in-app notifications only). Every local account is created with a password by an administrator.
-- The operator's personal account is code (TASK-097): `openproject-structure apply` creates it invited, **not an
-  administrator**, with the role DokuLab Operator in DokuLab's projects; its address comes from the secret store, never
-  from Git. The operator sets its password once, signed in as `admin`, and chooses their own at the first sign-in:
-  [The operator's account](openproject-structure.md#the-operators-account). `admin` stays the administrative path.
-  Agents get their own non-administrator users from `structure.yaml`, with only the projects they need.
+- The operator signs in with their Authentik identity (above) and is an administrator through `ak-superuser`. The
+  earlier plan of a local, non-administrator account `operator` (TASK-097) was never applied and is withdrawn by the
+  operator (2026-12-09); the lead removes it from `structure.yaml` separately. `admin` stays the break-glass path.
+  Agents get their own non-administrator local users from `structure.yaml`, with only the projects they need.
 - API tokens (also for `/mcp`) are created by each user under *My account → Access tokens*: OpenProject has no
   non-interactive way to create one. Store them in Phase under `/openproject`, never in Git.
 
@@ -309,56 +345,89 @@ alert.
 
 ## LDAP sign-in: live order and rollback
 
-Applied by the lead from the main checkout after the merge, in this order; each step has its check. Nothing here
-changes a sign-in flow people use in the browser, the local `admin`, or the service accounts.
+Applied by the lead from the main checkout, in this order; each step has its check. Nothing here changes a sign-in
+flow people use in the browser, the local `admin`, or the service accounts.
 
-1. **Secrets.** `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes`
-   generates `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced).
-   Check: `scripts/secrets.py inventory` lists both names.
-2. **Authentik.** `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`
+**Why the order matters.** Argo CD syncs `values.yaml` from `main` by itself, and the seeder writes the connection
+from whatever `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` variables the seeder Job has. `EnvData::LdapSeeder` at v18.0.1
+(`app/seeders/env_data/ldap_seeder.rb`) runs whenever any such variable is set (`applicable?`, line 61), copies every
+value as given, a missing one as empty (lines 96–116: `account_password = options["bindpassword"]`,
+`tls_certificate_string = options["tls_certificate"].presence`), and saves; the model requires only host, port and
+login attribute (`app/models/ldap_auth_source.rb`, line 57). So:
+
+- **merge first, Secret later** (the order to avoid): the seeder creates `authentik` without bind password and
+  certificate. It fails closed (verification against the system's authorities refuses the outpost's own certificate,
+  and before step 3 no outpost listens), local sign-in is unaffected, and the next sync after step 5 corrects it; but
+  the connection exists before its parts do. Step 1 prevents this.
+- **Secret first, merge later** (never): `openproject-seed-admin` would then hold only the bind password and the
+  certificate, any sync of the old revision (a self-heal, a retry) would seed a connection without host and port, and
+  `save!` would fail the seeder and with it the sync. `make openproject-deploy` therefore writes the Secret and syncs
+  in one step, after the merge.
+
+1. **Hold OpenProject's sync, before the merge.** The Application is applied from the workstation, not by another
+   application, so pausing it holds:
+   `kubectl --context doku-lab -n argocd patch application openproject --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`.
+   Check: `kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{.spec.syncPolicy.automated}'`
+   prints nothing. Until step 5 the application stays on its last revision (it shows `OutOfSync` after the merge;
+   self-heal is paused too). Then merge.
+2. **Authentik's secrets, first of the Authentik steps.** `make authentik-deploy` now refuses every Authentik deploy
+   until both LDAP secrets exist, so this comes before any other Authentik change:
+   `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes` generates
+   `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced). Check:
+   `scripts/secrets.py inventory` lists both names.
+3. **Authentik.** `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`
    (`AUTHENTIK_ANSIBLE_ARGS=--check` first shows the firewall, Compose and template diffs; the two environment files
-   are not shown). It writes the firewall with the LDAPS rule, generates the key pair, starts the `ldap` container and
-   waits until every blueprint, `Homelab - OpenProject` included, is applied. Checks: `make authentik-status` (with
-   `/authentik`) shows the blueprint applied and the application `openproject` open to `openproject-users` and
+   are not shown; on a VM without the key pair the check reports its generation and skips the two tasks that need it).
+   It writes the firewall with the LDAPS rule, generates the key pair, starts the `ldap` container and waits until
+   every blueprint, `Homelab - OpenProject` included, is applied. Checks: `make authentik-status` (with `/authentik`)
+   shows the blueprint applied and the application `openproject` open to `openproject-users` and
    `openproject-ldap-bind`; on the VM `docker compose -f /opt/authentik/compose.yml ps ldap` is healthy and
    `docker compose … logs ldap` shows the provider loaded and no `403`; from a k3s node
    `openssl s_client -connect 192.168.0.54:6636 -CAfile <copied certificate> </dev/null` ends with
    `Verify return code: 0 (ok)`, and from the workstation the same connection is refused (firewall). The copy is at
-   `.local/authentik/openproject-ldap.crt`.
-3. **The bind works** (no person's credentials): from a k3s node, `ldapsearch -H ldaps://192.168.0.54:6636 -D
+   `.local/authentik/openproject-ldap.crt`. The bind flow refuses a browser: `https://<sign-in host>/if/flow/openproject-ldap-bind/`
+   shows no password form.
+4. **The bind works** (no person's credentials): from a k3s node, `ldapsearch -H ldaps://192.168.0.54:6636 -D
    cn=openproject-ldap-bind,ou=users,dc=ldap,dc=doku-lab,dc=net -W -b ou=users,dc=ldap,dc=doku-lab,dc=net
    '(memberOf=cn=openproject-users,ou=groups,dc=ldap,dc=doku-lab,dc=net)' cn` with `LDAPTLS_CACERT` set to the
    certificate and the bind password typed at the prompt (read it in the store's web interface, never through an agent
-   session). Before step 5 it lists nobody.
-4. **OpenProject.** `scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes`
-   (writes `openproject-seed-admin` with the bind password and the certificate, syncs; the seeder creates the connection
-   `authentik`). Then `kubectl --context doku-lab -n openproject rollout restart deployment/openproject-web
-   deployment/openproject-worker-default`: a changed Secret is read at a pod's start. Checks: the seeder's log
-   (`kubectl … logs job/openproject-seeder-1`) has `Creating new LDAP connection authentik from ENV` (later syncs:
-   `Updating existing`); signed in as `admin`, *Administration → Authentication → LDAP connections* lists `authentik`
-   (read-only) and its *Test* button reports success (a bind as the service account only).
-5. **Membership.** In Authentik's administration, add the operator's account to the group `openproject-users`
-   (people are Authentik's, ADR-017). If the operator's account is not an Authentik superuser, it will not be an
-   OpenProject administrator: either it is one (the mapping), or decide to drop `ADMIN__MAPPING` and set the flag by
-   hand once after the first sign-in (with the mapping kept, a hand-set flag is reset at the next sign-in).
-6. **The existing account `operator`** (TASK-097, made by `openproject-structure apply`) holds the operator's address.
-   OpenProject refuses a second account with the same address, and never takes over an existing login. Before the
-   operator signs in, the lead chooses one, signed in as `admin`: give the account `operator` the authentication
-   source `authentik` (*Administration → Users → operator*) **if** the operator's Authentik username is `operator`; or
-   rename the Authentik-side login to match; or keep the two accounts apart with different addresses. Without a choice
-   the first LDAP sign-in fails with "invalid user or password" and OpenProject's log says the user could not be created.
+   session). Before step 6 it lists nobody.
+5. **OpenProject.** `scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes`:
+   writes `openproject-seed-admin` with the bind password and the certificate, applies the Application from Git (which
+   restores its automated sync, ending step 1's hold) and waits for Synced/Healthy; the seeder creates the connection
+   `authentik`. Then `kubectl --context doku-lab -n openproject rollout restart deployment/openproject-web
+   deployment/openproject-worker-default`: a changed Secret is read at a pod's start. Checks:
+   `kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{.spec.syncPolicy.automated}'` is
+   not empty again; the seeder's log (`kubectl … logs job/openproject-seeder-1`) has `Creating new LDAP connection
+   authentik from ENV` (later syncs: `Updating existing`); signed in as `admin`, *Administration → Authentication →
+   LDAP connections* lists `authentik` (read-only) and its *Test* button reports success (a bind as the service
+   account only).
+6. **Membership.** In Authentik's administration, add the operator's account to the group `openproject-users`
+   (people are Authentik's, ADR-017). The operator is an OpenProject administrator through `ak-superuser`, as decided
+   (2026-12-09): their Authentik account must be a superuser.
 7. **The operator's single step**: sign in at `https://openproject.doku-lab.net` with the Authentik username and
    password (and `;` plus the current code if the Authentik account has a TOTP device). Check: *Administration →
-   Users* shows the account with the authentication source `authentik`, and the administrator flag as in step 5.
+   Users* shows the account with the authentication source `authentik` and the administrator flag set.
 
-**Rollback**, in the reverse order, each step independent:
+**Rollback**, in the reverse order:
 
-- OpenProject: remove the `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` lines from `values.yaml` and sync; the seeder no longer
-  writes the connection, but does not delete it: delete `authentik` under *LDAP connections* as `admin` (its accounts
-  then cannot sign in until given a local password or removed). Local accounts and `admin` are unaffected throughout.
-- Authentik: removing the blueprint file stops it being applied but deletes nothing (blueprints never delete); stop
-  the outpost with `docker compose -f /opt/authentik/compose.yml stop ldap` and, as `akadmin`, delete the application,
-  provider, outpost, flow and stages, the two groups and the bind account. The firewall rule goes with the role's
-  previous template (`make authentik-deploy` from the commit before this change).
-- A compromised bind password or token: replace the value at `/authentik` (`scripts/secrets.py set /authentik`), then
-  steps 2 and 4 again. A new key pair: delete `/opt/authentik/ldap-tls/tls.*` on the VM, then steps 2 and 4.
+- **OpenProject.** OpenProject refuses to delete a connection that any account still uses
+  (`LdapAuthSourcesController#destroy`, v18.0.1: deletes only `if @ldap_auth_source.users.empty?`, otherwise "won't
+  delete"), and the seeder writes it again at every sync while its variables exist. So, in this order: (1) remove the
+  `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` lines from `values.yaml`, merge and sync (the seeder no longer writes the
+  connection, and deletes nothing); (2) signed in as `admin`, for each account under *Administration → Users* whose
+  authentication source is `authentik`: lock it at once (it can no longer sign in, and its API tokens are refused),
+  then either delete it (its work stays, attributed to a deleted user; deletion is a background job) or move it to a
+  local password in its user form (the field's place in 18.0.1's form not verified); (3) only when no account uses it,
+  delete `authentik` under *LDAP connections*. Remove the two keys from `openproject-seed-admin` with the next
+  `make openproject-secrets` of the reverted `Makefile`. Local accounts and `admin` are unaffected throughout.
+- **Authentik.** Removing the blueprint file stops it being applied but deletes nothing (blueprints never delete):
+  stop the outpost with `docker compose -f /opt/authentik/compose.yml stop ldap`, and as `akadmin` delete the
+  application, provider, outpost (its service account and token go with it), flow and stages, the two groups, the
+  bind account and the certificate-key pair `openproject-ldap`. Then `make authentik-deploy` from the commit before
+  this change (the firewall without the LDAPS rule, the Compose project without `ldap`), and on the VM remove what that
+  role no longer manages: `/opt/authentik/ldap.env` (holds the outpost token) and the key pair
+  `/opt/authentik/ldap-tls/` (`sudo rm -r`). The values at `/authentik` can then be deleted in the store. The key's
+  copy in Authentik's database backups stays until those backups expire; it secures nothing once the outpost is gone.
+- **A compromised bind password or token**: replace the value at `/authentik` (`scripts/secrets.py set /authentik`), then
+  steps 3 and 5 again. A new key pair: delete `/opt/authentik/ldap-tls/tls.*` on the VM, then steps 3 and 5.

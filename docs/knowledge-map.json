@@ -6546,6 +6546,8 @@
         "OpenProject Community Edition",
         "What runs where",
         "Sign-in: the Authentik identity over LDAP (exception to ADR-017)",
+        "Deprovisioning a person",
+        "Residual risks (accepted, not engineered away)",
         "Secrets",
         "Deployment",
         "Live checklist",
@@ -12658,6 +12660,8 @@
         "LDAPS certificate",
         "Bind flow and a second factor",
         "Search permission",
+        "Bind flow only for the outpost",
+        "Logs of the outpost",
         "Known limitations",
         "Verification"
       ],

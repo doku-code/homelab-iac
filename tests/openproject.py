@@ -628,6 +628,14 @@ def documentation():
     for section in ("## Sign-in: the Authentik identity over LDAP (exception to ADR-017)", "## LDAP sign-in: live order and rollback", "## Live checklist", "## Rollback", "## Backup", "## Resources",
                     "## Recovering from a failed seeder"):
         assert section in guide, section
+    # The LDAP live order (review round 1): the sync is held before the merge, Authentik's secrets come first, the
+    # rollback empties the connection before deleting it and cleans the VM.
+    ldap = guide[guide.index("## LDAP sign-in: live order and rollback"):]
+    order = [ldap.index(s) for s in ('"path":"/spec/syncPolicy/automated"', "-- make authentik-secrets", "-- make authentik-deploy", "-- make openproject-deploy")]
+    assert order == sorted(order), "hold the sync, then Authentik's secrets, Authentik, then OpenProject"
+    assert "users.empty?" in ldap and "/opt/authentik/ldap.env" in ldap and "/opt/authentik/ldap-tls/" in ldap
+    for section in ("### Deprovisioning a person", "### Residual risks (accepted, not engineered away)"):
+        assert section in guide, section
     for step in ("openproject-secrets-init", "postgresql-configure", "garage-buckets-apply", "openproject-deploy", "/mcp", "401"):
         assert step in guide, step
     # Each integration by the target that deploys it: the probe is Alloy's (agents), the alerts are vmalert's rules,

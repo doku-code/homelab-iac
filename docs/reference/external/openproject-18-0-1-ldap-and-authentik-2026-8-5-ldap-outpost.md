@@ -102,6 +102,25 @@ updates the `LdapAuthSource` named `<name>`, and refuses unknown keys. Its keys 
 A connection seeded this way is read-only in the interface (`prevent_editing_when_seeded`). Removing the variables does
 not delete it.
 
+**Missing values** (`app/seeders/env_data/ldap_seeder.rb`): the seeder runs when any `OPENPROJECT_SEED_LDAP_*` variable
+is set (`applicable?`: `Setting.seed_ldap.present?`); `upsert_settings` copies each value as given, a missing one as
+`nil` (`account_password = options["bindpassword"]`, `tls_certificate_string = options["tls_certificate"].presence`),
+then `save!`. The model requires only `host`, `port` and `attr_login` (`app/models/ldap_auth_source.rb`, `validates ...
+presence: true`). So variables without the Secret's two keys create a connection without bind password and
+certificate (it fails closed at TLS verification), and the Secret's two keys without the inline variables make `save!`
+raise and the seeder fail. [verified: source]
+
+**Deleting the connection**: `LdapAuthSourcesController#destroy` deletes it only `if @ldap_auth_source.users.empty?`,
+otherwise warns `notice_wont_delete_auth_source`; deletion is not blocked for a seeded connection (only `update` is).
+[verified: source]
+
+**Periodic synchronisation**: `Ldap::SynchronizationJob` runs daily at 23:30 (`config/initializers/cronjobs.rb`) unless
+`ldap_users_disable_sync_job`; for every account of each connection `Ldap::SynchronizeUsersService` repeats the search
+and updates names, mail and `admin` of the accounts it finds. Accounts it does not find are locked (and found locked
+ones re-activated) only with `ldap_users_sync_status` (`OPENPROJECT_LDAP__USERS__SYNC__STATUS`), default `false`
+(`config/constants/settings/definition.rb`). A locked account's API tokens are refused ("The user account is
+locked", `lib_static/open_project/authentication/strategies/warden/user_api_token.rb`). [verified: source]
+
 ### What a sign-in does
 
 `LdapAuthSource#authenticate` (`app/models/ldap_auth_source.rb`): bind with `BINDUSER`/`BINDPASSWORD`, search `BASEDN`
@@ -171,15 +190,34 @@ account sees only itself. A blueprint may set a user's `password` and `permissio
 blueprint context only). Users of type `service_account` are not refused by the identification or password stage
 (no check of the type there). [verified: source]
 
+### Bind flow only for the outpost
+
+`FlowAuthenticationRequirement` (`authentik/flows/models.py`) has `none`, `require_authenticated`,
+`require_unauthenticated`, `require_superuser`, `require_redirect`, `require_outpost`, `require_token`. With
+`require_outpost` the planner (`authentik/flows/planner.py`, `_check_authentication`) raises
+`FlowNonApplicableException` unless the request has an outpost user; `ClientIPMiddleware._get_outpost_override_ip`
+(`authentik/root/middleware.py`) sets one only for a request carrying both `X-authentik-remote-ip` and
+`X-authentik-outpost-token` whose API token belongs to an `internal_service_account`. The LDAP outpost's flow executor
+sends both (`internal/outpost/flow/executor.go`). A browser therefore cannot run such a flow. [verified: source]
+
+### Logs of the outpost
+
+Each bind is logged at `info` as `Bind request` with fields `bindDN`, `client` (the connection's remote address),
+`requestId` and `took-ms` (`internal/outpost/ldap/bind/request.go`, `internal/outpost/ldap/bind.go`); the password is
+not a field. [verified: source]
+
 ## Known limitations
 
 - Not a redirect: the password is typed into OpenProject and checked against Authentik over LDAPS.
 - Authentik's own browser sign-in policies (e.g. WebAuthn) do not apply to the LDAP path; only the bind flow does.
-- Removing the seed variables leaves the connection in OpenProject's database.
+- Removing the seed variables leaves the connection in OpenProject's database, and it cannot be deleted while
+  accounts use it.
+- The certificate-key pair's private key is stored in Authentik's database (the outpost fetches it from the API).
 
 ## Verification
 
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-09 | read the tagged sources (OpenProject v18.0.1, Authentik version/2026.8.5, net-ldap 0.21.0 gem) | as stated above |
+| 2026-12-09 | read again for review round 1: flow authentication requirement, outpost recognition, seeder with missing values, connection deletion, periodic synchronisation, API tokens of locked accounts, outpost bind log | as stated above |
 | 2026-12-09 | live bind, LDAPS handshake, token adoption, first sign-in | not verified (no live access; the guide's live order checks each) |
