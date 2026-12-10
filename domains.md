@@ -14,12 +14,12 @@ editor: markdown
 
 | Domain | Covers | Documents |
 |--------|--------|-----------|
-| [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 12 |
-| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 26 |
+| [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 13 |
+| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 27 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 11 |
 | [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 16 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 21 |
-| [Platform services](/domains/services) | The services people use and how each is integrated. | 36 |
+| [Platform services](/domains/services) | The services people use and how each is integrated. | 37 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 17 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 11 |
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 20 |
