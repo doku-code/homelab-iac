@@ -12,58 +12,63 @@ resource "proxmox_download_file" "template" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_container" "service" {
+# doku-tofu-modules v1.3.0 (WP #354). lxc-container-host-mounts: like before, it ignores started, the template, and the
+# mount points and devices `make media-mounts` adds on the host; no prevent_destroy, as before. Every input below
+# renders what the former inline resource set, so the plan shows only the moves.
+module "service" {
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container-host-mounts?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
   for_each = var.containers
 
-  node_name     = var.node
-  vm_id         = each.value.vm_id
-  description   = "${each.key}: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk."
-  tags          = ["terraform", "media"]
-  unprivileged  = true
-  started       = true
-  start_on_boot = true
+  profile = {
+    node           = var.node
+    vm_id          = each.value.vm_id
+    name           = each.key
+    disk_datastore = var.disk_datastore
+    bridge         = var.bridge
+    ipv4           = each.value.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = each.value.cores
+    memory         = each.value.memory
+    swap           = each.value.swap
+    disk_gb        = each.value.disk_gb
+  }
+  template_file_id = proxmox_download_file.template.id
+  ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  tags             = ["media"]
+  description      = "${each.key}: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk."
+  started          = true
+  on_boot          = true
+  nesting          = true # systemd in an unprivileged Debian 13 container needs nesting.
+  network_firewall = true
+  os_type          = "debian"
+}
 
-  # systemd in an unprivileged Debian 13 container needs nesting.
-  features {
-    nesting = true
-  }
-  cpu {
-    cores = each.value.cores
-  }
-  memory {
-    dedicated = each.value.memory
-    swap      = each.value.swap
-  }
-  disk {
-    datastore_id = var.disk_datastore
-    size         = each.value.disk_gb
-  }
-  network_interface {
-    name     = "eth0"
-    bridge   = var.bridge
-    firewall = true
-  }
-  initialization {
-    hostname = each.key
-    dns {
-      servers = var.dns_servers
-    }
-    ip_config {
-      ipv4 {
-        address = each.value.ipv4
-        gateway = var.gateway
-      }
-    }
-    user_account {
-      keys = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    template_file_id = proxmox_download_file.template.id
-    type             = "debian"
-  }
-  lifecycle {
-    # The template is only read at creation; mounts and devices belong to `make media-mounts`.
-    ignore_changes = [started, operating_system[0].template_file_id, mount_point, device_passthrough]
-  }
+# One block per service of terraform.tfvars (moved cannot iterate). A block whose address is not in the state is
+# ignored. A service missing here leaves its old address an orphan: the plan deletes it and creates the module's
+# address. The guard is the no-change proof before the merge (scripts/tofu-plan-policy.py --no-change), which refuses
+# any create or delete.
+moved {
+  from = proxmox_virtual_environment_container.service["jellyfin"]
+  to   = module.service["jellyfin"].proxmox_virtual_environment_container.this
+}
+
+moved {
+  from = proxmox_virtual_environment_container.service["seerr"]
+  to   = module.service["seerr"].proxmox_virtual_environment_container.this
+}
+
+moved {
+  from = proxmox_virtual_environment_container.service["radarr"]
+  to   = module.service["radarr"].proxmox_virtual_environment_container.this
+}
+
+moved {
+  from = proxmox_virtual_environment_container.service["sonarr"]
+  to   = module.service["sonarr"].proxmox_virtual_environment_container.this
+}
+
+moved {
+  from = proxmox_virtual_environment_container.service["prowlarr"]
+  to   = module.service["prowlarr"].proxmox_virtual_environment_container.this
 }

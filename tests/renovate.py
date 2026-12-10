@@ -228,8 +228,9 @@ def repository_config():
     assert (ROOT / "tools/agent-harness/pyproject.toml").is_file()
     (module,) = [r for r in disabled if r.get("matchFileNames") == ["terraform/modules/**"]]
     assert rules.index(module) > rules.index(registry), "the module rule wins over the registry rule"
-    # The local copy or the released doku-tofu-modules (both pin bpg/proxmox exactly).
-    uses_module = re.compile(r'^\s*source\s*=\s*"(?:[./]*modules/headless-vm"|git::https://[^"]*/doku-tofu-modules\.git//modules/headless-vm)',
+    # The local copy or the released doku-tofu-modules, a VM or a container module (all pin bpg/proxmox exactly).
+    uses_module = re.compile(r'^\s*source\s*=\s*"(?:[./]*modules/headless-vm"|git::https://[^"]*/doku-tofu-modules\.git//modules/'
+                             r'(?:headless-vm|lxc-container))',
                              re.M)
     consumers = sorted(root for root in tofu
                        if any(uses_module.search(tf.read_text()) for tf in (ROOT / root[:-3]).glob("*.tf")))

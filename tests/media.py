@@ -16,6 +16,9 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_container_module  # noqa: E402
 ROLE = ROOT / "ansible/roles/media_service"
 SECRETS = {name: f"synthetic-{name.lower()}-" + "x" * 32 for name in (
     "MEDIA_ADMIN_PASSWORD", "RADARR_API_KEY", "SONARR_API_KEY", "PROWLARR_API_KEY", "SEERR_API_KEY",
@@ -405,6 +408,9 @@ def main():
     tests = [test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
              test_connections, test_connections_protect_the_library, test_connections_keep_a_test_folder_with_files,
              test_databases_routes_and_names, test_make_guards]
+    # The host-mounts variant (WP #354): the mounts and the device of `make media-mounts` are not planned away.
+    assert_container_module(ROOT / "terraform/stacks/media", "service", "lxc-container-host-mounts",
+                            "the mounts and the graphics device belong to make media-mounts")
     for test in tests:
         test()
     print(f"PASS: {len(tests)} tests: pinned native installs, settings without secrets in Git, firewall per container, "

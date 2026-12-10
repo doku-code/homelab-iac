@@ -12,6 +12,9 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_container_module  # noqa: E402
 ROLE = ROOT / "ansible/roles/edge_proxy"
 SHARED = "192.168.0.21"
 CLUSTER = "192.168.0.45"
@@ -32,6 +35,8 @@ def render(name, **extra):
 
 def main():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    # The strict module (WP #354): a mount point or device added on the host still shows in a plan.
+    assert_container_module(ROOT / "terraform/stacks/edge", "edge", "lxc-container", "the edge pair has no host mounts")
     assert defaults["edge_traefik_version"].startswith("3.") and len(defaults["edge_traefik_sha256"]) == 64
     assert "lookup('ansible.builtin.env', 'CLOUDFLARE_API_TOKEN')" in defaults["edge_cloudflare_token"], "the token is never in Git"
     assert defaults["edge_service_address"] == "", "the shared address comes from the inventory"
