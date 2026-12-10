@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-ansible-collection · commit [3fc773407d39](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/commit/3fc773407d39bd6799d66d8cc60d88a4d6efa019/AGENTS.md) · `AGENTS.md` · [on v0.1.0](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/tag/v0.1.0/AGENTS.md)
+> **Source:** doku-automation/doku-ansible-collection · commit [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05/AGENTS.md) · `AGENTS.md` · [on v0.2.0](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/tag/v0.2.0/AGENTS.md)
 
 Guidance for people and agents changing this repository.
 

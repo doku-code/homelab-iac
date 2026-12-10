@@ -15,3 +15,5 @@ Generated: what the wiki holds under `/repositories/doku-tofu-modules/modules`, 
 
 - [headless-vm](/repositories/doku-tofu-modules/modules/headless-vm)
 - [headless-vm-disposable](/repositories/doku-tofu-modules/modules/headless-vm-disposable)
+- [lxc-container](/repositories/doku-tofu-modules/modules/lxc-container)
+- [lxc-container-host-mounts](/repositories/doku-tofu-modules/modules/lxc-container-host-mounts)

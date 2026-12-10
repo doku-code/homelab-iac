@@ -11,20 +11,20 @@ tags:
 - ci
 - runner
 editor: markdown
-date: '2026-12-07T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache
 
-> **ID:** REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [10de1e903f33](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10de1e903f33e58f2e87674d28c6b091ff42e54d/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) · `docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md)
+> **ID:** REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8d051ee3e526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d051ee3e5263dcc6cb98cd610ca45dda8f320c6/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) · `docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md)
 >
 > **Related:** [TASK-078 — General-purpose runner pool: ci-runner-02 on pve-lab through IaC, shared label, tuned capacity on ci-runner-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-078-general-purpose-runner-pool-ci-runner-02-on-pve-lab-through.md) · [M024 — CI/CD performance: runner pool, runtime images, caching, workflow architecture and observability](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M024-ci-cd-performance-runner-pool-runtime-images-caching-workflo.md)
 
 ## Purpose
 
 The keys of `config.yml` (`forgejo-runner daemon -c <file>`) that the CI runner pool uses (ADR-025,
-`ansible/roles/forgejo_runner/templates/config.yml.j2`), and how the runner applies them. Read in the tag `v13.0.0`
+the `config.yml.j2` of the role `doku.infra.forgejo_runner`), and how the runner applies them. Read in the tag `v13.0.0`
 of `code.forgejo.org/forgejo/runner`: `internal/pkg/config/config.example.yaml`, `internal/pkg/config/config.go`,
 `act/container/docker/run.go`, `act/container/docker/cli.go`, `act/runner/run_context.go`,
 `act/artifactcache/caches.go`.

@@ -47,9 +47,9 @@ editor: markdown
 | [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) | library-reference | archived | Which values and variables of plane-ce 1.9.2 and Plane 1.5.1 select an external S3 store, how uploads and downloads reach the browser, and what Garage v2.6.0 supports of what Plane uses |
 | [Wiki.js 3.4: requirements, container settings and migration from 2.x](/docs/reference/external/wiki-js-3-4-requirements-container-settings-and-migration-fr) | library-reference | current | Wiki.js 3 needs PostgreSQL 17 or 18 with ltree and pg_trgm; a 2.x wiki is not upgraded in place but exported as a package from its administration area and imported into a new 3.x instance. |
 | [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) | library-reference | current | Wiki.js 3.5.0 from its source: what a pull applies, ignored dotfiles, menus, guests denied, metrics, and how the page list, one page, its source and its stored render are read. |
-| [doku-ansible-collection](/repositories/doku-ansible-collection) | repository | v0.1.0 | doku-automation/doku-ansible-collection, release v0.1.0 |
+| [doku-ansible-collection](/repositories/doku-ansible-collection) | repository | v0.2.0 | doku-automation/doku-ansible-collection, release v0.2.0 |
 | [doku-netbox-sdk](/repositories/doku-netbox-sdk) | repository | v0.2.1 | doku-automation/doku-netbox-sdk, release v0.2.1 |
 | [doku-plane-sdk](/repositories/doku-plane-sdk) | repository | v0.3.0 | doku-automation/doku-plane-sdk, release v0.3.0 |
 | [doku-secrets-sdk](/repositories/doku-secrets-sdk) | repository | v0.1.0 | doku-automation/doku-secrets-sdk, release v0.1.0 |
-| [doku-tofu-modules](/repositories/doku-tofu-modules) | repository | v1.2.0 | doku-automation/doku-tofu-modules, release v1.2.0 |
+| [doku-tofu-modules](/repositories/doku-tofu-modules) | repository | v1.3.0 | doku-automation/doku-tofu-modules, release v1.3.0 |
 | [renovate-config](/repositories/renovate-config) | repository | v1.1.0 | doku-platform/renovate-config, release v1.1.0 |

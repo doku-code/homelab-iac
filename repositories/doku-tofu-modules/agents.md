@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/AGENTS.md) · `AGENTS.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/AGENTS.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/AGENTS.md) · `AGENTS.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/AGENTS.md)
 
 Instructions for coding agents (and humans) working in this repository.
 
@@ -29,6 +29,10 @@ than tidiness.
   `    prevent_destroy = true` line. Edit `modules/headless-vm` first, then copy `main.tf` (without that line),
   `variables.tf`, `outputs.tf`, `versions.tf`, `.terraform.lock.hcl` and `tests/` to the disposable module.
   `scripts/check-disposable-drift.sh` enforces this in CI.
+- **`lxc-container` and `lxc-container-host-mounts` must stay identical** apart from the single `ignore_changes`
+  line of the lifecycle block (the host-mounts variant adds `mount_point, device_passthrough`). Edit
+  `modules/lxc-container` first, then copy `main.tf` (keeping the variant's line), `variables.tf`, `outputs.tf`,
+  `versions.tf`, `.terraform.lock.hcl` and `tests/` to the variant. `scripts/check-lxc-variant-drift.sh` enforces this in CI.
 - Keep the provider pin exact and identical in each module's `versions.tf`, the example and every committed
   `.terraform.lock.hcl` (all-platform hashes; CI initialises with `-lockfile=readonly`).
 - Modules declare no `provider` blocks and no `required_version` (each root pins its engine).
@@ -45,7 +49,7 @@ than tidiness.
 sh scripts/ci-checks.sh
 ```
 
-runs `tofu fmt -check -recursive`, the drift check, `tofu init -backend=false -lockfile=readonly` + `validate`
+runs `tofu fmt -check -recursive`, the drift checks, `tofu init -backend=false -lockfile=readonly` + `validate`
 for every directory under `modules/` and `examples/`, and `tofu test` where a `tests/` directory exists.
 It needs OpenTofu 1.13.9 (`sh scripts/install-tofu.sh`).
 

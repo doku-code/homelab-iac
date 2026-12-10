@@ -8,7 +8,7 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/CHANGELOG.md) · `CHANGELOG.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/CHANGELOG.md) · `CHANGELOG.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/CHANGELOG.md)
 
 All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/)
@@ -21,6 +21,33 @@ as described in the README.
 - 2.0.0 will replace the exact `bpg/proxmox` pin (`0.112.0`, kept in 1.0.0 for a byte-identical move) with a
   version range in both modules, so consumers can upgrade the provider without a module release. It is a major
   release because it changes the provider constraint consumers resolve against.
+
+## \[1.3.0\] - 2026-12-10
+
+### Added
+
+- `disk_iothread` (`bool`, default `false`), `network_firewall` (`bool`, default `true`), `network_queues` (`number`,
+  default `0`, 0–64) and `data_disks` (list of `{ interface = "scsi1".."scsi7", size (GB), datastore_id = optional
+  (default `profile.disk_datastore`), discard = optional `"ignore"`, ssd = optional `false`, iothread = optional
+  `false` }`, default `[]`) inputs in `modules/headless-vm` and `modules/headless-vm-disposable`, rendered as
+  `disk[0].iothread`, `network_device.firewall` (previously fixed to `true`), `network_device.queues` and extra raw
+  `disk` blocks after the OS disk (no `import_from`, so the ignored `disk[0].import_from` stays the OS disk's). The
+  defaults render what v1.2.0 rendered (`iothread = false` and `queues = 0` are the bpg/proxmox 0.112.0 defaults), so
+  a v1.2.0 consumer that does not pass them plans no changes; a planned-values comparison with the real provider
+  confirmed this. They exist so the hand-written VM roots of `homelab-iac` can call the module with an unchanged plan:
+  `disk_iothread` for the roots that set iothread on the OS disk, `network_firewall` for those with the NIC firewall
+  off, `network_queues` for those with virtio queues, `data_disks` for those with a raw data disk, which a move would
+  otherwise detach. `data_disks` must be listed in ascending interface order (so the disk indexes follow the
+  interfaces) and a `datastore_id` must not be empty (omit it for the profile's). Mocked tests cover each default,
+  overrides and the validations.
+- `modules/lxc-container`: one unprivileged LXC container (`bpg/proxmox` 0.112.0) with the `headless-vm` conventions:
+  `profile` (plus `swap`), `template_file_id`, `ssh_public_key`, `tags`, `started`, `on_boot`, `network_firewall`,
+  `nesting` (the four booleans non-nullable), `os_type`, `description`; output `container`. It ignores `started` and
+  the template after creation, so a plan shows any mount point or device added on the host; no `prevent_destroy`.
+- `modules/lxc-container-host-mounts`: the same module that also ignores `mount_point` and `device_passthrough`, for
+  containers whose mounts and devices are managed on the host. `scripts/check-lxc-variant-drift.sh` keeps the two
+  identical apart from that line.
+- `examples/lxc-container` and mocked tests for every input of both container modules.
 
 ## \[1.2.0\] - 2026-12-05
 

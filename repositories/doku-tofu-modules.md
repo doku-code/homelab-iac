@@ -8,7 +8,7 @@ editor: markdown
 
 # doku-tofu-modules
 
-> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/README.md) · `README.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/README.md) · `README.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/README.md)
 
 Reusable OpenTofu modules for DokuLab (Proxmox VE via the `bpg/proxmox` provider), released as Git tags.
 Roots in other repositories consume a module by tag; nothing here holds state, credentials or environment data.
@@ -17,6 +17,8 @@ Roots in other repositories consume a module by tag; nothing here holds state, c
 |--------|---------|
 | [`modules/headless-vm`](/repositories/doku-tofu-modules/modules/headless-vm) | One long-lived headless VM (cloud-init, static IPv4, Ed25519 key), protected by `prevent_destroy`. Moved unchanged from homelab-iac. |
 | [`modules/headless-vm-disposable`](/repositories/doku-tofu-modules/modules/headless-vm-disposable) | The same VM without `prevent_destroy`, for short-lived machines. Kept identical to `headless-vm` by a CI check. |
+| [`modules/lxc-container`](/repositories/doku-tofu-modules/modules/lxc-container) | One unprivileged LXC container (static IPv4 on `eth0`, Ed25519 key), the container counterpart of `headless-vm`; no `prevent_destroy`. Strict: a mount point or device added on the host shows up in the plan. |
+| [`modules/lxc-container-host-mounts`](/repositories/doku-tofu-modules/modules/lxc-container-host-mounts) | The same container that also ignores `mount_point` and `device_passthrough`, for containers whose mounts and devices are managed on the host. Kept identical to `lxc-container` by a CI check. |
 
 ## Consuming a module
 
@@ -24,7 +26,7 @@ Reference a release tag, never a branch:
 
 ```hcl
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.2.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.3.0"
   # inputs: see modules/headless-vm/README.md
 }
 ```
@@ -70,7 +72,7 @@ Proxmox. CI runs the same script on pull requests and pushes to `main` (`.forgej
 
 ## License
 
-[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/LICENSE)
+[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/LICENSE)
 
 ## Documentation of this release
 
@@ -79,3 +81,5 @@ Proxmox. CI runs the same script on pull requests and pushes to `main` (`.forgej
 - [Guest agent wait in `bpg/proxmox` 0.112.0](/repositories/doku-tofu-modules/docs/bpg-proxmox-agent-wait) (`docs/bpg-proxmox-agent-wait.md`)
 - [headless-vm-disposable](/repositories/doku-tofu-modules/modules/headless-vm-disposable) (`modules/headless-vm-disposable/README.md`)
 - [headless-vm](/repositories/doku-tofu-modules/modules/headless-vm) (`modules/headless-vm/README.md`)
+- [lxc-container-host-mounts](/repositories/doku-tofu-modules/modules/lxc-container-host-mounts) (`modules/lxc-container-host-mounts/README.md`)
+- [lxc-container](/repositories/doku-tofu-modules/modules/lxc-container) (`modules/lxc-container/README.md`)

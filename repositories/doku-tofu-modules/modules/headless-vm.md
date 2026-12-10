@@ -8,11 +8,11 @@ editor: markdown
 
 # headless-vm
 
-> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/modules/headless-vm/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/modules/headless-vm/README.md)
 
 One headless Proxmox VE VM (`proxmox_virtual_environment_vm.this`) for the `bpg/proxmox` provider:
-q35, VirtIO SCSI single, one VirtIO NIC with the Proxmox firewall on, QEMU guest agent, a disk
-imported from an existing `import` volume, and cloud-init with a static IPv4 address and one
+q35, VirtIO SCSI single, one VirtIO NIC (Proxmox firewall on by default), QEMU guest agent, a disk
+imported from an existing `import` volume, optional empty raw data disks, and cloud-init with a static IPv4 address and one
 Ed25519 key. The VM is protected by `lifecycle { prevent_destroy = true }`.
 
 For short-lived VMs that must be destroyable, use [`headless-vm-disposable`](/repositories/doku-tofu-modules/modules/headless-vm-disposable),
@@ -50,7 +50,7 @@ module "runner" {
 }
 ```
 
-A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/examples/headless-vm/).
+A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/examples/headless-vm/).
 
 ## Requirements
 
@@ -75,6 +75,10 @@ A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-aut
 | `cpu_type` | `string` | `"x86-64-v2-AES"` | QEMU CPU model. `x86-64-v2-AES` keeps guests migratable; standalone hosts may use `host`. |
 | `description` | `string` | `null` | VM description (Proxmox "Notes"), passed to the provider unchanged (the provider or Proxmox VE may normalise whitespace or CRLF). `null` leaves the argument unset, exactly as in v1.0.0. The module limits it to 8192 UTF-8 bytes, stricter than Proxmox VE's 8 KiB character limit; no other restriction. Since v1.1.0. |
 | `agent_timeout` | `string` | `null` | How long the provider waits for the QEMU guest agent to report an IP address (`agent.timeout`), at the end of a create or update and on every refresh of a VM whose `started` is `true`. On expiry the provider only warns. `null` leaves the argument unset (provider default `15m`), exactly as in v1.1.0. Whole hours, minutes and seconds greater than zero (`"30s"`, `"2m"`, `"1h30m"`). Since v1.2.0; see [Guest agent wait](#guest-agent-wait). |
+| `disk_iothread` | `bool` | `false` | Give the OS disk (`scsi0`) its own IO thread (`disk[0].iothread`). `false` is the provider default, so the plan is unchanged from v1.2.0. Since v1.3.0. |
+| `network_firewall` | `bool` | `true` | Proxmox firewall on the NIC (`network_device.firewall`). `true` is the value the module fixed up to v1.2.0. Since v1.3.0. |
+| `network_queues` | `number` | `0` | VirtIO multiqueue (`network_device.queues`), a whole number from `0` (off, the provider default, unchanged from v1.2.0) to `64`. Since v1.3.0. |
+| `data_disks` | `list(object({ interface = string, size = number, datastore_id = optional(string), discard = optional(string, "ignore"), ssd = optional(bool, false), iothread = optional(bool, false) }))` | `[]` | Extra empty disks with `file_format = "raw"` and no `import_from`, rendered after the OS disk in list order (`disk[1]`, `disk[2]`, …), so `disk[0]` stays the imported disk whose `import_from` is ignored. `interface` is one of `scsi1` to `scsi7`, each used once, and the list must be in ascending interface order (`scsi1` before `scsi2`, gaps allowed), so the disk indexes follow the interfaces; `size` is whole GB (at least 1); `datastore_id` null or omitted means `profile.disk_datastore`, an empty string is refused; `discard` is `"on"` or `"ignore"`. `[]` renders only the OS disk, as in v1.2.0. Since v1.3.0. |
 
 ## Outputs
 
@@ -111,5 +115,7 @@ tofu -chdir=modules/headless-vm test
 
 The tests use `mock_provider "proxmox"` (no credentials, no network to Proxmox) and plan the module through
 the fixture roots in `tests/fixtures/` for a defaults-only profile (which also asserts that `description` and
-`agent.timeout` stay null, as in v1.1.0) and a fully overridden profile, the `description` size limit at 8192 bytes
-(ASCII and multi-byte), `agent_timeout` passed as null and as a compound duration, plus the input validations.
+`agent.timeout` stay null, as in v1.1.0, and that the disk and NIC render as in v1.2.0) and a fully overridden
+profile, the `description` size limit at 8192 bytes (ASCII and multi-byte), `agent_timeout` passed as null and as a
+compound duration, `disk_iothread`, `network_firewall`, `network_queues` and `data_disks` each passed with its
+default and with overrides (one fixture per input), plus the input validations.

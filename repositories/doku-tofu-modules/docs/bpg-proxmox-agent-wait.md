@@ -8,7 +8,7 @@ editor: markdown
 
 # Guest agent wait in `bpg/proxmox` 0.112.0
 
-> **Source:** doku-automation/doku-tofu-modules · commit [15582e400df3](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/15582e400df366af5116ab06013421ba67064988/docs/bpg-proxmox-agent-wait.md) · `docs/bpg-proxmox-agent-wait.md` · [on v1.2.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.2.0/docs/bpg-proxmox-agent-wait.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/docs/bpg-proxmox-agent-wait.md) · `docs/bpg-proxmox-agent-wait.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/docs/bpg-proxmox-agent-wait.md)
 
 Reference for the `agent_timeout` input of `modules/headless-vm` and `modules/headless-vm-disposable` (since
 v1.2.0). It records what the provider pinned by these modules does with `agent { timeout }`, so a consumer can choose

@@ -10,13 +10,13 @@ tags:
 - cli
 - dns
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # systemd-resolved 257 - server switching and routing domains
 
-> **ID:** REF-systemd-resolved-257-server-switching-and-routing-domains · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [7d4272abd68f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d4272abd68f31f3feeb474892c874cab0b5b908/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md) · `docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md)
+> **ID:** REF-systemd-resolved-257-server-switching-and-routing-domains · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8d051ee3e526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d051ee3e5263dcc6cb98cd610ca45dda8f320c6/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md) · `docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains.md)
 >
 > **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) · [M015 — Recovery-critical services outside k3s](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)
 
@@ -117,7 +117,7 @@ internal entry (or one at the second after an earlier switch) and stay there whi
 
 ## Usage example
 
-`/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf`, written by the role `internal_resolvers`:
+`/etc/systemd/network/10-netplan-eth0.network.d/50-internal-resolvers.conf`, written by the role `doku.infra.internal_resolvers`:
 
 ```
 [Network]

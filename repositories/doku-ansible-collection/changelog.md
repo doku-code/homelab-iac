@@ -8,13 +8,30 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-ansible-collection · commit [3fc773407d39](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/commit/3fc773407d39bd6799d66d8cc60d88a4d6efa019/CHANGELOG.md) · `CHANGELOG.md` · [on v0.1.0](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/tag/v0.1.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-ansible-collection · commit [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05/CHANGELOG.md) · `CHANGELOG.md` · [on v0.2.0](https://git.doku-lab.net/doku-automation/doku-ansible-collection/src/tag/v0.2.0/CHANGELOG.md)
 
 All notable changes to the `doku.infra` collection. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 A release is the Git tag `v<version>` on `main` (see README, "Release").
 
 ## \[Unreleased\]
+
+## \[0.2.0\]
+
+The behaviour of the 0.1.0 roles is unchanged.
+
+### Added
+
+- Role `doku.infra.internal_resolvers`: internal DNS servers as the only resolvers of a static systemd-networkd link
+  (from homelab-iac). No default servers; the refused inventory groups and the drop-in's header comment are variables.
+- Role `doku.infra.forgejo_runner`: Forgejo Actions runner processes on rootful Podman (from homelab-iac), with
+  runner 13.0.0 and its checksum. No default instances and no default registry host; the token variables are
+  declared `no_log`. Unlike homelab-iac's role, the registry login check also requires
+  `forgejo_runner_registry_url`.
+- A `README.md` for every role with its variables and an example.
+- Tests: homelab-iac adoption renders compared byte for byte, input refusals of the new roles, and that the runner's
+  secrets are not printed at `-vvv` by the argument validation (passing or failing) or by the tasks up to the first
+  host check. The later `no_log` tasks are homelab-iac's, held by comparing the tasks' structure.
 
 ## \[0.1.0\]
 

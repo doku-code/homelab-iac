@@ -9,13 +9,13 @@ tags:
 - observability
 - reliability
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-09T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Name resolution on guests
 
-> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [8d845396172a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d845396172af82d2de52c1f1da4c0bede633626/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
+> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8d051ee3e526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d051ee3e5263dcc6cb98cd610ca45dda8f320c6/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
 >
 > **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [systemd-resolved 257 - server switching and routing domains](/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 
@@ -118,7 +118,7 @@ answer would be.
 
 ### The VMs' link lists the internal pair alone
 
-`ansible/roles/internal_resolvers`, in this order, nothing changed before the last check passes:
+The role `doku.infra.internal_resolvers` (inputs: `ansible/vars/internal-resolvers.yml`), in this order, nothing changed before the last check passes:
 
 1. Refuses a DNS guest (group `dns`, or `ansible_host` among the servers) and a public address in its list.
 2. Skips a guest where `systemd-networkd` is not active (containers): reported, nothing written.
