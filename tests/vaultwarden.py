@@ -11,6 +11,9 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import assert_container_module  # noqa: E402
 ROLE = ROOT / "ansible/roles/vaultwarden"
 PASSWORD = "p" * 40  # shape of a password, not one
 
@@ -24,6 +27,8 @@ def render(name):
 
 def main():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    # The strict module (WP #354): a mount point or device added on the host still shows in a plan.
+    assert_container_module(ROOT / "terraform/stacks/vaultwarden", "vault", "lxc-container", "the container has no host mounts")
     assert re.fullmatch(r"docker\.io/vaultwarden/server:\d+\.\d+\.\d+", defaults["vaultwarden_image"]), "pinned release, never latest"
     assert "lookup('ansible.builtin.env', 'PG_APP_VAULTWARDEN_PASSWORD')" in defaults["vaultwarden_database_password"], "the password is never in Git"
     assert (defaults["vaultwarden_database_host"], defaults["vaultwarden_database_name"]) == ("192.168.0.60", "vaultwarden"), "vault in the shared PostgreSQL"

@@ -18,57 +18,40 @@ resource "proxmox_download_file" "template" {
   overwrite          = false
 }
 
-resource "proxmox_virtual_environment_container" "vault" {
-  node_name     = var.container.node
-  vm_id         = var.container.vm_id
-  description   = "${var.container.name}: Vaultwarden, the password manager (homelab-iac terraform/stacks/vaultwarden, ADR-020). The vault is in the shared PostgreSQL; signing key and attachments on its disk."
-  tags          = ["terraform", "vault"]
-  unprivileged  = true
-  started       = true
-  start_on_boot = true
+# doku-tofu-modules v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
+# template, so a plan still shows a mount point or device added on the host; no prevent_destroy, as before. Every
+# input below renders what the former inline resource set, so the plan shows only the move.
+module "vault" {
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
 
-  # systemd and a container runtime in an unprivileged Debian 13 container need nesting.
-  features {
-    nesting = true
+  profile = {
+    node           = var.container.node
+    vm_id          = var.container.vm_id
+    name           = var.container.name
+    disk_datastore = var.disk_datastore
+    bridge         = var.bridge
+    ipv4           = var.container.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = var.container.cores
+    memory         = var.container.memory
+    swap           = var.container.swap
+    disk_gb        = var.container.disk_gb
   }
-  cpu {
-    cores = var.container.cores
-  }
-  memory {
-    dedicated = var.container.memory
-    swap      = var.container.swap
-  }
-  disk {
-    datastore_id = var.disk_datastore
-    size         = var.container.disk_gb
-  }
-  # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the container's nftables rules are the firewall.
-  network_interface {
-    name     = "eth0"
-    bridge   = var.bridge
-    firewall = false
-  }
-  initialization {
-    hostname = var.container.name
-    dns {
-      servers = var.dns_servers
-    }
-    ip_config {
-      ipv4 {
-        address = var.container.ipv4
-        gateway = var.gateway
-      }
-    }
-    user_account {
-      keys = [trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))]
-    }
-  }
-  operating_system {
-    template_file_id = proxmox_download_file.template.id
-    type             = "debian"
-  }
-  lifecycle {
-    # The template is only read at creation.
-    ignore_changes = [started, operating_system[0].template_file_id]
-  }
+  template_file_id = proxmox_download_file.template.id
+  ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+  tags             = ["vault"]
+  description      = "${var.container.name}: Vaultwarden, the password manager (homelab-iac terraform/stacks/vaultwarden, ADR-020). The vault is in the shared PostgreSQL; signing key and attachments on its disk."
+  started          = true
+  on_boot          = true
+  nesting          = true # systemd and a container runtime in an unprivileged Debian 13 container need nesting.
+  # No Proxmox firewall bridge in the path (performance audit of 2026-12-01): the container's nftables rules are the
+  # firewall.
+  network_firewall = false
+  os_type          = "debian"
+}
+
+moved {
+  from = proxmox_virtual_environment_container.vault
+  to   = module.vault.proxmox_virtual_environment_container.this
 }

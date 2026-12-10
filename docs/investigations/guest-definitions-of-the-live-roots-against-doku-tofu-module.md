@@ -75,7 +75,7 @@ Proxmox stores them sorted, and its live plan on the module was "No changes" (le
 | `dns` | VM × 2 (primary, standby) | `module.dns["<name>"].proxmox_virtual_environment_vm.this` (moved) | headless-vm-disposable v1.3.0 | iothread | done (WP #353) |
 | `edge` | CT × 2 (`for_each`) | `module.edge["<name>"].proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | no container module | done (WP #354) |
 | `phase` | VM × 1 | `module.phase.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall true ← false | done (WP #353; gains prevent_destroy) |
-| `vaultwarden` | CT × 1 | `proxmox_virtual_environment_container.vault` | none | no container module | container module |
+| `vaultwarden` | CT × 1 | `module.vault.proxmox_virtual_environment_container.this` (moved) | lxc-container v1.3.0 | no container module | done (WP #354) |
 | `authentik` | VM × 1 | `module.identity.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
 | `observability` | VM × 1 | `module.observability.proxmox_virtual_environment_vm.this` (moved) | headless-vm v1.3.0 | iothread; firewall | done (WP #353; gains prevent_destroy) |
 | `media` | CT × 5 (`for_each`) | `proxmox_virtual_environment_container.service["<name>"]` | none | no container module | container module |

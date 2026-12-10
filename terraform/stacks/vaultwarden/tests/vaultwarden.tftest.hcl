@@ -21,13 +21,13 @@ run "one_container_for_the_password_manager" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_container.vault.vm_id == 309 &&
-      proxmox_virtual_environment_container.vault.node_name == "pve-compute" &&
-      proxmox_virtual_environment_container.vault.unprivileged &&
-      proxmox_virtual_environment_container.vault.start_on_boot &&
-      proxmox_virtual_environment_container.vault.features[0].nesting &&
-      !proxmox_virtual_environment_container.vault.network_interface[0].firewall &&
-      proxmox_virtual_environment_container.vault.initialization[0].hostname == "mgmt-vault-01" &&
+      module.vault.container.vm_id == 309 &&
+      module.vault.container.node_name == "pve-compute" &&
+      module.vault.container.unprivileged &&
+      module.vault.container.start_on_boot &&
+      module.vault.container.features[0].nesting &&
+      !module.vault.container.network_interface[0].firewall &&
+      module.vault.container.initialization[0].hostname == "mgmt-vault-01" &&
       proxmox_download_file.template.file_name == "vault-debian-13-standard_13.6-1_amd64.tar.zst" &&
       output.ansible_inventory.all.children.vaultwarden.hosts["mgmt-vault-01"].ansible_host == "192.168.0.31"
     )
@@ -57,7 +57,7 @@ run "lab_vms_on_pve_compute" {
     disk_datastore = "lab-vms"
   }
   assert {
-    condition     = proxmox_virtual_environment_container.vault.disk[0].datastore_id == "lab-vms"
+    condition     = module.vault.container.disk[0].datastore_id == "lab-vms"
     error_message = "The root filesystem follows var.disk_datastore."
   }
 }
@@ -68,4 +68,25 @@ run "rejects_core_vms_outside_pve_core" {
     disk_datastore = "core-vms"
   }
   expect_failures = [var.disk_datastore]
+}
+
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      module.vault.container.tags == tolist(["terraform", "vault"]) &&
+      module.vault.container.description == "mgmt-vault-01: Vaultwarden, the password manager (homelab-iac terraform/stacks/vaultwarden, ADR-020). The vault is in the shared PostgreSQL; signing key and attachments on its disk." &&
+      module.vault.container.started &&
+      module.vault.container.cpu[0].cores == 1 &&
+      module.vault.container.memory[0].dedicated == 512 && module.vault.container.memory[0].swap == 256 &&
+      module.vault.container.disk[0].size == 6 &&
+      module.vault.container.network_interface[0].name == "eth0" &&
+      module.vault.container.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.31/24" &&
+      module.vault.container.initialization[0].ip_config[0].ipv4[0].gateway == "192.168.0.1" &&
+      startswith(module.vault.container.initialization[0].user_account[0].keys[0], "ssh-ed25519 ") &&
+      module.vault.container.operating_system[0].template_file_id == "local:vztmpl/vault-debian-13-standard_13.6-1_amd64.tar.zst" &&
+      module.vault.container.operating_system[0].type == "debian"
+    )
+    error_message = "The module call must render every argument the former inline Vaultwarden container set (no plan change on the move)."
+  }
 }

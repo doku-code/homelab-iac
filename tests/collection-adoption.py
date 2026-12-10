@@ -335,7 +335,6 @@ INLINE_VM_ROOTS = {
 # doku-tofu-modules lxc-container (or lxc-container-host-mounts) with `moved` blocks and a no-change plan.
 INLINE_CONTAINER_ROOTS = {
     "terraform/stacks/media": "live root, moved onto lxc-container-host-mounts in its own commit (WP #354)",
-    "terraform/stacks/vaultwarden": "live root, moved onto lxc-container in its own commit (WP #354)",
     **dict.fromkeys(("terraform/stacks/pve-compute-forgejo-runner", "terraform/stacks/pve-compute-forgejo-runner-migration",
                      "terraform/stacks/pve-core-garage", "terraform/stacks/pve-core-tfstate",
                      "terraform/stacks/pve-core-windmill", "terraform/stacks/pve-tailscale-routers"),

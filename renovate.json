@@ -130,7 +130,8 @@
         "terraform/stacks/phase/**",
         "terraform/stacks/postgresql/**",
         "terraform/stacks/storage/**",
-        "terraform/stacks/validation-guest/**"
+        "terraform/stacks/validation-guest/**",
+        "terraform/stacks/vaultwarden/**"
       ],
       "matchPackageNames": [
         "bpg/proxmox"
