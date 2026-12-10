@@ -492,21 +492,21 @@ components:
   reason: >-
     the version that runs is in the root's private tfvars, this pin only downloads the image. Not closed: HAOS
     updates itself from its own interface; the pin is the installation media's
-- component: bpg/proxmox provider (8 OpenTofu roots)
+- component: bpg/proxmox provider (7 OpenTofu roots)
   runs: workstation (OpenTofu)
   file: terraform/stacks/k3s/versions.tf
   pin: 'source  = "bpg/proxmox"\n\s+version = "(?P<version>[^"]+)"'
   dep: proxmox
-  covers: [terraform/stacks/ci-disposable/versions.tf, terraform/stacks/edge/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/media/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf, terraform/stacks/vaultwarden/versions.tf]
+  covers: [terraform/stacks/ci-disposable/versions.tf, terraform/stacks/home-assistant/versions.tf, terraform/stacks/media/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf, terraform/stacks/vaultwarden/versions.tf]
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)
-- component: doku-tofu-modules (headless-vm; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, k3s, observability, phase, postgresql, storage, validation-guest) and its provider
+- component: doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, observability, phase, postgresql, storage, validation-guest) and its provider
   runs: workstation (OpenTofu)
   file: terraform/stacks/deploy-runner/main.tf
   pin: 'doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]+" # (?P<version>v\S+)'
   dep: [git.doku-lab.net/doku-automation/doku-tofu-modules, proxmox]
-  covers: [terraform/stacks/authentik/*.tf, terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/dns/*.tf, terraform/stacks/k3s/*.tf, terraform/stacks/observability/*.tf, terraform/stacks/phase/*.tf, terraform/stacks/postgresql/*.tf, terraform/stacks/storage/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf]
+  covers: [terraform/stacks/authentik/*.tf, terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/dns/*.tf, terraform/stacks/edge/*.tf, terraform/stacks/k3s/*.tf, terraform/stacks/observability/*.tf, terraform/stacks/phase/*.tf, terraform/stacks/postgresql/*.tf, terraform/stacks/storage/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf]
   class: missing coverage
   reason: >-
     the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses
