@@ -369,7 +369,9 @@ login attribute (`app/models/ldap_auth_source.rb`, line 57). So:
    `kubectl --context doku-lab -n argocd patch application openproject --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'`.
    Check: `kubectl --context doku-lab -n argocd get application openproject -o jsonpath='{.spec.syncPolicy.automated}'`
    prints nothing. Until step 5 the application stays on its last revision (it shows `OutOfSync` after the merge;
-   self-heal is paused too). Then merge.
+   self-heal is paused too). Then merge. If steps 2 to 4 are abandoned, end the hold with
+   `kubectl --context doku-lab apply -f services/argocd/apps/openproject.yaml`: the new revision then syncs into the
+   fail-closed state described above, and other OpenProject changes on `main` are deployed again.
 2. **Authentik's secrets, first of the Authentik steps.** `make authentik-deploy` now refuses every Authentik deploy
    until both LDAP secrets exist, so this comes before any other Authentik change:
    `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes` generates
@@ -413,14 +415,16 @@ login attribute (`app/models/ldap_auth_source.rb`, line 57). So:
 
 - **OpenProject.** OpenProject refuses to delete a connection that any account still uses
   (`LdapAuthSourcesController#destroy`, v18.0.1: deletes only `if @ldap_auth_source.users.empty?`, otherwise "won't
-  delete"), and the seeder writes it again at every sync while its variables exist. So, in this order: (1) remove the
-  `OPENPROJECT_SEED_LDAP_AUTHENTIK_*` lines from `values.yaml`, merge and sync (the seeder no longer writes the
-  connection, and deletes nothing); (2) signed in as `admin`, for each account under *Administration → Users* whose
+  delete"), and the seeder writes it again at every sync while its variables exist. So, in this order: (1) as in the live order: hold the
+  Application's sync (step 1's command), merge the revert of `values.yaml` and of the `Makefile`'s LDAP lines, then run
+  the reverted `make openproject-deploy`, which writes `openproject-seed-admin` without the two LDAP keys before it
+  syncs and restores the automated sync (never sync the reverted values while the Secret still holds the two keys: the
+  seeder would update the connection without host and port and fail, the "never" case above); the seeder then no
+  longer writes the connection, and deletes nothing; (2) signed in as `admin`, for each account under *Administration → Users* whose
   authentication source is `authentik`: lock it at once (it can no longer sign in, and its API tokens are refused),
   then either delete it (its work stays, attributed to a deleted user; deletion is a background job) or move it to a
   local password in its user form (the field's place in 18.0.1's form not verified); (3) only when no account uses it,
-  delete `authentik` under *LDAP connections*. Remove the two keys from `openproject-seed-admin` with the next
-  `make openproject-secrets` of the reverted `Makefile`. Local accounts and `admin` are unaffected throughout.
+  delete `authentik` under *LDAP connections*. Local accounts and `admin` are unaffected throughout.
 - **Authentik.** Removing the blueprint file stops it being applied but deletes nothing (blueprints never delete):
   stop the outpost with `docker compose -f /opt/authentik/compose.yml stop ldap`, and as `akadmin` delete the
   application, provider, outpost (its service account and token go with it), flow and stages, the two groups, the

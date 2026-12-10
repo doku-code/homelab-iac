@@ -3092,7 +3092,8 @@ openproject-secrets:
 # the migrations and the seed: several minutes). The database with its extensions (make postgresql-configure) and the
 # bucket with its key (make garage-buckets-apply) must exist first, and Argo CD's project must allow the chart
 # repository and the namespace (make argocd-access): the target refuses otherwise, before writing anything.
-#   scripts/secrets.py run /openproject /postgresql -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
+#   scripts/secrets.py run /openproject /postgresql /authentik -- make openproject-deploy OPENPROJECT_DEPLOY_APPROVED=yes
+# (/authentik and the certificate copy since the LDAP sign-in, #324: openproject-secrets refuses without them)
 openproject-deploy:
 	@test "$(OPENPROJECT_DEPLOY_APPROVED)" = yes || (echo "Approve the OpenProject deployment with OPENPROJECT_DEPLOY_APPROVED=yes" >&2; exit 1)
 	@set -euo pipefail; p="kubectl --context doku-lab -n argocd get appproject platform -o jsonpath"; \
