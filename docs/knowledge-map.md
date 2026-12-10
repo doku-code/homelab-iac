@@ -403,13 +403,16 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe** [Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain](investigations/engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe.md) (current) `investigation, audit, packaging, releases, ci, performance, supply-chain` — Read-only audit of published packages, releases, CI/CD durations, workflow structure and supply chain across homelab-iac and the doku SDKs (TASK-107, findings A2).
 - **INV-engineering-audit-2026-12-part-3-repository-presentation-doc** [Engineering audit 2026-12, part 3: repository presentation, documentation publication and shared conventions](investigations/engineering-audit-2026-12-part-3-repository-presentation-doc.md) (current) `investigation, audit, documentation, wiki, conventions` — READMEs, conventions, reusable tooling, documentation publication (Forgejo wiki, Wiki.js), external wiki and PR descriptions of the seven DokuLab repositories; findings A3-01 to A3-19.
 - **INV-engineering-audit-2026-12-part-4-operational-workflows-proje** [Engineering audit 2026-12, part 4: operational workflows, project management and obsolete integrations](investigations/engineering-audit-2026-12-part-4-operational-workflows-proje.md) (current) `investigation, audit, workflows, openproject, plane, orchestration` — Audit part 4 (TASK-107): vertical workflow coverage, Windmill, task records as OpenProject will see them, the orchestration path, Plane and other obsolete integrations, human-facing acceptance.
+- **INV-guest-definitions-of-the-live-roots-against-doku-tofu-module** [Guest definitions of the live roots against doku-tofu-modules headless-vm v1.2.0 and a container module](investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md) (current) `investigation, opentofu, proxmox, modules, doku-tofu-modules` — Gap table of every live OpenTofu root that defines a Proxmox VM or container against headless-vm v1.2.0, the inputs the modules lack, the pilot choice and the no-change plan method (WP #350).
 - **INV-legacy-inventory** [Legacy homelab inventory (archived repository, operator corrections, state review)](investigations/legacy-inventory.md) (needs-review) — inventory `investigation, inventory, legacy` — Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory.
+- **INV-local-ansible-roles-against-the-doku-infra-collection** [Local Ansible roles against the doku.infra collection](investigations/local-ansible-roles-against-the-doku-infra-collection.md) (current) `investigation, ansible, collection` — The 25 local roles against doku.infra: generic or one service's own, and the interface requested for the first two to move.
 - **INV-new-proxmox-cluster-inventory** [New Proxmox cluster inventory](investigations/new-proxmox-cluster-inventory.md) (current) `investigation, inventory, proxmox, cluster, hardware` — Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement.
 - **INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12** [Performance audit, baseline and Cilium adoption plan (2026-12-01)](investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md) (current) `investigation, audit, performance, baseline, cilium, hubble, k3s, proxmox, network, storage, postgresql` — Measured audit of hosts, Proxmox, network, storage, PostgreSQL, k3s and monitoring on 2026-12-01: findings by severity, the performance baseline to compare against, and the plan to replace Flannel with Cilium and Hubble.
 - **INV-plane-to-openproject-migration-source-inventory-field-author** [Plane to OpenProject: migration source inventory, field authority and manifest (2026-12-05)](investigations/plane-to-openproject-migration-source-inventory-field-author.md) (current) `investigation` — What Plane and the Git task records hold, which is authoritative per field, what the destination must reproduce, and the verified pre-migration backup
 - **INV-pve-core-outage-of-2026-12-07-resilience-assessment** [pve-core outage of 2026-12-07: resilience assessment](investigations/pve-core-outage-of-2026-12-07-resilience-assessment.md) (current) `investigation, resilience, incident` — What the platform did while one Proxmox node was down for 2 h 25 min: PostgreSQL failover, k3s memory exhaustion and control-plane restarts, missing alerts, NetBox sync, restore drill; verified observations apart from suspected causes.
 - **INV-pve-management-bootstrap** [pve-management bootstrap — readiness and implementation plan](investigations/pve-management-bootstrap.md) (current) — pve-management `investigation, bootstrap, pve-management, plan` — Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.
 - **INV-remote-validation-capacity-for-merge-candidates-and-its-trus** [Remote validation capacity for merge candidates and its trust model](investigations/remote-validation-capacity-for-merge-candidates-and-its-trus.md) (current) `investigation, ci, merge-gate, runners, security, performance` — Can the merge gate's heavy steps run on the Forgejo runners or a dedicated guest with evidence bound to candidate, gate and tools? Options, trust, costs; recommends a guest (TASK-118)
+- **INV-tooling-inventory-of-scripts-repetition-and-extraction-candi** [Tooling inventory of scripts: repetition and extraction candidates (2026-12)](investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md) (current) `investigation, tooling, scripts, openproject, refactoring` — Every file in scripts/ with its callers, tests and verdict; the mechanisms written several times, measured; the smallest extraction per group, OpenProject tooling first (work package #360).
 
 ### Known issue
 
@@ -479,7 +482,7 @@ _No commit records. Generate with `harness history sync`._
 - **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
 - **alloy**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, TASK-020, TASK-120
-- **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
+- **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, INV-local-ansible-roles-against-the-doku-infra-collection, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
 - **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
 - **archive**: ADR-007
@@ -502,6 +505,7 @@ _No commit records. Generate with `harness history sync`._
 - **cleanup**: TASK-121
 - **cli**: REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-systemd-resolved-257-server-switching-and-routing-domains
 - **cluster**: ADR-010, INV-new-proxmox-cluster-inventory, TASK-013
+- **collection**: INV-local-ansible-roles-against-the-doku-infra-collection
 - **compose**: ADR-006
 - **compute**: TASK-013
 - **configuration**: TASK-094
@@ -523,6 +527,7 @@ _No commit records. Generate with `harness history sync`._
 - **dns**: ADR-026, GUIDE-map-network, GUIDE-name-resolution-on-guests, REF-systemd-resolved-257-server-switching-and-routing-domains, TASK-022, TASK-042, TASK-091, TASK-099
 - **docker-compose**: TASK-036, TASK-043, TASK-045, TASK-046
 - **documentation**: ADR-029, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, TASK-029, TASK-035, TASK-088, TASK-107, TASK-108, TASK-111
+- **doku-tofu-modules**: INV-guest-definitions-of-the-live-roots-against-doku-tofu-module
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: GUIDE-alerts, TASK-018, TASK-021
@@ -552,7 +557,7 @@ _No commit records. Generate with `harness history sync`._
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
 - **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
-- **investigation**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus
+- **investigation**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-legacy-inventory, INV-local-ansible-roles-against-the-doku-infra-collection, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
@@ -578,14 +583,15 @@ _No commit records. Generate with `harness history sync`._
 - **merge-gate**: GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-090, TASK-118, TASK-119
 - **migration**: ADR-001, GUIDE-openproject-migration, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033, TASK-093, TASK-095
 - **minio**: ARCH-data-services, REF-plane-external-s3-garage
+- **modules**: INV-guest-definitions-of-the-live-roots-against-doku-tofu-module
 - **monitoring**: GUIDE-wiki, TASK-037, TASK-104
 - **netbox**: ADR-016, ADR-018, DOC-infrastructure-inventory, GUIDE-disposable-vm, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030, TASK-123
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
-- **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
-- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
+- **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
+- **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
 - **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
@@ -608,7 +614,7 @@ _No commit records. Generate with `harness history sync`._
 - **processes**: TASK-122
 - **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-migration, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082, TASK-115, TASK-116, TASK-117
 - **prometheus**: TASK-020
-- **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028, TASK-105, TASK-106
+- **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, GUIDE-map-infrastructure, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-002, TASK-013, TASK-021, TASK-028, TASK-105, TASK-106
 - **publication**: ADR-029
 - **pve-compute**: GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute
 - **pve-core**: ADR-010, TASK-013, TASK-106
@@ -618,6 +624,7 @@ _No commit records. Generate with `harness history sync`._
 - **records**: TASK-114
 - **recovery**: ADR-020, ADR-024, ARCH-backup-and-recovery, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
+- **refactoring**: INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
 - **reference**: DOC-infrastructure-inventory, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **registry**: TASK-114
 - **release**: TASK-110
@@ -632,6 +639,7 @@ _No commit records. Generate with `harness history sync`._
 - **runner**: ADR-008, ADR-014, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, TASK-009, TASK-014, TASK-033
 - **runners**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-remote-validation-capacity-for-merge-candidates-and-its-trus
 - **s3**: ADR-023, GUIDE-garage, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-101
+- **scripts**: INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
 - **sdk**: ARCH-dokulab-program, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, M016, TASK-089, TASK-107, TASK-109
 - **sdk-adoption**: TASK-123
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
@@ -650,6 +658,7 @@ _No commit records. Generate with `harness history sync`._
 - **terraform**: ADR-003
 - **tests**: TASK-122, TASK-123
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039, TASK-129
+- **tooling**: INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
 - **toolkit**: TASK-110
 - **traefik**: GUIDE-tracing-a-failed-request, TASK-021, TASK-022, TASK-042, TASK-103
 - **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, TASK-037, TASK-105

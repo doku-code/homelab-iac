@@ -214,6 +214,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related"
+        },
+        {
           "from": "INV-pve-management-bootstrap",
           "field": "related"
         },
@@ -605,6 +609,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related"
+        },
+        {
           "from": "INV-legacy-inventory",
           "field": "related"
         },
@@ -711,6 +719,10 @@
         },
         {
           "from": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
+          "field": "related"
+        },
+        {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
           "field": "related"
         },
         {
@@ -4064,6 +4076,14 @@
           "field": "related"
         },
         {
+          "from": "INV-local-ansible-roles-against-the-doku-infra-collection",
+          "field": "related"
+        },
+        {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        },
+        {
           "from": "M017",
           "field": "related"
         },
@@ -6980,6 +7000,10 @@
           "field": "related"
         },
         {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        },
+        {
           "from": "REF-openproject-18-admin-forms",
           "field": "related"
         },
@@ -8591,7 +8615,12 @@
           "TASK-097"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
@@ -8790,6 +8819,77 @@
       "backrefs": []
     },
     {
+      "id": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "title": "Guest definitions of the live roots against doku-tofu-modules headless-vm v1.2.0 and a container module",
+      "summary": "Gap table of every live OpenTofu root that defines a Proxmox VM or container against headless-vm v1.2.0, the inputs the modules lack, the pilot choice and the no-change plan method (WP #350).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "headless-vm",
+        "container-module",
+        "moved-blocks",
+        "no-change-plan"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks",
+        "tests/collection-adoption.py",
+        "scripts/tofu-plan-policy.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/guest-definitions-of-the-live-roots-against-doku-tofu-module.md",
+      "tags": [
+        "investigation",
+        "opentofu",
+        "proxmox",
+        "modules",
+        "doku-tofu-modules"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Guest definitions of the live roots against headless-vm v1.2.0 and a container module",
+        "Question",
+        "Method",
+        "Findings",
+        "The module at v1.2.0",
+        "Every live root",
+        "A. The eight cloud-image VM roots, argument by argument",
+        "B. VM roots outside the headless cloud-image shape",
+        "C. The container roots (no container module exists)",
+        "Requirements for the modules",
+        "Pilot",
+        "Method note: proving 0/0/0 before merge, and the rollback",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-003",
+          "ADR-007",
+          "ADR-008"
+        ],
+        "related_tasks": [
+          "TASK-057",
+          "TASK-083",
+          "TASK-109"
+        ],
+        "source_paths": [
+          "terraform/stacks",
+          "tests/collection-adoption.py",
+          "scripts/tofu-plan-policy.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "INV-legacy-inventory",
       "title": "Legacy homelab inventory (archived repository, operator corrections, state review)",
       "summary": "Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory.",
@@ -8874,6 +8974,66 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-local-ansible-roles-against-the-doku-infra-collection",
+      "title": "Local Ansible roles against the doku.infra collection",
+      "summary": "The 25 local roles against doku.infra: generic or one service's own, and the interface requested for the first two to move.",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "doku.infra",
+        "ansible-roles",
+        "collection-adoption"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles",
+        "ansible/playbooks",
+        "ansible/requirements.yml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/local-ansible-roles-against-the-doku-infra-collection.md",
+      "tags": [
+        "investigation",
+        "ansible",
+        "collection"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Local Ansible roles against the doku.infra collection",
+        "Question",
+        "Method",
+        "Findings",
+        "Interface requested from the collection",
+        "`doku.infra.internal_resolvers`",
+        "`doku.infra.forgejo_runner`",
+        "Consumer side",
+        "Inferences",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-dokulab-program"
+        ],
+        "related_tasks": [
+          "TASK-060"
+        ],
+        "source_paths": [
+          "ansible/roles",
+          "ansible/playbooks",
+          "ansible/requirements.yml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-new-proxmox-cluster-inventory",
@@ -9433,6 +9593,70 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
+      "title": "Tooling inventory of scripts: repetition and extraction candidates (2026-12)",
+      "summary": "Every file in scripts/ with its callers, tests and verdict; the mechanisms written several times, measured; the smallest extraction per group, OpenProject tooling first (work package #360).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "repetition",
+        "extraction",
+        "shared-modules",
+        "openproject-client",
+        "dead-code"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md",
+      "tags": [
+        "investigation",
+        "tooling",
+        "scripts",
+        "openproject",
+        "refactoring"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Tooling inventory of scripts: repetition and extraction candidates (2026-12)",
+        "Question",
+        "Method",
+        "Verdicts",
+        "Findings",
+        "Table",
+        "Repetition inside the repository",
+        "OpenProject tooling (first)",
+        "Across the scripts",
+        "Inferences",
+        "Proposal",
+        "OpenProject tooling: package or policy",
+        "Packages",
+        "Dead files",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "ARCH-dokulab-program",
+          "GUIDE-openproject-structure"
+        ],
+        "source_paths": [
+          "scripts/"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -17803,6 +18027,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
+        },
+        {
           "from": "M018",
           "field": "related_tasks"
         },
@@ -18009,6 +18237,10 @@
       "backrefs": [
         {
           "from": "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
+          "field": "related_tasks"
+        },
+        {
+          "from": "INV-local-ansible-roles-against-the-doku-infra-collection",
           "field": "related_tasks"
         },
         {
@@ -19634,6 +19866,10 @@
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
+        },
+        {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
         }
       ]
     },
@@ -21424,6 +21660,10 @@
           "field": "related_tasks"
         },
         {
+          "from": "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+          "field": "related_tasks"
+        },
+        {
           "from": "M027",
           "field": "related_tasks"
         }
@@ -23056,13 +23296,16 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-legacy-inventory",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
-      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "known-issue": [
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
@@ -23298,6 +23541,7 @@
     "ansible": [
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "TASK-009",
       "TASK-014",
@@ -23454,6 +23698,9 @@
       "INV-new-proxmox-cluster-inventory",
       "TASK-013"
     ],
+    "collection": [
+      "INV-local-ansible-roles-against-the-doku-infra-collection"
+    ],
     "compose": [
       "ADR-006"
     ],
@@ -23566,6 +23813,9 @@
       "TASK-107",
       "TASK-108",
       "TASK-111"
+    ],
+    "doku-tofu-modules": [
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module"
     ],
     "edge": [
       "ADR-020",
@@ -23784,13 +24034,16 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-legacy-inventory",
+      "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
-      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
+      "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "ipam": [
       "ADR-016",
@@ -23922,6 +24175,9 @@
       "ARCH-data-services",
       "REF-plane-external-s3-garage"
     ],
+    "modules": [
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module"
+    ],
     "monitoring": [
       "GUIDE-wiki",
       "TASK-037",
@@ -23985,6 +24241,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-plane-decommissioning",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
       "M025",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
@@ -24004,6 +24261,7 @@
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
       "GUIDE-proxmox-hosts",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "TASK-006",
       "TASK-008",
@@ -24204,6 +24462,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -24268,6 +24527,9 @@
     "redis": [
       "ADR-023",
       "ARCH-data-services"
+    ],
+    "refactoring": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "reference": [
       "DOC-infrastructure-inventory",
@@ -24369,6 +24631,9 @@
       "REF-plane-external-s3-garage",
       "TASK-101"
     ],
+    "scripts": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
+    ],
     "sdk": [
       "ARCH-dokulab-program",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
@@ -24460,6 +24725,9 @@
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "TASK-039",
       "TASK-129"
+    ],
+    "tooling": [
+      "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "toolkit": [
       "TASK-110"
