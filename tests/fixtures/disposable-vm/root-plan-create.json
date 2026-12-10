@@ -37,7 +37,7 @@
         "agent": [
           {
             "enabled": true,
-            "timeout": "15m",
+            "timeout": "30s",
             "trim": false,
             "type": "virtio",
             "wait_for_ip": []
@@ -167,7 +167,11 @@
         "reboot_after_update": false,
         "rng": [],
         "scsi_hardware": "virtio-scsi-single",
-        "serial_device": [],
+        "serial_device": [
+          {
+            "device": "socket"
+          }
+        ],
         "smbios": [],
         "started": true,
         "startup": [],
@@ -274,7 +278,9 @@
           {}
         ],
         "rng": [],
-        "serial_device": [],
+        "serial_device": [
+          {}
+        ],
         "smbios": [],
         "startup": [],
         "tags": [
@@ -430,7 +436,9 @@
                   {}
                 ],
                 "rng": [],
-                "serial_device": [],
+                "serial_device": [
+                  {}
+                ],
                 "smbios": [],
                 "startup": [],
                 "tags": [
@@ -449,7 +457,7 @@
                 "agent": [
                   {
                     "enabled": true,
-                    "timeout": "15m",
+                    "timeout": "30s",
                     "trim": false,
                     "type": "virtio",
                     "wait_for_ip": []
@@ -579,7 +587,11 @@
                 "reboot_after_update": false,
                 "rng": [],
                 "scsi_hardware": "virtio-scsi-single",
-                "serial_device": [],
+                "serial_device": [
+                  {
+                    "device": "socket"
+                  }
+                ],
                 "smbios": [],
                 "started": true,
                 "startup": [],
@@ -622,7 +634,7 @@
           "agent": [
             {
               "enabled": true,
-              "timeout": "15m",
+              "timeout": "30s",
               "trim": false,
               "type": "virtio",
               "wait_for_ip": []
@@ -752,7 +764,11 @@
           "reboot_after_update": false,
           "rng": [],
           "scsi_hardware": "virtio-scsi-single",
-          "serial_device": [],
+          "serial_device": [
+            {
+              "device": "socket"
+            }
+          ],
           "smbios": [],
           "started": true,
           "startup": [],
@@ -844,7 +860,9 @@
             {}
           ],
           "rng": [],
-          "serial_device": [],
+          "serial_device": [
+            {}
+          ],
           "smbios": [],
           "startup": [],
           "tags": [
@@ -938,7 +956,9 @@
             {}
           ],
           "rng": [],
-          "serial_device": [],
+          "serial_device": [
+            {}
+          ],
           "smbios": [],
           "startup": [],
           "tags": [
@@ -971,6 +991,9 @@
     },
     "lease_id": {
       "value": "5f0c1e2a-8d3b-4e7a-9c61-0000000000aa"
+    },
+    "media_datastore": {
+      "value": "media"
     },
     "name": {
       "value": "lab-disp-02"
