@@ -54,8 +54,11 @@ def api(method, path, body=None):
     token = os.environ.get("HOME_ASSISTANT_TOKEN")
     if not token:
         die("HOME_ASSISTANT_TOKEN is not set (scripts/secrets.py run /home-assistant -- ...)")
-    answer = http_json.request(method, f"{URL}{path}", body=body, auth=f"Bearer {token}", accept=None,
-                               headers={"Content-Type": "application/json"})
+    try:
+        answer = http_json.request(method, f"{URL}{path}", body=body, auth=f"Bearer {token}", accept=None,
+                                   headers={"Content-Type": "application/json"})
+    except http_json.RedirectRefused as error:
+        die(f"{method} {path}: {error.reason}")
     return answer.ok(f"{URL}{path}").json(invalid="raise")
 
 

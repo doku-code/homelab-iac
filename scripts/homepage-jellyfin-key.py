@@ -17,8 +17,11 @@ APP = "homepage"
 
 
 def call(method, path, body=None, token=None):
-    answer = http_json.request(method, URL + path, body=body, auth=CLIENT + (f', Token="{token}"' if token else ""),
-                               timeout=20)
+    try:
+        answer = http_json.request(method, URL + path, body=body, auth=CLIENT + (f', Token="{token}"' if token else ""),
+                                   timeout=20)
+    except http_json.RedirectRefused as error:
+        sys.exit(f"jellyfin: {method} {path.split('?')[0]}: {error.reason}")
     return answer.ok(URL + path).json(invalid="raise")
 
 

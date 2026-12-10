@@ -123,7 +123,10 @@ def die(message):
 # ───────────────────────── HTTP (Proxmox, the superuser's token, prune) ─────────────────────────
 
 def http(method, url, headers, body=None):
-    answer = http_json.request(method, url, body=body, headers=headers, timeout=30)
+    try:
+        answer = http_json.request(method, url, body=body, headers=headers, timeout=30)
+    except http_json.RedirectRefused as error:
+        raise RuntimeError(f"{method} {url.split('?')[0]}: {error.reason}") from None
     if answer.status >= 400:
         # The body explains validation errors; it holds field names and messages, not credentials.
         raise RuntimeError(f"{method} {url.split('?')[0]}: HTTP {answer.status} {answer.text[:400]}")

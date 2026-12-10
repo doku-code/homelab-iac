@@ -168,10 +168,104 @@ def test_redact():
     assert http_json.redact(None, [TOKEN]) == "None" and http_json.redact("x", []) == "x"
 
 
+class TrailingSlash(Fake):
+    """Every request answered by a redirect to the same URL with a trailing slash: a proxy's usual 301/302/303."""
+
+    def __init__(self, code=302):
+        super().__init__({})
+        self.code = code
+
+    def _answer(self, req):
+        self.routes = {req.full_url: (self.code, {"Location": req.full_url + "/"}, b"")}
+        return super()._answer(req)
+
+    http_open = https_open = _answer
+
+
+def load(name, path, env=None):
+    import importlib.util
+
+    saved = dict(os.environ)
+    os.environ.update(env or {})
+    try:
+        spec = importlib.util.spec_from_file_location(name, ROOT / path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    return module
+
+
+def ends(call, raised, *texts, code=None):
+    """`call` ends as the script's own failure (`raised`, with its exit code), naming the status and the host."""
+    import contextlib
+
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            call()
+    except raised as error:
+        said = f"{err.getvalue()} {error}" + (f" {error.code}" if isinstance(error, SystemExit) else "")
+        if isinstance(error, SystemExit) and code is not None:
+            assert error.code == code or (code == "message" and isinstance(error.code, str)), error.code
+        for text in texts:
+            assert text in said, (text, said)
+        assert TOKEN not in said and "Traceback" not in said
+        return
+    raise AssertionError(f"{call} did not end as {raised.__name__}")
+
+
+def test_callers_end_a_refused_write():
+    """A write answered by a redirect on its own origin is refused (http_json); each of the twelve callers ends it as
+    its ordinary failure, never a traceback: one case per kind of failure path."""
+    for code in (301, 302, 303, 307, 308):
+        fake = TrailingSlash(code)
+        seen = ("redirect", str(code), "refused")
+        with mock.patch.object(http_json, "_DEFAULT", http_json.opener(handlers=[fake])):
+            # die(): a message on stderr, exit 2
+            windmill = load("windmill_admin_t", "scripts/windmill-admin.py")
+            ends(lambda: windmill.call("POST", "/w/x", TOKEN, {}), SystemExit, *seen, "windmill", code=2)
+            authentik = load("authentik_admin_t", "scripts/authentik-admin.py")
+            ends(lambda: authentik.call("POST", "/x/", TOKEN, {}), SystemExit, *seen, "auth", code=2)
+            # sys.exit(message): the message, exit 1
+            assistant = load("home_assistant_config_t", "scripts/home-assistant-config.py")
+            with mock.patch.dict(os.environ, {"HOME_ASSISTANT_TOKEN": TOKEN}):
+                ends(lambda: assistant.api("POST", "/api/services/x/reload", {}), SystemExit, *seen, code="message")
+            jellyfin = load("homepage_jellyfin_key_t", "scripts/homepage-jellyfin-key.py")
+            ends(lambda: jellyfin.call("POST", "/Auth/Keys?app=x", token=TOKEN), SystemExit, *seen, "jellyfin",
+                 code="message")
+            # the script's own exception, caught by its main
+            media = load("media_connect_t", "scripts/media-connect.py", {
+                "MEDIA_ADMIN_USER": "admin", "MEDIA_ADMIN_PASSWORD": TOKEN, "RADARR_API_KEY": "r", "SONARR_API_KEY": "s",
+                "PROWLARR_API_KEY": "p", "SEERR_API_KEY": "e", "MEDIA_TEST_MOVIES": "/m", "MEDIA_TEST_SERIES": "/s",
+                "MEDIA_LIBRARY": "/l", "MEDIA_RECYCLE_BIN": "/r", "MEDIA_QBIT_URL": "http://192.0.2.1:8080",
+                "MEDIA_QBIT_USERNAME": "u", "MEDIA_QBIT_PASSWORD": "q",
+                "MEDIA_ADDRESSES": json.dumps({n: "192.0.2.2" for n in ("jellyfin", "prowlarr", "radarr", "seerr", "sonarr")})})
+            ends(lambda: media.call("POST", "http://192.0.2.2:7878/api/v3/x", {}), media.Failed, *seen)
+            netbox = load("netbox_sync_t", "scripts/netbox-sync.py")
+            ends(lambda: netbox.http("DELETE", "https://netbox.example.invalid/api/x/1/", {"Authorization": TOKEN}),
+                 RuntimeError, *seen, "netbox.example.invalid")
+        wiki = load("wiki_admin_t", "scripts/wiki-admin.py")
+        site = wiki.Wiki("https://wiki.example.invalid")
+        site.opener = http_json.opener("same-origin", cookies=True, handlers=[TrailingSlash(code)])
+        ends(lambda: site.send("POST", "/_api/x", {}), wiki.Stop, *seen, "wiki.example.invalid")
+        # the callers that already turned any connection failure into their own error
+        garage = load("garage_buckets_t", "scripts/garage-buckets.py")
+        with mock.patch.object(http_json, "_DEFAULT", http_json.opener(handlers=[TrailingSlash(code)])):
+            ends(lambda: garage.Admin("https://garage.example.invalid", TOKEN).call("CreateKey", body={}),
+                 garage.GarageError, *seen)
+        forgejo = load("forgejo_external_wiki_t", "scripts/forgejo-external-wiki.py")
+        api = forgejo.Forgejo("https://forge.example.invalid", TOKEN)
+        api.opener = http_json.opener("same-origin", handlers=[TrailingSlash(code)])
+        ends(lambda: api.call("PATCH", "/repos/o/r", {}), forgejo.ForgejoError, *seen)
+
+
 def main():
     test_redirect_rule()
     test_request()
     test_redact()
+    test_callers_end_a_refused_write()
     print("PASS: http-json (the redirect rule: a relative target followed on its origin, another host, port or scheme "
           "and https to http refused with or without a credential, writes never followed, 'never' answers the 3xx; "
           "requests, error statuses as answers, bounded bodies; redaction in every JSON form)")

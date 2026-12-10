@@ -49,7 +49,10 @@ def die(message):
 
 
 def call(method, path, token=None, body=None, expect=(200, 201)):
-    answer = http_json.request(method, f"{URL}/api{path}", body=body, auth=f"Bearer {token}" if token else None)
+    try:
+        answer = http_json.request(method, f"{URL}/api{path}", body=body, auth=f"Bearer {token}" if token else None)
+    except http_json.RedirectRefused as error:
+        die(f"{method} {path}: {error.reason}")
     if expect is not None and answer.status not in expect:
         # Windmill's error bodies are short messages; they do not echo the request.
         die(f"{method} {path}: HTTP {answer.status} {answer.text[:300]}")

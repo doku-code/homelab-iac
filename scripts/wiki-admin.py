@@ -129,7 +129,10 @@ class Wiki:
         return self.send(method, path, body, expect)
 
     def send(self, method, path, body=None, expect=(200,)):
-        reply = http_json.request(method, self.base + path, body=body, via=self.opener, timeout=120)
+        try:
+            reply = http_json.request(method, self.base + path, body=body, via=self.opener, timeout=120)
+        except http_json.RedirectRefused as error:
+            raise Stop(f"{method} {path.split('?')[0]}: {error.reason}") from None
         status, text = reply.status, reply.text
         answer = reply.json(invalid="none")
         if status not in expect:

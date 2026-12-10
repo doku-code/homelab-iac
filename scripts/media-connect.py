@@ -75,8 +75,11 @@ def changed(message):
 
 
 def call(method, url, body=None, headers=None, opener=None, expect=(200, 201, 202, 204), form=False):
-    answer = http_json.request(method, url, body=None if form else body, form=body if form else None, headers=headers,
-                               via=opener, accept=None)
+    try:
+        answer = http_json.request(method, url, body=None if form else body, form=body if form else None,
+                                   headers=headers, via=opener, accept=None)
+    except http_json.RedirectRefused as error:
+        raise Failed(f"{method} {url.split('?')[0]}: {error.reason}") from None
     status, text = answer.status, answer.text
     if status not in expect:
         raise Failed(f"{method} {url.split('?')[0]}: HTTP {status}: {redact(text)[:300]}")

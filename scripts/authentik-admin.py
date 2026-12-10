@@ -31,6 +31,8 @@ def die(message):
 def call(method, path, token, body=None, expect=(200, 201, 204)):
     try:
         answer = http_json.request(method, f"{URL}/api/v3{path}", body=body, auth=f"Bearer {token}")
+    except http_json.RedirectRefused as error:   # an answer, not a passing outage: the script's own failure
+        die(f"{method} {path}: {error.reason}")
     except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
         return None, str(error)
     if expect is not None and answer.status not in expect:
