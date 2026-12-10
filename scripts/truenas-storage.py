@@ -16,14 +16,15 @@ extended ACL, and a dataset that already holds files while its owner differs (ch
 behind: do that by hand). A dataset without `owner` is never touched.
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
-import importlib.util
 import os
 import re
 import sys
-import time
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import truenas_session  # noqa: E402 - the scripts' TrueNAS session and job wait (scripts/truenas_session.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 FILE = ROOT / "services/truenas/storage.yaml"
@@ -51,14 +52,8 @@ def die(message, code=1):
 
 
 def connect():
-    """The WebSocket client lives with the exporter, which must stay a single file (as in truenas-apps.py)."""
-    os.environ.setdefault("TRUENAS_VERIFY", "false")  # the certificate TrueNAS was installed with
-    spec = importlib.util.spec_from_file_location("truenas_exporter", ROOT / "services/observability/truenas-exporter.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    if not os.environ.get("TRUENAS_API_KEY"):
-        die("set TRUENAS_API_KEY in the environment (scripts/secrets.py run /truenas -- …)")
-    return module.connect()
+    """The exporter's WebSocket session (scripts/truenas_session.py); without TRUENAS_API_KEY: die."""
+    return truenas_session.connect(die)
 
 
 def size(value):
@@ -355,15 +350,8 @@ def plan(session, document):
 
 
 def wait(session, job, what):
-    """filesystem.setperm is a job: wait for its end (at most 10 minutes; one directory takes a moment)."""
-    for _ in range(120):
-        (state,) = session.call("core.get_jobs", [["id", "=", job]])
-        if state["state"] in ("SUCCESS", "FAILED", "ABORTED"):
-            if state["state"] != "SUCCESS":
-                raise RuntimeError(f"{what}: {state['state']}: {(state.get('error') or '')[:400]}")
-            return
-        time.sleep(5)
-    raise RuntimeError(f"{what}: still running after 10 minutes")
+    """filesystem.setperm is a job: wait for its end (at most 10 minutes; one directory takes a moment); RuntimeError."""
+    truenas_session.wait(session, job, what, 10)
 
 
 def cmd_plan(session, document):

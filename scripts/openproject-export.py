@@ -61,8 +61,7 @@ UNREACHABLE = 3
 _PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
 
 
-class Incomplete(RuntimeError):
-    """A collection could not be shown to be read whole: nothing is written."""
+Incomplete = op.Incomplete   # a collection could not be shown to be read whole: nothing is written
 
 
 class Refused(RuntimeError):
@@ -108,32 +107,9 @@ class Reader:
             self.count[term] += self.client.calls - before
 
     def whole(self, term: str, path: str, params: dict | None = None) -> list[dict]:
-        """Every element of a collection, page by page until `total`; Incomplete otherwise."""
-        out: list[dict] = []
-        total = None
-        offset = 1
-        while True:
-            page = self.get(term, path, dict(params or {}, pageSize=PAGE_SIZE, offset=offset)) or {}
-            elements = (page.get("_embedded") or {}).get("elements")
-            if not isinstance(elements, list) or not isinstance(page.get("total"), int):
-                raise Incomplete(f"{path}: an answer without its elements or its total")
-            if total is None:
-                total = page["total"]
-            elif page["total"] != total:
-                raise Incomplete(f"{path}: the total changed from {total} to {page['total']} during the run "
-                                 "(something changed in OpenProject: run again)")
-            out += elements
-            if len(out) >= total:
-                break
-            if not elements:
-                raise Incomplete(f"{path}: page {offset} is empty while {total - len(out)} element(s) remain")
-            offset += 1
-            if offset > MAX_PAGES:
-                raise Incomplete(f"{path}: more than {MAX_PAGES} pages")
-        ids = [e.get("id") for e in out]
-        if len(out) != total or len(set(ids)) != len(ids):
-            raise Incomplete(f"{path}: {len(out)} element(s) read, {len(set(ids))} distinct, the total says {total}")
-        return out
+        """Every element of a collection (openproject_api.whole); Incomplete otherwise."""
+        return op.whole(lambda page: self.get(term, path, dict(params or {}, **page)), path, page_size=PAGE_SIZE,
+                        max_pages=MAX_PAGES)
 
 
 def link_id(link) -> int | None:
@@ -151,15 +127,14 @@ def link_value(link, names: dict | None = None) -> dict | None:
 
 
 def identity(reader: Reader, config: dict, role: str) -> dict:
+    want = config["users"][role]["login"]
     before = reader.client.calls
     try:
-        me = op.identity(reader.client, admin=False, want=f"the {role}'s service account ({ROLES[role]})")
+        return op.identity(reader.client, admin=False, want=f"the {role}'s service account ({ROLES[role]})", login=want)
+    except op.WrongAccount as error:
+        raise Refused(f"users/me is {rd.shown(error.seen, rd.NAME_WIDTH)}, not the {role}'s account {want}") from None
     finally:
         reader.count["users/me"] += reader.client.calls - before
-    want = config["users"][role]["login"]
-    if me.get("login") != want:
-        raise Refused(f"users/me is {rd.shown(me.get('login') or '?', rd.NAME_WIDTH)}, not the {role}'s account {want}")
-    return me
 
 
 def hierarchy(config: dict) -> list[str]:
@@ -367,7 +342,7 @@ def main(argv: list[str] | None = None, client: op.Client | None = None, out=Non
         print(f"openproject-export: {error}", file=out)
         return 2
     try:
-        reader = Reader(client or op.from_environment(ROLES[args.role]))
+        reader = Reader(client or oc.client(ROLES[args.role]))
     except (op.OpenProjectError, op.NoToken) as error:
         print(f"openproject-export: {error}; nothing written", file=out)
         return 1

@@ -40,6 +40,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import openproject_api as op  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_web as web  # noqa: E402
 
@@ -208,33 +209,18 @@ def probe_token(var: str, login: str, transport=None) -> int:
 
 
 # -- reading helpers ----------------------------------------------------------------------------------------------
-def elements(answer) -> list[dict]:
-    return ((answer or {}).get("_embedded") or {}).get("elements") or []
-
-
 def collection(s: web.Session, step: str, path: str, filters: list | None = None) -> list[dict]:
-    """Every element, page by page, or Stop: the answer's `total` must be stated and met exactly (a server that caps
-    the page size, an empty page while elements remain, a total that moves or more elements than it are refused, so
-    nothing decides on a partial list)."""
-    out, offset, first = [], 1, None
-    while True:
-        params = {"pageSize": "200", "offset": str(offset)}
+    """Every element, page by page, or Stop: openproject_api.whole's rule (a stated total, stable and met exactly,
+    distinct ids, a bounded number of pages), so nothing decides on a partial list."""
+    def page(params):
         if filters is not None:
-            params["filters"] = json.dumps(filters, separators=(",", ":"))
-        answer = s.api(step, "GET", f"{path}?{urllib.parse.urlencode(params)}") or {}
-        page = elements(answer)
-        out += page
-        total = answer.get("total")
-        if not isinstance(total, int) or isinstance(total, bool):
-            raise Stop(f"{step}: GET {path}: the answer states no total; a partial list is not used")
-        first = total if first is None else first
-        if total != first:
-            raise Stop(f"{step}: GET {path}: the total changed from {first} to {total} while reading; run again")
-        if len(out) >= total or not page:
-            if len(out) != total:
-                raise Stop(f"{step}: GET {path}: read {len(out)} of {total} element(s); a partial list is not used")
-            return out
-        offset += 1
+            params = dict(params, filters=json.dumps(filters, separators=(",", ":")))
+        return s.api(step, "GET", f"{path}?{urllib.parse.urlencode(params)}")
+
+    try:
+        return op.whole(page, f"{step}: GET {path}", page_size=200, max_pages=1000)
+    except op.Incomplete as error:
+        raise Stop(f"{error}; a partial list is not used") from None
 
 
 def checked_matrix(page: web.Page, step: str = "workflow: matrix", path: str = "",

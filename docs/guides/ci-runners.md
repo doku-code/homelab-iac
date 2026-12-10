@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-09
+updated: 2026-12-10
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
 source_paths: [ansible/playbooks/configure-ci-runner.yml, scripts/ci-collector.py, services/forgejo/ci-collector, ansible/roles/forgejo_runner, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
@@ -596,7 +596,9 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   failure rates over any window, from fewer series and without cumulative counters to rebuild after the state is
   lost. `.local/ci-collector/report.json` holds the last run's outcome per repository (`missing` for a 404, `error`,
   runs counted, re-runs, runs left for the next pass, unknown status words, runs abandoned, job times missing or
-  dropped).
+  dropped). The report, the state and the baseline are written whole through a private temporary name, mode 0600
+  (`scripts/local_state.py`): their one reader is the account that runs the collector (the operator's user timer,
+  `make ci-collector`); the metrics leave by the push, nothing reads or scrapes these files.
 - **State and progress.** `.local/ci-collector/state.json`: per repository the highest run id processed, the runs in
   progress and the end time of the recent runs counted, and the last gate report read. It advances only after
   VictoriaMetrics accepted the push, so a failed push is retried whole. At most `runs_per_pass` (35) runs per

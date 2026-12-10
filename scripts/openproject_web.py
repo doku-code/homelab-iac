@@ -25,6 +25,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import http_json  # the scripts' redirect rule (scripts/http_json.py)
+
 TIMEOUT = 30
 MAX_REDIRECTS = 5
 _URL = re.compile(r"^(https://[A-Za-z0-9.-]+|http://127\.0\.0\.1)(:[0-9]{1,5})?$")
@@ -62,12 +64,8 @@ def redact(text: str) -> str:
     return _TOKENISH.sub("…", text)
 
 
-class _Redirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # never follow: the session does it itself
-        return None
-
-
-_OPENER = urllib.request.build_opener(_Redirect)
+# Never follow (scripts/http_json.py): the session follows each hop itself.
+_OPENER = http_json.opener("never")
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):

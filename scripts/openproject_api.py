@@ -5,14 +5,15 @@ docs/api/apiv3/openapi-spec.yml and paths/*.yml; the parts the tests rely on are
 tests/fixtures/openproject/api-v3-reduced.yml). Standard library only: `requests` is not a declared dependency of
 this repository (only a transitive one of the controller's packages), and urllib is enough for JSON over HTTPS.
 
-- Identity: each tool names the environment variable of its own token. OPENPROJECT_ADMIN_TOKEN (the
-  administrator, for openproject-structure.py only: users, projects, memberships) and OPENPROJECT_MIGRATION_TOKEN (a
-  non-administrator service account with the DokuLab Migration role, for the retired openproject-migrate.py). The token is read
-  from the environment only (never an argument, never printed, never in an error) and sent as HTTP basic
-  authentication with the literal user `apikey` (the documented form, `UserBasicAuth`).
+- Identity: each tool names the environment variable of its own token; which variables a tool may use is the
+  caller's policy (openproject_config.TOKEN_ENVS), the client only checks the name's form. The token is read from
+  the environment only (never an argument, never printed, never in an error) and sent as HTTP basic authentication
+  with the literal user `apikey` (the documented form, `UserBasicAuth`). `identity` checks users/me against the
+  account the caller names.
+- Whole collections: `whole(get, label)` reads every page or raises Incomplete (the one completeness rule).
 - Transport: OPENPROJECT_URL names the instance, https://host[:port] only (plain http only to 127.0.0.1, for a local
-  test). Redirects: never followed for a request other than GET (refused with the status and the target host); on a
-  GET, the Authorization header is dropped when the scheme, host or port changes, and a redirect to http is refused.
+  test). Redirects (scripts/http_json.py): never followed for a request other than GET or HEAD, nor to another
+  scheme, host or port (refused with the status and the target host).
 - Collections (HAL `_embedded.elements`): `pages()` follows `pageSize` and `offset` (OpenProject's offset is the
   1-based page number, not an element index) until `total` elements were read; `filters` are sent as the JSON the
   API documents (`[{"status": {"operator": "o", "values": []}}]`).
@@ -45,11 +46,9 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Iterator
 
+import http_json  # the scripts' redirect rule (scripts/http_json.py)
+
 API = "/api/v3"
-ADMIN_TOKEN_ENV = "OPENPROJECT_ADMIN_TOKEN"
-MIGRATION_TOKEN_ENV = "OPENPROJECT_MIGRATION_TOKEN"
-# The role accounts of the permission table (scripts/openproject_checks.py): non-administrators, like the migration's.
-ROLE_TOKEN_ENVS = ("OPENPROJECT_LEAD_TOKEN", "OPENPROJECT_WORKER_TOKEN", "OPENPROJECT_READER_TOKEN")
 URL_ENV = "OPENPROJECT_URL"
 TIMEOUT = 30
 RETRIES = 4
@@ -58,6 +57,7 @@ BACKOFF = 1.0
 MAX_BACKOFF = 30.0
 PAGE_SIZE = 100
 CONFLICT = "urn:openproject-org:api:v3:errors:UpdateConflict"
+_TOKEN_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _URL = re.compile(r"^(https://[A-Za-z0-9.-]+|http://127\.0\.0\.1)(:[0-9]{1,5})?$")
 
 Transport = Callable[[str, str, dict, "bytes | None", float], "tuple[int, dict, bytes]"]
@@ -92,39 +92,13 @@ class NoToken(RuntimeError):
     pass
 
 
-class RedirectRefused(urllib.error.URLError):
-    def __init__(self, code: int, target: str):
-        super().__init__(f"redirect {code} to {target} refused")
-        self.code, self.target = code, target
+RedirectRefused = http_json.RedirectRefused   # code, target: the status and the host it named
 
 
-def _origin(url: str) -> tuple[str, str, int | None]:
-    parts = urllib.parse.urlsplit(url)
-    return parts.scheme, (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme)
-
-
-class SafeRedirects(urllib.request.HTTPRedirectHandler):
-    """Redirects: only for GET, never to http from https, and without the Authorization header as soon as the
-    scheme, host or port changes (an attachment download may be redirected to the object store)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        host = urllib.parse.urlsplit(target).hostname or "?"
-        if req.get_method() != "GET":
-            raise RedirectRefused(code, host)
-        old, new_origin = _origin(req.full_url), _origin(target)
-        if old[0] == "https" and new_origin[0] != "https":
-            raise RedirectRefused(code, host)
-        new = super().redirect_request(req, fp, code, msg, headers, target)
-        if new is not None and new_origin != old:
-            for key in [k for k in new.headers if k.lower() == "authorization"]:
-                del new.headers[key]
-            for key in [k for k in new.unredirected_hdrs if k.lower() == "authorization"]:
-                del new.unredirected_hdrs[key]
-        return new
-
-
-_OPENER = urllib.request.build_opener(SafeRedirects)
+# The scripts' redirect rule (scripts/http_json.py): only a GET or HEAD, only within its origin. A GET redirected to
+# another origin is refused: the client before #362 followed it without the token, for attachment downloads that the
+# object store serves; a future download gets its own explicit path for that, not a private redirect handler here.
+_OPENER = http_json.opener("same-origin")
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):
@@ -224,8 +198,8 @@ class Client:
         base = (base_url or os.environ.get(URL_ENV) or "").rstrip("/")
         if not _URL.match(base):
             raise OpenProjectError("CONFIG", URL_ENV, None, detail="OPENPROJECT_URL must be https://host[:port]")
-        if token_env not in (ADMIN_TOKEN_ENV, MIGRATION_TOKEN_ENV, *ROLE_TOKEN_ENVS):
-            raise OpenProjectError("CONFIG", "token", None, detail=f"unknown token variable {token_env!r}")
+        if not isinstance(token_env, str) or not _TOKEN_NAME.match(token_env):
+            raise OpenProjectError("CONFIG", "token", None, detail="the token variable must be an environment variable name")
         self.token_env = token_env
         self.base = base
         # `token` is for the tests' fake only; scripts never pass one (the environment is the only source).
@@ -359,16 +333,67 @@ class Client:
         raise OpenProjectError("PATCH", path, 409, CONFLICT, detail="lock retries exhausted")  # pragma: no cover
 
 
-def from_environment(token_env: str, **kwargs) -> Client:
-    return Client(token_env=token_env, **kwargs)
+class Incomplete(RuntimeError):
+    """A collection that `whole` could not read completely. `kind` says why (shape, total, short, bound, count);
+    `partial` holds what was read, for a caller that reports it as such (never one that acts on it)."""
+
+    def __init__(self, message: str, kind: str, partial: list):
+        super().__init__(message)
+        self.kind, self.partial = kind, partial
 
 
-def identity(client: Client, *, admin: bool, want: str | None = None) -> dict:
-    """users/me, refused unless the account is (admin=True) or is not (admin=False) an administrator. `want` names the
-    account the refusal asks for (default: the administrator, or the migration's account)."""
+def whole(get: Callable[[dict], dict | None], label: str, *, page_size: int = PAGE_SIZE, max_pages: int = 1000,
+          collection_of: Callable[[dict], dict] = lambda answer: answer) -> list[dict]:
+    """Every element of a HAL collection, or Incomplete: the one completeness rule of the tools.
+
+    `get(params)` reads one page (`params` holds pageSize and offset, the 1-based page number; the caller adds its
+    filters and keeps its own client: an API client, a counting reader, the web session's API). `collection_of` finds
+    the collection in an answer (a saved query nests it under `_embedded.results`). Every page must state its elements
+    and an integer `total`; the total must not change during the read; a page shorter than asked while elements remain
+    ends the read (a server that caps the page size, or an empty page); more than `max_pages` pages ends it; and the
+    elements read must be exactly `total`, with distinct ids. `label` starts every message."""
+    out: list[dict] = []
+    total = None
+    for offset in range(1, max_pages + 1):
+        collection = collection_of(get({"pageSize": page_size, "offset": offset}) or {}) or {}
+        elements = (collection.get("_embedded") or {}).get("elements")
+        page_total = collection.get("total")
+        if not isinstance(elements, list) or not isinstance(page_total, int) or isinstance(page_total, bool):
+            raise Incomplete(f"{label}: an answer without its elements or its total", "shape", out)
+        if total is None:
+            total = page_total
+        elif page_total != total:
+            raise Incomplete(f"{label}: the total changed from {total} to {page_total} during the run "
+                             "(something changed in OpenProject: run again)", "total", out)
+        out += elements
+        if len(out) >= total:
+            break
+        if len(elements) < page_size:
+            raise Incomplete(f"{label}: a page of {len(elements)} where {page_size} were asked, {len(out)} of {total} "
+                             "read", "short", out)
+    else:
+        raise Incomplete(f"{label}: more than {max_pages} pages of {page_size}", "bound", out)
+    ids = [e.get("id") if isinstance(e, dict) else None for e in out]   # elements without an id count as repeats
+    if len(out) != total or len(set(ids)) != len(ids):
+        raise Incomplete(f"{label}: {len(out)} element(s) read, {len(set(ids))} distinct, the total says {total}",
+                         "count", out)
+    return out
+
+
+def identity(client: Client, *, admin: bool, want: str, login: str | None = None) -> dict:
+    """users/me, refused unless the account is (admin=True) or is not (admin=False) an administrator and, with `login`,
+    unless its login is that one (an account reads its own login). `want` names the account the refusal asks for."""
     me = client.get("users/me") or {}
     if bool(me.get("admin")) != admin:
-        want = want or ("the administrator token (OPENPROJECT_ADMIN_TOKEN)" if admin else
-                        "a non-administrator service account (OPENPROJECT_MIGRATION_TOKEN, role DokuLab Migration)")
         raise OpenProjectError("GET", f"{API}/users/me", 200, detail=f"{me.get('login') or '?'}: this tool runs with {want}")
+    if login is not None and me.get("login") != login:
+        raise WrongAccount(me.get("login") or "?", login, want)
     return me
+
+
+class WrongAccount(RuntimeError):
+    """users/me is not the login the tool runs as; `seen` is the server's text (untrusted: the caller shortens it)."""
+
+    def __init__(self, seen: str, login: str, want: str):
+        super().__init__(f"users/me is {seen}, not {login} ({want})")
+        self.seen, self.login, self.want = seen, login, want

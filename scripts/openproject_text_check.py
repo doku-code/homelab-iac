@@ -287,7 +287,7 @@ def run(client: op.Client, config: dict, prefix: str | None, out, entries: list[
     (tests/fixtures/openproject/rendered-<version>.json). `openproject` is `version` as given, absent without it."""
     identifier = scratch_project(config, prefix)
     dump = _dump_path(dump)
-    op.identity(client, admin=False)
+    op.identity(client, admin=False, want=f"the lead's non-administrator service account ({TOKEN_ENV})")
     entries = expanded(entries if entries is not None else load())
     records: list[dict] = []
     state = {"work_package": None, "complete": False}

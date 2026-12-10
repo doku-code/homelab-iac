@@ -1075,9 +1075,9 @@ for location, label in (("https://elsewhere.example.invalid/x", "another host"),
 t = Recorder([(302, [("Location", "https://elsewhere.example.invalid/api/v3/users/me")], b"")])
 check(web.token_login(URL, "SENTINELAPITOKENREDIRECT0123456789abcdef0123", transport=t) is None and len(t.calls) == 1,
       "token_login does not follow a redirect (its Authorization header stays on the origin)")
-check(web._Redirect().redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example.invalid/") is None
-      and any(isinstance(h, web._Redirect) for h in web._OPENER.handlers),
-      "the urllib transport's opener never follows a redirect itself")
+check([h.policy for h in web._OPENER.handlers if isinstance(h, web.http_json.Redirects)] == ["never"]
+      and web.http_json.Redirects("never").redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example.invalid/") is None,
+      "the urllib transport's opener never follows a redirect itself (scripts/http_json.py)")
 
 # a validation message quoting a secret has it blanked, whatever the secret looks like
 r = Run()

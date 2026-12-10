@@ -26,6 +26,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' redirect rule (scripts/http_json.py)
 
 DEFAULT_URL = "https://s3.doku-lab.net"
 DEFAULT_REGION = "garage"
@@ -63,22 +67,16 @@ def authorization(method, host, path, query, headers, payload_hash, access_key, 
     return f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed}, Signature={signature}"
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A 3xx is an answer, never followed: urllib would resend the signed headers (Authorization, x-amz-date,
-    x-amz-content-sha256) to whatever host the Location names, a signature replayable there for about 15 minutes."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 # Extra urllib handlers for every client (the tests answer from an in-process fake through one; empty otherwise).
 HANDLERS = []
 
 
 def opener():
-    # ProxyHandler({}): no proxy from the environment (http_proxy and the like): the signed requests, plain http to the
-    # port-forward included, go to the address named and nowhere else.
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect, *HANDLERS)
+    # Redirects "never" (scripts/http_json.py): a 3xx is an answer, never followed: urllib would resend the signed
+    # headers (Authorization, x-amz-date, x-amz-content-sha256) to whatever host the Location names, a signature
+    # replayable there for about 15 minutes. proxies=False: no proxy from the environment (http_proxy and the like):
+    # the signed requests, plain http to the port-forward included, go to the address named and nowhere else.
+    return http_json.opener("never", proxies=False, handlers=HANDLERS)
 
 
 class S3Error(Exception):

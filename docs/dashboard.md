@@ -245,7 +245,7 @@ gantt
 - `make headlamp-check` — headlamp-check
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
 - `docker-compose -f services/monitoring/compose.yml config --quiet` — compose-config
-- `for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients ci-collector tempdirs lead-cleanup workstation-agent os-patching versions access run-preflight; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export log-redaction windmill-netbox netbox-equivalence shared-clients local-state http-json truenas-session ci-collector tempdirs lead-cleanup workstation-agent os-patching versions access run-preflight; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ## Needs attention
 

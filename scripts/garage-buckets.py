@@ -21,10 +21,12 @@ import subprocess
 import sys
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "services/garage/buckets.yaml"
@@ -54,21 +56,16 @@ class Admin:
 
     def call(self, endpoint, query=None, body=None):
         url = f"{self.url}/v2/{endpoint}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(url, data=data, method="GET" if body is None else "POST",
-                                         headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                text = response.read()
-        except urllib.error.HTTPError as error:
-            try:
-                detail = json.loads(error.read() or b"{}")
-            except ValueError:
-                detail = {}
-            raise GarageError(f"{endpoint}: HTTP {error.code} {detail.get('code', '')}: {detail.get('message', error.reason)}") from None
+            answer = http_json.request("GET" if body is None else "POST", url, body=body, auth=f"Bearer {self.token}",
+                                       accept=None, timeout=self.timeout, headers={"Content-Type": "application/json"})
         except urllib.error.URLError as error:
             raise GarageError(f"{endpoint}: {error.reason}") from None
-        return json.loads(text) if text.strip() else {}
+        if answer.status >= 400:
+            detail = answer.json(empty={}, invalid="none")
+            detail = detail if isinstance(detail, dict) else {}
+            raise GarageError(f"{endpoint}: HTTP {answer.status} {detail.get('code', '')}: {detail.get('message', answer.reason)}")
+        return answer.json(empty={}, invalid="raise")
 
 
 def load(path=CONFIG):

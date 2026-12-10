@@ -23,16 +23,17 @@ repositories), is sent as a header, never in a URL, and is never printed. plan w
 (https; no environment variable replaces it); the header is never copied onto a redirect, and a redirect to another
 origin is refused.
 """
-import json
 import os
 import re
 import sys
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "services/forgejo/external-wiki.yaml"
@@ -61,19 +62,10 @@ def origin(url):
     return (parts.scheme.lower(), (parts.hostname or "").lower(), port or {"https": 443, "http": 80}.get(parts.scheme.lower()))
 
 
-class SameOrigin(urllib.request.HTTPRedirectHandler):
-    """Follows a redirect only within the origin of the request; anything else is refused. The token is an
-    unredirected header, so urllib does not copy it onto the redirected request in any case."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        if origin(target) != origin(req.full_url):
-            raise ForgejoError(f"redirect {code} to another origin refused: {origin(target)[1] or target}")
-        return super().redirect_request(req, fp, code, msg, headers, target)
-
-
 def opener():
-    return urllib.request.build_opener(SameOrigin())
+    """The scripts' redirect rule (scripts/http_json.py): a GET follows a redirect within its origin only; the token is
+    an unredirected header, so urllib does not copy it onto the redirected request in any case."""
+    return http_json.opener("same-origin")
 
 
 class Forgejo:
@@ -85,23 +77,16 @@ class Forgejo:
 
     def call(self, method, path, body=None):
         """(status, decoded JSON or None). An HTTP error is a status, not an exception; a network error raises."""
-        request = urllib.request.Request(f"{self.url}/api/v1{path}", method=method,
-                                         data=None if body is None else json.dumps(body).encode())
-        request.add_header("Accept", "application/json")
-        request.add_header("User-Agent", "homelab-iac forgejo-external-wiki")  # proxies refuse urllib's default agent
-        if body is not None:
-            request.add_header("Content-Type", "application/json")
-        if self.token:
-            request.add_unredirected_header("Authorization", f"token {self.token}")
         self.opener = self.opener or opener()
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
-                text = response.read().decode("utf-8", "replace")
-                return response.status, (json.loads(text) if text.strip() else None)
-        except urllib.error.HTTPError as error:
-            return error.code, None
+            answer = http_json.request(method, f"{self.url}/api/v1{path}", body=body, via=self.opener,
+                                       auth=f"token {self.token}" if self.token else None, timeout=self.timeout,
+                                       headers={"User-Agent": "homelab-iac forgejo-external-wiki"})  # proxies refuse urllib's
         except (urllib.error.URLError, OSError) as error:
             raise ForgejoError(f"{method} {path}: {getattr(error, 'reason', error)}") from None
+        if answer.status >= 400:
+            return answer.status, None
+        return answer.status, answer.json(invalid="raise")
 
 
 def load(path=CONFIG):

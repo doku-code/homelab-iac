@@ -18,13 +18,14 @@ nothing ("changed: " lines say what was written). No credential is ever printed.
 What it never does: add an indexer, add a movie or a series, import the existing library ("library import"),
 delete a file (every removal passes deleteFiles=false), or change anything in the NAS's qBittorrent.
 """
-import http.cookiejar
 import json
 import os
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client, redirect rule and redaction (scripts/http_json.py)
 
 ADMIN = os.environ["MEDIA_ADMIN_USER"]
 PASSWORD = os.environ["MEDIA_ADMIN_PASSWORD"]
@@ -66,9 +67,7 @@ class Failed(Exception):
 
 
 def redact(text):
-    for secret in SECRETS:
-        text = text.replace(secret, "***")
-    return text
+    return http_json.redact(text, SECRETS)
 
 
 def changed(message):
@@ -76,23 +75,15 @@ def changed(message):
 
 
 def call(method, url, body=None, headers=None, opener=None, expect=(200, 201, 202, 204), form=False):
-    data = None
-    headers = dict(headers or {})
-    if body is not None:
-        data = urllib.parse.urlencode(body).encode() if form else json.dumps(body).encode()
-        headers.setdefault("Content-Type", "application/x-www-form-urlencoded" if form else "application/json")
-    request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with (opener.open(request, timeout=60) if opener else urllib.request.urlopen(request, timeout=60)) as response:
-            status, text = response.status, response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as error:
-        status, text = error.code, error.read().decode("utf-8", "replace")
+        answer = http_json.request(method, url, body=None if form else body, form=body if form else None,
+                                   headers=headers, via=opener, accept=None)
+    except http_json.RedirectRefused as error:
+        raise Failed(f"{method} {url.split('?')[0]}: {error.reason}") from None
+    status, text = answer.status, answer.text
     if status not in expect:
         raise Failed(f"{method} {url.split('?')[0]}: HTTP {status}: {redact(text)[:300]}")
-    try:
-        return json.loads(text) if text.strip() else None
-    except ValueError:
-        return text
+    return answer.json()
 
 
 # ── Servarr tools ─────────────────────────────────────────────────────────────────────────────────────────
@@ -285,7 +276,7 @@ def seerr_setup():
     """First sign-in with Jellyfin's administrator: Seerr then knows Jellyfin and has its own administrator."""
     if seerr("GET", "settings/public")["initialized"]:
         return
-    session = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    session = http_json.opener("same-origin", cookies=True)
     first = {"username": ADMIN, "password": PASSWORD, "hostname": "jellyfin", "port": 8096, "useSsl": False, "urlBase": "",
              "email": f"{ADMIN}@doku-lab.net", "serverType": 2}
     try:

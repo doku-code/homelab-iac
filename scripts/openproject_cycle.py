@@ -69,14 +69,11 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import json
-import os
 import re
-import tempfile
-import time
 from pathlib import Path
 
+import local_state
 import openproject_api as op
 import openproject_ready as rd
 import openproject_text as opt
@@ -327,25 +324,11 @@ def load_state(path: Path, notes: list) -> dict:
 
 
 def save_state(path: Path, state: dict, notes: list):
-    """Written through a temporary file of its own, then renamed; a failure is a note, never a traceback."""
-    tmp = None
+    """Written whole or not at all (local_state.write_json_atomic); a failure is a note, never a traceback."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
-                                         suffix=".tmp", delete=False) as handle:
-            tmp = handle.name
-            json.dump({"format": STATE_FORMAT, "work_packages": state}, handle, indent=1, sort_keys=True)
-            handle.write("\n")
-        os.replace(tmp, path)
-        tmp = None
+        local_state.write_json_atomic(path, {"format": STATE_FORMAT, "work_packages": state})
     except OSError as error:
         notes.append(f"state {path.name}: not saved ({type(error).__name__}); the next cycle may show activities again")
-    finally:
-        if tmp:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
 
 
 def reconcile(found: list[dict], entry: dict | None, line: dict | None, me_id: int, unread_activities: set):
@@ -639,26 +622,18 @@ def _locked():
     """One assign or release at a time on this workstation: an exclusive lock on STATE_DIR/assign.lock for the whole
     command; a second one waits LOCK_WAIT seconds, then is refused before anything is written."""
     path = STATE_DIR / LOCK_NAME
+    lock = local_state.Lock(path)
     try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        handle = open(path, "a", encoding="utf-8")
+        held = lock.acquire(LOCK_WAIT)
     except OSError as error:
         raise Refused(f"the lock file {path} cannot be opened ({error.strerror}); nothing written") from None
-    with handle:
-        deadline = time.monotonic() + LOCK_WAIT
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise Refused(f"another make openproject-assign or -release holds {path} (waited {LOCK_WAIT:g} s): "
-                                  "run this one again when it has finished; nothing written") from None
-                time.sleep(0.1)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    if not held:
+        raise Refused(f"another make openproject-assign or -release holds {path} (waited {LOCK_WAIT:g} s): "
+                      "run this one again when it has finished; nothing written")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _concurrent(client: op.Client, wid: int, me_id: int, mine) -> str | None:

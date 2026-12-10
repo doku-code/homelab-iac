@@ -63,7 +63,7 @@ ops = load("openproject_structure", ROOT / "scripts/openproject-structure.py")
 
 def client(fake, **kwargs):
     kwargs.setdefault("sleep", lambda s: None)
-    return text_guard.GuardedClient(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, **kwargs)
+    return text_guard.GuardedClient(URL, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token=TOKEN, **kwargs)
 
 
 def run(fake, *argv):
@@ -322,7 +322,7 @@ def test_client():
     # 503 twice then success; the waits grow and are bounded
     waits = []
     fake.fail("GET", "/statuses$", 503, 2)
-    c = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN, sleep=waits.append)
+    c = op.Client(URL, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token=TOKEN, sleep=waits.append)
     assert c.collection("statuses") == []
     assert waits == [1.0, 2.0]
     # 429 with Retry-After honoured up to the cap
@@ -334,7 +334,7 @@ def test_client():
             return 429, {"Retry-After": "999"}, b""
         return fake(method, url, headers, body, timeout)
     waits.clear()
-    assert op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=limited, token=TOKEN, sleep=waits.append, timeout=7).collection("types") == []
+    assert op.Client(URL, token_env=oc.TOKEN_ENVS["admin"], transport=limited, token=TOKEN, sleep=waits.append, timeout=7).collection("types") == []
     assert waits == [op.MAX_BACKOFF] and calls[0] == 7
     # persistent 5xx: refused after the bounded retries, one line, no body
     fake.fail("POST", "/labels$", 502, 99)
@@ -375,12 +375,14 @@ def test_client():
 
 
 def test_redirects_and_urls(fake=None):
-    """Redirects: refused for anything but GET; on GET the Authorization header goes only to the same scheme, host and
-    port; never from https to http. URLs: https only (http only to 127.0.0.1). Tokens: one variable per identity."""
+    """Redirects (scripts/http_json.py): refused for anything but GET or HEAD, and for a change of scheme, host or port
+    (https to http among them); a relative target stays on the origin. URLs: https only (http only to 127.0.0.1).
+    Tokens: one variable per identity."""
     import urllib.request
 
     fake = fake or fake_openproject.Fake(token=TOKEN)
-    handler = op.SafeRedirects()
+    (handler,) = [h for h in op._OPENER.handlers if isinstance(h, op.http_json.Redirects)]
+    assert handler.policy == "same-origin"
 
     def follow(method, target, code=302, url="https://a.example.invalid/x"):
         request = urllib.request.Request(url, headers={"Authorization": "Basic x"}, method=method)
@@ -391,8 +393,12 @@ def test_redirects_and_urls(fake=None):
 
     assert auth(follow("GET", "https://a.example.invalid/z")) == ["Basic x"], "same origin keeps it"
     assert auth(follow("GET", "/relative")) == ["Basic x"]
-    assert auth(follow("GET", "https://b.example.invalid/y")) == [], "another host drops it"
-    assert auth(follow("GET", "https://a.example.invalid:8443/y")) == [], "another port drops it"
+    for elsewhere in ("https://b.example.invalid/y", "https://a.example.invalid:8443/y"):
+        try:
+            follow("GET", elsewhere)
+            raise AssertionError(f"a GET redirect to {elsewhere} is refused, not followed without its credential")
+        except op.RedirectRefused as error:
+            assert error.code == 302 and error.target in ("b.example.invalid", "a.example.invalid")
     for method in ("POST", "PATCH", "DELETE"):
         for code in (301, 302, 303, 307, 308):
             try:
@@ -423,23 +429,30 @@ def test_redirects_and_urls(fake=None):
                     ("http://127.0.0.1:8080", True), ("http://openproject.example.invalid", False),
                     ("http://localhost:8080", False), ("https://x.invalid/path", False), ("ftp://x.invalid", False)):
         try:
-            op.Client(url, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token=TOKEN)
+            op.Client(url, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token=TOKEN)
             assert ok, url
         except op.OpenProjectError:
             assert not ok, url
     try:
-        op.Client(URL, token_env="OPENPROJECT_API_TOKEN", transport=fake, token=TOKEN)
-        raise AssertionError("only the two named token variables")
-    except op.OpenProjectError:
-        pass
+        oc.client("OPENPROJECT_API_TOKEN", base_url=URL, transport=fake, token=TOKEN)
+        raise AssertionError("only the token variables of openproject_config.TOKEN_ENVS")
+    except op.OpenProjectError as error:
+        assert "unknown token variable 'OPENPROJECT_API_TOKEN'" in str(error), error
+    for name in ("openproject_token", "OPENPROJECT TOKEN", "", "1TOKEN"):
+        try:
+            op.Client(URL, token_env=name, transport=fake, token=TOKEN)
+            raise AssertionError(f"not an environment variable name: {name!r}")
+        except op.OpenProjectError:
+            pass
+    assert not hasattr(op, "MIGRATION_TOKEN_ENV") and not hasattr(op, "ADMIN_TOKEN_ENV"), "the client holds no account policy"
     env = dict(os.environ)
     try:
-        for name in (op.ADMIN_TOKEN_ENV, op.MIGRATION_TOKEN_ENV):
+        for name in oc.TOKEN_ENVS.values():
             os.environ.pop(name, None)
-        os.environ[op.MIGRATION_TOKEN_ENV] = TOKEN
+        os.environ[oc.TOKEN_ENVS["worker"]] = TOKEN
         try:
-            op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake)
-            raise AssertionError("the migration token never stands in for the administrator's")
+            oc.client(oc.TOKEN_ENVS["admin"], base_url=URL, transport=fake)
+            raise AssertionError("the worker's token never stands in for the administrator's")
         except op.NoToken as error:
             assert str(error) == "OPENPROJECT_ADMIN_TOKEN is not set"
     finally:
@@ -447,7 +460,7 @@ def test_redirects_and_urls(fake=None):
         os.environ.update(env)
     # the structure tool refuses a non-administrator; the identity check names the variable to use
     fake.token_for("PLACEHOLDER-WORKER-TOKEN", "dokulab-worker")
-    worker = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token="PLACEHOLDER-WORKER-TOKEN")
+    worker = op.Client(URL, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token="PLACEHOLDER-WORKER-TOKEN")
     out = io.StringIO()
     assert ops.main(["plan"], client=worker, out=out) == 1
     assert "dokulab-worker: this tool runs with the administrator token (OPENPROJECT_ADMIN_TOKEN)" in out.getvalue()
@@ -1107,7 +1120,7 @@ def test_permission_table():
     assert reads and len(reads) == len(set(reads)), "each principal read once per plan"
     # the fake shows `admin` to an administrator caller only, as user_model.yml's condition says
     fake.token_for("PLACEHOLDER-READER-TOKEN-0123456789", "dokulab-reader")
-    reader = op.Client(URL, token_env=op.ADMIN_TOKEN_ENV, transport=fake, token="PLACEHOLDER-READER-TOKEN-0123456789")
+    reader = op.Client(URL, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token="PLACEHOLDER-READER-TOKEN-0123456789")
     assert "admin" not in reader.get("users/1") and admin.get("users/1")["admin"] is True
 
 
@@ -2934,8 +2947,100 @@ def test_cycle_operator():
     assert code == 0, text
 
 
+def test_whole_and_identity():
+    """openproject_api.whole: the one completeness rule of export, ready, admin and the dispatcher; identity(login=)."""
+    def pages(items, size, total=None, cap=None, totals=None, shape=None):
+        asked = []
+
+        def get(params):
+            asked.append(dict(params))
+            n = params["offset"]
+            assert params["pageSize"] == size, params
+            page = items[(n - 1) * size: n * size][: cap]
+            answer = {"_embedded": {"elements": page}, "total": len(items) if total is None else total}
+            if totals:
+                answer["total"] = totals[min(n, len(totals)) - 1]
+            return shape(answer) if shape else answer
+        return get, asked
+
+    items = [{"id": i} for i in range(1, 8)]
+    get, asked = pages(items, 3)
+    assert op.whole(get, "x", page_size=3) == items and [a["offset"] for a in asked] == [1, 2, 3]
+    assert op.whole(pages([], 3)[0], "x", page_size=3) == []
+    cases = (
+        (dict(cap=2), "short", "x: a page of 2 where 3 were asked, 2 of 7 read"),
+        (dict(totals=[7, 8]), "total", "x: the total changed from 7 to 8 during the run"),
+        (dict(total=9), "short", "x: a page of 1 where 3 were asked, 7 of 9 read"),
+        (dict(total=2), "count", "x: 3 element(s) read, 3 distinct, the total says 2"),
+        (dict(shape=lambda a: {"_embedded": a["_embedded"]}), "shape", "x: an answer without its elements or its total"),
+        (dict(shape=lambda a: dict(a, total=True)), "shape", "x: an answer without its elements or its total"),
+    )
+    for kwargs, kind, message in cases:
+        try:
+            op.whole(pages(items, 3, **kwargs)[0], "x", page_size=3)
+            raise AssertionError(kwargs)
+        except op.Incomplete as error:
+            assert error.kind == kind and str(error).startswith(message), (kwargs, kind, str(error))
+    try:
+        op.whole(pages(items, 3)[0], "x", page_size=3, max_pages=2)
+        raise AssertionError("bound")
+    except op.Incomplete as error:
+        assert error.kind == "bound" and len(error.partial) == 6 and str(error) == "x: more than 2 pages of 3", error
+    repeated = [{"id": 1}, {"id": 1}, {"id": 2}]
+    try:
+        op.whole(pages(repeated, 3)[0], "x", page_size=3)
+        raise AssertionError("repeated ids")
+    except op.Incomplete as error:
+        assert error.kind == "count" and "3 element(s) read, 2 distinct" in str(error), error
+    # ready and the cycle (openproject_ready._results): a total that moves is read once more from the first page; a
+    # second move, or any other refusal, is one problem (ready and the cycle exit 1) with what was read
+    import openproject_ready as rd
+
+    rows = [{"id": i} for i in range(1, rd.PAGE_SIZE + 3)]   # two pages
+    n = len(rows)
+
+    class Scripted:
+        def __init__(self, totals, cap=None):
+            self.totals, self.cap, self.calls = list(totals), cap, []
+
+        def get(self, path, params):
+            self.calls.append(params["offset"])
+            page = rows[(params["offset"] - 1) * rd.PAGE_SIZE: params["offset"] * rd.PAGE_SIZE][: self.cap]
+            return {"id": 5, "_embedded": {"results": {"_embedded": {"elements": page}, "total": self.totals.pop(0)}}}
+    for totals, cap, calls, problem in (([n, n], None, [1, 2], None),
+                                        ([n + 1, n, n, n], None, [1, 2, 1, 2], None),
+                                        ([n + 1, n, n + 1, n], None, [1, 2, 1, 2], "read twice, it moved both times"),
+                                        ([n], 3, [1], "a page of 3 where")):
+        scripted, problems = Scripted(totals, cap), []
+        elements, _, read = rd._results(scripted, 5, problems)
+        assert scripted.calls == calls and read == len(calls), (totals, scripted.calls)
+        if problem is None:
+            assert problems == [] and elements == rows, (totals, problems)
+        else:
+            assert len(problems) == 1 and problem in problems[0] and problems[0].endswith("the rest is not read"), problems
+            assert ("read twice" in problems[0]) == (cap is None), problems
+    nested = pages(items, 10, shape=lambda a: {"_embedded": {"results": a}})[0]
+    assert op.whole(nested, "q", page_size=10, collection_of=lambda q: q["_embedded"]["results"]) == items
+    # identity: administrator or not, then the login the caller names; the refusal carries the server's login apart
+    fake = fake_openproject.Fake(token=TOKEN)
+    client = op.Client(URL, token_env=oc.TOKEN_ENVS["admin"], transport=fake, token=TOKEN)
+    me = op.identity(client, admin=True, want="the administrator")
+    assert op.identity(client, admin=True, want="the administrator", login=me["login"])["login"] == me["login"]
+    try:
+        op.identity(client, admin=True, want="the administrator", login="someone-else")
+        raise AssertionError("another login")
+    except op.WrongAccount as error:
+        assert error.seen == me["login"] and error.login == "someone-else", error
+    try:
+        op.identity(client, admin=False, want="a non-administrator")
+        raise AssertionError("an administrator")
+    except op.OpenProjectError as error:
+        assert "this tool runs with a non-administrator" in str(error), error
+
+
 def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
+             test_whole_and_identity,
              test_administration_gate,
              test_apply_and_idempotence, test_foreign_objects, test_retries_then_refusal, test_cli_without_environment,
              test_checklist, test_permission_table, test_mcp_checks, test_text_check, test_rendered_fixture, test_ready,

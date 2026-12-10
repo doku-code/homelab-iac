@@ -97,26 +97,31 @@ def find_query(client: op.Client, name: str) -> dict:
 
 def _results(client: op.Client, query_id, problems: list) -> tuple[list[dict], dict, int]:
     """The query's work packages, page by page (`GET /queries/{id}` with pageSize and offset, a page number: read live
-    2026-12-07), the query itself (its columns name the task identifier's custom field) and the pages read. A page
-    shorter than asked while `total` says more remain is a problem: the rest is not read."""
-    elements, query, offset = [], {}, 1
-    while True:
-        query = client.get(f"queries/{query_id}", {"pageSize": PAGE_SIZE, "offset": offset}) or {}
-        results = (query.get("_embedded") or {}).get("results") or {}
-        page = (results.get("_embedded") or {}).get("elements") or []
-        elements += page
-        total = results.get("total")
-        more = isinstance(total, int) and len(elements) < total
-        if page and len(page) < PAGE_SIZE and more:
-            problems.append(f"query: a page of {len(page)} where {PAGE_SIZE} were asked, {len(elements)} of {total} "
-                            "read; the rest is not read")
-            return elements, query, offset
-        if not page or len(page) < PAGE_SIZE or not more:
-            return elements, query, offset
-        if offset >= MAX_PAGES:
-            problems.append(f"query: more than {MAX_PAGES} pages of {PAGE_SIZE}; the rest is not read")
-            return elements, query, offset
-        offset += 1
+    2026-12-07), the query itself (its columns name the task identifier's custom field) and the pages read. A total
+    that moves between pages (a work package changed meanwhile) is read once more from the first page; a page shorter
+    than asked while `total` says more remain, a total that moves again, or any other answer openproject_api.whole
+    refuses, is a problem: what was read is shown, marked incomplete, and the rest is not read (ready and the cycle
+    then exit 1, as for any problem)."""
+    last = {"query": {}, "pages": 0}
+
+    def get(params):
+        last["query"] = client.get(f"queries/{query_id}", params) or {}
+        last["pages"] += 1
+        return last["query"]
+
+    for attempt in (1, 2):
+        try:
+            elements = op.whole(get, "query", page_size=PAGE_SIZE, max_pages=MAX_PAGES,
+                                collection_of=lambda q: (q.get("_embedded") or {}).get("results") or {})
+            break
+        except op.Incomplete as error:
+            if error.kind == "total" and attempt == 1:
+                continue   # one more reading of the whole collection, from its first page
+            again = "; read twice, it moved both times" if error.kind == "total" else ""
+            problems.append(f"{error}{again}; the rest is not read")
+            elements = error.partial
+            break
+    return elements, last["query"], last["pages"]
 
 
 def _identifier_field(query: dict, name: str) -> str | None:
@@ -274,12 +279,12 @@ def _json_path(path: Path | None) -> Path | None:
 def lead_identity(client: op.Client, config: dict) -> dict:
     """users/me: refused for an administrator, and unless its login is the lead's of structure.yaml (an account reads
     its own login): another account's token would make that account "the lead" for every check of authorship."""
-    me = op.identity(client, admin=False, want="the lead's service account (OPENPROJECT_LEAD_TOKEN)")
     want = config["users"]["lead"]["login"]
-    if me.get("login") != want:
-        raise Refused(f"users/me is {shown(me.get('login') or '?', NAME_WIDTH)}, not the lead's account {want}: these "
-                      "commands run with OPENPROJECT_LEAD_TOKEN")
-    return me
+    try:
+        return op.identity(client, admin=False, want="the lead's service account (OPENPROJECT_LEAD_TOKEN)", login=want)
+    except op.WrongAccount as error:
+        raise Refused(f"users/me is {shown(error.seen, NAME_WIDTH)}, not the lead's account {want}: these "
+                      "commands run with OPENPROJECT_LEAD_TOKEN") from None
 
 
 def run(client: op.Client, config: dict, out, json_path: Path | None = None, selection: dict | None = None) -> int:

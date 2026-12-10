@@ -419,12 +419,18 @@ def check_redirects_keep_the_token():
     try:
         C.Api(C.FORGEJO, "secret-token", handlers=recorder.handlers).get("/repos/o/private/actions/runs", authenticated=True)
     except C.ApiError as error:
-        assert "HTTP 307 to https://elsewhere.invalid" in str(error) and len(recorder.seen) == 1
+        assert "HTTP 307 to elsewhere.invalid" in str(error) and len(recorder.seen) == 1
     else:
         raise AssertionError("a 307 to another host was followed with a token")
     assert recorder.bodies[0].closed, "the refused redirect's answer is closed"
-    # An unauthenticated request follows redirects as urllib does (no token to keep).
+    # An unauthenticated request follows the same rule (scripts/http_json.py, #362): within the origin only.
     recorder = Recorder(answer_with("https://elsewhere.invalid/x"))
+    try:
+        C.Api(C.FORGEJO, None, handlers=recorder.handlers).get("/repos/o/private/actions/runs")
+        raise AssertionError("an unauthenticated redirect to another origin was followed")
+    except C.ApiError as error:
+        assert "redirect refused" in str(error) and len(recorder.seen) == 1
+    recorder = Recorder(answer_with(C.FORGEJO + "/api/v1/repos/o/renamed/actions/runs"))
     assert C.Api(C.FORGEJO, None, handlers=recorder.handlers).get("/repos/o/private/actions/runs")[0] == 200
     assert all("authorization" not in headers for _, headers in recorder.seen)
     # A truncated answer (http.client.HTTPException, not OSError) is the repository's error, not a crash.

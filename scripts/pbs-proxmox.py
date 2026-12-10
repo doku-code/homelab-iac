@@ -50,7 +50,6 @@ import shlex
 import ssl
 import subprocess
 import sys
-import tempfile
 import urllib.error
 from pathlib import Path
 
@@ -58,6 +57,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import local_state  # noqa: E402 - the scripts' state files and locks
 from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 SETTINGS = ROOT / "services/pbs/pbs.yaml"
 PBS_HOST = yaml.safe_load(SETTINGS.read_text())["address"]
@@ -81,20 +81,9 @@ def utcnow():
 
 
 def write_json(path, data):
-    """Writes a JSON record atomically: a temporary file in the same directory (private), then os.replace, so a
-    crash or a full disk leaves the old record whole, never a truncated one."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w") as out:
-            out.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    """Writes a JSON record atomically (scripts/local_state.py), so a crash or a full disk leaves the old record
+    whole, never a truncated one."""
+    local_state.write_json_atomic(path, data, indent=2)
 
 
 def override_reason(text):

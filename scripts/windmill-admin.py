@@ -19,11 +19,12 @@ import os
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = os.environ.get("WINDMILL_URL", "https://windmill.doku-lab.net")
@@ -48,24 +49,14 @@ def die(message):
 
 
 def call(method, path, token=None, body=None, expect=(200, 201)):
-    data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(f"{URL}/api{path}", data=data, method=method, headers={"Accept": "application/json"})
-    if data is not None:
-        request.add_header("Content-Type", "application/json")
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            status, text = response.status, response.read().decode()
-    except urllib.error.HTTPError as error:
-        status, text = error.code, error.read().decode()
-    if expect is not None and status not in expect:
+        answer = http_json.request(method, f"{URL}/api{path}", body=body, auth=f"Bearer {token}" if token else None)
+    except http_json.RedirectRefused as error:
+        die(f"{method} {path}: {error.reason}")
+    if expect is not None and answer.status not in expect:
         # Windmill's error bodies are short messages; they do not echo the request.
-        die(f"{method} {path}: HTTP {status} {text[:300]}")
-    try:
-        return status, json.loads(text)
-    except ValueError:
-        return status, text
+        die(f"{method} {path}: HTTP {answer.status} {answer.text[:300]}")
+    return answer.status, answer.json(empty="")
 
 
 def login(password):
