@@ -1101,7 +1101,7 @@ def test_permission_table():
                                               "roles": [{"href": f"{op.API}/roles/{role}"}]}})
     fake.log.clear()
     code, text = run(fake, "plan")
-    assert code == 1 and "doku-netbox-sdk/admin: BLOCKING is an administrator: no administrator holds a role" in text, text
+    assert code == 1 and "doku-netbox-sdk/admin: BLOCKING is an administrator: no administrator but the operator" in text, text
     assert "doku-netbox-sdk/group 77: BLOCKING a group is a member" in text, text
     reads = [url for m, url, _ in fake.log if m == "GET" and re.search(r"/api/v3/users/\d+$", url)]
     assert reads and len(reads) == len(set(reads)), "each principal read once per plan"
@@ -2710,9 +2710,6 @@ def test_wiring():
 
 
 # -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
-# Synthetic personal values: the test asserts that none of them reaches any output, the plan's JSON or an error.
-OPERATOR_ENV = {"OPENPROJECT_OPERATOR_EMAIL": "first.last@operator-mail.example",
-                "OPENPROJECT_OPERATOR_FIRST_NAME": "Firstname-Synthetic", "OPENPROJECT_OPERATOR_LAST_NAME": "Lastname-Synthetic"}
 OPERATOR_PERMISSIONS = [
     "view_project", "search_project", "view_members", "view_project_attributes", "view_project_activity", "manage_versions",
     "view_work_packages", "add_work_packages", "edit_work_packages", "move_work_packages", "copy_work_packages",
@@ -2728,24 +2725,25 @@ ADMINISTRATION = {"manage_members", "edit_project", "select_project_modules", "a
                   "edit_project_phases", "select_project_phases", "commit_access", "manage_repository"}
 
 
-def operator_run(fake, environ, *argv, json_path=None):
-    """The structure tool against the fake with this environment; (exit code, output, every request body)."""
-    bodies = []
+def operator_run(fake, *argv):
+    """The structure tool against the fake; (exit code, output, every request that is not a read)."""
+    writes_ = []
 
     def recorder(method, url, headers, body, timeout):
-        bodies.append((method, url, body.decode() if isinstance(body, bytes) else str(body or "")))
+        if method != "GET":
+            writes_.append((method, url, json.loads(body) if body else {}))
         return fake(method, url, headers, body, timeout)
 
     out = io.StringIO()
-    args = list(argv) + (["--json", str(json_path)] if json_path else [])
-    code = ops.main(args, client=client(recorder), out=out, environ=environ)
-    return code, out.getvalue(), bodies
+    code = ops.main(list(argv), client=client(recorder), out=out)
+    return code, out.getvalue(), writes_
 
 
-def assert_not_shown(*texts):
-    for text in texts:
-        for value in OPERATOR_ENV.values():
-            assert value not in text, "a personal value of the operator appears in output"
+def operator_signs_in(fake, login, admin=True):
+    """The account the operator's LDAP sign-in makes (never the tool)."""
+    uid = fake.new_id()
+    fake.users[uid] = {"id": uid, "login": login, "name": login, "admin": admin, "status": "active"}
+    return fake.users[uid]
 
 
 def test_operator_account():
@@ -2762,14 +2760,12 @@ def test_operator_account():
     assert set(lead) - set(role["permissions"]) == {"edit_work_package_comments"} and set(role["permissions"]) <= set(lead)
     assert set(role["permissions"]) <= set(oc.permission_catalogue()) and not set(role["permissions"]) & ADMINISTRATION
     assert cfg["workflows"]["operator"] == "all" and cfg["operator_account"] == {"login": login, "role": "operator"}
-    # the account is not one of `users` (openproject-admin sets a password and mints a token for each of those) and
-    # its address is nowhere in the file
-    assert login not in {u["login"] for u in cfg["users"].values()} and "email" not in cfg["operator_account"]
+    # the account is not one of `users` (openproject-admin sets a password and mints a token for each of those); the
+    # login is the only personal datum, and its user id is the operator's in operator_user_ids
+    assert login == "doku-lab" and cfg["operator_user_ids"] == [9]
+    assert login not in {u["login"] for u in cfg["users"].values()}
     for change, word in ((lambda c: c["users"].update(operator={"login": login, "first_name": "A", "last_name": "B",
                                                                   "email": "a@b.invalid"}), "not in users"),
-                         (lambda c: c["users"].update(operator={"login": "someone-else", "first_name": "A",
-                                                                  "last_name": "B", "email": "a@b.invalid"}),
-                          "the key operator is the operator's account"),
                          (lambda c: c["operator_account"].update(role="lead"), "role is operator"),
                          (lambda c: c["operator_account"].update(email="x@y.example"), "login and role"),
                          (lambda c: c["workflows"].update(operator=[]), "operator are `all`")):
@@ -2777,71 +2773,70 @@ def test_operator_account():
         change(broken)
         assert any(word in p for p in oc.problems(broken)), (word, oc.problems(broken))
 
-    # without the address: the account is not planned, everything else as before
+    # before the LDAP sign-in: a manual line, no account and no membership planned or created
     fake = seeded_fake()
-    code, out, _ = operator_run(fake, {}, "plan")
-    assert code == 0 and f"operator   {login}: not planned: OPENPROJECT_OPERATOR_EMAIL is not set" in out, out
-    assert f"user       {login}" not in out and f"/{login}:" not in out
-    assert operator_run(fake, {}, "apply")[0] == 0
+    code, out, _ = operator_run(fake, "plan")
+    assert code == 0 and f"operator   {login}: missing (manual): signs in through LDAP first" in out, out
+    assert f"user {login}: the operator signs in through LDAP first" in out and f"/{login}:" not in out, out
+    code, out, sent = operator_run(fake, "apply")
+    assert code == 0, out
     assert all(u["login"] != login for u in fake.users.values())
+    posted = sorted(b["login"] for m, u, b in sent if u.endswith("/api/v3/users"))
+    assert posted == sorted(u["login"] for u in cfg["users"].values()), posted
     assert len(fake.memberships) == len(fake.projects) * len(cfg["members"])
 
-    # with it: the plan says it is set, never what it is; apply creates the account invited, not an administrator,
-    # without a password, and one membership per project with the operator's role only
-    with tempfile.TemporaryDirectory(prefix="operator-plan-") as directory:   # removed by the test
-        report = Path(directory) / "plan.json"
-        code, out, bodies = operator_run(fake, OPERATOR_ENV, "plan", json_path=report)
-        assert code == 0 and f"operator   {login}: OPENPROJECT_OPERATOR_EMAIL is set (the address and names are not shown)" in out
-        assert f"user       {login}: create" in out and f"member     dokulab-program/{login}: create (after user {login})" in out, out
-        assert_not_shown(out, report.read_text())
-    code, out, bodies = operator_run(fake, OPERATOR_ENV, "apply")
-    assert code == 0 and f"created    user {login}" in out, out
-    assert_not_shown(out)
-    (created,) = [json.loads(b) for m, u, b in bodies if m == "POST" and u.endswith("/api/v3/users")]
-    assert created == {"login": login, "email": OPERATOR_ENV["OPENPROJECT_OPERATOR_EMAIL"],
-                       "firstName": OPERATOR_ENV["OPENPROJECT_OPERATOR_FIRST_NAME"],
-                       "lastName": OPERATOR_ENV["OPENPROJECT_OPERATOR_LAST_NAME"],
-                       "admin": False, "language": "en", "status": "invited"}, "no password, never an administrator"
-    user = next(u for u in fake.users.values() if u["login"] == login)
-    assert user["status"] == "invited" and user["admin"] is False
+    # once it exists, an administrator: accepted; one membership per project with the operator's role only; nothing
+    # creates or changes a user
+    user = operator_signs_in(fake, login)
+    before = dict(user)
+    code, out, _ = operator_run(fake, "plan")
+    assert code == 0 and f"user       {login}: ok" in out and "BLOCKING" not in out, out
+    assert out.count(f"/{login}: create") == len(fake.projects), out
+    code, out, sent = operator_run(fake, "apply")
+    assert code == 0 and not [u for m, u, b in sent if "/api/v3/users" in u], (out, sent)
+    assert user == before
     operator_role = str(next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Operator"))
-    held = {op.href_id(m["_links"]["project"]): [op.href_id(r) for r in m["_links"]["roles"]]
-            for m in fake.memberships.values() if op.href_id(m["_links"]["principal"]) == str(user["id"])}
-    assert held == {str(p["id"]): [operator_role] for p in fake.projects.values()}, held
-    memberships = [json.loads(b) for m, u, b in bodies if m == "POST" and u.endswith("/api/v3/memberships")]
+    held = [(op.href_id(m["_links"]["project"]), [op.href_id(r) for r in m["_links"]["roles"]])
+            for m in fake.memberships.values() if op.href_id(m["_links"]["principal"]) == str(user["id"])]
+    assert sorted(held) == sorted((str(p["id"]), [operator_role]) for p in fake.projects.values()), held
+    memberships = [b for m, u, b in sent if u.endswith("/api/v3/memberships")]
     assert len(memberships) == len(fake.projects) and all(b["_meta"] == {"sendNotification": False} for b in memberships)
-    # idempotent; later runs without the address keep checking the existing account's memberships
-    assert operator_run(fake, OPERATOR_ENV, "apply")[1].strip().endswith("applied: 0 created; nothing to do")
-    code, out, _ = operator_run(fake, {}, "plan")
-    assert code == 0 and "the existing account's memberships are checked; its identity (address and status) is not " \
-        "compared in this run" in out and out.strip().endswith("plan: nothing to do"), out
-    # with the address: the matching account (case aside) is the operator's; a foreign or locked one blocks, the
-    # address never shown
-    code, out, _ = operator_run(fake, {**OPERATOR_ENV, "OPENPROJECT_OPERATOR_EMAIL": OPERATOR_ENV["OPENPROJECT_OPERATOR_EMAIL"].upper()}, "plan")
-    assert code == 0 and "the existing account's address and status match" in out and out.strip().endswith("plan: nothing to do"), out
-    for change in ({"email": "someone.else@operator-mail.example"}, {"status": "locked"}, {"status": "registered"},
-                   {"email": None}):
-        saved = {k: user.get(k) for k in change}
-        user.update(change)
-        code, out, bodies = operator_run(fake, OPERATOR_ENV, "plan")
-        user.update(saved)
-        assert code == 1 and f"operator   {login}: BLOCKING an account with this login exists and is not the operator's " \
-            "(the address is not shown)" in out, (change, out)
-        assert f"member     dokulab-program/{login}" not in out and "someone.else" not in out, out
-        assert_not_shown(out)
-    user.update(saved)
+    assert operator_run(fake, "apply")[1].strip().endswith("applied: 0 created; nothing to do")
+    code, out, _ = operator_run(fake, "plan")
+    assert code == 0 and out.strip().endswith("plan: nothing to do") and f"member     dokulab-program/{login}: ok" in out, out
+
+    # every other administrator still blocks, as a configured login and as a member added by hand
+    lead = next(u for u in fake.users.values() if u["login"] == "dokulab-lead")
+    lead["admin"] = True
+    code, out, _ = operator_run(fake, "plan")
+    lead["admin"] = False
+    assert code == 1 and "user       dokulab-lead: BLOCKING is an administrator" in out, out
+    assert "member     dokulab-program/dokulab-lead: BLOCKING is an administrator" in out, out
+    assert f"{login}: BLOCKING" not in out, out
+    stranger = operator_signs_in(fake, "another-admin")
+    (any_membership,) = [m for m in fake.memberships.values() if op.href_id(m["_links"]["principal"]) == str(user["id"])
+                         and op.href_id(m["_links"]["project"]) == str(next(
+                             p["id"] for p in fake.projects.values() if p["identifier"] == "dokulab-program"))]
+    mid = fake.new_id()
+    fake.memberships[mid] = {**copy.deepcopy(any_membership), "id": mid}
+    fake.memberships[mid]["_links"]["principal"] = fake_openproject._href("users", stranger["id"])
+    fake.memberships[mid]["_links"]["self"] = fake_openproject._href("memberships", mid)
+    code, out, _ = operator_run(fake, "plan")
+    del fake.memberships[mid]
+    assert code == 1 and "member     dokulab-program/another-admin: BLOCKING is an administrator" in out, out
+
     # a membership is ok only with exactly its role: an extra role blocks, for the operator and for every DokuLab member
     worker_role = next(r["id"] for r in fake.roles.values() if r["name"] == "DokuLab Worker")
     extra = [m for m in fake.memberships.values() if fake_openproject._id(m["_links"]["project"]) == str(
         next(p["id"] for p in fake.projects.values() if p["identifier"] == "dokulab-program"))]
     for membership in extra:
         membership["_links"]["roles"].append(fake_openproject._href("roles", worker_role))
-    code, out, _ = operator_run(fake, {}, "plan")
+    code, out, _ = operator_run(fake, "plan")
     for membership in extra:
         membership["_links"]["roles"].pop()
     assert code == 1 and f"member     dokulab-program/{login}: BLOCKING differs: its roles are not exactly DokuLab Operator" in out, out
     assert "member     dokulab-program/dokulab-lead: BLOCKING differs: its roles are not exactly DokuLab Lead" in out, out
-    # the administrator check fails closed: an answer without `admin` blocks
+    # the administrator check fails closed, for the operator's account too: an answer without `admin` blocks
     def no_admin(method, url, headers, body, timeout):
         status, head, data = fake(method, url, headers, body, timeout)
         if method == "GET" and "/api/v3/users" in url and not url.split("?")[0].endswith("/users/me") and data:
@@ -2850,37 +2845,14 @@ def test_operator_account():
                 item.pop("admin", None)
             data = json.dumps(answer).encode()
         return status, head, data
-    code, out, _ = operator_run(no_admin, {}, "plan")
+    code, out, _ = operator_run(no_admin, "plan")
     assert code == 1 and f"user       {login}: BLOCKING the answer does not show `admin`" in out, out
+    assert f"member     dokulab-program/{login}: BLOCKING the answer does not show `admin`" in out, out
     assert "member     dokulab-program/dokulab-lead: BLOCKING the answer does not show `admin`" in out, out
     # under a prefix (a scratch hierarchy) the operator's account is not planned at all
-    code, out, _ = operator_run(fake, OPERATOR_ENV, "plan", "--prefix", "scratch-")
+    code, out, _ = operator_run(fake, "plan", "--prefix", "scratch-")
     assert "operator   " not in out and f"/{login}:" not in out and f"user       {login}" not in out, out
-    # the plan never creates an administrator: every user it creates is sent with admin false, and an operator
-    # account made an administrator by hand blocks (an administrator bypasses the role's permissions and workflow)
-    user["admin"] = True
-    code, out, bodies = operator_run(fake, {}, "plan")
-    assert code == 1 and f"user       {login}: BLOCKING is an administrator" in out, out
-    fresh = seeded_fake()
-    _, _, bodies = operator_run(fresh, OPERATOR_ENV, "apply")
-    posted = [json.loads(b) for m, u, b in bodies if m == "POST" and u.endswith("/api/v3/users")]
-    assert len(posted) == len(cfg["users"]) + 1 and all(p["admin"] is False and "password" not in p for p in posted)
-    assert not any(u["admin"] for u in fresh.users.values() if u["login"] != "admin")
-
-    # a malformed value blocks and is not shown; a refused creation's error is not shown either
-    for name, value in (("OPENPROJECT_OPERATOR_EMAIL", "not-an-address-synthetic"),
-                        ("OPENPROJECT_OPERATOR_EMAIL", "someone@agents.invalid"),
-                        ("OPENPROJECT_OPERATOR_LAST_NAME", "<script>Lastname-Synthetic")):
-        code, out, _ = operator_run(seeded_fake(), {**OPERATOR_ENV, name: value}, "plan")
-        assert code == 1 and f"operator   {login}: BLOCKING {name}" in out and value not in out, out
-        assert_not_shown(out)
-    failing = seeded_fake()
-    assert operator_run(failing, {}, "apply")[0] == 0
-    failing.fail("POST", "/users$", 422, 1)
-    code, out, _ = operator_run(failing, OPERATOR_ENV, "apply")
-    assert code == 1 and out.strip().splitlines()[-1].startswith("error: POST /api/v3/users: 422"), out
-    assert_not_shown(out)
-    assert_no_token(failing, out)
+    assert_no_token(fake, out)
 
 
 def test_users_and_memberships_fail_closed():
@@ -2931,9 +2903,11 @@ def test_cycle_operator():
     nothing in assign, release or the cycle, and ack only reads notifications."""
     import openproject_cycle as cy
     fake, add, clients, uid, wp = cycle_world()
-    assert operator_run(fake, OPERATOR_ENV, "apply")[0] == 0
+    login = config()["operator_account"]["login"]
+    operator_signs_in(fake, login)
+    assert operator_run(fake, "apply")[0] == 0
     token = "PLACEHOLDER-OPERATOR-TOKEN-0123456789"
-    operator_id = fake.token_for(token, "operator")
+    operator_id = fake.token_for(token, login)
     # the operator has no token (it signs in to the web interface): a client under another role's variable name stands in
     operator = text_guard.GuardedClient(URL, token_env=openproject_checks.TOKEN_ENV["reader"], transport=fake, token=token,
                                         sleep=lambda s: None)

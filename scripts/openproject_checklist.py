@@ -131,8 +131,8 @@ def checklist(config: dict) -> str:  # noqa: C901
     item("Custom fields: nothing per project. In 18.0.1 a project offers a work package field when a type enabled "
          "there has it in its form configuration (D, H1; Project settings → Work packages → Custom fields only shows "
          "it). The plan then shows no `missing in the work package schema` line.")
-    item("Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts. If the "
+    item("Members: in each of the same projects, Project settings → Members lists only the DokuLab accounts and the operator's account. If the "
          "administrator who ran apply is listed (verify live: whether creating a project through the API makes an "
-         "administrator its member), remove that membership: the plan blocks every administrator member.")
+         "administrator its member), remove that membership: the plan blocks every other administrator member.")
     item("make openproject-structure-plan again: no `enable type` manual line, no BLOCKING field or member line.")
     return "\n".join(lines).lstrip("\n") + "\n"

@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import urllib.parse
 from pathlib import Path
@@ -216,6 +215,11 @@ def plan_projects(client, config, plan: Plan) -> dict[str, dict]:
     return ours
 
 
+def operator_login(config: dict) -> str | None:
+    """The login of the operator's account: the one administrator accepted as a role holder."""
+    return (config.get("operator_account") or {}).get("login")
+
+
 def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     users = {}
     wanted = {spec["login"]: spec for spec in config["users"].values()}
@@ -223,9 +227,9 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     for login in logins:
         found = client.collection("users", [{"login": {"operator": "=", "values": [login]}}])
         found = [u for u in found if u.get("login") == login]
-        # every login the file names, a member or not: none of them may be an administrator, and an answer that does
-        # not show the flag is not taken for "no"
-        if found and ("admin" not in found[0] or found[0]["admin"]):
+        # every login the file names, a member or not: none of them but the operator's may be an administrator, and an
+        # answer that does not show the flag is not taken for "no"
+        if found and ("admin" not in found[0] or (found[0]["admin"] and login != operator_login(config))):
             users[login] = found[0]
             plan.block("user", login, "is an administrator: a role holder never is (an administrator bypasses the "
                        "role's permissions and workflow); use a non-administrator account" if found[0].get("admin") else
@@ -244,48 +248,27 @@ def plan_users(client, config, plan: Plan) -> dict[str, dict]:
     return users
 
 
-# -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
-def plan_operator(client, config, plan: Plan, environ) -> dict:
-    """The configuration with the operator's account in `users` and its login in `members` when its address is set
-    (create it, invited, not an administrator, no password), with its login in `members` only when the account
-    exists already (its memberships stay checked), unchanged otherwise. Its address and names are never printed: the
-    plan says that the address is set."""
+# -- the operator's account ------------------------------------------------------------------------------------------
+def plan_operator(client, config, plan: Plan) -> dict:
+    """The configuration with the operator's login among the members of its role once the account exists (it comes from
+    the operator's LDAP sign-in); unchanged, with a manual line, before that. Never creates or changes an account."""
     account = config.get("operator_account")
     if not account:
         return config
     login, role = account["login"], account["role"]
-    spec, problem = oc.operator_spec(config, environ)
-    if problem:
-        plan.block("operator", login, problem)
+    found = client.collection("users", [{"login": {"operator": "=", "values": [login]}}])
+    if not any(u.get("login") == login for u in found):
+        plan.manual.append(f"user {login}: the operator signs in through LDAP first; this tool creates no account")
+        plan.add("operator", login, "missing (manual): signs in through LDAP first")
         return config
-    members = {**config["members"], role: [*config["members"].get(role, []), login]}
-    found = [u for u in client.collection("users", [{"login": {"operator": "=", "values": [login]}}]) if u.get("login") == login]
-    if spec:
-        if found and not operators_account(found[0], spec):
-            plan.block("operator", login, "an account with this login exists and is not the operator's (the address is "
-                       "not shown)")
-            return config
-        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is set (the address and names are not shown)"
-                 + ("; the existing account's address and status match" if found else ""))
-        return {**config, "users": {**config["users"], "operator": spec}, "members": members}
-    if found:
-        plan.add("operator", login, f"{oc.OPERATOR_EMAIL_ENV} is not set: the existing account's memberships are checked; "
-                 "its identity (address and status) is not compared in this run")
-        return {**config, "members": members}
-    plan.add("operator", login, f"not planned: {oc.OPERATOR_EMAIL_ENV} is not set (guide \"The operator's account\")")
-    return config
+    return {**config, "members": {**config["members"], role: [*config["members"].get(role, []), login]}}
 
 
-def operators_account(user: dict, spec: dict) -> bool:
-    """The existing account is the operator's: its e-mail is the address (case-insensitive; an administrator caller
-    reads it, and it is never printed) and it is invited or active (not locked, not merely registered)."""
-    return str(user.get("email") or "").strip().lower() == spec["email"].lower() and user.get("status") in ("invited", "active")
-
-
-def check_principals(client, ident: str, memberships: list[dict], plan: Plan, seen: dict):
-    """Every member of a project, configured or not: an administrator, or a group (whose users this does not
-    read), is blocking. A membership's principal is a link to /api/v3/users/{id}, /groups/{id} or
-    /placeholder_users/{id} (18.0.1 membership_read_model.yml); `admin` is shown to an administrator caller."""
+def check_principals(client, ident: str, memberships: list[dict], plan: Plan, seen: dict, operator: str | None):
+    """Every member of a project, configured or not: an administrator other than the operator's account, or a group
+    (whose users this does not read), is blocking. A membership's principal is a link to /api/v3/users/{id},
+    /groups/{id} or /placeholder_users/{id} (18.0.1 membership_read_model.yml); `admin` is shown to an administrator
+    caller."""
     for membership in memberships:
         href = str(((membership.get("_links") or {}).get("principal") or {}).get("href") or "")
         kind, pid = (href.rstrip("/").split("/")[-2:] + ["", ""])[:2] if href.count("/") >= 2 else ("", "")
@@ -295,10 +278,10 @@ def check_principals(client, ident: str, memberships: list[dict], plan: Plan, se
             user = seen[pid]
             if "admin" not in user:
                 plan.block("member", f"{ident}/{user.get('login') or pid}", "the answer does not show `admin` (an administrator's token shows it): whether it is an administrator is not known")
-            elif user["admin"]:
-                plan.block("member", f"{ident}/{user.get('login') or pid}", "is an administrator: no administrator holds "
-                           "a role in a DokuLab project (it bypasses the role's permissions and workflow); remove the "
-                           "membership in Project settings → Members")
+            elif user["admin"] and (operator is None or user.get("login") != operator):
+                plan.block("member", f"{ident}/{user.get('login') or pid}", "is an administrator: no administrator but "
+                           "the operator's account holds a role in a DokuLab project (it bypasses the role's permissions "
+                           "and workflow); remove the membership in Project settings → Members")
         elif kind == "groups":
             plan.block("member", f"{ident}/group {pid}", "a group is a member: its users are not checked for "
                        "administrators; DokuLab's projects have user members only (remove it, or add its users)")
@@ -315,7 +298,7 @@ def plan_memberships(client, config, plan: Plan, projects: dict, users: dict, ro
                     plan.wait("member", f"{ident}/{login}", f"project {ident}")
             continue
         existing = client.collection("memberships", [{"project": {"operator": "=", "values": [str(project["id"])]}}])
-        check_principals(client, ident, existing, plan, principals)
+        check_principals(client, ident, existing, plan, principals, operator_login(config))
         by_principal: dict = {}
         for m in existing:
             by_principal.setdefault(op.href_id(m["_links"].get("principal")), []).append(m)
@@ -518,7 +501,7 @@ def plan_boards(client, config, plan: Plan, projects: dict):
                                "(guide \"Boards\")")
 
 
-def make_plan(client: op.Client, config: dict, root: Path, environ=None) -> Plan:
+def make_plan(client: op.Client, config: dict, root: Path) -> Plan:
     plan = Plan()
     problems = oc.record_problems(config, oc.task_records(root))
     for problem in problems:
@@ -529,7 +512,7 @@ def make_plan(client: op.Client, config: dict, root: Path, environ=None) -> Plan
     fields: dict = {}
     for key, project in projects.items():
         verify_project_seed(client, config, plan, project, seeded, fields)
-    with_operator = plan_operator(client, config, plan, os.environ if environ is None else environ)
+    with_operator = plan_operator(client, config, plan)
     users = plan_users(client, with_operator, plan)
     plan_memberships(client, with_operator, plan, projects, users, seeded["roles"])
     labels = plan_labels(client, config, plan)
@@ -558,11 +541,11 @@ def run_action(client: op.Client, action: dict):
                                              f"ignored them): {', '.join(dropped)}")
 
 
-def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int:
+def apply(client: op.Client, config: dict, root: Path, out) -> int:
     done = 0
     uncertain: str | None = None  # the action whose POST failed uncertainly in the last round
     for _ in range(ROUNDS):
-        plan = make_plan(client, config, root, environ)
+        plan = make_plan(client, config, root)
         if plan.blocking:
             for line in plan.lines:
                 print(line, file=out)
@@ -594,7 +577,7 @@ def apply(client: op.Client, config: dict, root: Path, out, environ=None) -> int
 
 
 def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, out=sys.stdout,
-         role_clients: dict | None = None, role_endpoints: dict | None = None, environ=None,
+         role_clients: dict | None = None, role_endpoints: dict | None = None,
          sessions=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
@@ -698,8 +681,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
         client = client or op.from_environment(op.ADMIN_TOKEN_ENV)
         op.identity(client, admin=True)
         if args.command == "apply":
-            return apply(client, config, root, out, environ)
-        plan = make_plan(client, config, root, environ)
+            return apply(client, config, root, out)
+        plan = make_plan(client, config, root)
     except (op.OpenProjectError, op.NoToken, oc.MappingError) as error:
         print(f"error: {error}", file=out)
         return 1
