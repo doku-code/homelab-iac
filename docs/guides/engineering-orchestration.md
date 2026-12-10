@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-09
+updated: 2026-12-10
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
@@ -154,7 +154,11 @@ records each further first live run here.
   of the hierarchy only, and a project entry would have to follow every new subproject. OpenProject never notifies an
   account of its own changes. The command reads the settings back after the write and is idempotent. No other
   account's settings are touched.
-- **Each loop iteration: `make openproject-cycle`** (only GET). It prints:
+- **Each loop iteration starts with `make openproject-dispatch-status`** (no token, no OpenProject read): the lead's
+  sessions in the checkout, kind and state only, and what the dispatcher deferred since when. A busy background
+  `lead` there is a second lead: wait for it to finish, or stop it (`claude stop <id>`), before acting
+  ([one lead at a time](#the-dispatcher)).
+- **Then `make openproject-cycle`** (only GET). It prints:
   - the ready work (`make openproject-ready`'s table and line);
   - the active assignments, from the saved query "Active assignments". For each one: its status, its assignee and
     the session from the lead's newest assignment line, "project-agent" for an assignment without one, or "no
@@ -368,7 +372,20 @@ Durable communication goes through the worker's work package, not through the co
    comments on its own work package, and moves it to Review itself; the lead does not transcribe them.
 2. The lead and the operator answer on the work package as comments; the lead sees the operator's and anyone else's
    in `make openproject-cycle` (the unread notifications, grouped by work package). `make openproject-ack IDS="…"`
-   marks what the lead has read.
+   marks what the lead has read. **The interactive lead keeps `make openproject-wait` running as a background task**
+   (#363): one model-free poll of its unread notifications every 180 seconds, each poll a new process with a fresh
+   token read; it ends when an operator wrote on a work package or the pool account moved one to Review or Blocked
+   (the dispatcher's own classification; a comment by the pool alone never), printing work package ids, notification
+   ids and kinds only. It also ends on a stalled agent the dispatcher deferred to it (a stalled state is no
+   notification: the dispatcher's state file records it with the work package's lockVersion). Then:
+   `make openproject-cycle`, act, `make openproject-ack IDS="…"`, and start the wait again; with `AFTER=<the id it
+   printed>` for a notification kept unread on purpose, and `STALLED_SEEN=<id>:<lockVersion>[,…]` (as it printed) for
+   a stalled state handled or left on purpose: skipped until its lockVersion changes. Both on the command line only
+   (one from the environment is refused), digits (and `:` `,`) only, refused by Make before any shell runs; read with
+   `$(value)` and never exported (`unexport` at the Makefile's top), so a `$(…)` in them is refused, never expanded. The wait runs the dispatcher's pool-account check on each poll.
+   OpenProject not answering (3) and no event (5) are polled again; 0 ends the loop, any other code ends it with that
+   code (Make then reports `Error <code>`). With no interactive lead session in the checkout, the dispatcher's wake
+   (below) starts or resumes the background lead instead.
 3. A live session does not watch OpenProject: when an answer changes what the worker does, the lead tells it with
    `agent-worker.sh send <slug> "work package #<n>: see the lead's comment"` once the worker is idle (`wait <slug>`).
 4. A worker moves its own work package only along its four transitions ([contract](agent-worker-rules.md)); it never
@@ -443,11 +460,26 @@ backlog, no description. Every read precedes the first start.
   the lead or an operator changed that work package's status; a stalled agent; never a comment alone. At most one
   wake per `orchestrator.min_interval_minutes` (15), unless an operator event is among the events. It resumes (or
   starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium, and a fixed message
-  of work package ids and event kinds that says it is automated and not the operator; never while any session of the
-  lead's account in the checkout is busy, interactive ones included (`claude agents --json --all`; paths compared
-  resolved; a row without a directory counts). Only a row whose `kind` is `background` is ever resumed; read live on
-  Claude Code 2.1.335 (2026-12-10): an interactive session is listed with `kind: interactive`, `cwd`, `name`,
-  `sessionId` and `status`, a background one with `kind: background`, `state` and `status`. A work package is
+  of work package ids and event kinds that says it is automated and not the operator. **One lead at a time** (#363):
+  never while an interactive session of the lead's account exists in the checkout, busy or idle (its line: "an
+  interactive session of the lead's account is in the checkout; wake deferred to its wait (N event(s))"; that
+  session's `make openproject-wait` delivers the events; a row whose `kind` is not `background` counts as
+  interactive), nor while the background lead there is busy ("the lead's background session is busy in the checkout;
+  wake deferred"). A deferral is recorded in the state file: work package ids, kinds and the time of the first
+  deferral, nothing else (`make openproject-dispatch-status`: `deferred since <time>: N event(s)`); the wait ends on a
+  deferred `stalled` entry, the notification kinds it reads itself. The first wake after the interactive session ends
+  carries them all and clears the record. The reverse also holds: an interactive lead opened while the background
+  lead is busy would be a second lead, so the loop and the recovery start with `make openproject-dispatch-status`
+  (the lead sessions in the checkout, kind and state only; a state other than busy, waiting or idle prints as
+  "unknown"). Sessions are read with `claude agents --json --all`
+  (paths compared resolved; a row without a directory, or without a `kind`, counts as interactive). Only a row whose
+  `kind` is `background` is ever resumed. Read live on Claude Code 2.1.335 (2026-12-10): an interactive session is
+  listed with `kind: interactive`, `cwd`, `name`, `sessionId` and `status`, a background one with
+  `kind: background`, `state` and `status`. Read live by the lead at about 04:14Z the same day from a clean systemd user
+  environment (`PATH`, `HOME`, `USER`, `LANG`, `XDG_RUNTIME_DIR` only): the listing works there and returned three
+  rows, all `kind: interactive` with `cwd` the main checkout, `pid` and `startedAt`, one busy and two idle (other
+  terminals); an ended session is not listed. So the wake stays deferred while such terminals are open, and the
+  `deferred since` line shows it. A work package is
   launched at most twice in one unchanged state and at most twelve times while it stays assigned in Ready,
   Implementation or Blocked; then it is reported once as stalled. The dispatcher never marks a
   notification read: `make openproject-ack` does; the state file keeps which ones were classified and which woke the
@@ -462,12 +494,14 @@ backlog, no description. Every read precedes the first start.
 |---|---|
 | `make openproject-dispatch` | plans and prints; starts nothing |
 | `make openproject-dispatch-apply OPENPROJECT_DISPATCH_APPROVED=yes` | one run that acts |
-| `make openproject-dispatch-status` | the state file, the agents and the busy sessions; no OpenProject read, no token |
+| `make openproject-wait [AFTER=<notification id>] [STALLED_SEEN=<id>:<lockVersion>,...]` | the interactive lead's background wait: ends on an operator or pool Review/Blocked event or a deferred stalled agent (ids and kinds only); `OPENPROJECT_WAIT_SECONDS` (180) between polls |
+| `make openproject-dispatch-status` | the state file (what was deferred since when), the agents, the busy sessions and the lead's sessions in the checkout (kind and state); no OpenProject read, no token |
 | `make openproject-dispatch-install OPENPROJECT_DISPATCH_TIMER_APPROVED=yes` | the user timer (every three minutes, `services/openproject/dispatch/`, the pattern of `netbox-autosync-install`) |
 
 The timer runs `make openproject-dispatch-timer`: it acts only when `agents.yaml` says `apply: true`, otherwise it
 plans (`journalctl --user -u openproject-dispatch`). `systemctl --user stop openproject-dispatch.timer` turns it off.
-The committed `agents.yaml` has `apply: false` and `wake: false`: the lead switches them after a verified plan.
+The committed `agents.yaml` has `apply: true` and `wake: true` (#363): the timer acts, and wakes the background lead
+only when no interactive lead session is in the checkout. To pause it, set either to `false` or stop the timer.
 
 Limitations: the project agents share one Unix and one OpenProject account; a started agent holds no credential but
 the pool token. The wake starts a session with the lead's own rights, which is why its message is fixed text and ids.
@@ -1444,7 +1478,9 @@ budget.
 At the start of a resumed lead session (after compaction, a usage limit, a terminal or VM restart):
 
 1. Read `docs/handoff.md` and this guide (`harness status`, injected, shows the task records as they stood at the
-   cutover: history); run `make openproject-cycle`: the starting point. It lists the ready work, the active
+   cutover: history). Run `make openproject-dispatch-status` first: a busy background `lead` in the checkout is a
+   second lead; wait for it to finish, or stop it (`claude stop <id>`), before acting. Then run
+   `make openproject-cycle`: the starting point. It lists the ready work, the active
    assignments with their session line, the unread notifications and the reconciliation, and a `problem:` line for
    each inconsistency (a work package assigned without an assignment line, a ready one that still carries a line, one
    session holding two, two assign lines). If OpenProject does not answer (exit 3), continue from the sessions and
@@ -1461,6 +1497,10 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
 4. Verify every claimed result yourself: commits on the branch, CI run state in Forgejo, published packages,
    deployments (read-only checks). Nothing initiated before the interruption counts as done until observed.
 5. Write the checkpoints as comments, handle the unread notifications, then assign ready work within the four slots.
+6. An interactive lead session starts `make openproject-wait` as a background task and keeps one running (restart it
+   after each event, see [Message loop](#message-loop)): while it sits in the checkout the dispatcher never starts a
+   second lead. A background lead started by the dispatcher's wake does not run the wait: it handles the events it
+   was woken for and stops; the next event wakes it again.
 
 ## Security boundaries
 

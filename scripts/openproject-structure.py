@@ -10,6 +10,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
     openproject-structure.py cycle|ack|assign|release|notifications ...       # the lead's cycle (openproject_cycle.py)
     openproject-structure.py dispatch [--apply|--timer|--status] [--prefix scratch-]   # openproject_dispatch.py
+    openproject-structure.py wait [--after N] [--prefix scratch-]   # one poll of make openproject-wait (exit 0 event, 5 none)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
 projects (the parent, then each subproject with its parent link), users (invited, synthetic address), memberships,
@@ -581,7 +582,7 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
          sessions=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", nargs="?", choices=("plan", "apply", "checklist", "checks", "text-check", "ready", "cycle",
-                                                          "ack", "assign", "release", "notifications", "dispatch"),
+                                                          "ack", "assign", "release", "notifications", "dispatch", "wait"),
                         default="plan")
     parser.add_argument("--json", type=Path, help="also write the plan as JSON (plan), the selection under .local/ (ready)")
     parser.add_argument("--config", type=Path, help="another structure file (tests)")
@@ -601,7 +602,9 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan); "
                                                              "dispatch: start agents and wake the orchestrator (else plan)")
     parser.add_argument("--timer", action="store_true", help="dispatch: act only when agents.yaml says apply: true")
-    parser.add_argument("--agents", type=Path, help="dispatch: another agents.yaml (tests)")
+    parser.add_argument("--agents", type=Path, help="dispatch, wait: another agents.yaml (tests)")
+    parser.add_argument("--after", type=int, default=0, help="wait: ignore notifications up to this id")
+    parser.add_argument("--stalled-seen", help="wait: deferred stalled states already handled, <id>:<lockVersion>,...")
     args = parser.parse_args(argv)
     try:
         config = oc.with_prefix(oc.load(args.config), args.prefix)
@@ -617,6 +620,24 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             return openproject_checks.run(clients, out, endpoints=role_endpoints)
         except (op.OpenProjectError, op.NoToken) as error:
             print(f"error: {error}", file=out)
+            return 1
+    if args.command == "wait":
+        dp = openproject_dispatch
+        try:
+            agents = dp.load_agents(args.agents, config)
+            seen = dp.parse_seen(args.stalled_seen)
+        except dp.ConfigError as error:
+            print(f"configuration error: {error}", file=out)
+            return 2
+        try:
+            lead = (role_clients or {}).get("lead") or op.from_environment(openproject_ready.TOKEN_ENV)
+            return dp.wait(lead, config, agents, out, after=max(args.after, 0), prefix=args.prefix, seen=seen)
+        except op.Unreachable:
+            # retried by the loop (make openproject-wait), not an exit of the wait
+            print("wait: OpenProject did not answer; polling again", file=out)
+            return openproject_cycle.UNREACHABLE
+        except (op.OpenProjectError, op.NoToken, openproject_ready.Refused) as error:
+            print(f"error: {openproject_ready.shown(error)}", file=out)
             return 1
     if args.command == "dispatch":
         dp = openproject_dispatch

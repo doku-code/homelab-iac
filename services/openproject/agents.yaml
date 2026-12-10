@@ -9,18 +9,19 @@
 # max_busy: busy worker sessions in all, at most 4 (the program's limit).
 # defaults: model and effort of a project agent; a project may name its own.
 # orchestrator: the lead's background session the dispatcher wakes (only with wake: true), in this checkout; at most
-#   one wake per min_interval_minutes, unless an operator event is among the events.
+#   one wake per min_interval_minutes, unless an operator event is among the events. Never while an interactive session
+#   of the lead's account is in the checkout: its `make openproject-wait` delivers the events (#363).
 # projects: per repository project of structure.yaml. managed: local (the launcher prepares, starts or resumes its
 #   agent; repository: the lead's clone it starts from, '~' is the lead's home, a relative path is this repository),
 #   external (never started: reported as awaiting execution). A project not listed: "no agent configured".
 format: homelab-iac-openproject-agents/1
-apply: false
+apply: true
 pool_user_id: 8
 lead_user_id: 5
 max_busy: 4
 defaults: {model: claude-sonnet-5-5, effort: medium}
 orchestrator:
-  wake: false
+  wake: true
   min_interval_minutes: 15
   session: lead
   checkout: .
