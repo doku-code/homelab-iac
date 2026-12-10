@@ -33,7 +33,6 @@ only what differs.
 import html
 import html.parser
 import importlib.util
-import http.cookiejar
 import json
 import os
 import posixpath
@@ -42,10 +41,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 BASE = os.environ.get("WIKI_URL", "https://wiki.doku-lab.net")
 ADMIN = "admin@doku-lab.net"
@@ -119,7 +119,7 @@ class Stop(Exception):
 class Wiki:
     def __init__(self, base=BASE):
         self.base = base
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.opener = http_json.opener("same-origin", cookies=True)
         self.site = None
         self.read_only = False  # set by verify after the sign-in: from then on anything but a GET is refused here
 
@@ -129,18 +129,9 @@ class Wiki:
         return self.send(method, path, body, expect)
 
     def send(self, method, path, body=None, expect=(200,)):
-        data = None if body is None else json.dumps(body).encode()
-        headers = {"Accept": "application/json", **({"Content-Type": "application/json"} if data is not None else {})}
-        request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with self.opener.open(request, timeout=120) as response:
-                status, text = response.status, response.read().decode()
-        except urllib.error.HTTPError as error:
-            status, text = error.code, error.read().decode(errors="replace")
-        try:
-            answer = json.loads(text) if text else None
-        except ValueError:
-            answer = None
+        reply = http_json.request(method, self.base + path, body=body, via=self.opener, timeout=120)
+        status, text = reply.status, reply.text
+        answer = reply.json(invalid="none")
         if status not in expect:
             message = answer.get("message") if isinstance(answer, dict) else text[:200]
             raise Stop(f"{method} {path.split('?')[0]}: HTTP {status} {message}")
@@ -376,8 +367,7 @@ def configure_metrics(wiki):
 def exported():
     """The manifest of the last export: its page count and the commit of each repository (None when unreadable)."""
     try:
-        with urllib.request.urlopen(EXPORT_MANIFEST, timeout=30) as response:
-            return json.loads(response.read().decode())
+        return http_json.request("GET", EXPORT_MANIFEST, accept=None, timeout=30).ok(EXPORT_MANIFEST).json(invalid="raise")
     except (OSError, ValueError):
         return None
 

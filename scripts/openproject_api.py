@@ -12,8 +12,8 @@ this repository (only a transitive one of the controller's packages), and urllib
   account the caller names.
 - Whole collections: `whole(get, label)` reads every page or raises Incomplete (the one completeness rule).
 - Transport: OPENPROJECT_URL names the instance, https://host[:port] only (plain http only to 127.0.0.1, for a local
-  test). Redirects: never followed for a request other than GET (refused with the status and the target host); on a
-  GET, the Authorization header is dropped when the scheme, host or port changes, and a redirect to http is refused.
+  test). Redirects (scripts/http_json.py): never followed for a request other than GET or HEAD, nor to another
+  scheme, host or port (refused with the status and the target host).
 - Collections (HAL `_embedded.elements`): `pages()` follows `pageSize` and `offset` (OpenProject's offset is the
   1-based page number, not an element index) until `total` elements were read; `filters` are sent as the JSON the
   API documents (`[{"status": {"operator": "o", "values": []}}]`).
@@ -45,6 +45,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, Iterator
+
+import http_json  # the scripts' redirect rule (scripts/http_json.py)
 
 API = "/api/v3"
 URL_ENV = "OPENPROJECT_URL"
@@ -90,39 +92,11 @@ class NoToken(RuntimeError):
     pass
 
 
-class RedirectRefused(urllib.error.URLError):
-    def __init__(self, code: int, target: str):
-        super().__init__(f"redirect {code} to {target} refused")
-        self.code, self.target = code, target
+RedirectRefused = http_json.RedirectRefused   # code, target: the status and the host it named
 
 
-def _origin(url: str) -> tuple[str, str, int | None]:
-    parts = urllib.parse.urlsplit(url)
-    return parts.scheme, (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme)
-
-
-class SafeRedirects(urllib.request.HTTPRedirectHandler):
-    """Redirects: only for GET, never to http from https, and without the Authorization header as soon as the
-    scheme, host or port changes (an attachment download may be redirected to the object store)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urllib.parse.urljoin(req.full_url, newurl)
-        host = urllib.parse.urlsplit(target).hostname or "?"
-        if req.get_method() != "GET":
-            raise RedirectRefused(code, host)
-        old, new_origin = _origin(req.full_url), _origin(target)
-        if old[0] == "https" and new_origin[0] != "https":
-            raise RedirectRefused(code, host)
-        new = super().redirect_request(req, fp, code, msg, headers, target)
-        if new is not None and new_origin != old:
-            for key in [k for k in new.headers if k.lower() == "authorization"]:
-                del new.headers[key]
-            for key in [k for k in new.unredirected_hdrs if k.lower() == "authorization"]:
-                del new.unredirected_hdrs[key]
-        return new
-
-
-_OPENER = urllib.request.build_opener(SafeRedirects)
+# The scripts' redirect rule (scripts/http_json.py): only a GET or HEAD, only within its origin.
+_OPENER = http_json.opener("same-origin")
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):

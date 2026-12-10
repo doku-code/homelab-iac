@@ -39,6 +39,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' redaction (scripts/http_json.py)
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / ".local/wiki-browser"
 PORT = 4477
@@ -308,11 +311,7 @@ class Browser:
 
     def mask(self, text):
         """The password out of a text, as written and as JSON escapes it, before anything shortens the text."""
-        text = str(text)
-        if self.secret:
-            for form in {self.secret, json.dumps(self.secret)[1:-1], json.dumps(self.secret, ensure_ascii=False)[1:-1]}:
-                text = text.replace(form, "***")
-        return text
+        return http_json.redact(text, [self.secret])
 
     def go(self, url):
         self.wd("POST", f"/session/{self.sid}/url", {"url": url})

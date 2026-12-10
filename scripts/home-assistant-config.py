@@ -18,9 +18,10 @@ import pathlib
 import shlex
 import subprocess
 import sys
-import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 PACKAGES = ROOT / "services/home-assistant/packages"
 NODE, VMID, URL = "192.168.0.10", "390", "http://192.168.0.91"
 INCLUDE = "homeassistant:\n  packages: !include_dir_named packages\n"
@@ -53,10 +54,9 @@ def api(method, path, body=None):
     token = os.environ.get("HOME_ASSISTANT_TOKEN")
     if not token:
         die("HOME_ASSISTANT_TOKEN is not set (scripts/secrets.py run /home-assistant -- ...)")
-    request = urllib.request.Request(f"{URL}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read() or b"null")
+    answer = http_json.request(method, f"{URL}{path}", body=body, auth=f"Bearer {token}", accept=None,
+                               headers={"Content-Type": "application/json"})
+    return answer.ok(f"{URL}{path}").json(invalid="raise")
 
 
 def push(restart_approved):

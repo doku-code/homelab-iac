@@ -246,13 +246,14 @@ def command_line_and_token():
             contextlib.redirect_stdout(io.StringIO()):
         tool.main(["plan"])
     assert sent and not [r for r in sent if r.get_header("Authorization")], "plan without a token reads anonymously"
-    # The real opener (which Forgejo.call uses: the stub above stands in for it) installs SameOrigin in place of
-    # urllib's own redirect handler, which would follow a redirect to any origin.
+    # The real opener (which Forgejo.call uses: the stub above stands in for it) installs the scripts' redirect rule
+    # (scripts/http_json.py) in place of urllib's own redirect handler, which would follow a redirect to any origin.
     handlers = tool.opener().handlers
-    assert any(isinstance(h, tool.SameOrigin) for h in handlers), "the opener follows redirects through SameOrigin"
+    redirects = [h for h in handlers if isinstance(h, tool.http_json.Redirects)]
+    assert redirects and redirects[0].policy == "same-origin", "the opener follows redirects through the shared rule"
     assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in handlers), "and through no other handler"
     # A redirect is followed within the origin only, and the token header is not on the redirected request.
-    handler = tool.SameOrigin()
+    handler = redirects[0]
     request = urllib.request.Request("https://git.doku-lab.net/api/v1/repos/o/r")
     request.add_unredirected_header("Authorization", f"token {TOKEN}")
     same = handler.redirect_request(request, None, 302, "Found", {}, "/api/v1/repos/o/r2")
@@ -260,7 +261,7 @@ def command_line_and_token():
     for elsewhere in ("https://evil.test/api/v1/repos/o/r", "http://git.doku-lab.net/api/v1/repos/o/r", "https://git.doku-lab.net:8443/x"):
         try:
             handler.redirect_request(request, None, 302, "Found", {}, elsewhere)
-        except tool.ForgejoError as refused:
+        except tool.http_json.RedirectRefused as refused:
             assert "another origin" in str(refused) and TOKEN not in str(refused)
         else:
             raise AssertionError(f"redirect to {elsewhere} followed")
@@ -268,7 +269,7 @@ def command_line_and_token():
     for malformed in ("https://git.doku-lab.net:http/x", "https://git.doku-lab.net:99999/x"):
         try:
             handler.redirect_request(request, None, 302, "Found", {}, malformed)
-        except tool.ForgejoError as refused:
+        except tool.http_json.RedirectRefused as refused:
             assert "not a number" in str(refused) and TOKEN not in str(refused), refused
         else:
             raise AssertionError(f"redirect to {malformed} followed")

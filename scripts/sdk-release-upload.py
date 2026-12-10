@@ -42,9 +42,11 @@ import sys
 import tempfile
 import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_json  # noqa: E402 - the scripts' HTTP client, redirect rule and redaction (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "doku-automation"  # the package registry every consumer installs from (requirements-doku.txt)
@@ -99,34 +101,24 @@ def base_url(upload: bool) -> str:
     return url
 
 
-class NoRedirectElsewhere(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only to the same scheme, host and port (an artifact download may redirect)."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
-        if (old.scheme, old.netloc) != (new.scheme, new.netloc):
-            raise Stop(f"redirect to another host refused: {new.scheme}://{new.netloc}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-OPENER = urllib.request.build_opener(NoRedirectElsewhere)
+# The scripts' redirect rule (scripts/http_json.py): an artifact download may redirect, within its origin only.
+OPENER = http_json.opener("same-origin")
 
 
 def get(url: str, *, missing_ok: bool = False) -> bytes | None:
     """An anonymous GET (no Authorization header, ever), bounded in size."""
-    request = urllib.request.Request(url, headers={"Accept": "*/*", "User-Agent": "homelab-iac sdk-release-upload"})
     try:
-        with OPENER.open(request, timeout=60) as response:
-            data = response.read(MAX_BYTES + 1)
-    except urllib.error.HTTPError as error:
-        if missing_ok and error.code == 404:
-            return None
-        raise Stop(f"GET {url}: HTTP {error.code}") from None
+        answer = http_json.request("GET", url, accept="*/*", via=OPENER, timeout=60, max_bytes=MAX_BYTES + 1,
+                                   headers={"User-Agent": "homelab-iac sdk-release-upload"})
     except urllib.error.URLError as error:
         raise Stop(f"GET {url}: {error.reason}") from None
-    if len(data) > MAX_BYTES:
+    if answer.status >= 400:
+        if missing_ok and answer.status == 404:
+            return None
+        raise Stop(f"GET {url}: HTTP {answer.status}")
+    if len(answer.body) > MAX_BYTES:
         raise Stop(f"GET {url}: more than {MAX_BYTES} bytes")
-    return data
+    return answer.body
 
 
 def get_json(url: str):
@@ -262,10 +254,7 @@ def upload(base: str, registry: str, twine: Path, files: dict[str, bytes], secre
 
 
 def redact(text: str, secrets: tuple[str, ...]) -> str:
-    for value in secrets:
-        if value:
-            text = text.replace(value, "[redacted]")
-    return text
+    return http_json.redact(text, secrets, mark="[redacted]")
 
 
 def run(args: argparse.Namespace) -> int:

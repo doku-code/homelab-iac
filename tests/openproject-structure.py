@@ -375,12 +375,14 @@ def test_client():
 
 
 def test_redirects_and_urls(fake=None):
-    """Redirects: refused for anything but GET; on GET the Authorization header goes only to the same scheme, host and
-    port; never from https to http. URLs: https only (http only to 127.0.0.1). Tokens: one variable per identity."""
+    """Redirects (scripts/http_json.py): refused for anything but GET or HEAD, and for a change of scheme, host or port
+    (https to http among them); a relative target stays on the origin. URLs: https only (http only to 127.0.0.1).
+    Tokens: one variable per identity."""
     import urllib.request
 
     fake = fake or fake_openproject.Fake(token=TOKEN)
-    handler = op.SafeRedirects()
+    (handler,) = [h for h in op._OPENER.handlers if isinstance(h, op.http_json.Redirects)]
+    assert handler.policy == "same-origin"
 
     def follow(method, target, code=302, url="https://a.example.invalid/x"):
         request = urllib.request.Request(url, headers={"Authorization": "Basic x"}, method=method)
@@ -391,8 +393,12 @@ def test_redirects_and_urls(fake=None):
 
     assert auth(follow("GET", "https://a.example.invalid/z")) == ["Basic x"], "same origin keeps it"
     assert auth(follow("GET", "/relative")) == ["Basic x"]
-    assert auth(follow("GET", "https://b.example.invalid/y")) == [], "another host drops it"
-    assert auth(follow("GET", "https://a.example.invalid:8443/y")) == [], "another port drops it"
+    for elsewhere in ("https://b.example.invalid/y", "https://a.example.invalid:8443/y"):
+        try:
+            follow("GET", elsewhere)
+            raise AssertionError(f"a GET redirect to {elsewhere} is refused, not followed without its credential")
+        except op.RedirectRefused as error:
+            assert error.code == 302 and error.target in ("b.example.invalid", "a.example.invalid")
     for method in ("POST", "PATCH", "DELETE"):
         for code in (301, 302, 303, 307, 308):
             try:

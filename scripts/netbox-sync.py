@@ -44,7 +44,6 @@ import subprocess
 import sys
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 import yaml
@@ -58,6 +57,7 @@ from doku_netbox.plan import SENSITIVE, device_ports, guest_note, host, norm, re
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client
+import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
@@ -122,18 +122,12 @@ def die(message):
 
 # ───────────────────────── HTTP (Proxmox, the superuser's token, prune) ─────────────────────────
 
-def http(method, url, headers, body=None, context=None):
-    data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(url, data=data, method=method, headers={"Accept": "application/json", **headers})
-    if data is not None:
-        request.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(request, timeout=30, context=context) as response:
-            text = response.read().decode()
-    except urllib.error.HTTPError as error:
+def http(method, url, headers, body=None):
+    answer = http_json.request(method, url, body=body, headers=headers, timeout=30)
+    if answer.status >= 400:
         # The body explains validation errors; it holds field names and messages, not credentials.
-        raise RuntimeError(f"{method} {url.split('?')[0]}: HTTP {error.code} {error.read().decode()[:400]}") from None
-    return json.loads(text) if text else None
+        raise RuntimeError(f"{method} {url.split('?')[0]}: HTTP {answer.status} {answer.text[:400]}")
+    return answer.json(invalid="raise")
 
 
 class Proxmox:
