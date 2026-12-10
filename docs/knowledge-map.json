@@ -485,6 +485,14 @@
           "field": "related_decisions"
         },
         {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related_decisions"
+        },
+        {
           "from": "GUIDE-disposable-vm",
           "field": "related"
         },
@@ -699,6 +707,14 @@
         },
         {
           "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related_decisions"
         },
         {
@@ -1610,6 +1626,14 @@
         },
         {
           "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related_decisions"
         },
         {
@@ -2563,6 +2587,14 @@
         },
         {
           "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related_decisions"
         },
         {
@@ -4412,6 +4444,10 @@
           "field": "related"
         },
         {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
+        {
           "from": "DOC-infrastructure-inventory",
           "field": "related"
         },
@@ -4648,6 +4684,93 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "ARCH-windmill-forms-for-homelab-iac",
+      "title": "Windmill forms for homelab-iac",
+      "summary": "Design of the Windmill forms over the repository's versioned entry points: catalog, layout, fields, result page, boundaries, mocks, open questions (WP #359).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "windmill",
+        "forms",
+        "disposable-vm",
+        "deploy-runner",
+        "doku-tofu-modules",
+        "plan"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "windmill/README.md",
+        "scripts/windmill-admin.py",
+        ".forgejo/workflows/deploy.yml",
+        "ansible/roles/deploy_runner/files/homelab-deploy",
+        "scripts/disposable-vm.py",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "draft",
+      "path": "docs/architecture/windmill-forms-for-homelab-iac.md",
+      "tags": [
+        "architecture",
+        "windmill",
+        "forms",
+        "design"
+      ],
+      "component": "orchestration",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Windmill forms for homelab-iac",
+        "Overview",
+        "Where a form can run today",
+        "Structure",
+        "Catalog",
+        "Layout and naming",
+        "Field conventions",
+        "Fields come from the source: a test that compares",
+        "windmill/f/guests/new_vm.script.yaml (step 2; shown for the review)",
+        "The result page",
+        "Constraints",
+        "Boundaries",
+        "Key flows",
+        "Mocks",
+        "1. A disposable VM",
+        "2. A read-only plan of a root",
+        "3. A new guest from a module, as a pull request",
+        "To verify against Windmill 1.876 in step 2",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "ADR-005",
+          "ADR-008",
+          "ADR-014",
+          "ADR-021",
+          "GUIDE-disposable-vm",
+          "ARCH-platform"
+        ],
+        "related_decisions": [
+          "ADR-005",
+          "ADR-008",
+          "ADR-014",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "windmill/README.md",
+          "scripts/windmill-admin.py",
+          ".forgejo/workflows/deploy.yml",
+          "ansible/roles/deploy_runner/files/homelab-deploy",
+          "scripts/disposable-vm.py",
+          "Makefile"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "DOC-infrastructure-inventory",
@@ -5382,6 +5505,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "ARCH-windmill-forms-for-homelab-iac",
+          "field": "related"
+        },
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
@@ -23205,7 +23332,8 @@
       "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
-      "ARCH-platform"
+      "ARCH-platform",
+      "ARCH-windmill-forms-for-homelab-iac"
     ],
     "cli-reference": [
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
@@ -23558,6 +23686,7 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
+      "ARCH-windmill-forms-for-homelab-iac",
       "GUIDE-map-architecture",
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk"
     ],
@@ -23777,6 +23906,9 @@
       "ADR-014",
       "GUIDE-map-deployment"
     ],
+    "design": [
+      "ARCH-windmill-forms-for-homelab-iac"
+    ],
     "design-system": [
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "TASK-039"
@@ -23881,6 +24013,9 @@
       "TASK-014",
       "TASK-102",
       "TASK-111"
+    ],
+    "forms": [
+      "ARCH-windmill-forms-for-homelab-iac"
     ],
     "forward-auth": [
       "TASK-027"
@@ -24796,6 +24931,7 @@
     "windmill": [
       "ADR-005",
       "ADR-011",
+      "ARCH-windmill-forms-for-homelab-iac",
       "TASK-025",
       "TASK-026"
     ],

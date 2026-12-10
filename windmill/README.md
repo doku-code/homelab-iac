@@ -2,6 +2,9 @@
 
 Scripts and flows of the Windmill workspace `homelab`, kept in Git and published with `make windmill-push`
 (ADR-005). The path of a file is its path in Windmill: `f/netbox/next_free.py` is the script `f/netbox/next_free`.
+The forms for the repository's routine operations (catalog, layout, field conventions, boundaries) are designed in
+[Windmill forms for homelab-iac](../docs/architecture/windmill-forms-for-homelab-iac.md) (WP #359, a draft until the
+operator accepts it).
 
 - Scripts read infrastructure data from NetBox (ADR-016) with the workspace variable `f/netbox/read_token`, a
   read-only token written by `make windmill-bootstrap`. No token or password belongs in a script.

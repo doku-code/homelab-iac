@@ -394,6 +394,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **ARCH-data-services** [Data services: inventory and consolidation](architecture/data-services.md) (current) — data-services `architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio` — Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation.
 - **ARCH-dokulab-program** [DokuLab engineering program: roadmap, repositories and package registry](architecture/dokulab-program.md) (current) — program `architecture, program, sdk, packages, forgejo, renovate, plane, wiki` — Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program.
 - **ARCH-platform** [Target homelab platform architecture](architecture/platform.md) (current) — platform `architecture, platform, rebuild` — Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups.
+- **ARCH-windmill-forms-for-homelab-iac** [Windmill forms for homelab-iac](architecture/windmill-forms-for-homelab-iac.md) (draft) — orchestration `architecture, windmill, forms, design` — Design of the Windmill forms over the repository's versioned entry points: catalog, layout, fields, result page, boundaries, mocks, open questions (WP #359).
 
 ### Investigation result
 
@@ -484,7 +485,7 @@ _No commit records. Generate with `harness history sync`._
 - **alloy**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, TASK-020, TASK-120
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, INV-local-ansible-roles-against-the-doku-infra-collection, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
-- **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
+- **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, ARCH-windmill-forms-for-homelab-iac, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
 - **archive**: ADR-007
 - **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-openproject, GUIDE-plane, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-024, TASK-026, TASK-092
 - **audit**: INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-107
@@ -521,6 +522,7 @@ _No commit records. Generate with `harness history sync`._
 - **decommissioning**: GUIDE-plane-decommissioning
 - **dependencies**: GUIDE-map-dependencies, TASK-003
 - **deployment**: ADR-014, GUIDE-map-deployment
+- **design**: ARCH-windmill-forms-for-homelab-iac
 - **design-system**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039
 - **desktop**: ADR-009
 - **disposable-vm**: GUIDE-disposable-vm
@@ -534,6 +536,7 @@ _No commit records. Generate with `harness history sync`._
 - **external**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
+- **forms**: ARCH-windmill-forms-for-homelab-iac
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
 - **git**: TASK-121
@@ -670,7 +673,7 @@ _No commit records. Generate with `harness history sync`._
 - **vm**: REF-truenas-25-10-7-virtual-machine-api
 - **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-029, TASK-035, TASK-088
 - **wikijs**: ADR-029, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-111, TASK-129
-- **windmill**: ADR-005, ADR-011, TASK-025, TASK-026
+- **windmill**: ADR-005, ADR-011, ARCH-windmill-forms-for-homelab-iac, TASK-025, TASK-026
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
 - **workstation**: ADR-009, GUIDE-handoff, TASK-028, TASK-048, TASK-118, TASK-119, TASK-120, TASK-122
@@ -690,7 +693,7 @@ _No commit records. Generate with `harness history sync`._
 - **k3s**: ADR-019
 - **netbox**: ADR-018
 - **network**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
-- **orchestration**: ADR-005
+- **orchestration**: ADR-005, ARCH-windmill-forms-for-homelab-iac
 - **plane**: ADR-022
 - **platform**: ADR-001, ADR-020, ADR-026, ARCH-platform
 - **program**: ADR-021, ARCH-dokulab-program
