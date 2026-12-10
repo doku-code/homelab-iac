@@ -127,6 +127,7 @@
         "terraform/stacks/k3s/**",
         "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
+        "terraform/stacks/postgresql/**",
         "terraform/stacks/storage/**",
         "terraform/stacks/validation-guest/**"
       ],
