@@ -20,9 +20,10 @@ names = {
 }
 tasks = [task for task in play["pre_tasks"] if task["name"] in names]
 assert len(tasks) == 3
-defaults = yaml.safe_load(
-    (ROOT / "ansible/roles/forgejo_runner/defaults/main.yml").read_text()
-)
+ROLE = ROOT / "ansible/collections/ansible_collections/doku/infra/roles/forgejo_runner"
+defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+for inputs in ("forgejo-runner.yml", "forgejo-runner-ct301.yml"):
+    defaults.update(yaml.safe_load((ROOT / "ansible/vars" / inputs).read_text()))
 prefixes = ["HOMELAB_IAC", "CEM", "CUSTOM_THEME"]
 valid = {}
 for number, prefix in enumerate(prefixes, 1):
@@ -50,7 +51,7 @@ cases.extend([
     }, False),
 ])
 
-template = str(ROOT / "ansible/roles/forgejo_runner/templates/config.yml.j2")
+template = str(ROLE / "templates/config.yml.j2")
 render_checks = {
     "name": "Check rendered identities, images, and isolation",
     "vars": {

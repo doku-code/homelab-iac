@@ -10,9 +10,11 @@
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
     headless_baseline_hostname: "{{ stage_a_hostname }}"
+  vars_files:
+    - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
   roles:
     - doku.infra.headless_baseline
-    - internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
+    - doku.infra.internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
     - authentik
   tasks:
     - name: Keep SSH key-only and without root login

@@ -11,11 +11,11 @@ source: https://code.forgejo.org/forgejo/runner/src/tag/v13.0.0
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-09
 tags: [reference, external, cli, ci, runner]
 related_tasks: [TASK-078]
 related_milestones: [M024]
-related_implementations: [ansible/roles/forgejo_runner/templates/config.yml.j2, ansible/playbooks/configure-ci-runner.yml]
+related_implementations: [ansible/vars/forgejo-runner.yml, ansible/playbooks/configure-ci-runner.yml]
 ---
 
 # forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache
@@ -23,7 +23,7 @@ related_implementations: [ansible/roles/forgejo_runner/templates/config.yml.j2, 
 ## Purpose
 
 The keys of `config.yml` (`forgejo-runner daemon -c <file>`) that the CI runner pool uses (ADR-025,
-`ansible/roles/forgejo_runner/templates/config.yml.j2`), and how the runner applies them. Read in the tag `v13.0.0`
+the `config.yml.j2` of the role `doku.infra.forgejo_runner`), and how the runner applies them. Read in the tag `v13.0.0`
 of `code.forgejo.org/forgejo/runner`: `internal/pkg/config/config.example.yaml`, `internal/pkg/config/config.go`,
 `act/container/docker/run.go`, `act/container/docker/cli.go`, `act/runner/run_context.go`,
 `act/artifactcache/caches.go`.

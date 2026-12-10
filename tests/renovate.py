@@ -284,6 +284,8 @@ def repository_config():
     found = {}
     for path in sorted(ROOT.glob("ansible/**/*.yml")):
         relative = path.relative_to(ROOT).as_posix()
+        if relative.startswith("ansible/collections/"):
+            continue  # installed releases (ignored by Git): their pins are the collection repository's
         text = path.read_text()
         annotations = text.count("# renovate:")
         if not annotations:

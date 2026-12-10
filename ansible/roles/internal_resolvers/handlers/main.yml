@@ -1,8 +1,0 @@
----
-# Reload re-reads the .network files and their drop-ins and reconfigures only the links whose file changed, without a
-# clean restart: the static address and routes stay (they are requested again from the same unit), and networkd
-# hands the new list to systemd-resolved, which starts again from its first entry (docs/guides/name-resolution-on-guests.md).
-- name: Reload systemd-networkd
-  ansible.builtin.command:
-    argv: [networkctl, reload]
-  changed_when: true

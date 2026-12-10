@@ -38,7 +38,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import budget  # noqa: E402 - the workers a pool may start: TEST_JOBS or the granted CPUs (TASK-118)
 PLAYBOOK = ROOT / "ansible/playbooks/configure-ci-runner.yml"
-ROLE = ROOT / "ansible/roles/forgejo_runner"
+ROLE = ROOT / "ansible/collections/ansible_collections/doku/infra/roles/forgejo_runner"
+INPUTS = ROOT / "ansible/vars/forgejo-runner.yml"
 CI_BASE_NAME = "git.doku-lab.net/doku-code/ci-base"
 SOCKET = "/run/podman/podman.sock"
 OPTIONS = "--memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --cgroup-parent=ci-jobs.slice"
@@ -59,7 +60,7 @@ def labels_of(connection):
 
 
 def static_checks(play, text):
-    assert play["hosts"] == "ci_runner" and play["roles"] == ["doku.infra.headless_baseline", "forgejo_runner"]
+    assert play["hosts"] == "ci_runner" and play["roles"] == ["doku.infra.headless_baseline", "doku.infra.forgejo_runner"]
     variables = play["vars"]
     connections, publish = variables["ci_runner_connections"], variables["ci_runner_publish_connections"]
     # Every label image by digest (audit A2-03), except the accepted tag references, a list that only shrinks.
@@ -132,8 +133,12 @@ def static_checks(play, text):
     assert play["vars"]["ci_runner_verify_visibility"] is True and play["vars"]["ci_runner_forgejo_api"].startswith("https://"), play["vars"]
     # Nothing around the read may add to it: the play's keys are exactly these (no play-level module_defaults, which
     # could give uri a url_password or headers, and no environment), and no task or block of the play sets either.
-    assert set(play) == {"name", "hosts", "become", "gather_facts", "force_handlers", "vars", "pre_tasks", "roles",
-                         "tasks", "handlers"}, sorted(play)
+    assert set(play) == {"name", "hosts", "become", "gather_facts", "force_handlers", "vars_files", "vars", "pre_tasks",
+                         "roles", "tasks", "handlers"}, sorted(play)
+    # The one vars file holds the role's pin and registry host, nothing that reaches a module's connection.
+    assert play["vars_files"] == ["../vars/forgejo-runner.yml"], play["vars_files"]
+    assert set(yaml.safe_load(INPUTS.read_text())) == {"forgejo_runner_version", "forgejo_runner_checksum",
+                                                       "forgejo_runner_registry_url"}
 
     def keywords(tasks):
         for task in tasks or []:
@@ -449,6 +454,7 @@ def fixture(play, directory):
     """A localhost play: the role's defaults, the production vars and pre_tasks (the slice written to the directory),
     then tasks that write what the role would render and decide, and the clean-up files, to the directory."""
     variables = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    variables.update(yaml.safe_load(INPUTS.read_text()))
     variables.update(copy.deepcopy(play["vars"]))
     variables["outdir"] = str(directory)
     variables["ci_runner_forgejo_api"] = "https://forgejo.invalid/api/v1"

@@ -5217,7 +5217,7 @@
         "ansible/playbooks/configure-ci-runner.yml",
         "scripts/ci-collector.py",
         "services/forgejo/ci-collector",
-        "ansible/roles/forgejo_runner",
+        "ansible/vars/forgejo-runner.yml",
         "terraform/stacks/ci-runner",
         "terraform/stacks/ci-runner-pool",
         "scripts/ci-runner-pool-preflight.py",
@@ -5275,7 +5275,7 @@
           "ansible/playbooks/configure-ci-runner.yml",
           "scripts/ci-collector.py",
           "services/forgejo/ci-collector",
-          "ansible/roles/forgejo_runner",
+          "ansible/vars/forgejo-runner.yml",
           "terraform/stacks/ci-runner",
           "terraform/stacks/ci-runner-pool",
           "scripts/ci-runner-pool-preflight.py",
@@ -6513,7 +6513,7 @@
       ],
       "applies_to": [],
       "source_paths": [
-        "ansible/roles/internal_resolvers",
+        "ansible/vars/internal-resolvers.yml",
         "ansible/playbooks/configure-resolver.yml",
         "ansible/roles/alloy_agent",
         "ansible/roles/observability",
@@ -6558,7 +6558,7 @@
           "TASK-091"
         ],
         "source_paths": [
-          "ansible/roles/internal_resolvers",
+          "ansible/vars/internal-resolvers.yml",
           "ansible/playbooks/configure-resolver.yml",
           "ansible/roles/alloy_agent",
           "ansible/roles/observability",
@@ -9519,7 +9519,7 @@
         ".githooks/pre-push",
         ".forgejo/workflows",
         "ansible/playbooks/configure-ci-runner.yml",
-        "ansible/roles/forgejo_runner",
+        "ansible/vars/forgejo-runner.yml",
         "terraform/stacks/ci-runner-pool",
         "services/ci-images/base/Dockerfile"
       ],
@@ -9582,7 +9582,7 @@
           ".githooks/pre-push",
           ".forgejo/workflows",
           "ansible/playbooks/configure-ci-runner.yml",
-          "ansible/roles/forgejo_runner",
+          "ansible/vars/forgejo-runner.yml",
           "terraform/stacks/ci-runner-pool",
           "services/ci-images/base/Dockerfile"
         ]
@@ -12610,7 +12610,7 @@
           "M024"
         ],
         "related_implementations": [
-          "ansible/roles/forgejo_runner/templates/config.yml.j2",
+          "ansible/vars/forgejo-runner.yml",
           "ansible/playbooks/configure-ci-runner.yml"
         ]
       },
@@ -13429,7 +13429,7 @@
           "M015"
         ],
         "related_implementations": [
-          "ansible/roles/internal_resolvers",
+          "ansible/vars/internal-resolvers.yml",
           "ansible/roles/observability"
         ]
       },

@@ -380,8 +380,8 @@ def members_status():
     sources = json.loads((HOMEPAGE / "metrics/sources.json").read_text())["services"]
     adguard, hubble = sources["adguard"], sources["hubble"]
     assert adguard["kind"] == "urls" and set(adguard["urls"]) == {"dns-01", "dns-02"}, "both resolvers, not the shared address only"
-    # The same pair the guests resolve with (ansible/roles/internal_resolvers): when the resolvers move, both move.
-    pair = yaml.safe_load((ROOT / "ansible/roles/internal_resolvers/defaults/main.yml").read_text())["internal_resolvers_servers"]
+    # The same pair the guests resolve with (ansible/vars/internal-resolvers.yml): when the resolvers move, both move.
+    pair = yaml.safe_load((ROOT / "ansible/vars/internal-resolvers.yml").read_text())["internal_resolvers_servers"]
     assert [urlsplit(adguard["urls"][name]).hostname for name in ("dns-01", "dns-02")] == [str(a) for a in pair], (adguard["urls"], pair)
     answering = {"http://192.168.0.70/login.html"}
     server.check_service = lambda check: {"online": check["url"] in answering}
