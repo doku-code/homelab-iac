@@ -62,6 +62,11 @@ run "small_plan_matches_the_lease" {
   }
 
   assert {
+    condition     = length(module.vm.vm.serial_device) == 1 && module.vm.vm.serial_device[0].device == "socket"
+    error_message = "The VM must have one serial device, or serial-getty@ttyS0 restarts every 10 seconds on it."
+  }
+
+  assert {
     condition = output.ansible_inventory == {
       all = { children = { disposable = { hosts = { "lab-disp-02" = {
         ansible_host               = "192.168.0.242"
