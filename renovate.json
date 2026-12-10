@@ -118,10 +118,17 @@
     {
       "description": "OpenTofu roots that use the headless-vm module of doku-tofu-modules, which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
       "matchFileNames": [
+        "terraform/stacks/authentik/**",
         "terraform/stacks/ci-runner/**",
         "terraform/stacks/ci-runner-pool/**",
         "terraform/stacks/deploy-runner/**",
         "terraform/stacks/disposable-vm/**",
+        "terraform/stacks/dns/**",
+        "terraform/stacks/k3s/**",
+        "terraform/stacks/observability/**",
+        "terraform/stacks/phase/**",
+        "terraform/stacks/postgresql/**",
+        "terraform/stacks/storage/**",
         "terraform/stacks/validation-guest/**"
       ],
       "matchPackageNames": [

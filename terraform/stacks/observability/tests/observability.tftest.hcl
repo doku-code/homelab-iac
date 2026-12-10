@@ -21,12 +21,12 @@ run "one_vm_for_observability" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_vm.observability.name == "infra-observability-01" &&
-      proxmox_virtual_environment_vm.observability.vm_id == 355 &&
-      proxmox_virtual_environment_vm.observability.node_name == "pve-management" &&
-      proxmox_virtual_environment_vm.observability.on_boot &&
-      !proxmox_virtual_environment_vm.observability.network_device[0].firewall &&
-      proxmox_virtual_environment_vm.observability.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.55/24" &&
+      module.observability.vm.name == "infra-observability-01" &&
+      module.observability.vm.vm_id == 355 &&
+      module.observability.vm.node_name == "pve-management" &&
+      module.observability.vm.on_boot &&
+      !module.observability.vm.network_device[0].firewall &&
+      module.observability.vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.55/24" &&
       proxmox_download_file.debian.file_name == "observability-debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
       output.ansible_inventory.all.children.observability.hosts["infra-observability-01"].ansible_host == "192.168.0.55" &&
       output.ansible_inventory.all.children.observability.hosts["infra-observability-01"].ansible_user == "debian"
@@ -49,4 +49,21 @@ run "rejects_old_environment" {
     proxmox_endpoint = "https://192.168.0.14:8006/"
   }
   expect_failures = [var.proxmox_endpoint]
+}
+
+# WP #353: the module renders what the former inline resource set, so the move plans no change of the guest.
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      toset(module.observability.vm.tags) == toset(["observability", "terraform"]) &&
+      module.observability.vm.description == "Metrics, logs, alerts and dashboards (homelab-iac terraform/stacks/observability, ADR-020). Rebuildable from Git; the history of measurements and logs is on its disk." &&
+      module.observability.vm.started && module.observability.vm.on_boot &&
+      module.observability.vm.agent[0].timeout == "2m" &&
+      module.observability.vm.cpu[0].type == "x86-64-v2-AES" &&
+      length(module.observability.vm.disk) == 1 && module.observability.vm.disk[0].discard == "on" && module.observability.vm.disk[0].ssd && module.observability.vm.disk[0].iothread &&
+      !module.observability.vm.network_device[0].firewall && module.observability.vm.network_device[0].queues == 0
+    )
+    error_message = "The module call must render every argument the former inline VM set (no plan change on the move)."
+  }
 }

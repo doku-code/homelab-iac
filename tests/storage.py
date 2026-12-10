@@ -65,7 +65,8 @@ def test_storage_class_and_clients():
     makefile = (ROOT / "Makefile").read_text()
     assert re.search(r"^STORAGE_CSI_CHART_VERSION := \d+\.\d+\.\d+$", makefile, re.M), "the CSI chart is pinned"
     main_tf = (ROOT / "terraform/stacks/storage/main.tf").read_text()
-    assert "prevent_destroy = true" in main_tf, "the storage VM holds data"
+    # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
+    assert "//modules/headless-vm?ref=" in main_tf and "headless-vm-disposable" not in main_tf, "the storage VM holds data"
 
 
 def test_make_guards():

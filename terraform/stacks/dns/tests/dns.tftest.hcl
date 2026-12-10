@@ -20,12 +20,12 @@ run "dns_vm_contract" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_vm.dns["dns-01"].node_name == "pve-infra" &&
-      proxmox_virtual_environment_vm.dns["dns-01"].vm_id == 370 &&
-      proxmox_virtual_environment_vm.dns["dns-01"].on_boot &&
-      length(proxmox_virtual_environment_vm.dns["dns-01"].disk) == 1 &&
-      proxmox_virtual_environment_vm.dns["dns-01"].initialization[0].ip_config[0].ipv4[0].address == "192.168.0.70/24" &&
-      proxmox_virtual_environment_vm.dns["dns-01"].initialization[0].dns[0].servers[0] == "9.9.9.9" &&
+      module.dns["dns-01"].vm.node_name == "pve-infra" &&
+      module.dns["dns-01"].vm.vm_id == 370 &&
+      module.dns["dns-01"].vm.on_boot &&
+      length(module.dns["dns-01"].vm.disk) == 1 &&
+      module.dns["dns-01"].vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.70/24" &&
+      module.dns["dns-01"].vm.initialization[0].dns[0].servers[0] == "9.9.9.9" &&
       proxmox_download_file.debian["pve-infra"].file_name == "dns-debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
       output.ansible_inventory.all.children.dns.hosts["dns-01"].ansible_host == "192.168.0.70"
     )
@@ -56,9 +56,9 @@ run "standby_on_another_host" {
   }
   assert {
     condition = (
-      length(proxmox_virtual_environment_vm.dns) == 2 &&
-      proxmox_virtual_environment_vm.dns["dns-02"].node_name == "pve-lab" &&
-      proxmox_virtual_environment_vm.dns["dns-02"].vm_id == 371 &&
+      length(module.dns) == 2 &&
+      module.dns["dns-02"].vm.node_name == "pve-lab" &&
+      module.dns["dns-02"].vm.vm_id == 371 &&
       length(proxmox_download_file.debian) == 2 &&
       output.ansible_inventory.all.children.dns.hosts["dns-01"].adguard_vrrp_priority > output.ansible_inventory.all.children.dns.hosts["dns-02"].adguard_vrrp_priority &&
       output.addresses["dns-02"] == "192.168.0.71"
@@ -83,10 +83,10 @@ run "each_vm_names_its_own_disk_datastore" {
   }
   assert {
     condition = (
-      proxmox_virtual_environment_vm.dns["dns-01"].disk[0].datastore_id == "core-vms" &&
-      proxmox_virtual_environment_vm.dns["dns-01"].initialization[0].datastore_id == "core-vms" &&
-      proxmox_virtual_environment_vm.dns["dns-02"].disk[0].datastore_id == "local-lvm" &&
-      proxmox_virtual_environment_vm.dns["dns-02"].initialization[0].datastore_id == "local-lvm"
+      module.dns["dns-01"].vm.disk[0].datastore_id == "core-vms" &&
+      module.dns["dns-01"].vm.initialization[0].datastore_id == "core-vms" &&
+      module.dns["dns-02"].vm.disk[0].datastore_id == "local-lvm" &&
+      module.dns["dns-02"].vm.initialization[0].datastore_id == "local-lvm"
     )
     error_message = "A VM's own disk_datastore holds its disk and cloud-init drive; the other keeps var.disk_datastore."
   }
@@ -106,4 +106,22 @@ run "rejects_a_standby_on_lab_vms_outside_pve_compute" {
     standby = { node = "pve-lab", vm_id = 371, name = "dns-02", ipv4 = "192.168.0.71/24", cores = 1, memory = 1024, os_disk_gb = 16, disk_datastore = "lab-vms" }
   }
   expect_failures = [var.standby]
+}
+
+# WP #353: the module renders what the former inline resource set, so the move plans no change of the guests.
+run "module_renders_the_former_resource" {
+  command = plan
+  assert {
+    condition = (
+      toset(module.dns["dns-01"].vm.tags) == toset(["dns", "terraform"]) &&
+      module.dns["dns-01"].vm.description == "AdGuard Home, LAN DNS (homelab-iac terraform/stacks/dns, TASK-022). Rebuildable from Git." &&
+      module.dns["dns-01"].vm.started && module.dns["dns-01"].vm.on_boot &&
+      module.dns["dns-01"].vm.agent[0].timeout == "2m" &&
+      module.dns["dns-01"].vm.cpu[0].type == "x86-64-v2-AES" &&
+      module.dns["dns-01"].vm.disk[0].discard == "on" && module.dns["dns-01"].vm.disk[0].ssd && module.dns["dns-01"].vm.disk[0].iothread &&
+      module.dns["dns-01"].vm.network_device[0].firewall && module.dns["dns-01"].vm.network_device[0].queues == 0 &&
+      module.dns["dns-01"].vm.initialization[0].user_account[0].username == "debian"
+    )
+    error_message = "The module call must render every argument the former inline DNS VM set (no plan change on the move)."
+  }
 }

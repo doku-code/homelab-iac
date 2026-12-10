@@ -186,7 +186,8 @@ def test_role():
     assert playbook["hosts"] == "postgresql" and playbook["roles"] == ["doku.infra.headless_baseline", "patroni_postgresql"]
     assert "serial" not in playbook, "etcd forms only when all members start together"
     main_tf = (ROOT / "terraform/stacks/postgresql/main.tf").read_text()
-    assert "prevent_destroy = true" in main_tf, "the members hold data"
+    # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
+    assert "//modules/headless-vm?ref=" in main_tf and "headless-vm-disposable" not in main_tf, "the members hold data"
 
 
 def test_make_guards():
