@@ -537,16 +537,9 @@ def public_permissions() -> set[str]:
 
 
 # -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
-# Only its login and role are in structure.yaml; the e-mail address and names are personal data and come from the
-# environment (the secret store), never from Git. Nothing here, nor in any caller, prints them or puts them in an
-# error: a refusal names the variable, never its value. No password: the account is created invited and the operator
-# sets the password (guide "The operator's account").
+# Only its login and role are in structure.yaml. The account itself comes from the operator's LDAP sign-in: nothing here
+# creates it, changes it or reads an address or a name.
 OPTIONAL_KEYS = ("operator_account",)
-OPERATOR_EMAIL_ENV = "OPENPROJECT_OPERATOR_EMAIL"
-OPERATOR_NAME_ENV = {"first_name": "OPENPROJECT_OPERATOR_FIRST_NAME", "last_name": "OPENPROJECT_OPERATOR_LAST_NAME"}
-OPERATOR_DEFAULT_NAMES = {"first_name": "DokuLab", "last_name": "Operator"}   # the operator may change them in My account
-EMAIL = re.compile(r"^[^@\s\x00-\x1f\x7f]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
-NAME = re.compile(r"^[^\x00-\x1f\x7f<>]{1,30}$")   # OpenProject 18.0.1: firstname and lastname at most 30 characters
 
 
 def operator_account_problems(data: dict, logins: set) -> list[str]:
@@ -560,24 +553,4 @@ def operator_account_problems(data: dict, logins: set) -> list[str]:
         out.append("operator_account: its login is not in users or members (openproject-admin would set its password)")
     if account["role"] != "operator":
         out.append("operator_account: role is operator (its own role; the cycle finds the operator as its only holder)")
-    if "operator" in (data.get("users") or {}):
-        out.append("users: the key operator is the operator's account (the plan puts it there when the address is set)")
     return out
-
-
-def operator_spec(config: dict, environ) -> tuple[dict | None, str | None]:
-    """(the account to create: login, email, first_name, last_name; or None, and why not when it is refused). None
-    without a problem when the configuration has no operator account or the address is not set."""
-    account = config.get("operator_account")
-    email = (environ.get(OPERATOR_EMAIL_ENV) or "").strip()
-    if not account or not email:
-        return None, None
-    if not EMAIL.match(email) or len(email) > 254 or email.lower().endswith(".invalid"):
-        return None, f"{OPERATOR_EMAIL_ENV} is not a usable e-mail address (the value is not shown)"
-    spec = {"login": account["login"], "email": email}
-    for key, var in OPERATOR_NAME_ENV.items():
-        value = (environ.get(var) or "").strip() or OPERATOR_DEFAULT_NAMES[key]
-        if not NAME.match(value):
-            return None, f"{var}: 1 to 30 characters, no control characters or angle brackets (the value is not shown)"
-        spec[key] = value
-    return spec, None

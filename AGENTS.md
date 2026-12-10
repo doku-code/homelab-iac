@@ -145,6 +145,9 @@ Everything else in OpenProject (status, assignment, description, any other comme
   package in OpenProject is meant; `harness status` shows the records as they stood at the cutover. Evidence under source control (commits, tests,
   CI, reports, decisions) stays in Git. What becomes of the records beyond this: [cutover
   runbook](docs/guides/openproject-cutover-runbook.md#tasks-and-harness-status-after-the-cutover).
+- Every question, decision, approval or manual step that needs the operator is a decision work package assigned to the
+  operator's account ([template](docs/guides/openproject-structure.md#work-package-templates)); a line in a terminal
+  report or in `.local/` is not enough.
 - `make openproject-export` keeps a readable copy of the work packages outside OpenProject (`.local/`).
 
 <!-- harness:managed:start v=0.1.0 -->

@@ -10,7 +10,7 @@ As the lead's service account (OPENPROJECT_LEAD_TOKEN), like the cycle: an admin
 structure.yaml's lead or not agents.yaml's `lead_user_id`, is refused first. Reads per run, each bounded and filtered:
 users/me; the statuses; the pool account's memberships (filter principal: it must hold the worker role and nothing
 else); the lead's unread notifications; ONE work-package query (assignee the pool account, status Ready,
-Implementation or Blocked, compact columns with `select`, at most MAX_PAGES pages: a short page while `total` says
+Implementation or Blocked, at most MAX_PAGES pages: a short page while `total` says
 more, or more than the bound, and the run acts on nothing); per candidate of a local project its activities (the
 lead's newest assignment line, openproject_cycle.holder); the relations of each Blocked candidate and each blocker
 once; the activity of an unread notification by the pool account, once per notification, and the activities of its
@@ -82,9 +82,6 @@ PAGE_SIZE = 100
 MAX_PAGES = 5               # 500 work packages assigned to the pool: far beyond one agent per project
 ACTIONABLE = ("Ready", "Implementation", "Blocked")
 WAKE_STATUSES = ("Review", "Blocked")
-# The compact columns (API v3 "select"): ids and links only, never a description. A server that refuses the parameter
-# (400) is asked once more without it (the full representation, still read for these fields only).
-SELECT = "total,count,elements/id,elements/lockVersion,elements/status,elements/project,elements/assignee"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 MODEL = re.compile(r"^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$")
 EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
@@ -383,36 +380,27 @@ def check_pool(client: op.Client, config: dict, pool: int):
                          f"({len(found)} membership(s)): agents.yaml names another account")
 
 
-def pool_work(client: op.Client, pool: int, status_ids: list[int], notes: list) -> list[dict]:
-    """The one work-package query: assignee the pool account, the actionable statuses, compact columns, bounded. A short
-    page while `total` says more remain, or more than the bound: refused (the run acts on nothing)."""
+def pool_work(client: op.Client, pool: int, status_ids: list[int]) -> list[dict]:
+    """The one work-package query: assignee the pool account, the actionable statuses, bounded (API v3 on 18.0.1 refuses
+    `select` here, so the full representation, read for ids and links only). A short page while `total` says more
+    remain, or more than the bound: refused (the run acts on nothing)."""
     filters = [{"assignee": {"operator": "=", "values": [str(pool)]}},
                {"status": {"operator": "=", "values": [str(s) for s in status_ids]}}]
-    for select in (SELECT, None):
-        params = {"sortBy": [["id", "asc"]], **({"select": select} if select else {})}
-        found = []
-        try:
-            for offset in range(1, MAX_PAGES + 1):
-                page = client.get("work_packages", {**params, "filters": filters, "pageSize": PAGE_SIZE,
-                                                    "offset": offset}) or {}
-                elements = (page.get("_embedded") or {}).get("elements") or []
-                found += elements
-                total = page.get("total")
-                # without a total, a full page may have a successor: never taken as complete
-                more = len(found) < total if isinstance(total, int) else len(elements) == PAGE_SIZE
-                if len(elements) < PAGE_SIZE and more:
-                    raise rd.Refused(f"work packages: a page of {len(elements)} where {PAGE_SIZE} were asked, "
-                                     f"{len(found)} of {total} read: nothing done")
-                if not elements or len(elements) < PAGE_SIZE or not more:
-                    return found
-            raise rd.Refused(f"work packages: more than {MAX_PAGES * PAGE_SIZE} assigned to the pool: nothing done")
-        except op.Unreachable:
-            raise
-        except op.OpenProjectError as error:
-            if select is None or error.status != 400:
-                raise
-            notes.append("work packages: the server refused `select` (400); read once more without it")
-    return []   # pragma: no cover
+    found = []
+    for offset in range(1, MAX_PAGES + 1):
+        page = client.get("work_packages", {"sortBy": [["id", "asc"]], "filters": filters, "pageSize": PAGE_SIZE,
+                                            "offset": offset}) or {}
+        elements = (page.get("_embedded") or {}).get("elements") or []
+        found += elements
+        total = page.get("total")
+        # without a total, a full page may have a successor: never taken as complete
+        more = len(found) < total if isinstance(total, int) else len(elements) == PAGE_SIZE
+        if len(elements) < PAGE_SIZE and more:
+            raise rd.Refused(f"work packages: a page of {len(elements)} where {PAGE_SIZE} were asked, "
+                             f"{len(found)} of {total} read: nothing done")
+        if not elements or len(elements) < PAGE_SIZE or not more:
+            return found
+    raise rd.Refused(f"work packages: more than {MAX_PAGES * PAGE_SIZE} assigned to the pool: nothing done")
 
 
 def changed_to(activity: dict) -> str | None:
@@ -547,7 +535,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
     operators = {int(u) for u in config.get("operator_user_ids") or []}
     unread = list(client.pages("notifications", [{"readIAN": {"operator": "=", "values": ["f"]}}], page_size=PAGE_SIZE,
                                params={"sortBy": [["id", "asc"]]}))
-    wps = pool_work(client, pool, [by_name[n] for n in ACTIONABLE], notes)
+    wps = pool_work(client, pool, [by_name[n] for n in ACTIONABLE])
     state = load_state(path, notes)
     reader = Reader(client)
 
