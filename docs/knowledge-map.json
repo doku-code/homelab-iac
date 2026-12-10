@@ -8233,6 +8233,40 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-shared-building-blocks",
+      "title": "Shared building blocks: modules, the collection and the packages",
+      "summary": "What homelab-iac takes from shared repositories, where it is pinned, and how to add a guest or a role the modular way",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/shared-building-blocks.md",
+      "tags": [
+        "guide"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Shared building blocks: modules, the collection and the packages",
+        "What is shared and where it is pinned",
+        "Add a guest",
+        "Add a role",
+        "Bump a pin",
+        "What validation refuses"
+      ],
+      "relations": {},
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-tracing-a-failed-request",
       "title": "Tracing a failed request",
       "summary": "How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is redacted before Loki.",
@@ -23412,6 +23446,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
@@ -24075,6 +24110,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",

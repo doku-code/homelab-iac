@@ -19,6 +19,8 @@ sso-check.py, the shared client itself), a
 client in a form it does not search for (wget outside the Makefile, a binary, a container image), or code outside
 those directories (tests/ and docs/ are not scanned).
 """
+import ast
+import fnmatch
 import hashlib
 import io
 import json
@@ -32,10 +34,13 @@ from pathlib import Path
 
 import yaml
 from ansible.module_utils.parsing.convert_bool import boolean
+from ansible.parsing.yaml.loader import AnsibleLoader
 from jinja2 import Environment, StrictUndefined
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
 import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included (TASK-122)
+sys.path.append(str(Path(__file__).resolve().parent))  # tests/vm_module.py
+from vm_module import _block_body  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # The last commit with the former roles in ansible/roles (main, before their removal).
@@ -309,35 +314,44 @@ def test_playbooks_use_the_collection():
     assert storage["vars_files"] == ["../vars/storage.yml"]
     assert load(PLAYBOOKS / "configure-guests.yml")[0]["roles"][0] == "doku.infra.guest_base"
 
-# ───────────────────────── no new copy of what a published package owns (TASK-109, audit A1-13) ─────────────────────────
-# Each allow-list is the state of 2026-12-07 with its reason: the check passes today and fails on a new copy. Remove an
-# entry when its copy goes; add one only with a reason a reviewer accepts.
+# ───────────────────────── no new copy of what a published package owns (TASK-109, WP #358) ─────────────────────────
+# Each allow-list is exact: a new copy fails, and so does an entry whose copy is gone. Add one only with a reason and
+# the work package that accepted it (test_exceptions_are_explained). docs/guides/shared-building-blocks.md.
 
-# Local OpenTofu modules that declare a Proxmox VM. The published module is doku-tofu-modules `headless-vm`.
+# Local OpenTofu modules that declare a Proxmox guest. The published modules are doku-tofu-modules'.
 LOCAL_VM_MODULES = {
     "terraform/modules/headless-vm": "the retired copy, kept only for the Stage A root pve-lab-k3s (guests deleted on "
-                                     "2026-11-21, never applied again); deleted together with that root",
+                                     "2026-11-21, never applied again); deleted together with that root (WP #353)",
 }
 LOCAL_VM_MODULE_USERS = {"terraform/stacks/pve-lab-k3s"}
-# Roots with their own `resource "proxmox_virtual_environment_vm"` body (audit D2): each switches to the published
-# module when it is next changed, with a no-change plan and `moved` blocks; never as a sweep.
+LEGACY = "legacy Terraform root (ADR-007), frozen: its directory is never touched"
+# Roots with their own VM resource. Every live root of the headless cloud-image shape calls a doku-tofu-modules module.
 INLINE_VM_ROOTS = {
-    **dict.fromkeys(("terraform/stacks/ci-disposable", "terraform/stacks/home-assistant"),
-                    "live OpenTofu root with its own profile (disks, passthrough, agent); adopt the module when next changed"),
-    "terraform/stacks/pve-management-control": "live root whose state exists only on the workstation; adopt only with "
-                                               "a no-change plan run there",
+    "terraform/stacks/ci-disposable": "empty CI probe, outside the module's shape (gap table, table B) (WP #353)",
+    "terraform/stacks/home-assistant": "appliance without cloud-init, outside the module's shape (gap table, table B) "
+                                       "(WP #353)",
+    "terraform/stacks/pve-management-control": "installer from an ISO, outside the module's shape (gap table, table B); "
+                                               "its state exists only on the workstation (WP #353)",
     **dict.fromkeys(("terraform/stacks/deb13-monitoring", "terraform/stacks/pve-lab-controller",
-                     "terraform/stacks/pve-lab-workstations"),
-                    "legacy Terraform root (ADR-007), its directory never touched"),
-    "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check",
+                     "terraform/stacks/pve-lab-workstations"), f"{LEGACY} (WP #353)"),
+    "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check (WP #353)",
 }
-# Roots with their own `resource "proxmox_virtual_environment_container"` body: only legacy roots. Every live one calls
-# doku-tofu-modules lxc-container or lxc-container-host-mounts (WP #354).
-INLINE_CONTAINER_ROOTS = {
-    **dict.fromkeys(("terraform/stacks/pve-compute-forgejo-runner", "terraform/stacks/pve-compute-forgejo-runner-migration",
-                     "terraform/stacks/pve-core-garage", "terraform/stacks/pve-core-tfstate",
-                     "terraform/stacks/pve-core-windmill", "terraform/stacks/pve-tailscale-routers"),
-                    "legacy root behind LEGACY_ENDPOINT_GUARD or RETIRED_ROOT (ADR-007), its directory never touched"),
+# Roots with their own container resource: only legacy roots; every live one calls lxc-container or
+# lxc-container-host-mounts.
+INLINE_CONTAINER_ROOTS = dict.fromkeys(
+    ("terraform/stacks/pve-compute-forgejo-runner", "terraform/stacks/pve-compute-forgejo-runner-migration",
+     "terraform/stacks/pve-core-garage", "terraform/stacks/pve-core-tfstate", "terraform/stacks/pve-core-windmill",
+     "terraform/stacks/pve-tailscale-routers"),
+    f"{LEGACY}, behind LEGACY_ENDPOINT_GUARD or RETIRED_ROOT (WP #354)")
+# Top-level definitions that share a name with something a doku_* package provides and are not a copy of it.
+PACKAGE_NAMESAKES = {
+    ("scripts/merge-gate-steps.py", "PlanError"): "the gate's step plan, not a NetBox plan (WP #358)",
+    ("scripts/disposable-vm.py", "host"): "a host name helper of the disposable VM workflow (WP #358)",
+    ("scripts/openproject-structure.py", "Plan"): "the OpenProject structure plan (WP #358)",
+    ("scripts/openproject_config.py", "ConfigError"): "the OpenProject configuration's own error (WP #358)",
+    ("scripts/openproject_dispatch.py", "ConfigError"): "the dispatcher's own error (WP #358)",
+    ("scripts/truenas-vms.py", "Plan"): "the TrueNAS VM plan (WP #358)",
+    ("scripts/netbox-sync.py", "discover"): "the CLI step that calls doku_netbox.observe.discover (WP #358)",
 }
 # Raw HTTP clients. Proxmox: scripts/proxmox_read.py. NetBox: doku-netbox (doku_netbox.client.NetBox, its CLI).
 PROXMOX_CLIENTS = {
@@ -372,8 +386,14 @@ HTTP_CALL = re.compile(r"urllib\.request\.Request\(|urlopen\(|\bhttp_json\.reque
                        r"|(?:^|\s)(?:ansible\.builtin\.)?uri:", re.M)
 # A Proxmox API client: the token header, the API path (a uri task or a curl call names it) or the proxmoxer library.
 PROXMOX_API = re.compile(r"PVEAPIToken|api2/json|\bproxmoxer\b")
-VM_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_vm"', re.M)
-CONTAINER_RESOURCE = re.compile(r'^\s*resource\s+"proxmox_virtual_environment_container"', re.M)
+# Every way the Proxmox providers declare a guest, not only the two types in use.
+VM_RESOURCE = re.compile(
+    r'^\s*resource\s+"(?:proxmox_virtual_environment_(?:vm2?|cloned_vm)|proxmox_(?:cloned_)?vm|proxmox_vm_qemu)"', re.M)
+CONTAINER_RESOURCE = re.compile(r'^\s*resource\s+"(?:proxmox_virtual_environment_container|proxmox_lxc)"', re.M)
+MODULE_BLOCK = re.compile(r'^module\s+"[^"]+"\s*\{', re.M)
+MODULES_REPOSITORY = "git.doku-lab.net/doku-automation/doku-tofu-modules"
+PINNED_MODULE = re.compile(r'^  source\s*=\s*"git::https://' + re.escape(MODULES_REPOSITORY)
+                           + r'\.git//modules/[a-z0-9-]+\?ref=[0-9a-f]{40}" # v\d+\.\d+\.\d+$')
 MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
 
 
@@ -389,28 +409,209 @@ def scanned(*patterns):
         yield ROOT / "Makefile", "Makefile"
 
 
-def test_no_new_copies():
+def terraform_files(base=None):
+    """(directory, text) of every OpenTofu/Terraform file, of the repository or of a case's tree."""
+    base = base or ROOT
+    for top in ("terraform", "modules", "stacks", "services"):
+        for pattern in ("*.tf", "*.tofu"):
+            for path in sorted((base / top).rglob(pattern)):
+                if ".terraform" not in path.parts:
+                    yield path.parent.relative_to(base).as_posix(), path.read_text()
+
+
+def check_guests(files):
+    """No guest resource outside the listed local module and roots, and no list entry left without its copy."""
     found_modules, found_roots, users, container_roots = set(), set(), set(), set()
-    for path, _ in scanned("*.tf"):
-        text = path.read_text()
-        directory = path.parent.relative_to(ROOT).as_posix()
+    for directory, text in files:
+        in_module = "/modules/" in f"/{directory}/"
         if CONTAINER_RESOURCE.search(text):
-            container_roots.add(directory)
+            (found_modules if in_module else container_roots).add(directory)
         if VM_RESOURCE.search(text):
-            (found_modules if "/modules/" in f"/{directory}/" else found_roots).add(directory)
+            (found_modules if in_module else found_roots).add(directory)
         for source in MODULE_SOURCE.findall(text):
             if source.startswith(".") and posixpath.normpath(posixpath.join(directory, source)) in LOCAL_VM_MODULES:
                 users.add(directory)
     assert found_modules == set(LOCAL_VM_MODULES), \
-        f"a local VM module besides the allow-list: {sorted(found_modules - set(LOCAL_VM_MODULES))}; use doku-tofu-modules headless-vm"
+        f"a local guest module besides the allow-list: {sorted(found_modules - set(LOCAL_VM_MODULES))}; use doku-tofu-modules"
     assert users == LOCAL_VM_MODULE_USERS, f"roots on the retired local module: {sorted(users)}; pin doku-tofu-modules by commit"
     assert found_roots == set(INLINE_VM_ROOTS), (
-        f"new inline proxmox_virtual_environment_vm: {sorted(found_roots - set(INLINE_VM_ROOTS))} (use doku-tofu-modules "
-        f"headless-vm); gone, remove from INLINE_VM_ROOTS: {sorted(set(INLINE_VM_ROOTS) - found_roots)}")
+        f"new inline VM resource: {sorted(found_roots - set(INLINE_VM_ROOTS))} (use doku-tofu-modules headless-vm); "
+        f"gone, remove from INLINE_VM_ROOTS: {sorted(set(INLINE_VM_ROOTS) - found_roots)}")
     assert container_roots == set(INLINE_CONTAINER_ROOTS), (
-        f"new inline proxmox_virtual_environment_container: {sorted(container_roots - set(INLINE_CONTAINER_ROOTS))} (use "
-        f"doku-tofu-modules lxc-container); gone, remove from INLINE_CONTAINER_ROOTS: "
+        f"new inline container resource: {sorted(container_roots - set(INLINE_CONTAINER_ROOTS))} (use doku-tofu-modules "
+        f"lxc-container); gone, remove from INLINE_CONTAINER_ROOTS: "
         f"{sorted(set(INLINE_CONTAINER_ROOTS) - container_roots)}")
+
+
+def check_module_pins(files):
+    """Every module block is a local path or doku-tofu-modules at a full commit with its tag in a comment.
+    Returns the directories that use the shared modules."""
+    users = set()
+    for directory, text in files:
+        for block in MODULE_BLOCK.finditer(text):
+            body = _block_body(text, block.end() - 1)
+            sources = [line for line in body.splitlines() if re.match(r"  source\s*=", line)]
+            assert len(sources) == 1, f"{directory}: a module block with {len(sources)} source arguments"
+            if re.match(r'  source\s*=\s*"\.{1,2}/', sources[0]):
+                continue
+            assert PINNED_MODULE.match(sources[0]), (
+                f'{directory}: {sources[0].strip()}: a shared module is doku-tofu-modules at "?ref=<40 hex>" # vX.Y.Z')
+            users.add(directory)
+    return users
+
+
+def role_names(node):
+    """Every role a playbook or task file names: `roles:`, include_role and import_role, role dependencies."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("roles", "dependencies") and isinstance(value, list):
+                for entry in value:
+                    yield entry if isinstance(entry, str) else entry.get("role") or entry.get("name")
+            if key.rsplit(".", 1)[-1] in ("include_role", "import_role") and isinstance(value, dict):
+                yield value.get("name")
+            yield from role_names(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from role_names(item)
+
+
+def check_roles(owned, base=None):
+    """A role the collection owns exists nowhere in the repository and is only named as doku.infra.<role>."""
+    base = base or ROOT
+    ansible = base / "ansible"
+    for path in sorted(ansible.rglob("*")):
+        relative = path.relative_to(ansible)
+        if "collections" in relative.parts:
+            continue
+        if path.is_dir() and path.parent.name == "roles":
+            assert path.name not in owned, f"{path.relative_to(base)}: a role doku.infra owns"
+        elif path.suffix in (".yml", ".yaml") and (relative.parts[0] == "playbooks" or "roles" in relative.parts):
+            for name in role_names(yaml.load(path.read_text(), Loader=AnsibleLoader)):
+                assert name not in owned, f"{path.relative_to(base)}: {name} unqualified; use doku.infra.{name}"
+
+
+def check_package_copies(base=None):
+    """No module of a doku_* package in the repository's code, by its name or by a name the repository imports from it."""
+    base = base or ROOT
+    trees = {}
+    for top in ("scripts", "windmill", "services", "ansible"):
+        for path in sorted((base / top).rglob("*.py")):
+            relative = path.relative_to(base)
+            if "collections" in relative.parts:
+                continue
+            assert not any(re.fullmatch(r"doku_\w+(\.py)?", part) for part in relative.parts), \
+                f"{relative.as_posix()}: a doku package's module in the repository; install the pinned package"
+            trees[relative.as_posix()] = ast.parse(path.read_text())
+    provided = {alias.name for tree in trees.values() for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("doku_") for alias in node.names}
+    found = {(name, node.name) for name, tree in trees.items() for node in tree.body
+             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in provided}
+    allowed = set(PACKAGE_NAMESAKES) if base == ROOT else set()
+    assert found == allowed, (
+        f"defines what a doku package provides: {sorted(found - allowed)} (import it, or extend the package and bump "
+        f"the pin); gone, remove from PACKAGE_NAMESAKES: {sorted(allowed - found)}")
+
+
+def check_inventory(module_users, rows):
+    """Each shared pin is named by a row of Renovate's coverage inventory (services/renovate/coverage.yaml)."""
+    def deps(row):
+        dep = row.get("dep") or []
+        return [dep] if isinstance(dep, str) else dep
+
+    def row_files(row):
+        return [row["file"], *row.get("covers", [])]
+
+    for directory in sorted(module_users):
+        assert any(MODULES_REPOSITORY in deps(r) and any(fnmatch.fnmatchcase(f"{directory}/main.tf", f) for f in row_files(r))
+                   for r in rows), f"{directory}: uses a shared module and no coverage.yaml row for it covers the root"
+    packages = re.findall(r"^(doku-[a-z-]+)==", (ROOT / "requirements-doku.txt").read_text(), re.M)
+    assert packages, "requirements-doku.txt names no package"
+    for name in packages:
+        assert any(name in deps(r) for r in rows), f"{name}: no coverage.yaml row names it"
+    for pin in load(REQUIREMENTS)["collections"]:
+        assert any(pin["name"] in deps(r) for r in rows), f"{pin['name']}: no coverage.yaml row names this release"
+
+
+def refused(check, *args, needle):
+    try:
+        check(*args)
+    except AssertionError as error:
+        assert needle in str(error), (needle, str(error))
+        return
+    raise AssertionError(f"{check.__name__} accepted a case that must fail ({needle})")
+
+
+def test_exceptions_are_explained():
+    for allowed in (LOCAL_VM_MODULES, INLINE_VM_ROOTS, INLINE_CONTAINER_ROOTS, PACKAGE_NAMESAKES):
+        for entry, reason in allowed.items():
+            assert re.search(r"\(WP #\d+\)$", reason) and len(reason) > 20, f"{entry}: reason and (WP #n), got {reason!r}"
+
+
+def test_guard_cases():
+    """The guard fails where it must: on the real tree with an exception taken away, and on synthetic copies."""
+    files = list(terraform_files())
+    for allowed in (INLINE_VM_ROOTS, INLINE_CONTAINER_ROOTS, LOCAL_VM_MODULES):
+        for root in list(allowed):
+            reason = allowed.pop(root)
+            try:
+                refused(check_guests, files, needle=root)  # unlisted while it still defines a guest
+            finally:
+                allowed[root] = reason
+    for allowed in (INLINE_VM_ROOTS, INLINE_CONTAINER_ROOTS):
+        allowed["terraform/stacks/gone"] = "a case (WP #358)"
+        try:
+            refused(check_guests, files, needle="gone, remove from")
+        finally:
+            del allowed["terraform/stacks/gone"]
+    for kind in ("proxmox_virtual_environment_vm", "proxmox_virtual_environment_vm2",
+                 "proxmox_virtual_environment_cloned_vm", "proxmox_virtual_environment_container", "proxmox_vm_qemu"):
+        for directory in ("terraform/stacks/new", "terraform/modules/new"):
+            refused(check_guests, [*files, (directory, f'resource "{kind}" "x" {{}}\n')], needle=directory)
+
+    shared = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm"
+    commit = "0" * 40
+    block = 'module "x" {{\n  source = "{}"{}\n}}\n'.format
+    root = "terraform/stacks/new"
+    assert check_module_pins([(root, block(f"{shared}?ref={commit}", " # v1.0.0"))]) == {root}
+    assert check_module_pins([(root, block("../../modules/media-datastore", ""))]) == set()
+    for source, comment in ((f"{shared}?ref=v1.3.0", " # v1.3.0"), (shared, ""), (f"{shared}?ref={commit}", ""),
+                            ("terraform-aws-modules/vpc/aws", ""),
+                            (f"git::https://example.org/other.git//modules/x?ref={commit}", " # v1.0.0")):
+        refused(check_module_pins, [(root, block(source, comment))], needle=root)
+    refused(check_inventory, {root}, load(ROOT / "services/renovate/coverage.yaml")["components"], needle="covers the root")
+    refused(check_inventory, set(), [], needle="no coverage.yaml row")
+
+    owned = {"guest_base"}
+    for relative, content in (
+            ("ansible/roles/guest_base/tasks/main.yml", "[]\n"),
+            ("ansible/playbooks/roles/guest_base/tasks/main.yml", "[]\n"),
+            ("ansible/playbooks/p.yml", "- hosts: all\n  roles: [guest_base]\n"),
+            ("ansible/playbooks/p.yml", "- hosts: all\n  tasks:\n    - ansible.builtin.include_role: {name: guest_base}\n"),
+            ("ansible/roles/r/tasks/main.yml", "- block:\n    - import_role: {name: guest_base}\n"),
+            ("ansible/roles/r/meta/main.yml", "dependencies:\n  - role: guest_base\n")):
+        with tempfile.TemporaryDirectory(prefix="guard-case-") as directory:
+            target = Path(directory) / relative
+            target.parent.mkdir(parents=True)
+            target.write_text(content)
+            refused(check_roles, owned, Path(directory), needle="guest_base")
+
+    use = "from doku_netbox.client import NetBox\n"
+    for files_of_case in ({"scripts/doku_netbox/client.py": ""}, {"scripts/doku_secrets.py": ""},
+                          {"scripts/use.py": use, "scripts/netbox_client.py": "class NetBox:\n    pass\n"},
+                          {"windmill/f/x/use.py": use + "\ndef NetBox():\n    pass\n"}):
+        with tempfile.TemporaryDirectory(prefix="guard-case-") as directory:
+            for relative, content in files_of_case.items():
+                target = Path(directory) / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+            refused(check_package_copies, Path(directory), needle="package")
+
+
+def test_no_new_copies():
+    files = list(terraform_files())
+    check_guests(files)
+    check_inventory(check_module_pins(files), load(ROOT / "services/renovate/coverage.yaml")["components"])
+    check_package_copies()
 
     proxmox, netbox = set(), set()
     for path, relative in scanned(*SCANNED_FILES):
@@ -433,17 +634,10 @@ def test_no_new_copies():
         f"raw HTTP beside NetBox: {sorted(netbox - set(NETBOX_HTTP))}; read NetBox through doku-netbox "
         f"(windmill/f/netbox shows how); gone, remove from NETBOX_HTTP: {sorted(set(NETBOX_HTTP) - netbox)}")
 
-    # Every role of the installed collection belongs to the collection only: no local role of that name, and no
-    # playbook names it unqualified.
+    # Every role of the installed collection belongs to the collection only.
     owned = sorted(p.name for p in (NEW / "roles").iterdir() if p.is_dir())
     assert set(FORMER_ROLES) <= set(owned), owned
-    for role in owned:
-        assert not (ROOT / "ansible/roles" / role).exists(), f"ansible/roles/{role}: a role doku.infra owns"
-        for playbook in sorted(PLAYBOOKS.glob("*.yml")):
-            for play in load(playbook) or []:
-                for entry in play.get("roles") or []:
-                    name = entry if isinstance(entry, str) else entry.get("role")
-                    assert name != role, f"{playbook.name}: {role} unqualified; use doku.infra.{role}"
+    check_roles(set(owned))
 
 
 def extract_former_roles(target):
@@ -481,10 +675,13 @@ def run_tests():
     test_guest_base_equivalent()
     test_playbooks_use_the_collection()
     test_no_new_copies()
+    test_exceptions_are_explained()
+    test_guard_cases()
     print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; the Galaxy install retried; nfs_server files byte-identical, "
           f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
           "playbooks use the collection; no new local VM module, inline VM or container root, Proxmox or NetBox HTTP client, "
-          "or role the collection owns")
+          "or role the collection owns; every module at a commit, every shared pin in Renovate's inventory, every exception with "
+          "its reason and work package")
 
 
 if __name__ == "__main__":
