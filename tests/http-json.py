@@ -82,6 +82,24 @@ def test_redirect_rule():
             assert error.code == code and error.target in ("b.example.invalid", "a.example.invalid"), error
             assert len(fake.seen) == 1 and fake.bodies[0].closed, (target, fake.seen)
             assert "/y" not in str(error), "the target's host only, never its path or query"
+    # A host that differs only by case is the same origin: followed (an unredirected credential is not sent again).
+    fake, opener = via({f"{a}/x": moved("https://A.Example.INVALID/y"), "https://A.Example.INVALID/y": (200, {}, b"")})
+    assert http_json.request("GET", f"{a}/x", auth=f"token {TOKEN}", via=opener).status == 200
+    assert len(fake.seen) == 2 and "authorization" not in fake.seen[1][2]
+    # A user name or password in the target is refused, on the same host or as a disguise of another, and never shown.
+    for target in (f"https://user:{TOKEN}@a.example.invalid/y", "https://a.example.invalid@b.example.invalid/y",
+                   "https://user@a.example.invalid/y"):
+        fake, opener = via({f"{a}/x": moved(target)})
+        error = refused(lambda: http_json.request("GET", f"{a}/x", via=opener), "a user name or password")
+        assert "user@" not in str(error) and "user:" not in str(error) and TOKEN not in str(error) and len(fake.seen) == 1, error
+    # An Authorization given through headers= is unredirected as auth= is: never sent again, never to another origin.
+    for name in ("Authorization", "authorization", "AUTHORIZATION"):
+        fake, opener = via({f"{a}/x": moved("/y"), f"{a}/y": (200, {}, b"")})
+        assert http_json.request("GET", f"{a}/x", headers={name: f"token {TOKEN}"}, via=opener).status == 200
+        assert fake.seen[0][2]["authorization"] == f"token {TOKEN}" and "authorization" not in fake.seen[1][2], fake.seen
+        fake, opener = via({f"{a}/x": moved("https://b.example.invalid/y")})
+        refused(lambda: http_json.request("GET", f"{a}/x", headers={name: f"token {TOKEN}"}, via=opener), "another origin")
+        assert len(fake.seen) == 1
     # http to https is another origin too (the scheme is part of it).
     fake, opener = via({"http://a.example.invalid/x": moved(f"{a}/x")})
     refused(lambda: http_json.request("GET", "http://a.example.invalid/x", via=opener), "another origin")

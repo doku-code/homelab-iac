@@ -6,11 +6,12 @@
   `OSError`; `RedirectRefused` is a `urllib.error.URLError`).
 - The redirect rule, the one place that decides it (`opener(redirects=...)`):
   - "never": a 3xx is the answer; nothing is followed (a signed or cookie-bearing request goes nowhere else);
-  - "same-origin": only a GET or HEAD is followed, and only to the same scheme, host and port; the target is
-    resolved against the request's URL first (a relative Location stays on the origin); a change of origin, https to
-    http among them, raises RedirectRefused naming the status and the target's host, whether or not the request
-    carries a credential. A header added with `auth=` is unredirected: urllib never sends it again, not even on the
-    same origin.
+  - "same-origin": only a GET or HEAD is followed, and only to the same scheme, host (compared without case) and
+    port; the target is resolved against the request's URL first (a relative Location stays on the origin); a
+    change of origin, https to http among them, or a target carrying a user name or password raises RedirectRefused
+    naming the status and the target's host, whether or not the request carries a credential. An Authorization
+    header (`auth=`, or given in `headers=`) is unredirected: urllib never sends it again, not even on the same
+    origin.
 - `redact(text, values)`: every value (as written, and in the forms JSON escapes it to) replaced by `***`, before
   anything shortens the text.
 
@@ -75,6 +76,8 @@ class Redirects(urllib.request.HTTPRedirectHandler):
             raise RedirectRefused(code, host, f"a {req.get_method()} is never redirected")
         if origin(target)[2] == -1:
             raise RedirectRefused(code, host, "a port that is not a number")
+        if "@" in urllib.parse.urlsplit(target).netloc:
+            raise RedirectRefused(code, host, "a user name or password in the target")
         if origin(target) != origin(req.full_url):
             raise RedirectRefused(code, host, "another origin")
         return super().redirect_request(req, fp, code, msg, headers, target)
@@ -134,10 +137,13 @@ def request(method: str, url: str, *, body: Any = None, form: dict | None = None
             via: urllib.request.OpenerDirector | None = None, accept: str | None = "application/json",
             max_bytes: int | None = None) -> Answer:
     """One request. `body` is sent as JSON, `form` as application/x-www-form-urlencoded, `data` as given; `auth` is the
-    Authorization header's value, unredirected; `max_bytes` bounds what is read of the body (the caller sees a body
+    Authorization header's value, unredirected (an Authorization given in `headers` is treated the same); `max_bytes` bounds what is read of the body (the caller sees a body
     of max_bytes when there was more). Every status is an Answer; see the module's docstring."""
     limit = -1 if max_bytes is None else max_bytes
     sent = dict(headers or {})
+    for key in [k for k in sent if k.lower() == "authorization"]:
+        given = sent.pop(key)
+        auth = given if auth is None else auth
     if body is not None:
         data = json.dumps(body).encode()
         sent.setdefault("Content-Type", "application/json")
