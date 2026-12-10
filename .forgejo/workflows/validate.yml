@@ -400,9 +400,6 @@ jobs:
       - name: Test the log redaction offline
         run: .venv/bin/python tests/log-redaction.py
 
-      - name: Test Recovery Kit verifier with synthetic fixtures
-        run: make recovery-check
-
       - name: Test Stage A baseline and approval guards offline
         run: |
           set -euo pipefail

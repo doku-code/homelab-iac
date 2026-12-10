@@ -246,9 +246,9 @@ example the sandbox or a `doku-engineering` command. If nothing changes, nothing
 
 ### Dead files
 
-Listed only; nothing is deleted in this change.
+Listed only; nothing was deleted with the inventory.
 
-- `scripts/verify-recovery-kit.py` (101 lines). No Make target, workflow, role or script calls it. Only
+- `scripts/verify-recovery-kit.py` (101 lines): **deleted on 2026-12-10** with its test and the `recovery-check` target (the operator's decision on WP #361). No Make target, workflow, role or script called it. Only
   `tests/recovery-kit.py` and archived documents (`docs/archive/codex-2026/`) name it. Its `ROOTS` are legacy roots
   (`deb13-monitoring`, `pve-compute-forgejo-runner`, …).
 - Inside a live file: `openproject_api.MIGRATION_TOKEN_ENV`, accepted for the retired `openproject-migrate.py` (O5).
