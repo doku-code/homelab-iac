@@ -7,9 +7,10 @@
 // structured metadata of job="pfsense-filterlog").
 //
 // How it draws (work package #417). The dashboard refreshes every CONFIG.refreshMs and the query returns the blocked
-// events of the last 30 s. Each event not seen before is replayed at its own time plus one refresh interval and a
-// margin (`replayMs`), so the map runs that much behind the firewall and arcs come steadily, not in a burst at each
-// refresh. Each event is one arc: it leaves the source, travels for about a second, ends in a short impact at the site,
+// events of the last 30 s. Each event not seen before is replayed at its own time plus the age its answer arrived with
+// (the screen's clock offset and the pipeline's delay, measured from the data), one refresh interval and a margin
+// (`replayMs`): the map runs that much behind the firewall, whatever this screen's clock says, and arcs come steadily,
+// not in a burst at each refresh. Each event is one arc: it leaves the source, travels for about a second, ends in a short impact at the site,
 // fades and is removed. The arcs are zrender elements on their own canvas layer (CONFIG.zlevel), animated by zrender's
 // own loop, which sleeps when nothing moves; ECharts' option (the map, the site) is the same at every refresh, so a
 // refresh never touches the arcs. Nothing is drawn that was not read from Loki.
@@ -19,9 +20,13 @@
 
 const CONFIG = {
   refreshMs: 10000, // the dashboard's refresh (tests/security-map.py checks that they agree)
-  slackMs: 5000, // added to the replay delay: the pipeline's own delay and pfSense's whole-second stamps
+  slackMs: 2000, // added to the replay delay: pfSense's whole-second stamps
   maxLateMs: 10000, // an event whose moment passed longer ago than this is not drawn (hidden tab, late answer)
-  forgetMs: 120000, // entries this much older than the newest seen are forgotten: the query's window is 30 s
+  spreadMs: 1500, // what is past its moment (page opened, tab shown again) is drawn over this, in order, not at once
+  forgetMs: 120000, // entries this much older than the oldest of the current answer are forgotten (window: 30 s)
+  stepMs: 30000, // an answer's age this far from the recent ones: a clock changed, the measure starts again
+  clockBand: [-1000, 15000], // ages outside this band: the status says the screen's clock is off
+  waitMs: 100, // the map not drawn yet (first answer): look again after this
   mergeMs: 1000, // the same source, port and protocol in the same second: one arc
   maxInFlight: 150, // arcs on screen at once: the oldest is removed for a new one
   maxQueue: 1000, // events waiting for their moment
@@ -45,6 +50,14 @@ const chart = context.panel.chart;
 const echarts = context.echarts;
 const data = context.panel.data;
 const G = echarts.graphic;
+
+// The code's own text identifies its version: a state made by other code (the dashboard edited) is not reused.
+const STAMP = (() => {
+  const text = String(arguments.callee);
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return `${text.length}:${hash}`;
+})();
 
 const read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);
 
@@ -76,29 +89,54 @@ function parseEvents(series) {
   return events;
 }
 
-// The events of this answer that were not seen before: each answer's window overlaps the one before it.
+// The events of this answer that were not seen before: each answer's window overlaps the one before it. What is
+// remembered is pruned against this answer (its oldest entry), never against an all-time maximum: a clock that steps
+// back does not make an entry forgotten as soon as it is seen.
 function unseen(state, events) {
   const fresh = [];
+  let oldest = Infinity;
   for (const event of events) {
-    if (!Number.isFinite(event.ts) || state.seen.has(event.id)) continue;
+    if (!Number.isFinite(event.ts)) continue;
+    oldest = Math.min(oldest, event.ts);
+    if (state.seen.has(event.id)) continue;
     state.seen.set(event.id, event.ts);
-    state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);
     fresh.push(event);
   }
+  if (oldest === Infinity) return fresh;
+  const floor = oldest - CONFIG.forgetMs;
   for (const [id, ts] of state.seen) {
-    if (ts < state.newest - CONFIG.forgetMs) state.seen.delete(id);
+    if (ts < floor) state.seen.delete(id);
   }
   for (const [key, item] of state.merge) {
-    if (item.ts < state.newest - CONFIG.forgetMs) state.merge.delete(key);
+    if (item.ts < floor) state.merge.delete(key);
   }
   return fresh;
 }
 
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-// How far the map runs behind: one refresh interval (as observed: one missed refresh does not move it) and a margin.
-const replayMs = (state) =>
-  Math.max(CONFIG.refreshMs, state.gaps.length ? Math.min(median(state.gaps), 60000) : 0) + CONFIG.slackMs;
+// The age of the newest new event of an answer, on this screen's clock: the clock's offset from the firewall's plus
+// the pipeline's delay. Answers without new events say nothing about it. A jump (a clock was set) starts the measure
+// again instead of waiting for the median to follow.
+function observe(state, fresh, now) {
+  if (!fresh.length) return;
+  const age = now - Math.max(...fresh.map((event) => event.ts));
+  if (state.ages.length && Math.abs(age - median(state.ages)) > CONFIG.stepMs) state.ages = [];
+  state.ages.push(age);
+  if (state.ages.length > 10) state.ages.shift();
+}
+
+// The refresh interval as observed: one missed refresh does not move it.
+const intervalMs = (state) => Math.max(CONFIG.refreshMs, state.gaps.length ? Math.min(median(state.gaps), 60000) : 0);
+// How far after its own time an event is drawn, on this screen's clock.
+const replayMs = (state) => (state.ages.length ? median(state.ages) : 0) + intervalMs(state) + CONFIG.slackMs;
+// The screen's clock against the firewall's, when the data shows it: the smallest recent age outside what a correct
+// clock gives. It contains the pipeline's delay, so an age that is too large may also be a late pipeline.
+function clockOffset(state) {
+  if (!state.ages.length) return 0;
+  const smallest = Math.min(...state.ages);
+  return smallest < CONFIG.clockBand[0] || smallest > CONFIG.clockBand[1] ? smallest : 0;
+}
 
 function count(state, kind, at) {
   state.counts[kind].push(at);
@@ -147,6 +185,18 @@ function schedule(state, fresh, now, first) {
     state.queue.shift();
     count(state, 'cap', now);
   }
+  spread(state, now);
+}
+
+// What is already past its moment (the first answer, a tab shown again) is drawn over the next spreadMs, in its
+// order, not all in the same frame.
+function spread(state, now) {
+  const late = state.queue.filter((item) => item.due < now);
+  if (late.length < 2) return;
+  late.forEach((item, k) => {
+    item.due = now + Math.floor((k * CONFIG.spreadMs) / late.length);
+  });
+  state.queue.sort((a, b) => a.due - b.due);
 }
 
 function siteCoord() {
@@ -159,8 +209,14 @@ function siteCoord() {
 
 // ---- Drawing: zrender elements on their own layer ----
 
+// Before the plugin has set the option, ECharts 5.6.0's convertToPixel throws (no model yet): no map, no position.
 const pixel = (coord) => {
-  const point = chart.convertToPixel({ geoIndex: 0 }, coord);
+  let point;
+  try {
+    point = chart.convertToPixel({ geoIndex: 0 }, coord);
+  } catch (error) {
+    return null;
+  }
   return point && Number.isFinite(point[0]) && Number.isFinite(point[1]) ? point : null;
 };
 
@@ -283,6 +339,8 @@ function pump(state) {
   if (state.stopped) return;
   if (gone()) return stop(state);
   if (hidden()) return;
+  // The first answer arrives before the plugin has set the map: nothing can be placed until the map answers.
+  if (!pixel(state.site)) return arm(state, CONFIG.waitMs);
   const now = Date.now();
   while (state.queue.length && state.queue[0].due <= now) {
     const item = state.queue.shift();
@@ -297,6 +355,9 @@ function pump(state) {
 function tick(state) {
   if (gone()) return stop(state);
   const now = Date.now();
+  for (const [place, times] of state.places) {
+    if (now - times[times.length - 1] >= CONFIG.countMs) state.places.delete(place);
+  }
   const size = [chart.getWidth(), chart.getHeight()];
   if (!state.size || size[0] !== state.size[0] || size[1] !== state.size[1]) {
     state.size = size;
@@ -317,13 +378,18 @@ function statusTexts(state, now) {
     [c('late'), 'late or tab hidden'],
     [c('cap'), 'over the cap'],
   ].filter(([n]) => n).map(([n, why]) => `${n} ${why}`);
+  const offset = clockOffset(state);
   const lines = [
-    `Blocked inbound attempts, replayed ~${Math.round(replayMs(state) / 1000)} s behind the firewall` +
+    `Blocked inbound attempts, replayed ~${Math.round((replayMs(state) - offset) / 1000)} s behind the firewall` +
       `  ·  last refresh ${new Date(state.refreshedAt).toLocaleTimeString()}`,
     `Last 5 min: ${c('drawn')} arcs  ·  ${c('merged')} merged (same source and port within 1 s)  ·  not drawn: ` +
       (notDrawn.length ? notDrawn.join(', ') : 'none') +
       (state.truncated ? `  ·  answer cut at ${CONFIG.maxLines} lines` : ''),
   ];
+  if (offset < 0) lines.push(`This screen's clock is about ${Math.round(-offset / 1000)} s behind the firewall's: the replay allows for it`);
+  if (offset > 0) {
+    lines.push(`Events arrive about ${Math.round(offset / 1000)} s old by this screen's clock: its clock is ahead or the pipeline is late; the replay allows for it`);
+  }
   const age = now - state.refreshedAt;
   let center = '';
   let alarm = false;
@@ -331,7 +397,7 @@ function statusTexts(state, now) {
     center = `No successful refresh for ${Math.round(age / 1000)} s: this is not live`;
     alarm = true;
   } else if (!state.inFlight.length && !state.queue.length && (state.lastDrawnAt === null || now - state.lastDrawnAt > CONFIG.idleMs)) {
-    center = `Idle: no blocked inbound attempt with a location in the last ${CONFIG.idleMs / 1000} s`;
+    center = `Idle: the answers of the last ${CONFIG.idleMs / 1000} s held no new event with a location`;
   }
   return { status: lines.join('\n'), center, alarm };
 }
@@ -384,7 +450,7 @@ function createState() {
   const state = {
     seen: new Map(), merge: new Map(), queue: [], inFlight: [], places: new Map(),
     counts: { drawn: [], merged: [], unlocated: [], late: [], cap: [] },
-    gaps: [], newest: null, result: null, refreshedAt: null, lastDrawnAt: null, truncated: false,
+    stamp: STAMP, gaps: [], ages: [], result: null, refreshedAt: null, lastDrawnAt: null, truncated: false,
     timer: null, clock: null, size: null, stopped: false, onVisible: null, site: siteCoord(), shown: {},
     layer: new G.Group(),
   };
@@ -396,7 +462,14 @@ function createState() {
   state.clock = setInterval(() => tick(state), 1000);
   if (typeof document !== 'undefined') {
     state.onVisible = () => {
-      if (!document.hidden && !state.stopped) arm(state, 0);
+      if (document.hidden || state.stopped) return;
+      const now = Date.now();
+      while (state.queue.length && now - state.queue[0].due > CONFIG.maxLateMs) {
+        state.queue.shift();
+        count(state, 'late', now);
+      }
+      spread(state, now);
+      arm(state, 0);
     };
     document.addEventListener('visibilitychange', state.onVisible);
   }
@@ -412,8 +485,10 @@ function ingest(state, now) {
   }
   state.refreshedAt = now;
   state.truncated = events.length >= CONFIG.maxLines;
-  schedule(state, unseen(state, events), now, first);
-  // Not now: on the first answer, the map exists only once the plugin has set the option returned below.
+  const fresh = unseen(state, events);
+  observe(state, fresh, now);
+  schedule(state, fresh, now, first);
+  // Not now: on the first answer, the map exists only once the plugin has set the option returned below (pump waits).
   arm(state, 0);
 }
 
@@ -423,8 +498,16 @@ async function run() {
     if (!response.ok) throw new Error(`World geometry: ${CONFIG.mapUrl} answered ${response.status}`);
     echarts.registerMap(CONFIG.mapName, await response.json());
   }
-  // One state per chart instance, which the plugin keeps from one refresh to the next.
-  const state = chart.secopsState || (chart.secopsState = createState());
+  // One state per chart instance, which the plugin keeps from one refresh to the next; never one that was stopped (the
+  // panel was detached) or made by another version of this code: that one is stopped and its elements removed.
+  let state = chart.secopsState;
+  if (state && (state.stopped || state.stamp !== STAMP)) {
+    stop(state);
+    for (const arc of [...state.inFlight]) removeArc(state, arc);
+    chart.getZr().remove(state.layer);
+    state = null;
+  }
+  if (!state) state = chart.secopsState = createState();
   // The plugin also runs this code again on the answer it already had: only another answer is a refresh.
   const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');
   if (result !== state.result) {

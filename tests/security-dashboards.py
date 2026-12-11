@@ -190,11 +190,38 @@ mapped = services["properties"][0]["value"][0]["options"]
 assert {p: mapped[p]["text"] for p in ("22", "23", "445", "3389")} == {
     "22": "SSH · 22", "23": "Telnet · 23", "445": "SMB · 445", "3389": "RDP · 3389"}
 assert all(m["text"].endswith(" · " + port) for port, m in mapped.items())
-# Feed health turns red when the feed stalls: the age of the last recorded event has a value when there is none.
+# Every VictoriaMetrics query, exactly: what each number means rests on its window, its divisor and its function.
+# The rate is the mean per minute of the last ten one-minute samples, 0 after ten quiet minutes, yesterday's "no data"
+# until a day is recorded; the feed's age is that of the series the map shows (blocked inbound on the WAN), read with
+# MetricsQL's tlast_over_time (the time of the last sample, not its value), a day when there is none, so it turns red.
+BLOCKED_IN = 'pfsense:firewall_events:count1m{zone="wan", direction="in", action=~"block|reject"}'
+expected = {
+    ("Blocked inbound per minute", "A"): f"sum(sum_over_time({BLOCKED_IN}[10m])) / 10 or vector(0)",
+    ("Blocked inbound per minute", "B"): f"sum(sum_over_time({BLOCKED_IN}[10m] offset 1d)) / 10",
+    ("Distinct sources (1 h)", "A"): "max(last_over_time(pfsense:firewall_blocked_inbound:sources:count1h[5m]))",
+    ("Source countries (1 h)", "A"):
+        "sort_desc(topk(6, sum by (src_country) (sum_over_time(pfsense:firewall_blocked_inbound:country:count1m[1h]))))",
+    ("Targeted services (1 h)", "A"):
+        "sort_desc(topk(6, sum by (dst_port) (sum_over_time(pfsense:firewall_blocked_inbound:port:count1m[1h]))))",
+    ("Source networks (1 h)", "A"): "sort_desc(topk(6, sum by (src_as_org, src_asn) "
+                                    "(sum_over_time(pfsense:firewall_blocked_inbound:network:count1m[1h]))))",
+    ("Feed health", "A"): f"time() - max(tlast_over_time({BLOCKED_IN}[1d])) or vector(86400)",
+    ("Feed health", "B"): "(time() - min(alloy_geoip_database_build_timestamp_seconds)) / 86400",
+    ("Feed health", "C"): "sum(sum_over_time(pfsense:firewall_parse_failed:count1m[1h])) or vector(0)",
+}
+actual = {(p["title"], t["refId"]): t["expr"] for p in operations["panels"] for t in p.get("targets", [])
+          if t["datasource"] == VM}
+assert actual == expected, {k: v for k, v in actual.items() if expected.get(k) != v}
 health = panel_of("security-operations", "Feed health")
 assert health["options"]["colorMode"] == "background"
-(last,) = [t for t in health["targets"] if t["legendFormat"] == "last event"]
-assert last["expr"].endswith(" or vector(86400)")
+assert [t["legendFormat"] for t in health["targets"]] == ["last event", "GeoIP database", "parse failures (1 h)"]
+steps = {o["matcher"]["options"]: [s["value"] for s in next(x["value"] for x in o["properties"] if x["id"] == "thresholds")["steps"]]
+         for o in health["fieldConfig"]["overrides"]}
+assert steps == {"last event": [None, 300, 600], "GeoIP database": [None, 35, 45], "parse failures (1 h)": [None, 1, 100]}
+# Rankings counted from each minute's 25 largest are lower bounds in a burst: their descriptions say so.
+for title in ("Targeted services (1 h)", "Source networks (1 h)"):
+    assert "lower bounds" in panel_of("security-operations", title)["description"], title
+assert "mean of the last ten minutes" in panel_of("security-operations", "Blocked inbound per minute")["description"]
 analytics = boards["firewall-analytics"]
 assert analytics["refresh"] == "1m" and analytics["time"] == {"from": "now-6h", "to": "now"}
 
