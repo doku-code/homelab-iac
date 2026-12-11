@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+"""pfSense's firewall events into Loki (work package #399; docs/guides/firewall-log-pipeline.md).
+
+services/observability/firewall-log.alloy receives pfSense's filterlog over syslog on the observability VM's Alloy
+agent, parses it, looks up public source addresses in two local GeoIP databases and writes through
+loki.process "redact". This test reads that file back (an Alloy parser for the subset it uses), runs the synthetic
+events of tests/fixtures/pfsense-filterlog.json through a model of its stages (regular expressions taken from the
+file and compiled as RE2 reads them; each template recognised by its text, its regular expressions taken from it) and
+checks the field contract of work package #398: bounded stream labels, structured metadata for everything per event,
+a line that does not parse kept with parse="failed" and nothing else. It also checks the wiring (included on the
+observability VM only, only through redact, the listener's port equal to the VM firewall's rule), the role's GeoIP
+lifecycle (alloy-geoip: placeholders, verification, expiry, no credential on a redirect or in a unit) and the
+public-address classifier.
+
+Offline: no network, no alloy binary; the agent template is rendered with the repository's ansible-playbook when
+.venv exists (otherwise that part says SKIPPED). With --alloy the same fixtures also go through the installed alloy
+binary (a throwaway run on 127.0.0.1, the result read back through loki.echo): see --help.
+"""
+import argparse
+import base64
+import contextlib
+import gzip
+import importlib.util
+import io
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+OBS = ROOT / "services/observability"
+PIPELINE = OBS / "firewall-log.alloy"
+FIXTURES = ROOT / "tests/fixtures/pfsense-filterlog.json"
+ROLE = ROOT / "ansible/roles/alloy_agent"
+OBSERVABILITY_ROLE = ROOT / "ansible/roles/observability"
+KEEPER = ROLE / "files/alloy-geoip.py"
+
+CONTRACT_LABELS = {"job", "firewall", "interface", "zone", "action", "direction", "ip_version", "protocol", "parse"}
+CONTRACT_METADATA = {"src_ip", "src_port", "dst_ip", "dst_port", "rule", "tcp_flags", "src_country_code",
+                     "src_country", "src_city", "src_lat", "src_lon", "src_asn", "src_as_org"}
+FIXED_LABELS = {"job": "pfsense-filterlog", "firewall": "pfsense"}
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- a parser for the subset of the Alloy syntax the pipeline uses
+
+TOKEN = re.compile(r'\s+|//[^\n]*|(?P<string>"(?:[^"\\]|\\.)*")|(?P<punct>[{}\[\]=,])|(?P<word>[A-Za-z_][A-Za-z0-9_.]*|-?\d+(?:\.\d+)?)')
+
+
+def alloy_string(literal):
+    out, i = [], 0
+    escapes = {"\\": "\\", '"': '"', "n": "\n", "t": "\t"}
+    while i < len(literal):
+        if literal[i] == "\\":
+            out.append(escapes[literal[i + 1]])
+            i += 2
+        else:
+            out.append(literal[i])
+            i += 1
+    return "".join(out)
+
+
+def tokens(text):
+    position, found = 0, []
+    while position < len(text):
+        match = TOKEN.match(text, position)
+        assert match, f"cannot read the Alloy file at {text[position:position + 40]!r}"
+        position = match.end()
+        if match.group("string"):
+            found.append(("string", alloy_string(match.group("string")[1:-1])))
+        elif match.group("punct"):
+            found.append(("punct", match.group("punct")))
+        elif match.group("word"):
+            found.append(("word", match.group("word")))
+    return found
+
+
+class Block:
+    def __init__(self, name, label):
+        self.name, self.label, self.attributes, self.blocks = name, label, {}, []
+
+    def children(self, name):
+        return [block for block in self.blocks if block.name == name]
+
+
+def parse_value(items, i):
+    kind, value = items[i]
+    if kind == "string":
+        return value, i + 1
+    if kind == "word":
+        return {"true": True, "false": False}.get(value, value), i + 1
+    if value == "[":
+        result, i = [], i + 1
+        while items[i] != ("punct", "]"):
+            item, i = parse_value(items, i)
+            result.append(item)
+            if items[i] == ("punct", ","):
+                i += 1
+        return result, i + 1
+    if value == "{":
+        result, i = {}, i + 1
+        while items[i] != ("punct", "}"):
+            key = items[i][1]
+            assert items[i + 1] == ("punct", "="), f"object key {key} without ="
+            result[key], i = parse_value(items, i + 2)
+            if items[i] == ("punct", ","):
+                i += 1
+        return result, i + 1
+    raise AssertionError(f"unexpected {value!r}")
+
+
+def parse_body(items, i, block):
+    while i < len(items) and items[i] != ("punct", "}"):
+        kind, name = items[i]
+        assert kind == "word", f"expected a name, found {name!r}"
+        if items[i + 1] == ("punct", "="):
+            assert name not in block.attributes, f"{name} set twice"
+            block.attributes[name], i = parse_value(items, i + 2)
+            continue
+        label = None
+        i += 1
+        if items[i][0] == "string":
+            label = items[i][1]
+            i += 1
+        assert items[i] == ("punct", "{"), f"{name}: expected {{"
+        child = Block(name, label)
+        i = parse_body(items, i + 1, child)
+        assert items[i] == ("punct", "}")
+        block.blocks.append(child)
+        i += 1
+    return i
+
+
+def parse_alloy(text):
+    root = Block("<file>", None)
+    items = tokens(text)
+    end = parse_body(items, 0, root)
+    assert end == len(items), "unbalanced braces"
+    return root
+
+
+# --- the model of the stages
+
+def check_re2(expression):
+    """What Alloy compiles: RE2. No lookaround, back-reference, possessive or atomic group; every capture named
+    (stage.regex requires it). \\d and \\b are ASCII in RE2, hence re.ASCII."""
+    for construct in ("(?=", "(?!", "(?<=", "(?<!", "(?>", "(?P=", "*+", "++", "?+"):
+        assert construct not in expression, f"not RE2 ({construct}): {expression}"
+    assert not re.search(r"(?<!\\)\\[1-9]", expression), f"back-reference: {expression}"
+    assert not re.search(r"(?<!\\)\((?!\?)", expression), f"unnamed capture group: {expression}"
+    assert not re.search(r"\(\?(?!:|P<|i\))", expression), f"group syntax RE2 lacks: {expression}"
+    assert "\\s" not in expression and "\\w" not in expression, "\\s and \\w differ between Python and RE2: add a model"
+    return re.compile(expression, re.ASCII)
+
+
+def go_string(literal):
+    return literal.replace('\\"', '"').replace("\\\\", "\\")
+
+
+REGEX_MATCH = re.compile(r'regexMatch "((?:[^"\\]|\\.)*)"')
+
+
+def template_model(template):
+    """A Python function for each template of the pipeline, recognised by its text. A changed template fails here
+    until its model is updated: the model never guesses what Go's text/template would do."""
+    if template == "{{ with .protocol_text }}{{ ToLower . }}{{ end }}":
+        return lambda x: x["protocol_text"].lower() if x.get("protocol_text") else ""
+    if template == "{{ with .protocol }}{{ . }},{{ $.l4 }}{{ end }}":
+        return lambda x: f"{x['protocol']},{x.get('l4', '<no value>')}" if x.get("protocol") else ""
+    if template == ('{{ if and .interface (or (and (eq .ip_version "4") .ttl) (and (eq .ip_version "6") .hop_limit)) '
+                    '.protocol .src_ip .dst_ip (or (and (ne .protocol "tcp") (ne .protocol "udp")) .src_port) }}ok'
+                    '{{ else }}failed{{ end }}'):
+        def parse(x):
+            ok = (x.get("interface") and ((x.get("ip_version") == "4" and x.get("ttl")) or (x.get("ip_version") == "6" and x.get("hop_limit")))
+                  and x.get("protocol") and x.get("src_ip") and x.get("dst_ip")
+                  and (x["protocol"] not in ("tcp", "udp") or x.get("src_port")))
+            return "ok" if ok else "failed"
+        return parse
+    zone = re.fullmatch(r'\{\{ if regexMatch "((?:[^"\\]|\\.)*)" \.interface \}\}wan\{\{ else \}\}internal\{\{ end \}\}', template)
+    if zone:
+        pattern = check_re2(go_string(zone.group(1)))
+        return lambda x: "wan" if pattern.search(x["interface"]) else "internal"
+    geo = re.fullmatch(r'\{\{ if regexMatch "((?:[^"\\]|\\.)*)" \(ToLower \.src_ip\) \}\}no\{\{ else \}\}yes\{\{ end \}\}', template)
+    if geo:
+        pattern = check_re2(go_string(geo.group(1)))
+        return lambda x: "no" if pattern.search(x["src_ip"].lower()) else "yes"
+    raise AssertionError(f"no model for the template {template!r}: add one to template_model")
+
+
+def selector_model(selector):
+    match = re.fullmatch(r'\{(\w+)="([^"]*)"\}', selector)
+    assert match, f"no model for the selector {selector!r}"
+    name, value = match.groups()
+    return lambda labels: labels.get(name) == value
+
+
+class Pipeline:
+    """The stages of loki.process "pfsense_filterlog", in order, as callables on an entry."""
+
+    def __init__(self, block, geoip=None):
+        self.geoip = geoip or {}
+        self.stages = [self.compile(stage) for stage in block.blocks]
+        self.templates = self.regexes = 0
+
+    def compile(self, stage):
+        kind, a = stage.name, stage.attributes
+        if kind == "stage.regex":
+            pattern = check_re2(a["expression"])
+            source = a.get("source")
+
+            def run(entry):
+                text = entry["line"] if source is None else entry["extracted"].get(source)
+                if text is None:
+                    return
+                found = pattern.search(text)
+                if found:
+                    entry["extracted"].update({k: v for k, v in found.groupdict().items() if v is not None})
+            return run
+        if kind == "stage.template":
+            function, source = template_model(a["template"]), a["source"]
+
+            def run(entry):
+                entry["extracted"][source] = function(entry["extracted"])
+            return run
+        if kind == "stage.labels":
+            values = a["values"]
+
+            def run(entry):
+                for name, source in values.items():
+                    value = entry["extracted"].get(source or name)
+                    if value not in (None, ""):
+                        entry["labels"][name] = str(value)
+            return run
+        if kind == "stage.structured_metadata":
+            values = a["values"]
+
+            def run(entry):
+                for name, source in values.items():
+                    value = entry["extracted"].get(source or name)
+                    if value not in (None, ""):
+                        entry["metadata"][name] = str(value)
+            return run
+        if kind == "stage.label_drop":
+            names = a["values"]
+
+            def run(entry):
+                for name in names:
+                    entry["labels"].pop(name, None)
+            return run
+        if kind == "stage.match":
+            assert a.get("action", "keep") == "keep"
+            selected = selector_model(a["selector"])
+            inner = [self.compile(child) for child in stage.blocks]
+
+            def run(entry):
+                if selected(entry["labels"]):
+                    for step in inner:
+                        step(entry)
+            return run
+        if kind == "stage.geoip":
+            db_type, source = a["db_type"], a["source"]
+
+            def run(entry):
+                address = entry["extracted"].get(source)
+                entry.setdefault("lookups", []).append((db_type, address))
+                entry["extracted"].update(self.geoip.get((db_type, address), {}))
+            return run
+        raise AssertionError(f"no model for {kind}: add one")
+
+    def __call__(self, line, labels):
+        entry = {"line": line, "labels": dict(labels), "metadata": {}, "extracted": {}}
+        for step in self.stages:
+            step(entry)
+        return entry
+
+
+def read_pipeline():
+    root = parse_alloy(PIPELINE.read_text())
+    sources = root.children("loki.source.syslog")
+    processes = root.children("loki.process")
+    assert len(sources) == 1 and len(processes) == 1, "one syslog source and one process component"
+    assert {block.name for block in root.blocks} == {"loki.source.syslog", "loki.process"}, "nothing else in the file"
+    return root, sources[0], processes[0]
+
+
+def walk(block):
+    for child in block.blocks:
+        yield child
+        yield from walk(child)
+
+
+# --- checks
+
+def check_source(source):
+    listeners = source.children("listener")
+    assert len(listeners) == 1
+    listener = listeners[0].attributes
+    assert listener["protocol"] == "udp" and listener["syslog_format"] == "rfc5424"
+    assert listener["use_incoming_timestamp"] is True, "the event's own timestamp is kept"
+    assert listener["labels"] == FIXED_LABELS
+    assert not listener.get("label_structured_data") and not listener.get("use_rfc5424_message"), \
+        "the log line is pfSense's message itself; no structured data as labels"
+    assert source.attributes["forward_to"] == ["loki.process.pfsense_filterlog.receiver"]
+    host, port = listener["address"].rsplit(":", 1)
+    assert host == "0.0.0.0" and 1024 < int(port) < 65536, "an unprivileged port (Alloy is not root)"
+    defaults = yaml.safe_load((OBSERVABILITY_ROLE / "defaults/main.yml").read_text())
+    assert defaults["observability_firewall_log_port"] == int(port), "the VM firewall admits the listener's port"
+    assert defaults["observability_firewall_log_source"] == "192.168.0.1", "pfSense's LAN address (work package #399)"
+    nft = (OBSERVABILITY_ROLE / "templates/firewall.nft.j2").read_text()
+    rule = ('iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_firewall_log_source }} '
+            'udp dport {{ observability_firewall_log_port }} accept')
+    assert nft.count(rule) == 1, "one input rule: the port from pfSense's address, on the LAN interface"
+    assert nft.count("observability_firewall_log_") == 2, "no other rule names the listener"
+    return int(port)
+
+
+def check_contract(process):
+    labels, metadata = set(FIXED_LABELS), set()
+    for block in walk(process):
+        if block.name == "stage.labels":
+            labels |= set(block.attributes["values"])
+        elif block.name == "stage.structured_metadata":
+            metadata |= set(block.attributes["values"])
+        elif block.name == "stage.static_labels":
+            labels |= set(block.attributes["values"])
+    temporary = {"geo_lookup"}
+    dropped = {name for block in walk(process) if block.name == "stage.label_drop" for name in block.attributes["values"]}
+    assert temporary <= dropped, "the lookup marker never reaches Loki"
+    assert labels - temporary == CONTRACT_LABELS, f"stream labels {sorted(labels - temporary)} differ from the contract"
+    assert metadata == CONTRACT_METADATA, f"structured metadata {sorted(metadata)} differs from the contract"
+    assert process.attributes["forward_to"] == ["loki.process.redact.receiver"], "only through the redaction"
+
+
+def check_geoip_paths(process):
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    directory = defaults["alloy_agent_geoip_directory"]
+    stages = [block for block in walk(process) if block.name == "stage.geoip"]
+    assert {(b.attributes["db_type"], b.attributes["db"]) for b in stages} == {
+        ("city", f"{directory}/city.mmdb"), ("asn", f"{directory}/asn.mmdb")}
+    assert all(b.attributes["source"] == "src_ip" for b in stages)
+    assert defaults["alloy_agent_geoip_source"] in ("", *defaults["alloy_agent_geoip_sources"])
+    sources = defaults["alloy_agent_geoip_sources"]
+    assert set(sources) == {"maxmind", "dbip"}, "the two sources of work package #401"
+    for name, source in sources.items():
+        assert set(source["databases"]) == {"city", "asn"}, name
+        for spec in source["databases"].values():
+            assert spec["url"].startswith("https://") and spec["packaging"] in ("tar.gz", "gz", "mmdb")
+    assert sources["maxmind"]["credential"] is True and sources["dbip"]["credential"] is False
+    assert all("sha256_url" in spec for spec in sources["maxmind"]["databases"].values())
+    return stages
+
+
+def check_fixtures(pipeline):
+    fixtures = json.loads(FIXTURES.read_text())["events"]
+    documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")]
+    shapes = set()
+    for fixture in fixtures:
+        for address in re.findall(r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7})(?![\w.:])", fixture["message"]):
+            parsed = ipaddress.ip_address(address)
+            assert any(parsed in network for network in documentation), f"{fixture['name']}: {address} is not a documentation address"
+        entry = pipeline(fixture["message"], FIXED_LABELS)
+        expected_labels = {**FIXED_LABELS, **fixture["labels"]}
+        assert entry["labels"] == expected_labels, f"{fixture['name']}: labels {entry['labels']} != {expected_labels}"
+        assert entry["metadata"] == fixture["metadata"], f"{fixture['name']}: metadata {entry['metadata']} != {fixture['metadata']}"
+        if fixture["labels"]["parse"] == "ok":
+            assert entry.get("lookups") == [("city", entry["metadata"]["src_ip"]), ("asn", entry["metadata"]["src_ip"])], \
+                f"{fixture['name']}: a public source address is looked up, city then ASN"
+            shapes.add((fixture["labels"]["ip_version"], fixture["labels"]["protocol"], fixture["labels"]["zone"],
+                        fixture["labels"]["action"], fixture["labels"]["direction"]))
+        else:
+            assert not entry.get("lookups"), f"{fixture['name']}: a failed line is never looked up"
+    versions_protocols = {(v, p) for v, p, *_ in shapes}
+    for needed in (("4", "tcp"), ("4", "udp"), ("4", "icmp"), ("4", "igmp"), ("6", "tcp"), ("6", "udp")):
+        assert needed in versions_protocols, f"no fixture for {needed}"
+    assert {"pass", "block", "reject"} <= {s[3] for s in shapes} and {"in", "out"} <= {s[4] for s in shapes}
+    assert {"wan", "internal"} <= {s[2] for s in shapes}
+    failed = [f for f in fixtures if f["labels"]["parse"] == "failed"]
+    assert len(failed) >= 5 and any(f["message"] == "" for f in failed)
+    return fixtures
+
+
+def check_geoip_model(pipeline):
+    """A public source address with a database answer gets every GeoIP field as metadata (the model's database
+    holds a documentation address: Alloy's real lookup is the --alloy run)."""
+    answer = {("city", "198.51.100.23"): {"geoip_country_code": "XX", "geoip_country_name": "Testland", "geoip_city_name": "Testville",
+                                         "geoip_location_latitude": 1.5, "geoip_location_longitude": -2.25},
+              ("asn", "198.51.100.23"): {"geoip_autonomous_system_number": 64496, "geoip_autonomous_system_organization": "Example AS"}}
+    pipeline.geoip = answer
+    try:
+        fixture = json.loads(FIXTURES.read_text())["events"][0]
+        entry = pipeline(fixture["message"], FIXED_LABELS)
+    finally:
+        pipeline.geoip = {}
+    assert entry["metadata"] == {**fixture["metadata"], "src_country_code": "XX", "src_country": "Testland", "src_city": "Testville",
+                                 "src_lat": "1.5", "src_lon": "-2.25", "src_asn": "64496", "src_as_org": "Example AS"}
+    assert set(entry["labels"]) == CONTRACT_LABELS, "GeoIP never becomes a label"
+
+
+def check_classifier(pipeline):
+    """Which source addresses are looked up. Private, loopback, link-local, shared, benchmark, multicast, reserved
+    and IPv4-mapped addresses never are; documentation addresses are (no database holds them). The addresses
+    below are range boundaries, not events."""
+    process = [s for s in walk(read_pipeline()[2]) if s.name == "stage.template" and s.attributes["source"] == "geo_lookup"]
+    assert len(process) == 1
+    classify = template_model(process[0].attributes["template"])
+    never = ["0.0.0.0", "10.0.0.1", "10.255.255.255", "100.64.0.1", "100.127.255.254", "127.0.0.1", "169.254.1.1",
+             "172.16.0.1", "172.31.255.254", "192.168.254.1", "192.0.0.8", "198.18.0.1", "198.19.255.254", "224.0.0.1",
+             "239.255.255.250", "240.0.0.1", "255.255.255.255", "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1",
+             "febf::1", "ff02::1", "FF05::2", "::ffff:192.0.2.1"]
+    looked_up = ["192.0.2.1", "198.51.100.200", "203.0.113.9", "2001:db8::1", "2001:db8:ffff::fe80",
+                 # range boundaries just outside the private and reserved ones
+                 "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "172.15.255.255", "172.32.0.0",
+                 "169.253.255.255", "192.167.255.255", "192.169.0.0", "198.17.255.255", "198.20.0.0", "223.255.255.255",
+                 "2001:db8::fc00", "2a00:db8::1"]
+    for address in never:
+        assert classify({"src_ip": address}) == "no", f"{address} must not be looked up"
+        parsed = ipaddress.ip_address(address)
+        assert not parsed.is_global or parsed.is_multicast, f"{address}: the boundary list itself is wrong"
+    for address in looked_up:
+        assert classify({"src_ip": address}) == "yes", f"{address} must be looked up"
+
+
+def check_role():
+    tasks = (ROLE / "tasks/main.yml").read_text()
+    template = (ROLE / "templates/config.alloy.j2").read_text()
+    include = "{{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/firewall-log.alloy') }}"
+    assert template.count(include) == 1
+    block = template.split("{% if alloy_agent_infrastructure | bool %}")[-1].split("{% endif %}")[0]
+    assert include in block, "the firewall pipeline runs on the observability VM only"
+    service = (ROLE / "templates/alloy-geoip.service.j2").read_text()
+    assert "LoadCredential=maxmind:/etc/alloy-geoip/maxmind" in service and "{% if alloy_agent_geoip_source == 'maxmind' %}" in service
+    assert "MAXMIND" not in service and "Environment" not in service, "the credential never sits in the unit"
+    dropin = (ROLE / "templates/alloy-geoip-dropin.conf.j2").read_text()
+    assert "ExecStartPre=-+/usr/local/libexec/alloy-geoip ensure" in dropin
+    credential = tasks.split("- name: Write the MaxMind credential")[1].split("\n- name:")[0]
+    assert 'mode: "0600"' in credential and "no_log: true" in credential and "owner: root" in credential
+    assert "MAXMIND_LICENSE_KEY" in credential
+    order = [tasks.index(name) for name in ("- name: Put the GeoIP placeholders in place", "- name: Write the Alloy configuration")]
+    assert order == sorted(order), "the placeholders exist before the configuration that needs them"
+
+
+def render_check(log_redaction):
+    """The rendered agent configuration carries the pipeline verbatim on the observability VM (Ansible leaves the Go
+    templates' braces alone) and not elsewhere."""
+    rendered = log_redaction.render_agent("infra-observability-01")
+    if rendered is None:
+        print("SKIPPED: rendering the agent template (no .venv/bin/ansible-playbook)")
+        return False
+    assert PIPELINE.read_text().strip() in rendered, "the pipeline is included unchanged"
+    other = log_redaction.render_agent("storage-01")
+    assert "pfsense_filterlog" not in other
+    return True
+
+
+def check_keeper():
+    keeper = load_module("alloy_geoip", KEEPER)
+    for kind in keeper.KINDS:
+        data = keeper.placeholder(kind, build_epoch=1)
+        metadata = keeper.metadata(data)
+        assert metadata["database_type"] in keeper.EXPECTED_TYPES[kind] and metadata["node_count"] == 1
+        assert metadata["ip_version"] == 6 and metadata["record_size"] == 24 and metadata["languages"] == ["en"]
+        assert data[:6] == b"\0\0\1\0\0\1", "both records of the one node point past the tree: no data"
+    with tempfile.TemporaryDirectory() as directory:
+        config = {"directory": directory, "source": "", "max_age_days": 30, "sources": {}}
+        assert keeper.ensure(config) == ["city", "asn"] and keeper.ensure(config) == []
+        assert all(keeper.is_placeholder(os.path.join(directory, f"{k}.mmdb")) for k in keeper.KINDS)
+        assert oct(os.stat(os.path.join(directory, "city.mmdb")).st_mode & 0o777) == "0o644", "Alloy reads it"
+
+        restarts = []
+        keeper.restart_alloy = lambda: restarts.append(1)
+        real = keeper.placeholder("city").replace(b"alloy-geoip placeholder: no data", b"a downloaded database here!!!!!!")
+        keeper.install(directory, "city", real)
+        assert not keeper.is_placeholder(os.path.join(directory, "city.mmdb"))
+        assert keeper.update(config) == 0 and restarts == [1], "no source: a real database goes, Alloy restarts"
+        assert keeper.is_placeholder(os.path.join(directory, "city.mmdb"))
+
+        # A download: verified by its own metadata (and MaxMind's SHA-256), extracted, installed, Alloy restarted.
+        city = keeper.placeholder("city").replace(b"alloy-geoip placeholder: no data", b"synthetic city database, no data")
+        asn = keeper.placeholder("asn").replace(b"alloy-geoip placeholder: no data", b"synthetic asn  database, no data")
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo("GeoLite2-City_20261211/GeoLite2-City.mmdb")
+            info.size = len(city)
+            tar.addfile(info, io.BytesIO(city))
+        served = {"https://example.invalid/city.tar.gz": archive.getvalue(),
+                  "https://example.invalid/city.tar.gz.sha256": (keeper.hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode(),
+                  "https://example.invalid/asn-2026-12.mmdb.gz": gzip.compress(asn)}
+        failing = set()
+
+        def fetch(url, authorization, if_modified_since=None):
+            assert authorization == "Basic " + base64.b64encode(b"123:licence").decode()
+            if url in failing or url not in served:
+                raise RuntimeError(f"{url}: HTTP 404")
+            if if_modified_since == "then":
+                return None, "then"
+            return served[url], "then"
+        keeper.fetch = fetch
+        os.environ["CREDENTIALS_DIRECTORY"] = directory
+        Path(directory, "maxmind").write_text("123:licence\n")
+        config.update(source="test", sources={"test": {"credential": True, "databases": {
+            "city": {"url": "https://example.invalid/city.tar.gz", "sha256_url": "https://example.invalid/city.tar.gz.sha256", "packaging": "tar.gz"},
+            "asn": {"url": "https://example.invalid/asn-{month}.mmdb.gz", "packaging": "gz"}}}})
+        keeper.months = lambda now: ["2027-01", "2026-12"]  # the current month is not out yet: the previous one
+        restarts.clear()
+        assert keeper.update(config) == 0 and restarts == [1]
+        assert Path(directory, "city.mmdb").read_bytes() == city and Path(directory, "asn.mmdb").read_bytes() == asn
+        restarts.clear()
+        assert keeper.update(config) == 0 and restarts == [], "nothing new (If-Modified-Since): no restart"
+
+        # A wrong checksum or a database of the wrong type is refused; the installed one stays.
+        served["https://example.invalid/city.tar.gz.sha256"] = b"00  x\n"
+        state = keeper.load_state(config)
+        state["city"].pop("last_modified")
+        keeper.save_state(config, state)
+        assert keeper.update(config) == 1 and Path(directory, "city.mmdb").read_bytes() == city
+        served["https://example.invalid/asn-2026-12.mmdb.gz"] = gzip.compress(keeper.placeholder("city"))
+        state = keeper.load_state(config)
+        state["asn"].pop("last_modified")
+        keeper.save_state(config, state)
+        assert keeper.update(config) == 1 and Path(directory, "asn.mmdb").read_bytes() == asn
+
+        # Updates failing: kept while recent, replaced by the placeholder after max_age_days (GeoLite2's licence).
+        failing.update(served)
+        restarts.clear()
+        assert keeper.update(config) == 1 and restarts == [] and Path(directory, "city.mmdb").read_bytes() == city
+        state = keeper.load_state(config)
+        for kind in keeper.KINDS:
+            state[kind]["checked"] = time.time() - 31 * 86400
+        keeper.save_state(config, state)
+        assert keeper.update(config) == 1 and restarts == [1]
+        assert all(keeper.is_placeholder(os.path.join(directory, f"{k}.mmdb")) for k in keeper.KINDS)
+        del os.environ["CREDENTIALS_DIRECTORY"]
+
+    # The credential goes to MaxMind's host only: never forwarded on a redirect, never in a logged URL.
+    request = urllib.request.Request("https://download.example.invalid/db?suffix=tar.gz")
+    request.add_unredirected_header("Authorization", "Basic c2VjcmV0")
+    handler = keeper.NoCredentialRedirect()
+    following = handler.redirect_request(request, None, 302, "Found", {}, "https://storage.example.invalid/x?sig=1")
+    assert "Authorization" not in following.headers and "Authorization" not in following.unredirected_hdrs
+    assert keeper.redact("https://h.invalid/p?license_key=abc") == "https://h.invalid/p?…"
+
+
+# --- the run through the installed alloy binary
+
+def syslog(message, when):
+    return f"<134>1 {when} pfSense.example.invalid filterlog 4242 - - {message}".encode()
+
+
+def run_alloy(args, port):
+    alloy = shutil.which("alloy")
+    assert alloy, "--alloy needs the alloy binary on PATH"
+    fixtures = json.loads(FIXTURES.read_text())["events"]
+    events = [dict(f) for f in fixtures]
+    if args.geo_address:
+        # The address comes from the test database the caller names, never from the repository's fixtures.
+        events.append({"name": "public address with a database answer", "geo": True,
+                       "message": f"1,6,,1000000103,re0,match,block,in,4,0x0,,60,1,0,none,6,tcp,52,{args.geo_address},203.0.113.10,40000,22,0,S,1,,1024,,",
+                       "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "tcp"},
+                       "metadata": {"src_ip": args.geo_address, "src_port": "40000", "dst_ip": "203.0.113.10", "dst_port": "22", "rule": "1000000103", "tcp_flags": "S"}})
+    with tempfile.TemporaryDirectory(dir=args.scratch) as directory:
+        work = Path(directory)
+        keeper = load_module("alloy_geoip", KEEPER)
+        databases = {}
+        for kind, given in (("city", args.city_db), ("asn", args.asn_db)):
+            target = work / f"{kind}.mmdb"
+            if given:
+                shutil.copyfile(given, target)
+            else:
+                target.write_bytes(keeper.placeholder(kind))
+            databases[kind] = str(target)
+        local_port = args.port
+        text = PIPELINE.read_text().replace(f'"0.0.0.0:{port}"', f'"127.0.0.1:{local_port}"')
+        for kind, path in databases.items():
+            text = text.replace(f"/var/lib/alloy-geoip/{kind}.mmdb", path)
+        config = work / "config"
+        config.mkdir()
+        (config / "firewall-log.alloy").write_text(text)
+        (config / "redaction.alloy").write_text((OBS / "redaction.alloy").read_text().replace("loki.write.default.receiver", "loki.echo.out.receiver"))
+        (config / "echo.alloy").write_text('loki.echo "out" { }\n')
+        print("$ alloy fmt", PIPELINE.relative_to(ROOT))
+        formatted = subprocess.run([alloy, "fmt", str(PIPELINE)], capture_output=True, text=True)
+        assert formatted.returncode == 0 and formatted.stdout == PIPELINE.read_text(), "alloy fmt changes the file: " + formatted.stderr
+        print("$ alloy validate <the pipeline, the redaction, loki.echo>")
+        validated = subprocess.run([alloy, "validate", str(config)], capture_output=True, text=True)
+        assert validated.returncode == 0, validated.stderr
+        rendered = load_module("log_redaction", ROOT / "tests/log-redaction.py").render_agent("infra-observability-01")
+        if rendered is None:
+            print("SKIPPED: alloy validate of the rendered agent configuration (no .venv/bin/ansible-playbook)")
+        else:
+            (work / "agent.alloy").write_text(rendered)
+            print("$ alloy fmt && alloy validate <the observability VM's rendered agent configuration>")
+            for command in ("fmt", "validate"):
+                result = subprocess.run([alloy, command, str(work / "agent.alloy")], capture_output=True, text=True)
+                assert result.returncode == 0, f"alloy {command} of the rendered configuration: {result.stderr}"
+        log_path = work / "alloy.log"
+        with open(log_path, "w") as log:
+            process = subprocess.Popen([alloy, "run", f"--server.http.listen-addr=127.0.0.1:{local_port + 1}",
+                                        f"--storage.path={work / 'data'}", "--disable-reporting", str(config)],
+                                       stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.time() + 30
+            while "now listening" not in log_path.read_text() and "listening" not in log_path.read_text().lower():
+                assert process.poll() is None, log_path.read_text()[-3000:]
+                assert time.time() < deadline, "alloy did not start listening"
+                time.sleep(0.2)
+            time.sleep(1)
+            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sent = []
+            for index, event in enumerate(events):
+                when = f"2026-12-11T10:00:{index:02d}.{123456 + index:06d}+00:00"
+                sender.sendto(syslog(event["message"], when), ("127.0.0.1", local_port))
+                sent.append((event, when))
+                time.sleep(0.02)
+            time.sleep(2)
+        finally:
+            process.terminate()
+            process.wait(timeout=20)
+        lines = [line for line in log_path.read_text().splitlines() if "received log entry" in line]
+        problems = [line for line in log_path.read_text().splitlines() if re.search(r"level=(warn|error)", line)]
+        print(f"alloy run: {len(sent)} datagrams sent, {len(lines)} entries echoed, {len(problems)} warnings or errors")
+        for line in problems:
+            print("  ", line[:300])
+        received = []
+        for line in lines:
+            labels = dict(re.findall(r'(\w+)=\\"((?:[^"\\]|\\\\.)*)\\"', re.search(r'labels="\{(.*?)\}"', line).group(1)))
+            entry = re.search(r' entry=("(?:[^"\\]|\\.)*"|\S*) entry_timestamp=(\S+)', line)  # logfmt quotes a value with = or a space
+            raw = re.search(r"structured_metadata=(\"(?:[^\"\\]|\\.)*\"|\{\})", line).group(1)
+            metadata = json.loads(json.loads(raw)) if raw.startswith('"') else {}
+            text = json.loads(entry.group(1)) if entry.group(1).startswith('"') else entry.group(1)
+            received.append({"labels": labels, "line": text, "timestamp": entry.group(2), "metadata": metadata})
+        expected = [(e, w) for e, w in sent if e.get("e2e") != "dropped"]
+        assert len(received) == len(expected), f"{len(received)} entries for {len(expected)} expected events"
+        for got, (event, when) in zip(received, expected):
+            want_labels = {**FIXED_LABELS, **event["labels"], "redaction": got["labels"].get("redaction")}
+            assert got["labels"] == want_labels, f"{event['name']}: {got['labels']}"
+            assert got["line"] == event["message"], f"{event['name']}: the line is pfSense's message"
+            assert got["timestamp"].startswith(when[:19]), f"{event['name']}: timestamp {got['timestamp']} is not the event's {when}"
+            metadata = dict(got["metadata"])
+            geo = {k: metadata.pop(k) for k in list(metadata) if k.startswith("src_") and k not in ("src_ip", "src_port")}
+            assert metadata == event["metadata"], f"{event['name']}: {got['metadata']}"
+            if event.get("geo") and args.city_db:
+                assert {"src_country_code", "src_country", "src_lat", "src_lon"} <= set(geo), f"no GeoIP fields: {geo}"
+                if args.asn_db:
+                    assert {"src_asn", "src_as_org"} <= set(geo), f"no ASN fields: {geo}"
+                print(f"  GeoIP for the test database's address: {json.dumps(geo, ensure_ascii=False, sort_keys=True)}")
+            else:
+                assert not geo, f"{event['name']}: GeoIP fields without a database answer: {geo}"
+            print(f"  ok  {event['name']}: parse={got['labels']['parse']} metadata={len(got['metadata'])} fields")
+        dropped = [e["name"] for e, _ in sent if e.get("e2e") == "dropped"]
+        print(f"PASS: alloy {subprocess.run([alloy, '--version'], capture_output=True, text=True).stdout.split()[2]}: "
+              f"{len(expected)} events as the model says, {len(dropped)} dropped by the syslog source ({', '.join(dropped)}), "
+              f"databases: {'given' if args.city_db else 'placeholders'}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--alloy", action="store_true", help="also run the fixtures through the installed alloy binary")
+    parser.add_argument("--city-db", help="with --alloy: a city MMDB (for example MaxMind's GeoIP2-City-Test.mmdb); default the placeholder")
+    parser.add_argument("--asn-db", help="with --alloy: an ASN MMDB (for example MaxMind's GeoLite2-ASN-Test.mmdb)")
+    parser.add_argument("--geo-address", help="with --alloy: an address the given databases hold (from their test data)")
+    parser.add_argument("--port", type=int, default=45514, help="with --alloy: the local UDP port (and the next one for HTTP)")
+    parser.add_argument("--scratch", default=None, help="with --alloy: where the run's files go (default the system's)")
+    args = parser.parse_args()
+
+    log_redaction = load_module("log_redaction", ROOT / "tests/log-redaction.py")
+    root, source, process = read_pipeline()
+    port = check_source(source)
+    check_contract(process)
+    geo_stages = check_geoip_paths(process)
+    pipeline = Pipeline(process)
+    fixtures = check_fixtures(pipeline)
+    check_geoip_model(pipeline)
+    check_classifier(pipeline)
+    check_role()
+    with contextlib.redirect_stdout(io.StringIO()):  # the keeper's own log lines
+        check_keeper()
+    rendered = render_check(log_redaction)
+    print(f"PASS: {len(fixtures)} synthetic filterlog events through the {len(process.blocks)} top-level stages of "
+          f"firewall-log.alloy (RE2, every template modelled): the contract's labels and metadata, failed lines kept with "
+          f"parse=\"failed\" only; {len(geo_stages)} GeoIP lookups for public sources only; UDP {port} from pfSense alone; "
+          f"through redact; alloy-geoip placeholders, verification, expiry and credential handling"
+          + ("" if rendered else "; agent render SKIPPED"))
+    if args.alloy:
+        run_alloy(args, port)
+
+
+if __name__ == "__main__":
+    main()

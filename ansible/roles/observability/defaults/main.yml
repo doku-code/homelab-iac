@@ -30,6 +30,11 @@ observability_discord_webhook: "{{ lookup('ansible.builtin.env', 'DISCORD_ALERT_
 # agents), the k3s servers (the cluster's collector writes, the Homepage reads) and the workstation.
 observability_lan: 192.168.0.0/24
 observability_clients: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
+# pfSense's firewall events (work package #399): syslog over UDP to the Alloy agent on this VM, from pfSense's LAN
+# address only. The port is the listener's in services/observability/firewall-log.alloy (tests/pfsense-filterlog.py
+# keeps the two equal).
+observability_firewall_log_source: 192.168.0.1
+observability_firewall_log_port: 5514
 
 # Alertmanager's resolvers (TASK-091): the internal pair, then a public one, so alerts reach Discord while both DNS
 # guests are down. The only consumer on the VMs outside k3s that needs a public name during a DNS outage.

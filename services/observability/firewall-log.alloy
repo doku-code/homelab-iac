@@ -1,0 +1,170 @@
+// Managed by Ansible (role alloy_agent), appended to the agent's configuration on the observability VM
+// (infra-observability-01) only, after infrastructure.alloy. pfSense's firewall events (filterlog) over syslog:
+// parsed, enriched from local GeoIP databases, written through loki.process "redact" like every other log
+// (work package #399; guide docs/guides/firewall-log-pipeline.md, which also holds the field contract).
+//
+// Field contract (the dashboards read it; a change is recorded on the parent work package #398 first):
+//   stream labels, bounded: job="pfsense-filterlog", firewall, interface, zone (wan | internal), action, direction,
+//     ip_version, protocol, parse (ok | failed); a line that does not parse carries only job, firewall and parse.
+//   structured metadata, never labels: src_ip, src_port, dst_ip, dst_port, rule (the tracker id), tcp_flags and, for a
+//     public source address with a database answer, src_country_code, src_country, src_city, src_lat, src_lon,
+//     src_asn, src_as_org.
+//   The log line is pfSense's message as sent (the filterlog CSV); the timestamp is the event's own.
+// tests/pfsense-filterlog.py reads these stages back and runs synthetic events through them.
+
+// UDP, RFC 5424 (pfSense: "syslog (RFC 5424, with RFC 3339 microsecond-precision timestamps)"). Only pfSense's LAN
+// address may reach the port: the VM's nftables input chain (role observability, observability_firewall_log_source
+// and observability_firewall_log_port, which must stay equal to the port here). Alloy runs as an unprivileged user,
+// hence a port above 1024. A datagram with an empty message is dropped by the source (it holds no event).
+loki.source.syslog "pfsense" {
+	listener {
+		address                = "0.0.0.0:5514"
+		protocol               = "udp"
+		syslog_format          = "rfc5424"
+		use_incoming_timestamp = true
+		labels                 = {job = "pfsense-filterlog", firewall = "pfsense"}
+	}
+
+	forward_to = [loki.process.pfsense_filterlog.receiver]
+}
+
+// filterlog's field order (pfSense's "Filter Log Format"): rule number, sub-rule, anchor, tracker, interface, reason,
+// action, direction, IP version; then for IPv4 TOS, ECN, TTL, id, offset, flags, protocol id, protocol, length,
+// source, destination, and for IPv6 class, flow label, hop limit, protocol, protocol id, length, source, destination;
+// then for TCP source port, destination port, data length, flags, sequence, ack, window, urgent, options, for UDP
+// source port, destination port, data length, and something else (or nothing) for other protocols. Every regular
+// expression is RE2 with named groups only.
+loki.process "pfsense_filterlog" {
+	forward_to = [loki.process.redact.receiver]
+
+	// The common part. An interface name is pfSense's (re0, igc0, igc0.10, ovpns1): short, lower case.
+	stage.regex {
+		expression = "^(?P<rule_number>\\d*),(?P<sub_rule>[^,]*),(?P<anchor>[^,]*),(?P<tracker>\\d*),(?P<interface>[a-z][a-z0-9_.]{0,15}),(?P<reason>[a-z-]+),(?P<action>pass|block|reject),(?P<direction>in|out),(?P<ip_version>[46]),(?P<l3>.*)$"
+	}
+
+	// IPv4: an address is a dotted quad, so an IPv6 part never matches here.
+	stage.regex {
+		source     = "l3"
+		expression = "^(?P<tos>0x[0-9a-fA-F]+),(?P<ecn>[^,]*),(?P<ttl>\\d+),(?P<ip_id>\\d+),(?P<ip_offset>\\d+),(?P<ip_flags>[^,]*),(?P<protocol_id>\\d+),(?P<protocol_text>[A-Za-z0-9-]{1,20}),(?P<ip_length>\\d+),(?P<src_ip>\\d{1,3}(?:\\.\\d{1,3}){3}),(?P<dst_ip>\\d{1,3}(?:\\.\\d{1,3}){3})(?:,(?P<l4>.*))?$"
+	}
+
+	// IPv6: protocol name before its number; an address holds a colon, so an IPv4 part never matches here.
+	stage.regex {
+		source     = "l3"
+		expression = "^(?P<class>0x[0-9a-fA-F]+),(?P<flow_label>0x[0-9a-fA-F]+),(?P<hop_limit>\\d+),(?P<protocol_text>[A-Za-z0-9-]{1,20}),(?P<protocol_id>\\d+),(?P<ip_length>\\d+),(?P<src_ip>[0-9a-fA-F:.]*:[0-9a-fA-F:.]*),(?P<dst_ip>[0-9a-fA-F:.]*:[0-9a-fA-F:.]*)(?:,(?P<l4>.*))?$"
+	}
+
+	// One spelling per protocol for the label (pfSense writes ICMPv6 for IPv6's ICMP, tcp, udp, icmp, igmp, ...).
+	stage.template {
+		source   = "protocol"
+		template = "{{ with .protocol_text }}{{ ToLower . }}{{ end }}"
+	}
+
+	// The transport part, read only for the protocol it belongs to: the protocol is written in front of it first.
+	stage.template {
+		source   = "l4_tagged"
+		template = "{{ with .protocol }}{{ . }},{{ $.l4 }}{{ end }}"
+	}
+
+	stage.regex {
+		source     = "l4_tagged"
+		expression = "^tcp,(?P<src_port>\\d{1,5}),(?P<dst_port>\\d{1,5}),(?P<data_length>\\d*),(?P<tcp_flags>[A-Z]*)(?:,|$)"
+	}
+
+	stage.regex {
+		source     = "l4_tagged"
+		expression = "^udp,(?P<src_port>\\d{1,5}),(?P<dst_port>\\d{1,5}),(?P<data_length>\\d*)$"
+	}
+
+	// ok when the common part, the IP part of the version the line names and, for TCP and UDP, the ports were read;
+	// failed otherwise. `and` stops at the first empty value, so eq and ne never see a missing field.
+	stage.template {
+		source   = "parse"
+		template = "{{ if and .interface (or (and (eq .ip_version \"4\") .ttl) (and (eq .ip_version \"6\") .hop_limit)) .protocol .src_ip .dst_ip (or (and (ne .protocol \"tcp\") (ne .protocol \"udp\")) .src_port) }}ok{{ else }}failed{{ end }}"
+	}
+
+	stage.labels {
+		values = {parse = ""}
+	}
+
+	// A line that did not parse keeps only job, firewall and parse: no partial label, no metadata.
+	stage.match {
+		selector = "{parse=\"ok\"}"
+
+		// The WAN interface(s) as pfSense names them (re0 on 2026-12-11); every other interface is internal.
+		stage.template {
+			source   = "zone"
+			template = "{{ if regexMatch \"^(?:re0)$\" .interface }}wan{{ else }}internal{{ end }}"
+		}
+
+		stage.labels {
+			values = {
+				interface  = "",
+				zone       = "",
+				action     = "",
+				direction  = "",
+				ip_version = "",
+				protocol   = "",
+			}
+		}
+
+		stage.structured_metadata {
+			values = {
+				src_ip    = "",
+				src_port  = "",
+				dst_ip    = "",
+				dst_port  = "",
+				rule      = "tracker",
+				tcp_flags = "",
+			}
+		}
+
+		// GeoIP for a public source address only: private, loopback, link-local, shared (100.64/10), benchmark,
+		// multicast and reserved IPv4 ranges, and IPv6 unspecified, loopback, unique local, link-local, multicast and
+		// IPv4-mapped addresses are never looked up. The documentation ranges are left to the lookup on purpose: no
+		// database holds them, so they stand for "a public address without an answer" in the tests.
+		stage.template {
+			source   = "geo_lookup"
+			template = "{{ if regexMatch \"^(?:(?:0|10|127|22[4-9]|2[3-5][0-9])\\\\.|100\\\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\\\.|169\\\\.254\\\\.|172\\\\.(?:1[6-9]|2[0-9]|3[01])\\\\.|192\\\\.168\\\\.|192\\\\.0\\\\.0\\\\.|198\\\\.1[89]\\\\.|::1?$|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:|ff[0-9a-f]{0,2}:|::ffff:)\" (ToLower .src_ip) }}no{{ else }}yes{{ end }}"
+		}
+
+		stage.labels {
+			values = {geo_lookup = ""}
+		}
+
+		// The databases are local files (ansible/roles/alloy_agent: alloy-geoip keeps them current and puts an empty
+		// placeholder in place when there is none, so that this stage always loads: Alloy refuses the whole
+		// configuration when a database file is missing). An address the database does not hold sets nothing.
+		stage.match {
+			selector = "{geo_lookup=\"yes\"}"
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/city.mmdb"
+				db_type = "city"
+				source  = "src_ip"
+			}
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/asn.mmdb"
+				db_type = "asn"
+				source  = "src_ip"
+			}
+
+			stage.structured_metadata {
+				values = {
+					src_country_code = "geoip_country_code",
+					src_country      = "geoip_country_name",
+					src_city         = "geoip_city_name",
+					src_lat          = "geoip_location_latitude",
+					src_lon          = "geoip_location_longitude",
+					src_asn          = "geoip_autonomous_system_number",
+					src_as_org       = "geoip_autonomous_system_organization",
+				}
+			}
+		}
+
+		stage.label_drop {
+			values = ["geo_lookup"]
+		}
+	}
+}

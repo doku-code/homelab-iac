@@ -18,6 +18,45 @@ alloy_agent_tls_verify: true
 # VictoriaMetrics and Loki rather than through the edge pair it watches.
 alloy_agent_infrastructure: "{{ 'observability' in group_names }}"
 alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability"
+# pfSense's firewall events (work package #399, docs/guides/firewall-log-pipeline.md): the observability VM's agent
+# also receives them over syslog (services/observability/firewall-log.alloy, appended after infrastructure.alloy) and
+# enriches public source addresses from two local GeoIP databases, <directory>/city.mmdb and <directory>/asn.mmdb (the
+# paths are written in firewall-log.alloy too). Alloy refuses its whole configuration when one is missing, so
+# alloy-geoip puts an empty placeholder in place before every start of Alloy; alloy-geoip.timer downloads the source's
+# databases, verifies them, swaps them atomically and restarts Alloy when one changed.
+# The source is the operator's decision (work package #401): "" (none: placeholders only, no GeoIP fields), maxmind
+# (GeoLite2 City and ASN; the account id and licence key come from the controller's environment, store path
+# /monitoring: MAXMIND_ACCOUNT_ID and MAXMIND_LICENSE_KEY, written readable by root alone and passed to the unit as a
+# systemd credential) or dbip (DB-IP Lite City and ASN, no account, CC BY 4.0: the dashboards carry the attribution).
+alloy_agent_geoip_source: ""
+alloy_agent_geoip_directory: /var/lib/alloy-geoip
+# MaxMind publishes GeoLite2 on Tuesdays and Fridays, DB-IP at the start of a month; a check that finds nothing new
+# downloads nothing (If-Modified-Since).
+alloy_agent_geoip_schedule: "Tue,Wed,Fri,Sat *-*-* 05:20:00"
+# A database whose updates have failed for this many days is replaced by the placeholder (GeoLite2's licence: no copy
+# kept more than 30 days after an update was due); the events keep flowing without GeoIP fields. 0 never expires.
+alloy_agent_geoip_max_age_days: 30
+alloy_agent_geoip_sources:
+  maxmind:
+    credential: true
+    databases:
+      city:
+        url: https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz
+        sha256_url: https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz.sha256
+        packaging: tar.gz
+      asn:
+        url: https://download.maxmind.com/geoip/databases/GeoLite2-ASN/download?suffix=tar.gz
+        sha256_url: https://download.maxmind.com/geoip/databases/GeoLite2-ASN/download?suffix=tar.gz.sha256
+        packaging: tar.gz
+  dbip:
+    credential: false
+    databases:
+      city:
+        url: https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz
+        packaging: gz
+      asn:
+        url: https://download.db-ip.com/free/dbip-asn-lite-{month}.mmdb.gz
+        packaging: gz
 # The edge pair itself (TASK-103) writes straight to the VM's published ports, which admit it: its access log must
 # not depend on the proxy it describes. Plain HTTP on the LAN, as the edge pair forwards everyone else's.
 alloy_agent_direct: "{{ 'edge' in group_names or alloy_agent_workstation | bool }}"
