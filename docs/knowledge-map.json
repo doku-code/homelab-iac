@@ -5686,7 +5686,7 @@
     {
       "id": "GUIDE-firewall-log-pipeline",
       "title": "Firewall log pipeline",
-      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, the per-minute metrics Loki records, troubleshooting, rollback.",
+      "summary": "pfSense logs into Loki via the observability VM's Alloy: firewall events (contract, DB-IP Lite GeoIP, alerts, the per-minute metrics Loki records) and other programs' lines as a second stream; pfSense settings, troubleshooting, rollback.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -5695,19 +5695,21 @@
         "syslog",
         "geoip",
         "structured-metadata",
-        "security-operations"
+        "security-operations",
+        "pfsense-system-log"
       ],
       "applies_to": [],
       "source_paths": [
         "services/observability/firewall-log.alloy",
-        "services/observability/firewall-metrics.yml",
-        "ansible/roles/observability/templates/loki.yml.j2",
         "ansible/roles/alloy_agent",
         "ansible/playbooks/configure-observability-agents.yml",
         "ansible/roles/observability/templates/firewall.nft.j2",
         "services/observability/alerts.yml",
         "tests/pfsense-filterlog.py",
-        "tests/fixtures/pfsense-filterlog.json"
+        "tests/fixtures/pfsense-filterlog.json",
+        "tests/fixtures/pfsense-system.json",
+        "services/observability/firewall-metrics.yml",
+        "ansible/roles/observability/templates/loki.yml.j2"
       ],
       "last_verified": null,
       "review_after": null,
@@ -5733,6 +5735,7 @@
         "Firewall log pipeline",
         "Data flow",
         "Field contract",
+        "Second stream: pfSense's other programs",
         "GeoIP",
         "Database lifecycle (role `alloy_agent`, observability VM only)",
         "Recorded metrics",
@@ -5752,14 +5755,15 @@
         ],
         "source_paths": [
           "services/observability/firewall-log.alloy",
-          "services/observability/firewall-metrics.yml",
-          "ansible/roles/observability/templates/loki.yml.j2",
           "ansible/roles/alloy_agent",
           "ansible/playbooks/configure-observability-agents.yml",
           "ansible/roles/observability/templates/firewall.nft.j2",
           "services/observability/alerts.yml",
           "tests/pfsense-filterlog.py",
-          "tests/fixtures/pfsense-filterlog.json"
+          "tests/fixtures/pfsense-filterlog.json",
+          "tests/fixtures/pfsense-system.json",
+          "services/observability/firewall-metrics.yml",
+          "ansible/roles/observability/templates/loki.yml.j2"
         ]
       },
       "backrefs": []
@@ -12465,7 +12469,7 @@
     {
       "id": "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "title": "Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6",
-      "summary": "Alloy 1.22.0: UDP RFC 5424 syslog listener; stage.geoip refuses a missing database, reads DB-IP Lite unchanged; structured metadata into Loki 3.6.11 (on by default).",
+      "summary": "Alloy 1.22.0: UDP RFC 5424 syslog listener, routed by app name through relabel rules; stage.geoip refuses a missing database, reads DB-IP Lite; structured metadata into Loki 3.6.11.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
