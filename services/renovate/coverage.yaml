@@ -289,6 +289,14 @@ components:
   pin: 'grafana: docker\.io/grafana/grafana:(?P<version>\S+)'
   dep: docker.io/grafana/grafana
   constraint: applied by `make observability-configure`; merging moves nothing
+- component: Business Charts (Grafana panel plugin of the live map)
+  runs: VM observability (Compose, Grafana plugin)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'observability_echarts_plugin_version: "(?P<version>[^"]+)"'
+  dep: grafana/business-charts
+  constraint: >-
+    `observability_echarts_plugin_sha256` beside it moves with it (the archive of grafana.com, not of the tag);
+    applied by `make observability-configure`; merging moves nothing
 - component: Alloy agent (every guest)
   runs: VMs and LXCs (apt)
   file: ansible/roles/alloy_agent/defaults/main.yml

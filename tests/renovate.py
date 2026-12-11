@@ -310,7 +310,7 @@ def repository_config():
         deps += [m.groupdict() for m in images]
         assert len(deps) == annotations, f"{relative}: every annotation sits right above its variable"
         for dep in deps:
-            assert dep["datasource"] in ("github-releases", "docker", "forgejo-releases", "helm", "node-version"), dep
+            assert dep["datasource"] in ("github-releases", "github-tags", "docker", "forgejo-releases", "helm", "node-version"), dep
             found.setdefault(dep["depName"], set()).add(dep["currentValue"])
     for name in ("k3s-io/k3s", "opentofu/opentofu", "traefik/traefik", "ghcr.io/goauthentik/server", "forgejo/runner",
                  # TASK-130: pins no manager read before

@@ -12,7 +12,7 @@
 
 - name: Install Docker, Compose and the firewall
   ansible.builtin.apt:
-    name: [docker.io, docker-compose, nftables]
+    name: [docker.io, docker-compose, nftables, unzip]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -212,6 +212,50 @@
   vars:
     observability_dashboards_in_git: "{{ observability_dashboards_git.files | map(attribute='path')
       | map('regex_replace', '^.*/services/observability/dashboards/', observability_directory ~ '/dashboards/') | list }}"
+
+# The live map of the dashboard Security Operations: its panel plugin, pinned and verified, and the world outlines it
+# draws, served by Grafana so that viewing the dashboard contacts no outside host.
+- name: Create the directories of the panel plugin and the map geometry
+  ansible.builtin.file:
+    path: "{{ observability_directory }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - downloads
+    - plugins
+    - "plugins/{{ observability_echarts_plugin_version }}"
+    - geo
+
+- name: Download the panel plugin and check its checksum
+  ansible.builtin.get_url:
+    url: "https://grafana.com/api/plugins/volkovlabs-echarts-panel/versions/{{ observability_echarts_plugin_version }}/download"
+    dest: "{{ observability_directory }}/downloads/volkovlabs-echarts-panel-{{ observability_echarts_plugin_version }}.zip"
+    checksum: "sha256:{{ observability_echarts_plugin_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# One directory per version: a new version changes the mount below, so Compose recreates Grafana.
+- name: Unpack the panel plugin
+  ansible.builtin.unarchive:
+    src: "{{ observability_directory }}/downloads/volkovlabs-echarts-panel-{{ observability_echarts_plugin_version }}.zip"
+    dest: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    creates: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}/volkovlabs-echarts-panel/plugin.json"
+  when: not ansible_check_mode # check mode downloads nothing to unpack
+
+- name: Copy the map geometry
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/observability/panels/world-110m.geojson"
+    dest: "{{ observability_directory }}/geo/world-110m.geojson"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Write the Compose project
   ansible.builtin.template:

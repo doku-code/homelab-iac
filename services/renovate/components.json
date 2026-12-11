@@ -598,6 +598,22 @@
   },
   {
    "app": null,
+   "class": null,
+   "component": "Business Charts (Grafana panel plugin of the live map)",
+   "constraint": true,
+   "deps": [
+    "grafana/business-charts"
+   ],
+   "desired": "7.3.0",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "business-charts-grafana-panel-plugin-of-the-live-map",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
    "class": "intentionally pinned",
    "component": "Alloy agent (every guest)",
    "constraint": false,

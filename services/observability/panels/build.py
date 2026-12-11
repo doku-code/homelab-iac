@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The files of the live map that are derived from something else.
+
+  build.py              copy security-map.js into the panel of the dashboard Security Operations
+  build.py --check      fail when the dashboard does not hold the file as it is (tests/security-map.py)
+  build.py --world NE   rewrite world-110m.geojson from Natural Earth's ne_110m_admin_0_countries.geojson
+
+The geometry's source is natural-earth-vector at tag v5.1.2 (public domain), SHA-256
+NE_SHA256 below: only the outlines and the countries' names are kept, with two decimals, without Antarctica.
+"""
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CODE = HERE / "security-map.js"
+WORLD = HERE / "world-110m.geojson"
+BOARD = HERE.parent / "dashboards/Security/security-operations.json"
+PANEL_TYPE = "volkovlabs-echarts-panel"
+NE_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+
+
+def board_text():
+    board = json.loads(BOARD.read_text(encoding="utf-8"))
+    (panel,) = [p for p in board["panels"] if p["type"] == PANEL_TYPE]
+    panel["options"]["getOption"] = CODE.read_text(encoding="utf-8")
+    return json.dumps(board, indent=2, ensure_ascii=False) + "\n"
+
+
+def ring(points):
+    out = []
+    for lon, lat in points:
+        point = [round(lon, 2), round(lat, 2)]
+        if not out or point != out[-1]:
+            out.append(point)
+    return out if len(out) >= 4 else None
+
+
+def polygon(rings):
+    kept = [ring(r) for r in rings]
+    return None if kept[0] is None else [r for r in kept if r]
+
+
+def world(source):
+    raw = Path(source).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != NE_SHA256:
+        sys.exit(f"{source}: not the pinned Natural Earth file (SHA-256 {NE_SHA256})")
+    features = []
+    for feature in json.loads(raw)["features"]:
+        name = feature["properties"]["NAME"]
+        if name == "Antarctica":
+            continue
+        geometry = feature["geometry"]
+        parts = geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+        parts = [p for p in map(polygon, parts) if p]
+        features.append({"type": "Feature", "properties": {"name": name},
+                         "geometry": {"type": "MultiPolygon", "coordinates": parts}})
+    lines = ",\n".join(json.dumps(f, separators=(",", ":"), ensure_ascii=False) for f in features)
+    return '{"type":"FeatureCollection","features":[\n' + lines + "\n]}\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true")
+    group.add_argument("--world", metavar="NE_GEOJSON")
+    args = parser.parse_args()
+    if args.world:
+        WORLD.write_text(world(args.world), encoding="utf-8")
+    elif args.check:
+        if BOARD.read_text(encoding="utf-8") != board_text():
+            sys.exit(f"{BOARD.name} differs from {CODE.name}: run services/observability/panels/build.py")
+    else:
+        BOARD.write_text(board_text(), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

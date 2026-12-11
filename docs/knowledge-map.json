@@ -8233,6 +8233,38 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-security-dashboards",
+      "title": "Security dashboards",
+      "summary": "The Grafana folder Security: what the live map shows, how it stays honest, how its plugin and geometry are provisioned",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/security-dashboards.md",
+      "tags": [
+        "guide"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Security dashboards",
+        "Live map",
+        "Files",
+        "Deploying and checking"
+      ],
+      "relations": {},
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-shared-building-blocks",
       "title": "Shared building blocks: modules, the collection and the packages",
       "summary": "What homelab-iac takes from shared repositories, where it is pinned, and how to add a guest or a role the modular way",
@@ -12846,6 +12878,47 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "title": "Grafana Business Charts 7.3.0 on Grafana 13.3.1",
+      "summary": "Evaluation of the volkovlabs-echarts-panel plugin: maintainer, signature, advisories, code editor trust, map geometry; adopt with limits",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Grafana panel plugin volkovlabs-echarts-panel (Business Charts)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/business-charts",
+      "version": "plugin 7.3.0 (Apache ECharts 5.6.0), Grafana 13.3.1",
+      "headings": [
+        "Grafana Business Charts 7.3.0 on Grafana 13.3.1",
+        "Recommendation: adopt with limits",
+        "Facts",
+        "Who can run code in whose browser here",
+        "World geometry",
+        "Without the plugin",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/observability/panels",
+          "ansible/roles/observability"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-helm-charts-bundled-data-services",
@@ -23446,6 +23519,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -23474,6 +23548,7 @@
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
     ],
     "library-reference": [
+      "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-helm-charts-bundled-data-services",
       "REF-plane-external-s3-garage",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -24011,6 +24086,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -24110,6 +24186,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -24713,6 +24790,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
