@@ -1,33 +1,41 @@
 ---
 id: GUIDE-firewall-log-pipeline
 title: Firewall log pipeline
-summary: "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, DB-IP Lite GeoIP lifecycle and alerts, troubleshooting, rollback."
+summary: "pfSense logs into Loki via the observability VM's Alloy: firewall events (contract, DB-IP Lite GeoIP, alerts) and other programs' lines as a second stream; pfSense settings, troubleshooting, rollback."
 type: guide
 status: current
 importance: 3
 created: 2026-12-11
 updated: 2026-12-11
 tags: [guide, observability, loki, alloy, pfsense, security, geoip]
-topics: [firewall-log, filterlog, syslog, geoip, structured-metadata, security-operations]
+topics: [firewall-log, filterlog, syslog, geoip, structured-metadata, security-operations, pfsense-system-log]
 related: [ADR-020, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-pfsense-2-9-filterlog-format-and-remote-logging, GUIDE-tracing-a-failed-request]
-source_paths: [services/observability/firewall-log.alloy, ansible/roles/alloy_agent, ansible/playbooks/configure-observability-agents.yml, ansible/roles/observability/templates/firewall.nft.j2, services/observability/alerts.yml, tests/pfsense-filterlog.py, tests/fixtures/pfsense-filterlog.json]
+source_paths: [services/observability/firewall-log.alloy, ansible/roles/alloy_agent, ansible/playbooks/configure-observability-agents.yml, ansible/roles/observability/templates/firewall.nft.j2, services/observability/alerts.yml, tests/pfsense-filterlog.py, tests/fixtures/pfsense-filterlog.json, tests/fixtures/pfsense-system.json]
 ---
 
 # Firewall log pipeline
 
 pfSense's firewall events (`filterlog`) reach Loki through the Alloy agent that already runs on the observability VM
-(`infra-observability-01`), parsed and enriched with a local GeoIP database there. No new service, nothing installed
-on pfSense, no source address sent to any outside lookup. Work packages #398 (programme, field contract) and #399
-(this pipeline), #406 (DB-IP Lite as its GeoIP source); the dashboards and alerts are #400, #402 and #403.
+(`infra-observability-01`), parsed and enriched with a local GeoIP database there. The same listener takes pfSense's
+other programs (system, authentication, gateway monitor, DHCP, DNS resolver, NTP, VPN) as a second stream,
+`job="pfsense-system"`, kept apart so they never count as firewall events. No new service, nothing installed on
+pfSense, no source address sent to any outside lookup. Work packages #398 (programme, field contract) and #399 (this
+pipeline), #406 (DB-IP Lite as its GeoIP source), #415 (the second stream); the dashboards and alerts are #400, #402
+and #403.
 
 ## Data flow
 
 ```
-pfSense (LAN address) ──UDP 5514, syslog RFC 5424, "Firewall Events" only──▶ infra-observability-01
+pfSense (LAN address) ──UDP 5514, syslog RFC 5424──▶ infra-observability-01
   nftables input: udp dport 5514 from pfSense's LAN address on the LAN interface, rate-limited, nothing else
   Alloy (systemd, role alloy_agent): loki.source.syslog "pfsense"
-    └▶ loki.process "pfsense_filterlog": parse → labels → structured metadata → GeoIP (public sources)
-        └▶ loki.process "redact" (shared redaction, redaction.alloy) └▶ Loki 127.0.0.1:3100
+    relabel_rules loki.relabel "pfsense_route": job from the application name (exactly filterlog or not),
+                  program and level for the second stream only
+    ├▶ loki.relabel "pfsense_filterlog_only" (keeps job="pfsense-filterlog")
+    │   └▶ loki.process "pfsense_filterlog": parse → labels → structured metadata → GeoIP (public sources)
+    └▶ loki.relabel "pfsense_system_only" (keeps job="pfsense-system")
+        └▶ loki.process "pfsense_system": app_name to structured metadata
+  both └▶ loki.process "redact" (shared redaction, redaction.alloy) └▶ Loki 127.0.0.1:3100
 ```
 
 - Configuration: [`services/observability/firewall-log.alloy`](../../services/observability/firewall-log.alloy),
@@ -43,8 +51,9 @@ pfSense (LAN address) ──UDP 5514, syslog RFC 5424, "Firewall Events" only─
   on the LAN can send datagrams with pfSense's source address. The pipeline is built for that: every stream label comes
   from a fixed list (an unknown interface or protocol becomes `other`), so forged datagrams cannot multiply streams, and
   the rate limit caps their volume (at the price above). A forged event still reads like a real one in Loki.
-- Retention and limits are Loki's for everything (168 h, 8 MB/s, 5000 streams): about 21,000 lines a day (3.9 MB)
-  were measured on 2026-12-11. The stream count is an estimate, not a measurement: a few dozen combinations of the
+- Retention and limits are Loki's for everything (168 h, 8 MB/s, 5000 streams): about 21,000 firewall lines a day
+  (3.9 MB) were measured on 2026-12-11; the other programs add a few hundred to about a thousand a day (read on
+  pfSense) once enabled. The stream count is an estimate, not a measurement: a few dozen combinations of the
   labels below are expected, and the fixed lists bound it to 541 at most: 3 interface and zone pairs (`re0`/`wan`,
   `igc0`/`internal`, `other`/`internal`) × 3 actions × 2 directions × 2 IP versions × 15 protocols = 540, plus the
   `parse="failed"` stream.
@@ -76,6 +85,9 @@ Defined by the pipeline, read by the dashboards; a change is recorded on work pa
   partial label, no metadata. The raw interface and protocol names stay in the line when the label says `other`. An empty message is dropped by the syslog source (it holds no event).
 - Never a label: an address, a port, a coordinate, a city, an AS. Loki itself also adds `service_name`
   (= `pfsense-filterlog`, from `job`) and possibly `detected_level`, as for every stream (its defaults).
+- Only a line whose RFC 5424 application name is exactly `filterlog` gets `job="pfsense-filterlog"` (case, prefix,
+  suffix and a missing name all go to the second stream): `parse="failed"` means a firewall event the pipeline could
+  not read, never another program's line.
 - Query examples: `{job="pfsense-filterlog", zone="wan", action="block"}`;
   `sum by (src_country_code) (count_over_time({job="pfsense-filterlog", zone="wan"} | src_country_code!="" [1h]))`;
   `{job="pfsense-filterlog", parse="failed"}` for lines the pipeline could not read.
@@ -86,6 +98,51 @@ UDP the ports (and TCP flags). ICMP, IGMP, GRE, CARP and other protocols have no
 Seen in the site's own log on 2026-12-11: IPv4 blocks only (TCP, UDP, ICMP, IGMP) on `re0` and `igc0`. Built from the
 documentation alone and never observed here: IPv6 lines, the `ICMPv6` spelling, `pass` and `reject` events, GRE; the
 fixtures mark them `observed_here: false`.
+
+## Second stream: pfSense's other programs
+
+Every line whose application name is not `filterlog` (#415). The route is the syslog source's relabel rules, which
+alone see the source's internal labels (`__syslog_message_app_name`, `__syslog_message_severity`); two routers then
+keep one job each, so the firewall events' process never sees these lines and its stages are unchanged.
+
+| Kind | Name | Values |
+|---|---|---|
+| stream label | `job` | `pfsense-system` |
+| stream label | `firewall` | `pfsense` |
+| stream label | `program` | the application name when it is one of a fixed list: `sshd`, `sshguard`, `php-fpm`, `php`, `php-cgi`, `rc.gateway_alarm`, `dpinger`, `dhcpd`, `dhcpleases`, `dhclient`, `dhcp6c`, `kea-dhcp4`, `kea-dhcp6`, `radvd`, `rtsold`, `unbound`, `ntpd`, `nginx`, `kernel`, `syslogd`, `cron`, `devd`, `check_reload_status`, `login`, `sudo`, `openvpn`, `charon`, `wireguard`; anything else (or none) `other` |
+| stream label | `level` | the syslog severity's name: `emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `informational`, `debug` |
+| stream label | `redaction` | as for the firewall events |
+| structured metadata | `app_name` | the application name as sent (absent when pfSense sent none); for `program="other"` the only place it is kept |
+
+- The log line is the program's message as sent (without the syslog header); the timestamp is the event's own.
+  Nothing from the message becomes a label or metadata: no parsing, no GeoIP.
+- Bounded like the firewall events against forged datagrams: 29 program values × 8 levels = 232 streams at most;
+  a few dozen are expected. Loki adds `service_name` (= `pfsense-system`).
+- Through the same shared redaction as every line. It removes credentials (a password or token in a line), not
+  people's data: what the categories below hold stays in Loki for the retention (168 h), readable by whoever reads Loki.
+
+What each category holds (pfSense's *Remote Syslog Contents*; read on pfSense on 2026-12-11):
+
+| Category | Programs | Holds |
+|---|---|---|
+| System Events | `kernel`, `syslogd`, `cron`, `devd`, `check_reload_status`, `php-fpm`, `php`, `nginx` | the system log; the web interface's configuration changes (`Configuration Change: <user>@<address>`) |
+| General Authentication Events | `sshd`, `sshguard`, `php-fpm`, `login`, `sudo` | **user names and source addresses** of every sign-in, accepted or failed, over SSH and the web interface; sshguard's blocked attackers |
+| Gateway Monitor Events | `dpinger`, `rc.gateway_alarm` | gateway latency and loss alarms (the WAN gateway's address) |
+| DHCP Events | `dhcpd`, `dhcpleases`, `dhclient`, `dhcp6c`, `kea-dhcp4`, `kea-dhcp6` | **the household's device names and MAC addresses** with their leased addresses |
+| DNS Events | `unbound` | the resolver's own state; the queried names only if query logging is enabled in its settings (it is not) |
+| Network Time Protocol Events | `ntpd` | clock synchronisation |
+| VPN Events | `openvpn`, `charon` (IPsec), `wireguard` | no VPN runs today; tunnel peers' addresses and user names once one does |
+
+Queries (Grafana Explore, Loki):
+
+- Sign-ins, accepted and failed: `{job="pfsense-system", program=~"sshd|php-fpm"} |~ "Accepted|Failed password|Invalid user|Successful login|authentication error"`.
+- Failed sign-ins per hour: `sum(count_over_time({job="pfsense-system", program=~"sshd|php-fpm"} |~ "Failed password|Invalid user|authentication error" [1h]))`.
+- Configuration changes: `{job="pfsense-system", program="php-fpm"} |= "Configuration Change"`.
+- Gateway alarms: `{job="pfsense-system", program=~"dpinger|rc.gateway_alarm"} |~ "(?i)alarm"`.
+- sshguard's blocks: `{job="pfsense-system", program="sshguard"}`.
+- What arrives under `other`: `sum by (app_name) (count_over_time({job="pfsense-system", program="other"} [1d]))`;
+  a program seen there often belongs in the list (a change to the Alloy file and its test).
+- Errors and worse: `{job="pfsense-system", level=~"emergency|alert|critical|error"}`.
 
 ## GeoIP
 
@@ -213,10 +270,14 @@ Applied by the operator once the receiver is proven (a decision work package ask
 | Source Address | LAN (the sender must be pfSense's LAN address: the VM's firewall admits nothing else) |
 | IP Protocol | IPv4 |
 | Remote log servers | `<the observability VM's LAN address>:5514` (`alloy_agent_observability_address`; the first box, the others empty) |
-| Remote Syslog Contents | **Firewall Events** only |
+| Remote Syslog Contents | **Firewall Events** (since 2026-12-11); the operator may add the categories of the [second stream](#second-stream-pfsenses-other-programs) |
 
 The log message format also changes the local log files' format on pfSense; its own log views read both. Only rules
-with logging enabled produce events (on 2026-12-11: the default block rule and LAN blocks, no pass rule).
+with logging enabled produce events (on 2026-12-11: the default block rule and LAN blocks, no pass rule). Adding a
+category to *Remote Syslog Contents* needs nothing on the VM: same port, same source address, same rule; its lines
+appear under `{job="pfsense-system"}` (the personal data each holds is in the table above; DHCP and authentication
+are the ones to weigh). "Everything" also sends the categories not listed there (PPP, captive portal, routing,
+wireless), which arrive as their programs or `other`.
 
 ## Checks after deployment
 
@@ -228,6 +289,8 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
    firewall drops it; nothing appears under `{job="pfsense-filterlog"}`).
 4. After pfSense is configured: `{job="pfsense-filterlog"}` in Grafana Explore; `{job="pfsense-filterlog",
    parse="failed"}` should stay near zero (the 15 lines of another shape seen on 2026-12-11 are the first to read).
+   After a category of the second stream is enabled on pfSense: `{job="pfsense-system"}`, and
+   `{job="pfsense-system", program="other"}` to see which programs are not in the list.
 5. GeoIP on the VM without sending a synthetic event into Loki: `mmdblookup --file /var/lib/alloy-geoip/city.mmdb
    --ip 1.1.1.1 country iso_code` and `--ip 2606:4700:4700::1111`, the same with `asn.mmdb` and
    `autonomous_system_number`; `mmdblookup --file /var/lib/alloy-geoip/city.mmdb --ip 1.1.1.1 --verbose` shows
@@ -239,7 +302,9 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 |---|---|
 | Nothing arrives | pfSense's settings above (source address LAN, port 5514); on the VM `sudo tcpdump -ni any udp port 5514`; the nft rule; `journalctl -u alloy` for the syslog listener |
 | Datagrams arrive, no entries | Alloy's UI (`http://127.0.0.1:12345` on the VM) → `loki.source.syslog.pfsense`; format still BSD (RFC 3164): the RFC 5424 parser rejects it (Alloy's log says so) |
-| Many `parse="failed"` | the line itself (it is kept): a new shape; add a synthetic fixture of it to `tests/fixtures/pfsense-filterlog.json`, then the expression |
+| Many `parse="failed"` | the line itself (it is kept): a new shape; add a synthetic fixture of it to `tests/fixtures/pfsense-filterlog.json`, then the expression. Never another program's line: those are under `job="pfsense-system"` |
+| A program under `program="other"` | its `app_name` (metadata); a pfSense daemon worth its own value goes into the route's list in the Alloy file with a synthetic fixture in `tests/fixtures/pfsense-system.json` |
+| A category enabled, nothing under `pfsense-system` | pfSense's *Remote Syslog Contents*, and whether the category wrote a line at all (its log view on pfSense); on the VM `sudo tcpdump -ni any udp port 5514` and `journalctl -u alloy` (a configuration older than #415 files these lines as `parse="failed"` firewall events) |
 | No GeoIP fields | `alloy-geoip.service`'s journal; `cmp /var/lib/alloy-geoip/city.mmdb /usr/local/share/alloy-geoip/city.mmdb` (equal: still the placeholder); the address is private |
 | GeoIPUpdateFailed | `journalctl -u alloy-geoip`: the reason per database (download, size, type, lookup, restart); the installed databases are still in use; `systemctl list-timers alloy-geoip.timer` when no run ended; `sudo systemctl start alloy-geoip` after a fix |
 | `<kind>.mmdb.prev` left in `/var/lib/alloy-geoip` | a run stopped between the copy and Alloy's check; the next successful run removes it. Alloy refusing a database: `journalctl -u alloy`, then `sudo mv /var/lib/alloy-geoip/<kind>.mmdb.prev /var/lib/alloy-geoip/<kind>.mmdb` and `sudo systemctl restart alloy` |
@@ -249,7 +314,8 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 ## Rollback
 
 - Stop the events: on pfSense uncheck "Send log messages to remote syslog server" (and set the format back to BSD if
-  wanted). Nothing else depends on them.
+  wanted). Nothing else depends on them. Stop only the second stream: uncheck its categories in *Remote Syslog
+  Contents*; its streams age out with the retention.
 - Remove the receiver: revert the change in Git (the include line in `config.alloy.j2`, the nft rule) and run the two
   Make targets; then on the VM `systemctl disable --now alloy-geoip.timer`, remove
   `/etc/systemd/system/alloy-geoip.*`, `/etc/systemd/system/alloy.service.d/geoip.conf`, `/etc/alloy-geoip`,
@@ -262,7 +328,13 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 
 - `tests/pfsense-filterlog.py` (offline, in the merge gate): reads the stages back from the Alloy file, runs the
   synthetic events of `tests/fixtures/pfsense-filterlog.json` (documentation addresses only) through a model of them
-  and checks the contract, the public-address classifier, the wiring (observability VM only, only through `redact`,
+  and checks the contract; models the route (the relabel rules and the two routers) and sends every firewall event
+  through it as `filterlog` (the same entry as before), the synthetic lines of `tests/fixtures/pfsense-system.json`
+  (sshd sign-in accepted and failed, sshguard, the web interface's sign-ins and configuration change, dpinger and
+  rc.gateway_alarm, dhcpd, unbound, ntpd, kernel, charon, cron, an unknown program, none, names close to filterlog;
+  documentation addresses and MAC addresses only) as their programs, each to `job="pfsense-system"` alone with its
+  program, level and `app_name`, every severity, every listed program, and names close to `filterlog` with a
+  firewall line, a short one and an empty one: none reaches `job="pfsense-filterlog"`; then checks the public-address classifier, the wiring (observability VM only, only through `redact`,
   port and rate limit of the firewall rule), a forged datagram's labels (`other`), the committed placeholders, and
   `alloy-geoip.sh` against stand-ins for curl, systemctl, install and mmdblookup (placeholders where missing, checksum,
   type, size, minimum size, lookup and corrupt-archive refusals that keep the installed database, an IPv4 and an IPv6
@@ -275,7 +347,9 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
   VM's agent reads the metrics directory. `tests/security-dashboards.py`: the attribution's exact text under each map.
 - `tests/pfsense-filterlog.py --alloy [--city-db F --asn-db F --geo-address A ...]` additionally runs `alloy fmt` and
   `alloy validate` (the pipeline and the observability VM's whole rendered configuration) and sends the events as RFC
-  5424 datagrams to a throwaway `alloy run` on 127.0.0.1, reading the entries back through `loki.echo`. With MaxMind's
+  5424 datagrams to a throwaway `alloy run` on 127.0.0.1, reading the entries back through `loki.echo`: the firewall
+  events as `filterlog`, the second stream's fixtures with their application names and priorities, and one line per
+  severity (2026-12-11: 45 entries as the model says, 27 of them under `job="pfsense-system"`, none mixed up). With MaxMind's
   public test databases (`GeoIP2-City-Test.mmdb`, `GeoLite2-ASN-Test.mmdb` from the MaxMind-DB project; never
   committed) and an address they hold, the GeoIP fields are checked too. `--geo-address` repeats (IPv4 and IPv6); with
   the real DB-IP Lite files (downloaded by hand into git-ignored scratch, never committed) it prints which of the seven
