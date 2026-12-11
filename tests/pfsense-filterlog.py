@@ -455,6 +455,8 @@ def check_role():
     order = [tasks.index(name) for name in ("- name: Put the GeoIP placeholders in place", "- name: Write the Alloy configuration")]
     assert order == sorted(order), "the placeholders exist before the configuration that needs them"
     assert "alloy-geoip.py" not in tasks
+    curl = tasks.split("- name: Install curl for the GeoIP updater")[1].split("\n- name:")[0]
+    assert "ansible.builtin.apt:" in curl and "name: curl" in curl, "the updater does not assume the image has curl"
 
 
 def render_check(log_redaction):
@@ -496,7 +498,7 @@ def check_updater():
         (bin_dir / "curl").write_text("""#!/bin/bash
 out= config= url=
 while [ $# -gt 0 ]; do
-  case $1 in --output) out=$2; shift ;; --config) config=$2; shift ;; --max-filesize|--max-time|--proto|--proto-redir) shift ;; -*) ;; *) url=$1 ;; esac
+  case $1 in --output) out=$2; shift ;; --config) config=$2; shift ;; --max-filesize|--max-time|--connect-timeout|--proto|--proto-redir) shift ;; -*) ;; *) url=$1 ;; esac
   shift
 done
 echo "$url config=$config" >>"$STUB/calls"
@@ -505,7 +507,13 @@ file="$STUB/served/$(printf %s "$url" | tr -c 'A-Za-z0-9.-' _)"
 cp "$file" "$out"
 """)
         (bin_dir / "systemctl").write_text('#!/bin/bash\necho "$*" >>"$STUB/systemctl"\n')
-        for stub in ("curl", "systemctl"):
+        # install that fails part-way (a full disk) when FAIL_INSTALL is set: a partial file is left at the target.
+        real_install = shutil.which("install")
+        (bin_dir / "install").write_text(f"""#!/bin/bash
+if [ -n "${{FAIL_INSTALL:-}}" ]; then printf partial >"${{@: -1}}"; exit 1; fi
+exec {real_install} "$@"
+""")
+        for stub in ("curl", "systemctl", "install"):
             (bin_dir / stub).chmod(0o755)
 
         def serve(url, content):
@@ -562,6 +570,32 @@ cp "$file" "$out"
         result, restarts, _ = run("update", **source)
         assert result.returncode == 0 and restarts == [] and content("city") == city
 
+        served_city = (served / re.sub(r"[^A-Za-z0-9.-]", "_", "https://example.invalid/city.tar.gz")).read_bytes()
+        served_sha = (served / re.sub(r"[^A-Za-z0-9.-]", "_", "https://example.invalid/city.tar.gz.sha256")).read_bytes()
+        # install fails part-way: nothing is published, the partial copy is removed, no restart, the run fails.
+        newer = b"newer city" + placeholder["city"]
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo("GeoLite2-City_20261212/GeoLite2-City.mmdb")
+            info.size = len(newer)
+            tar.addfile(info, io.BytesIO(newer))
+        serve("https://example.invalid/city.tar.gz", archive.getvalue())
+        serve("https://example.invalid/city.tar.gz.sha256", (hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode())
+        result, restarts, _ = run("update", FAIL_INSTALL="1", **source)
+        assert result.returncode == 1 and restarts == [] and content("city") == city, result.stdout + result.stderr
+        assert "city: could not write the database" in result.stdout
+        assert not list(data.glob(".*.new")), "the partial copy is removed"
+        serve("https://example.invalid/city.tar.gz", served_city)
+        serve("https://example.invalid/city.tar.gz.sha256", served_sha)
+
+        # A corrupt archive whose content is complete (a wrong gzip CRC): the decompressor's status refuses it.
+        corrupt = bytearray(gzip.compress(b"corrupt asn" + placeholder["asn"]))
+        corrupt[-8] ^= 0xFF
+        serve(f"https://example.invalid/asn-{previous}.mmdb.gz", bytes(corrupt))
+        result, restarts, _ = run("update", **source)
+        assert result.returncode == 1 and restarts == [] and content("asn") == asn
+        assert "asn: unpacking failed" in result.stdout, result.stdout
+
         # Refused: a wrong checksum, a database of the wrong kind, an unpacked database over the cap. The old ones stay.
         serve("https://example.invalid/city.tar.gz.sha256", b"00  x\n")
         serve(f"https://example.invalid/asn-{previous}.mmdb.gz", gzip.compress(b"other" + placeholder["city"]))
@@ -572,16 +606,26 @@ cp "$file" "$out"
         result, _, _ = run("update", **source)
         assert "larger than 100000 bytes" in result.stdout and content("asn") == asn
 
-        # Failing for 31 days: the expiry runs although the download failed, the placeholders return, Alloy restarts.
+        # Failing for 31 days, here without the credential (no LoadCredential): the downloads fail and are logged, the
+        # expiry still runs, the placeholders return, Alloy restarts.
         for path in served.iterdir():
             path.unlink()
         old = time.time() - 31 * 86400
         for kind in ("city", "asn"):
             os.utime(data / f"{kind}.ok", (old, old))
-        result, restarts, _ = run("update", **source)
-        assert result.returncode == 1 and restarts == ["try-restart alloy.service"], result.stdout
+        result, restarts, calls = run("update", **{**source, "CREDENTIALS_DIRECTORY": str(base / "absent")})
+        assert result.returncode == 1 and restarts == ["try-restart alloy.service"] and not calls, result.stdout + result.stderr
+        assert "no MaxMind credential passed" in result.stdout
         assert content("city") == placeholder["city"] and content("asn") == placeholder["asn"]
         assert "no successful update for 30 days" in result.stdout
+
+        # Every transfer is bounded, and all of a run's (at most 4) fit in the unit's start timeout.
+        script = UPDATER.read_text()
+        transfer = int(re.search(r"--max-time (\d+)", script).group(1))
+        assert "--connect-timeout" in script and "${CREDENTIALS_DIRECTORY:?" not in script
+        unit = (ROLE / "templates" / "alloy-geoip.service.j2").read_text()
+        timeout = re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M)
+        assert timeout and 4 * transfer < int(timeout.group(1)) * 60, "4 transfers must fit in TimeoutStartSec"
 
 
 # --- the run through the installed alloy binary

@@ -196,6 +196,12 @@
     quiet: true
   when: alloy_agent_infrastructure | bool
 
+- name: Install curl for the GeoIP updater
+  ansible.builtin.apt:
+    name: curl
+    state: present
+  when: alloy_agent_infrastructure | bool
+
 - name: Create the GeoIP directories
   ansible.builtin.file:
     path: "{{ item.path }}"

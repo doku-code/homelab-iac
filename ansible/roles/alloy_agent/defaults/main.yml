@@ -29,7 +29,7 @@ alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability
 # (GeoLite2 City and ASN; the account id and licence key come from the controller's environment, store path
 # /monitoring: MAXMIND_ACCOUNT_ID and MAXMIND_LICENSE_KEY, written as a curl configuration file readable by root alone
 # and passed to the unit as a systemd credential) or dbip (DB-IP Lite City and ASN, no account, CC BY 4.0: the
-# dashboards carry the attribution). Ubuntu's geoipupdate is not used: it serves MaxMind only, so the two sources would
+# dashboards carry the attribution). Debian's geoipupdate is not used: it serves MaxMind only, so the two sources would
 # no longer differ by variables alone.
 alloy_agent_geoip_source: ""
 alloy_agent_geoip_directory: /var/lib/alloy-geoip

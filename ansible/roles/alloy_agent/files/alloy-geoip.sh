@@ -35,18 +35,30 @@ ensure() {
 }
 
 # put <kind> <file>: replace the database by <file> when the content differs (rename: never half a file).
+# Returns 0 when replaced, 1 when unchanged, 2 when it could not be written (disk full): the old file stays, the
+# partial copy is removed. Called in `if`, where set -e does not apply: every step is chained.
 put() {
 	cmp -s "$2" "$dir/$1.mmdb" && return 1
-	install -m 0644 "$2" "$dir/.$1.mmdb.new"
-	mv -f "$dir/.$1.mmdb.new" "$dir/$1.mmdb"
-	changed=1
+	if install -m 0644 "$2" "$dir/.$1.mmdb.new" && mv -f "$dir/.$1.mmdb.new" "$dir/$1.mmdb"; then
+		changed=1
+		return 0
+	fi
+	rm -f "$dir/.$1.mmdb.new"
+	log "$1: could not write the database (the installed one stays)"
+	return 2
 }
 
+# One transfer: at most 180 s. A run makes at most 4 (two files and their checksums, or two months of two files):
+# 720 s, under the unit's TimeoutStartSec (15 min), so the expiry step always gets its turn.
 fetch() {
-	local args=(--fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 900
-		--max-filesize "$GEOIP_MAX_DOWNLOAD" --output "$2")
+	local args=(--fail --silent --show-error --location --proto "=https" --proto-redir "=https" --connect-timeout 30
+		--max-time 180 --max-filesize "$GEOIP_MAX_DOWNLOAD" --output "$2")
 	if [ "${GEOIP_CREDENTIAL:-no}" = yes ]; then
-		args+=(--config "${CREDENTIALS_DIRECTORY:?no credential passed (LoadCredential=maxmind)}/maxmind")
+		if [ ! -r "${CREDENTIALS_DIRECTORY:-}/maxmind" ]; then
+			log "no MaxMind credential passed (LoadCredential=maxmind)"
+			return 1
+		fi
+		args+=(--config "$CREDENTIALS_DIRECTORY/maxmind")
 	fi
 	curl "${args[@]}" "$1"
 }
@@ -72,18 +84,25 @@ download() {
 			return 1
 		fi
 	fi
-	# Decompression capped: at most GEOIP_MAX_DATABASE bytes are kept, and a larger result is refused.
+	# Decompression capped: at most GEOIP_MAX_DATABASE + 1 bytes are kept, and a larger result is refused (the
+	# decompressor may then die of SIGPIPE: that status does not matter). A result within the cap was read to its
+	# end, so the decompressor must have succeeded: a corrupt archive (CRC, truncation) is refused.
+	local status size
 	set +o pipefail
 	case $packaging in
 	tar.gz) tar -xzOf "$work/$kind.download" --wildcards '*.mmdb' ;;
 	gz) gzip -dc "$work/$kind.download" ;;
 	*) cat "$work/$kind.download" ;;
 	esac 2>/dev/null | head -c "$((GEOIP_MAX_DATABASE + 1))" >"$work/$kind.mmdb"
+	status=("${PIPESTATUS[@]}")
 	set -o pipefail
-	local size
 	size=$(stat -c %s "$work/$kind.mmdb")
 	if [ "$size" -eq 0 ] || [ "$size" -gt "$GEOIP_MAX_DATABASE" ]; then
 		log "$kind: unpacked database empty or larger than $GEOIP_MAX_DATABASE bytes"
+		return 1
+	fi
+	if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then
+		log "$kind: unpacking failed (status ${status[*]}): corrupt archive"
 		return 1
 	fi
 	# A MaxMind DB ends with its metadata: a truncated, HTML or wrong-kind file lacks the marker or the type.
@@ -102,8 +121,15 @@ update() {
 		trap 'rm -rf "${work:?}"' EXIT
 		for kind in "${kinds[@]}"; do
 			if download "$kind" "$work"; then
-				touch "$dir/$kind.ok"
-				if put "$kind" "$work/$kind.mmdb"; then log "$kind: $GEOIP_SOURCE database installed"; else log "$kind: unchanged"; fi
+				if put "$kind" "$work/$kind.mmdb"; then
+					touch "$dir/$kind.ok"
+					log "$kind: $GEOIP_SOURCE database installed"
+				elif [ $? -eq 1 ]; then
+					touch "$dir/$kind.ok"
+					log "$kind: unchanged"
+				else
+					failed=1
+				fi
 			else
 				failed=1
 			fi
@@ -111,10 +137,17 @@ update() {
 	fi
 	# Expiry, whatever the download did.
 	for kind in "${kinds[@]}"; do
+		local reason=""
 		if [ -z "${GEOIP_SOURCE:-}" ]; then
-			if put "$kind" "$placeholders/$kind.mmdb"; then log "$kind: no source configured: placeholder put in place"; fi
+			reason="no source configured"
 		elif [ "${GEOIP_MAX_AGE_DAYS:-30}" -gt 0 ] && [ -z "$(find "$dir/$kind.ok" -mtime "-${GEOIP_MAX_AGE_DAYS:-30}" 2>/dev/null)" ]; then
-			if put "$kind" "$placeholders/$kind.mmdb"; then log "$kind: no successful update for ${GEOIP_MAX_AGE_DAYS:-30} days: placeholder put in place"; fi
+			reason="no successful update for ${GEOIP_MAX_AGE_DAYS:-30} days"
+		fi
+		[ -n "$reason" ] || continue
+		if put "$kind" "$placeholders/$kind.mmdb"; then
+			log "$kind: $reason: placeholder put in place"
+		elif [ $? -eq 2 ]; then
+			failed=1
 		fi
 	done
 	if [ "$changed" = 1 ]; then
