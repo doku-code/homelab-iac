@@ -50,8 +50,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             python3 \
-            unzip \
-            nodejs
+            unzip
 
       - name: Install standalone Compose v2 for static validation
         env:
