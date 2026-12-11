@@ -26,6 +26,7 @@ import subprocess
 import sys
 import shutil
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -1940,6 +1941,16 @@ def cycle_world():
     fake, add, blocks = ready_world()
     fake.journal = True
     cy.now = lambda: fake.clock + datetime.timedelta(hours=1)
+    # a notification's project link carries the project's name as its title (HAL); the fixture's has none
+    bare = fake.notification_repr
+
+    def titled(item):
+        shown_item = bare(item)
+        link = shown_item["_links"]["project"]
+        link["title"] = fake.projects[item["_project"] if isinstance(item["_project"], int) else int(item["_project"])]["name"]
+        return shown_item
+
+    fake.notification_repr, fake.untitled_notification_repr = titled, bare
     clients = role_clients(fake)
     uid = {u["login"]: u["id"] for u in fake.users.values()}
     assert cycle_cmd(fake, clients, "notifications", "--apply")[0] == 0
@@ -1980,6 +1991,77 @@ def writes(fake):
 
 def assign(fake, clients, wid, session, *argv):
     return cycle_cmd(fake, clients, "assign", "--wp", str(wid), "--session", session, *argv)
+
+
+def test_cycle_scope():
+    """A project the configuration does not declare, which the lead is a member of: its Ready, unassigned work package,
+    its active assignment and its unread notification are in no output and no JSON, only counted; nothing is read about
+    them; ack leaves the notification unread; assign refuses. With and without a title on the notification's project."""
+    fake, add, clients, uid, wp = cycle_world()
+    assert assign(fake, clients, wp["first"], "s-alpha")[0] == 0
+    other = fake.add_project("independent", "Independent Owner Project")
+    lead_in = next(m for m in fake.memberships.values()
+                   if fake_openproject._id(m["_links"]["principal"]) == str(uid["dokulab-lead"]))
+    mid = fake.new_id()
+    fake.memberships[mid] = {"_type": "Membership", "id": mid, "_links": dict(
+        lead_in["_links"], self=fake_openproject._href("memberships", mid), project=fake_openproject._href("projects", other))}
+
+    def foreign(subject, **kwargs):
+        wid = add(subject, **kwargs)
+        fake.work_packages[wid]["_links"]["project"] = fake_openproject._href("projects", other)
+        return wid
+
+    ready_wp = foreign("secret candidate", prio="Immediate")
+    active_wp = foreign("secret assignment", state="Implementation", assignee=uid["dokulab-worker"])
+    as_user(fake, uid["dokulab-worker"], lambda: fake.record(fake.work_packages[active_wp], comment="secret comment"))
+    nid = next(n["id"] for n in fake.notifications.values() if n["_wp"] == active_wp and n["_recipient"] == uid["dokulab-lead"])
+
+    def untouched(text):
+        assert "secret" not in text and "Independent" not in text, text
+        assert not any(f"#{i}" in text for i in (ready_wp, active_wp)), text
+        urls = [urllib.parse.unquote(u) for _, u, _ in fake.log]
+        for wid in (ready_wp, active_wp):
+            assert not any(f"work_packages/{wid}" in u or f'"{wid}"' in u for u in urls), (wid, urls)
+
+    (ROOT / ".local").mkdir(exist_ok=True)
+    out_dir = Path(tempfile.mkdtemp(dir=ROOT / ".local"))
+    try:
+        code, text = cycle_cmd(fake, clients, "ready", "--json", str(out_dir / "ready.json"))
+        written = (out_dir / "ready.json").read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(out_dir)
+    data = json.loads(written)
+    assert code == 0 and data["outside_hierarchy"] == 1, text
+    assert "secret" not in written and "Independent" not in written and "_outside" not in data, written
+    assert str(ready_wp) not in [r["id"] for r in data["rows"]], written
+    assert "outside this hierarchy: 1 work package(s) of other projects, not candidates" in text, text
+    untouched(text.split("json:")[0])
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 0, text
+    for line in ("1 work package(s) of other projects, not candidates",
+                 "1 active assignment(s) of other projects, left out",
+                 "1 unread notification(s) of other projects, left unread"):
+        assert f"outside this hierarchy: {line}" in text, text
+    assert "cycle: 1 active, 0 unread on 0 resource(s)" in text, text
+    untouched(text)
+    code, text = cycle_cmd(fake, clients, "ack", "--ids", str(nid))
+    assert code == 1 and f"outside          {nid}: not of this hierarchy: left as it is" in text, text
+    assert text.strip().splitlines()[-1].endswith("1 outside this hierarchy"), text
+    assert not writes(fake) and not fake.notifications[nid]["readIAN"], writes(fake)
+    untouched(text)
+    code, text = assign(fake, clients, ready_wp, "s-other")
+    assert code == 1 and (f"#{ready_wp} is in project 'Independent Owner Project', outside this run's hierarchy "
+                          "(OPENPROJECT_PREFIX); nothing written") in text, text
+    assert not writes(fake)
+    # a project link without a title: the project is read once by its id, with the same outcome
+    fake.notification_repr = fake.untitled_notification_repr
+    code, text = cycle_cmd(fake, clients, "cycle")
+    assert code == 0 and "1 unread notification(s) of other projects, left unread" in text, text
+    assert [u.split(URL, 1)[1] for _, u, _ in fake.log].count(f"/api/v3/projects/{other}") == 1
+    untouched(text)
+    code, text = cycle_cmd(fake, clients, "ack", "--ids", str(nid))
+    assert code == 1 and not writes(fake) and not fake.notifications[nid]["readIAN"], text
+    assert_documented(fake)
 
 
 def test_lead_notifications():
@@ -3048,7 +3130,7 @@ def main():
              test_cycle_ack, test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
              test_cycle_aggregation, test_cycle_export_warning, test_cycle_journal_netting,
              test_cycle_unreachable_and_refused, test_operator_account, test_users_and_memberships_fail_closed,
-             test_cycle_operator,
+             test_cycle_operator, test_cycle_scope,
              test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
