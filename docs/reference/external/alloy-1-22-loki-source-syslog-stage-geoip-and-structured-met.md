@@ -1,7 +1,7 @@
 ---
 id: REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met
 title: Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6
-summary: "Alloy 1.22.0: UDP RFC 5424 syslog listener; stage.geoip refuses a missing database, reads DB-IP Lite unchanged; structured metadata into Loki 3.6.11 (on by default)."
+summary: "Alloy 1.22.0: UDP RFC 5424 syslog listener, routed by app name through relabel rules; stage.geoip refuses a missing database, reads DB-IP Lite; structured metadata into Loki 3.6.11."
 type: api-reference
 status: current
 importance: 3
@@ -22,12 +22,14 @@ related_implementations: [services/observability/firewall-log.alloy, ansible/rol
 
 ## Purpose
 
-What the firewall log pipeline ([guide](../../guides/firewall-log-pipeline.md), work package #399) relies on in Alloy
-1.22.0 and Loki 3.6.11, and what had to be established by running the binary rather than from the documentation.
+What the firewall log pipeline ([guide](../../guides/firewall-log-pipeline.md), work packages #399, #406 and #415)
+relies on in Alloy 1.22.0 and Loki 3.6.11, and what had to be established by running the binary rather than from the
+documentation.
 
 ## Endpoint or function
 
-`loki.source.syslog` (block `listener`), `loki.process` stages `regex`, `template`, `labels`,
+`loki.source.syslog` (block `listener`, argument `relabel_rules`), `loki.relabel` (its `rules` export and as a
+router with `action = "keep"`), `loki.process` stages `regex`, `template`, `labels`,
 `structured_metadata`, `match`, `geoip`, `label_drop`; Loki's `limits_config` [verified: documentation].
 
 ## Parameters
@@ -40,14 +42,24 @@ What the firewall log pipeline ([guide](../../guides/firewall-log-pipeline.md), 
 | `protocol` | `tcp` | `udp` |
 | `syslog_format` | `rfc5424` | `rfc5424` (`rfc3164` and an experimental `raw` exist) |
 | `use_incoming_timestamp` | `false` | `true`: the message's own time |
-| `labels` | `{}` | `job`, `firewall` |
+| `labels` | `{}` | `firewall` (the job is set by the relabel rules, #415) |
 | `label_structured_data`, `use_rfc5424_message` | `false` | unchanged: the log line is the message (MSG) only |
 | `rfc5424_allow_empty_msg` | `false` | unchanged: an empty message is dropped by the source |
 | `max_message_length` | 8192 | unchanged |
 | `udp_queue_size` | 10 | unchanged |
 
-Internal labels `__syslog_message_hostname`, `__syslog_message_app_name`, … are removed before the next component
-unless relabelled; the pipeline uses none.
+Internal labels `__syslog_message_hostname`, `__syslog_message_app_name`, `__syslog_message_severity`,
+`__syslog_message_facility`, `__syslog_message_proc_id`, `__syslog_message_msg_id` and the others listed there, and
+`__syslog_connection_ip_address`, `__syslog_connection_hostname`, are visible only to the component's `relabel_rules` (a component argument, next to
+`forward_to`, taking `loki.relabel.<name>.rules`) and removed before the next component unless relabelled into a
+label [verified: documentation]. The pipeline reads the application name and the severity there.
+
+`loki.relabel` (<https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.relabel/>) [verified:
+documentation]: Prometheus relabelling on log entries' labels. A `rule` has `source_labels` (joined by `separator`,
+default `;`), `regex` (RE2, default `(.*)`), `target_label`, `replacement` (default `$1`) and `action` (`replace` by
+default, `keep`, `drop`, `labelmap`, …). The page does not say the regex is anchored; it is (Prometheus' relabelling,
+observed below). Exports `rules` for a source's `relabel_rules` and a `receiver`;
+with `forward_to = []` it only serves its rules.
 
 `loki.process` (<https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.process/>) [verified: documentation]:
 
@@ -104,6 +116,15 @@ Alloy v1.22.0 (revision 3e1d273) on the workstation, offline, 127.0.0.1 [observe
   "city"` and `"asn"` read them with GeoLite2's record paths, and all seven fields the pipeline extracts are set for
   IPv4 and IPv6 sources (country code, country, city, latitude, longitude, AS number, AS organization; for example
   1.1.1.1 → AU, Sydney, AS13335; 2606:4700:4700::1111 → CA, Montreal, AS13335). No warning, no other configuration.
+- **Routing by application name** (work package #415): the source's `relabel_rules` see `__syslog_message_app_name`
+  and `__syslog_message_severity`; a rule `regex = "filterlog"` matches the name exactly (not `Filterlog`,
+  `filterlogd`, `xfilterlog`); a message with the nil application name (`-`) has no `__syslog_message_app_name` label,
+  so a rule on it reads "" (`regex = ".*"` matches, `"(.+)"` does not). The severity's values are `emergency`, `alert`,
+  `critical`, `error`, `warning`, `notice`, `informational`, `debug` for priorities 0 to 7 (all eight sent). A source
+  with two `forward_to` receivers sends every entry to both; a `loki.relabel` with one `keep` rule passes only its
+  share, and a replace rule whose regex does not match leaves the target label as it was.
+- A label set by relabelling is in `loki.process`'s extracted map: `stage.structured_metadata { values = {app_name =
+  ""} }` turns it into metadata and `stage.label_drop` removes the label.
 - Alloy's Go reader is lenient about the MaxMind DB metadata's integer types (it loaded a placeholder whose
   `ip_version`, `record_size` and `build_epoch` were uint32); libmaxminddb 1.12 (`mmdblookup`) refuses such a file
   ("invalid metadata"). The committed placeholders now use the spec's types (uint16, uint64) and both read them.
@@ -122,3 +143,5 @@ Alloy v1.22.0 (revision 3e1d273) on the workstation, offline, 127.0.0.1 [observe
 | 2026-12-11 | `alloy run` with a `stage.geoip` pointing to a missing file | configuration refused |
 | 2026-12-11 | `tests/pfsense-filterlog.py --alloy` with DB-IP Lite City and ASN 2026-12, two IPv4 and two IPv6 public sources | 22 entries as modelled, all seven GeoIP fields for each address, 0 warnings |
 | 2026-12-11 | `mmdblookup` 1.12.2 on the DB-IP files and the placeholders | DB-IP: answers, build time 2026-12-01; old placeholders refused, re-encoded ones read |
+| 2026-12-11 | read the Alloy 1.22 `loki.source.syslog` (internal labels, `relabel_rules`) and `loki.relabel` pages | as above |
+| 2026-12-11 | `tests/pfsense-filterlog.py --alloy` after the route (#415), with the placeholders and with DB-IP Lite 2026-12 | 45 (49 with four public sources) entries as modelled: the firewall events unchanged, 27 lines of other programs under `job="pfsense-system"` with program, level and `app_name`, all eight severities, all seven GeoIP fields for each public source, 0 warnings |

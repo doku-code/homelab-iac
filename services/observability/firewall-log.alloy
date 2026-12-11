@@ -1,7 +1,9 @@
 // Managed by Ansible (role alloy_agent), appended to the agent's configuration on the observability VM
-// (infra-observability-01) only, after infrastructure.alloy. pfSense's firewall events (filterlog) over syslog:
-// parsed, enriched from local GeoIP databases, written through loki.process "redact" like every other log
-// (work package #399; guide docs/guides/firewall-log-pipeline.md, which also holds the field contract).
+// (infra-observability-01) only, after infrastructure.alloy. pfSense's logs over syslog, routed by the RFC 5424
+// application name: filterlog (the firewall events) parsed, enriched from local GeoIP databases; every other program
+// (system, authentication, gateway monitor, DHCP, DNS resolver, NTP, VPN) as a second stream, job="pfsense-system".
+// Both are written through loki.process "redact" like every other log (work packages #399 and #415; guide
+// docs/guides/firewall-log-pipeline.md, which also holds both contracts).
 //
 // Field contract (the dashboards read it; a change is recorded on the parent work package #398 first):
 //   stream labels, bounded: job="pfsense-filterlog", firewall, interface (re0 | igc0 | other), zone (wan | internal),
@@ -11,7 +13,14 @@
 //     public source address with a database answer, src_country_code, src_country, src_city, src_lat, src_lon,
 //     src_asn, src_as_org.
 //   The log line is pfSense's message as sent (the filterlog CSV); the timestamp is the event's own.
-// tests/pfsense-filterlog.py reads these stages back and runs synthetic events through them.
+//   Only a line whose application name is exactly filterlog gets this job: parse="failed" means a firewall event that
+//   did not parse, never another program's line.
+//
+// The second stream (#415), labels bounded: job="pfsense-system", firewall, program (pfSense's daemons from a fixed
+//   list, anything else "other"), level (the syslog severity's name: emergency, alert, critical, error, warning,
+//   notice, informational, debug). Structured metadata: app_name, the application name as sent. Nothing from the
+//   message becomes a label; the log line is the message as sent; the timestamp is the event's own.
+// tests/pfsense-filterlog.py reads these components back and runs synthetic lines through them.
 
 // UDP, RFC 5424 (pfSense: "syslog (RFC 5424, with RFC 3339 microsecond-precision timestamps)"). Only pfSense's LAN
 // address may reach the port: the VM's nftables input chain (role observability, observability_firewall_log_source
@@ -23,10 +32,101 @@ loki.source.syslog "pfsense" {
 		protocol               = "udp"
 		syslog_format          = "rfc5424"
 		use_incoming_timestamp = true
-		labels                 = {job = "pfsense-filterlog", firewall = "pfsense"}
+		labels                 = {firewall = "pfsense"}
 	}
 
+	relabel_rules = loki.relabel.pfsense_route.rules
+	forward_to    = [loki.relabel.pfsense_filterlog_only.receiver, loki.relabel.pfsense_system_only.receiver]
+}
+
+// The route, read from the source's internal labels (only its relabel rules see them; they are gone downstream). The
+// job first: every line pfsense-system, then exactly "filterlog" (a relabel regex is anchored at both ends)
+// pfsense-filterlog. The other labels only on the second stream, so the firewall events keep their contract.
+loki.relabel "pfsense_route" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__syslog_message_app_name"]
+		regex         = ".*"
+		target_label  = "job"
+		replacement   = "pfsense-system"
+	}
+
+	rule {
+		source_labels = ["__syslog_message_app_name"]
+		regex         = "filterlog"
+		target_label  = "job"
+		replacement   = "pfsense-filterlog"
+	}
+
+	// pfSense's programs (read on pfSense on 2026-12-11, with the VPN daemons and DHCP's Kea that may come): a bounded
+	// label even for a forged datagram; anything else is "other" and keeps its name in app_name.
+	rule {
+		source_labels = ["job"]
+		regex         = "pfsense-system"
+		target_label  = "program"
+		replacement   = "other"
+	}
+
+	rule {
+		source_labels = ["job", "__syslog_message_app_name"]
+		separator     = ";"
+		regex         = "pfsense-system;(sshd|sshguard|php-fpm|php|php-cgi|rc\\.gateway_alarm|dpinger|dhcpd|dhcpleases|dhclient|dhcp6c|kea-dhcp4|kea-dhcp6|radvd|rtsold|unbound|ntpd|nginx|kernel|syslogd|cron|devd|check_reload_status|login|sudo|openvpn|charon|wireguard)"
+		target_label  = "program"
+		replacement   = "$1"
+	}
+
+	// The severity's name as the syslog source writes it: eight values, always present in RFC 5424.
+	rule {
+		source_labels = ["job", "__syslog_message_severity"]
+		separator     = ";"
+		regex         = "pfsense-system;(emergency|alert|critical|error|warning|notice|informational|debug)"
+		target_label  = "level"
+		replacement   = "$1"
+	}
+
+	// Carried to the second process, which makes it structured metadata and drops the label.
+	rule {
+		source_labels = ["job", "__syslog_message_app_name"]
+		separator     = ";"
+		regex         = "pfsense-system;(.+)"
+		target_label  = "app_name"
+		replacement   = "$1"
+	}
+}
+
+// The two streams part here, before any parsing: each router keeps its job only.
+loki.relabel "pfsense_filterlog_only" {
 	forward_to = [loki.process.pfsense_filterlog.receiver]
+
+	rule {
+		source_labels = ["job"]
+		regex         = "pfsense-filterlog"
+		action        = "keep"
+	}
+}
+
+loki.relabel "pfsense_system_only" {
+	forward_to = [loki.process.pfsense_system.receiver]
+
+	rule {
+		source_labels = ["job"]
+		regex         = "pfsense-system"
+		action        = "keep"
+	}
+}
+
+// The second stream: its labels are set by the route; the application name becomes metadata, never a label.
+loki.process "pfsense_system" {
+	forward_to = [loki.process.redact.receiver]
+
+	stage.structured_metadata {
+		values = {app_name = ""}
+	}
+
+	stage.label_drop {
+		values = ["app_name"]
+	}
 }
 
 // filterlog's field order (pfSense's "Filter Log Format"): rule number, sub-rule, anchor, tracker, interface, reason,
