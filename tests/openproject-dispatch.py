@@ -95,9 +95,10 @@ class Fake:
         self.relations.append({"type": "blocks", "_links": {"from": href("work_packages", blocker),
                                                             "to": href("work_packages", blocked)}})
 
-    def notify(self, nid, wid, actor, activity, comment=INJECTION, details=()):
+    def notify(self, nid, wid, actor, activity, comment=INJECTION, details=(), project="homelab-iac"):
         self.notifications.append({"id": nid, "readIAN": False, "reason": "commented",
                                    "_links": {"actor": href("users", actor, INJECTION), "activity": href("activities", activity),
+                                              "project": href("projects", 40 if project == "homelab-iac" else 41, project),
                                               "resource": href("work_packages", wid, INJECTION)}})
         self.act(wid, actor, comment, details, aid=activity)
 
@@ -961,6 +962,37 @@ def check_ids_only():
     assert not [r for r in fake.requests if r[1] in ("work_packages/701", "work_packages/702")]
 
 
+def check_other_projects():
+    """#407: a notification of a project outside the hierarchy, an operator's included, ends no wait and wakes nothing:
+    not listed, nothing read about it, left unread, only counted."""
+    fake, sessions, client, agents = world(orchestrator={"wake": True})
+    fake.notify(1, 990, OPERATOR, 9901, project="Independent Owner Project")
+    fake.notify(2, 991, POOL, 9902, details=["Status changed from Implementation to Review"],
+                project="Independent Owner Project")
+    foreign = ("work_packages/990", "work_packages/991", "activities/990", "projects/")
+
+    def quiet(text):
+        assert "990" not in text and "991" not in text and "Independent" not in text, text
+        assert not [r for r in fake.requests if r[1].startswith(foreign)], fake.requests
+        assert not any(n["readIAN"] for n in fake.notifications)
+
+    out = io.StringIO()
+    fake.requests.clear()
+    assert dp.wait(client, config(), agents, out) == dp.NOTHING, out.getvalue()
+    assert out.getvalue() == "wait: no event (0 unread notification(s), 2 of other projects left unread)\n", out.getvalue()
+    quiet(out.getvalue())
+    code, text = run(fake, sessions, client, agents)
+    assert code == 0 and text.count("\n") == 1 and text.startswith("dispatch: nothing actionable"), text
+    assert "0 unread notification(s), 2 of other projects left unread" in text and sessions.launched() == [], text
+    assert not [c for c in sessions.calls if c[0] == "wake"], sessions.calls
+    quiet(text)
+    # beside one of the hierarchy, only that one is an event
+    fake.notify(3, 962, OPERATOR, 9903)
+    out = io.StringIO()
+    assert dp.wait(client, config(), agents, out) == 0 and "#962 operator (notification 3)" in out.getvalue()
+    quiet(out.getvalue())
+
+
 def check_reads_and_refusals():
     fake, sessions, client, agents = world()
     code, out = run(fake, sessions, client, agents)
@@ -1092,6 +1124,7 @@ def main():
     check_query_bounds()
     check_ids_only()
     check_reads_and_refusals()
+    check_other_projects()
     check_agents_yaml()
     check_make_and_units()
     print("openproject-dispatch: ok")

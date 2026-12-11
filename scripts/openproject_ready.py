@@ -16,6 +16,10 @@ the blocking end blocks someone else and changes nothing (18.0.1, read live 2026
 The stored query is compared with structure.yaml (filters, sort criteria, `showHierarchies` false): a difference is
 printed and makes the exit non-zero (someone edited the query in the interface).
 
+Scope: the query is global, so a result of a project that this run's hierarchy (structure.yaml `projects`, prefixed in
+a scratch run) does not declare is left out before anything else is read about it (`in_hierarchy`): no row, no
+request, only a count. The cycle applies the same rule (openproject_cycle).
+
 What it reads, per run: users/me, the global queries, the query's results (one request per page of PAGE_SIZE, at most
 MAX_PAGES), the statuses, one relations read per candidate, one read per distinct blocker (18.0.1 embeds no
 `_embedded.from`/`to` in the relations collection, read live 2026-12-07; an embedded end is used when present). The
@@ -77,6 +81,19 @@ def _cell(value: str, column: str) -> str:
     if column in ("project", "versions"):
         return shown(value, NAME_WIDTH)
     return shown(value, SUBJECT_WIDTH) if column == "subject" else str(value)
+
+
+def in_hierarchy(config: dict, project_name: str) -> bool:
+    """The project is this run's hierarchy (the prefixed configuration's parent or one of its projects)."""
+    projects = config["projects"]
+    names = {projects["parent"]["name"].lower()} | {spec["name"].lower() for group in ("repositories", "domains")
+                                                    for spec in projects[group].values()}
+    return str(project_name).lower() in names
+
+
+def wp_in_hierarchy(config: dict, wp: dict) -> bool:
+    """in_hierarchy by a work package's own project link (its title is the project's name)."""
+    return in_hierarchy(config, _title((wp.get("_links") or {}).get("project")))
 
 
 def query_spec(config: dict) -> dict:
@@ -214,7 +231,11 @@ def select(client: op.Client, config: dict) -> dict:
     short_before = len(getattr(client, "short_pages", []))
     blockers_seen: dict[str, dict | str] = {}   # blocker id → the work package, or why it is not read
     rows = []
+    outside: dict[str, str] = {}   # work package id → project, never printed or written (assign's refusal names it)
     for wp in elements:
+        if not wp_in_hierarchy(config, wp):
+            outside[shown(wp.get("id"))] = _title((wp.get("_links") or {}).get("project"))
+            continue
         wid = shown(wp.get("id"))
         links = wp.get("_links") or {}
         row = {"id": wid, "task": shown(wp.get(field) or "-") if field else "-", "type": _title(links.get("type")),
@@ -262,7 +283,8 @@ def select(client: op.Client, config: dict) -> dict:
     for path in getattr(client, "short_pages", [])[short_before:]:
         problems.append(f"{shown(path)}: a page shorter than asked while the total says more remain; the rest is not read")
     return {"query": {"id": query.get("id"), "name": shown(query.get("name"))}, "rows": rows, "problems": problems,
-            "requests": requests, "_me": me}   # `_me`: for the cycle, never in the JSON
+            "outside_hierarchy": len(outside), "requests": requests,
+            "_me": me, "_outside": outside}   # `_…`: for the cycle and assign, never in the JSON
 
 
 def _json_path(path: Path | None) -> Path | None:
@@ -295,6 +317,9 @@ def run(client: op.Client, config: dict, out, json_path: Path | None = None, sel
         selection.update(result)
     rows = result["rows"]
     print(f"query #{result['query']['id']} {result['query']['name']}: {len(rows)} candidate(s)", file=out)
+    if result["outside_hierarchy"]:
+        print(f"outside this hierarchy: {result['outside_hierarchy']} work package(s) of other projects, not candidates",
+              file=out)
     columns = ("id", "task", "type", "priority", "project", "versions", "subject")
     widths = {c: max([len(c)] + [len(_cell(r[c], c)) for r in rows]) for c in columns[:-1]}
     print("  ".join(["state    "] + [c.ljust(widths[c]) for c in columns[:-1]] + ["subject"]).rstrip(), file=out)
