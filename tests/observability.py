@@ -1276,6 +1276,69 @@ def geoip_rules():
     print("PASS: the GeoIP database alerts (#406) read only alloy-geoip's series: stale beyond 45 days or a placeholder, per database; a failed run, none for 25 days, none at all")
 
 
+def firewall_metrics():
+    """The firewall events' per-minute metrics (work package #416): Loki's ruler records six series and writes them to the
+    VictoriaMetrics of the same VM. Names and labels are the contract the Security Operations page is built on."""
+    loki = yaml.safe_load(render_vm("loki.yml.j2"))
+    assert loki["ruler"]["remote_write"] == {"enabled": True, "add_org_id_header": False, "clients": {
+        "victoria-metrics": {"url": "http://victoria-metrics:8428/api/v1/write"}}}
+    assert loki["ruler"]["wal"]["dir"] == "/var/loki/ruler-wal", "the remote write needs the ruler's WAL"
+    compose = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
+    assert "victoria-metrics" in compose and "loki" in compose and "networks" not in compose["loki"], "the same compose network"
+    copy = {t["name"]: t for t in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}["Copy the firewall metrics' recording rules"]
+    assert copy["ansible.builtin.copy"]["src"].endswith("services/observability/firewall-metrics.yml")
+    assert copy["ansible.builtin.copy"]["dest"].endswith("/loki/rules/fake/firewall-metrics.yml") and copy["notify"] == "Restart Loki"
+
+    stream = {"job", "firewall", "interface", "zone", "action", "direction", "ip_version", "protocol", "parse"}
+    metadata = {"src_ip", "src_port", "dst_port", "dst_ip", "rule", "tcp_flags", "src_country_code", "src_country", "src_city",
+                "src_lat", "src_lon", "src_asn", "src_as_org"}
+    contract = {  # record: (labels of the result, how many series at most)
+        "pfsense:firewall_events:count1m": ({"zone", "action", "direction", "protocol"}, None),
+        "pfsense:firewall_blocked_inbound:country:count1m": ({"src_country_code", "src_country"}, None),
+        "pfsense:firewall_blocked_inbound:port:count1m": ({"dst_port", "protocol"}, 25),
+        "pfsense:firewall_blocked_inbound:network:count1m": ({"src_asn", "src_as_org"}, 25),
+        "pfsense:firewall_blocked_inbound:sources:count1h": (set(), None),
+        "pfsense:firewall_parse_failed:count1m": (set(), None),
+    }
+    file = OBS / "firewall-metrics.yml"
+    groups = yaml.safe_load(file.read_text())["groups"]
+    (group,) = groups
+    assert group["interval"] == "1m" and isinstance(group["limit"], int) and 25 < group["limit"] <= 1000, group
+    assert [r["record"] for r in group["rules"]] == list(contract) and all(set(r) == {"record", "expr"} for r in group["rules"])
+    blocked = '{job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"}'
+    for rule in group["rules"]:
+        labels, top = contract[rule["record"]]
+        expr = rule["expr"]
+        assert re.fullmatch(r"[a-z_]+(:[a-z0-9_]+)+", rule["record"])
+        selectors = re.findall(r"\{([^{}]*)\}", expr)
+        assert selectors and all(s.startswith('job="pfsense-filterlog", ') or s == 'job="pfsense-filterlog"' for s in selectors), expr
+        assert all(set(re.findall(r"(\w+)\s*(?:=~|!=|!~|=)", s)) <= stream for s in selectors), f"{expr}: a field that is not a stream label"
+        assert set(re.findall(r"\|\s*(\w+)\s*(?:=~|!=|!~|=)", expr)) <= metadata, expr
+        assert re.findall(r"\[([^\]]*)\]", expr) == ["1h" if rule["record"].endswith("1h") else "1m"], expr
+        outer = re.sub(r"^(?:topk\(25, )?", "", expr)
+        by = re.match(r"(?:sum by \(([^)]*)\) |sum|count)\(", outer)
+        assert by, expr
+        assert set(filter(None, (by.group(1) or "").replace(" ", "").split(","))) == labels, f"{rule['record']}: labels"
+        assert expr.startswith("topk(25, ") == (top == 25), f"{rule['record']}: the 25 largest"
+        assert "src_ip" not in labels, "no source address in a metric"
+    sources = group["rules"][4]["expr"]
+    assert sources.startswith("count(sum by (src_ip) (") and "by (src_ip)" not in sources.split("))", 1)[1], "the address is counted, never kept"
+    assert all(blocked in r["expr"] for r in group["rules"][1:5]), "blocked inbound is one definition"
+
+    # Whatever a dashboard panel or an alert asks of these names is recorded.
+    recorded = set(contract)
+    asked = set()
+    for path in OBS.glob("dashboards/*/*.json"):
+        for panel in json.loads(path.read_text()).get("panels", []):
+            for target in panel.get("targets", []):
+                if target.get("datasource", {}).get("type") == "prometheus":
+                    asked |= set(re.findall(r"\bpfsense:[a-z0-9_:]+", target.get("expr", "")))
+    for alert in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"]:
+        for rule in alert["rules"]:
+            asked |= set(re.findall(r"\bpfsense:[a-z0-9_:]+", rule.get("expr", "")))
+    assert asked <= recorded, f"not recorded: {sorted(asked - recorded)}"
+
+
 def dashboard_folders():
     """Grafana folders (work package #318): one subdirectory of services/observability/dashboards per folder, made a
     folder by the file provider; every uid unchanged (links use /d/<uid>); the role keeps exactly Git's files on the VM."""
@@ -1429,6 +1492,7 @@ def charts_and_collectors():
     assert loki["ruler"]["storage"] == {"type": "local", "local": {"directory": "/var/loki/rules"}}
     copy_rules = vm_tasks["Copy the log alerts"]["ansible.builtin.copy"]
     assert copy_rules["src"].endswith("services/observability/log-alerts.yml") and copy_rules["dest"].endswith("/loki/rules/fake/log-alerts.yml")
+    firewall_metrics()
 
     # Alloy in the cluster: one Deployment, no host access, least-privilege rules.
     docs, text = render("alloy", "alloy", "OBS_GRAFANA_LABS_REPO", "OBS_ALLOY_CHART", "alloy.yaml")

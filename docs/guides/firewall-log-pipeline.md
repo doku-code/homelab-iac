@@ -1,7 +1,7 @@
 ---
 id: GUIDE-firewall-log-pipeline
 title: Firewall log pipeline
-summary: "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, DB-IP Lite GeoIP lifecycle and alerts, troubleshooting, rollback."
+summary: "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, the per-minute metrics Loki records, troubleshooting, rollback."
 type: guide
 status: current
 importance: 3
@@ -9,8 +9,8 @@ created: 2026-12-11
 updated: 2026-12-11
 tags: [guide, observability, loki, alloy, pfsense, security, geoip]
 topics: [firewall-log, filterlog, syslog, geoip, structured-metadata, security-operations]
-related: [ADR-020, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-pfsense-2-9-filterlog-format-and-remote-logging, GUIDE-tracing-a-failed-request]
-source_paths: [services/observability/firewall-log.alloy, ansible/roles/alloy_agent, ansible/playbooks/configure-observability-agents.yml, ansible/roles/observability/templates/firewall.nft.j2, services/observability/alerts.yml, tests/pfsense-filterlog.py, tests/fixtures/pfsense-filterlog.json]
+related: [ADR-020, REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-pfsense-2-9-filterlog-format-and-remote-logging, GUIDE-tracing-a-failed-request]
+source_paths: [services/observability/firewall-log.alloy, services/observability/firewall-metrics.yml, ansible/roles/observability/templates/loki.yml.j2, ansible/roles/alloy_agent, ansible/playbooks/configure-observability-agents.yml, ansible/roles/observability/templates/firewall.nft.j2, services/observability/alerts.yml, tests/pfsense-filterlog.py, tests/fixtures/pfsense-filterlog.json]
 ---
 
 # Firewall log pipeline
@@ -200,6 +200,55 @@ Without a source the file is removed. Alerts (warning):
   tries at least every 20 days; the unit never started, or was killed by its timeout before the trap); or no series at
   all (`absent`: never ran, the file or the collector gone, or the source set to `""`, which removes the file). It
   stays until a run succeeds (the next scheduled day, or `sudo systemctl start alloy-geoip`).
+
+## Recorded metrics
+
+The Security Operations page reads numbers that Loki computes once a minute, not logs every few seconds (work package
+#416). Loki's ruler evaluates `services/observability/firewall-metrics.yml` (one group, interval 1 minute) and writes the
+results through its remote write (`ruler.remote_write` in `loki.yml.j2`) to the VictoriaMetrics of the same VM, inside the
+Compose network. Reference: [Loki ruler](../reference/external/loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam.md).
+
+**Contract**: the names and labels are fixed; the page is built on them. "Blocked inbound" is `zone="wan"`,
+`direction="in"`, `action=~"block|reject"`, `parse="ok"`.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `pfsense:firewall_events:count1m` | `zone, action, direction, protocol` | parsed events in the last minute |
+| `pfsense:firewall_blocked_inbound:country:count1m` | `src_country_code, src_country` | blocked inbound, by source country |
+| `pfsense:firewall_blocked_inbound:port:count1m` | `dst_port, protocol` | blocked inbound, by destination port, the 25 largest of the minute |
+| `pfsense:firewall_blocked_inbound:network:count1m` | `src_asn, src_as_org` | blocked inbound, by source network, the 25 largest of the minute |
+| `pfsense:firewall_blocked_inbound:sources:count1h` | none | distinct source addresses in the last hour |
+| `pfsense:firewall_parse_failed:count1m` | none | lines that did not parse |
+
+- **No metric carries a source address.** The count of distinct addresses is made by Loki and only the number is stored;
+  addresses stay in Loki, under its seven-day retention.
+- **What the top 25 leave out.** In a minute with more than 25 destination ports (or networks) with blocked events, the
+  smaller ones are not recorded; their events are in `pfsense:firewall_events:count1m`, which has no port or network. A
+  port that is never among the 25 largest of any minute is never in the series. The country series has no top-N (a few
+  hundred countries at most).
+- **Events without the field** (no GeoIP database yet, ICMP without a port) are not in the series that groups by it, and
+  the series are empty until a database is in place.
+- **The group's `limit` is 300 and applies to each rule.** A result with more series is discarded whole for that minute
+  (rule health `err`, a gap in the series), never partly written: a burst of new label values cannot flood the store.
+- A line that reaches Loki after its minute was evaluated is counted in no minute; the Alloy pipeline delays a line by
+  about a second, so the series can be a little short, not long.
+
+**Check that a rule runs**, on the VM (Loki publishes 3100 and VictoriaMetrics 8428):
+
+```
+curl -s localhost:3100/loki/api/v1/rules | head -40        # the group pfsense-firewall, six rules, health ok, lastEvaluation recent
+curl -s 'localhost:8428/api/v1/query?query=pfsense:firewall_events:count1m'
+curl -s 'localhost:8428/api/v1/label/__name__/values' | tr ',' '\n' | grep pfsense:
+```
+
+The series appear within two minutes of the rule file's deployment (the role restarts Loki). A rule with `health: err`
+shows its reason in `lastError` (`limit` exceeded, a query error). `docker compose logs loki | grep -i remote` shows a
+failing remote write.
+
+**Rollback**: delete `rules/fake/firewall-metrics.yml` on the VM (`{{ observability_data }}/loki/rules/fake/`), remove the
+`remote_write` block of `loki.yml`, restart Loki; or revert the change and run the role. The recorded series stay in
+VictoriaMetrics until their retention ends (90 days); to delete them: `curl localhost:8428/api/v1/admin/tsdb/delete_series
+-d 'match[]={__name__=~"pfsense:.*"}'`. Nothing else depends on them but the Security Operations page of #417.
 
 ## pfSense settings
 

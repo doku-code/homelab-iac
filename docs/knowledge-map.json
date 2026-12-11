@@ -5686,7 +5686,7 @@
     {
       "id": "GUIDE-firewall-log-pipeline",
       "title": "Firewall log pipeline",
-      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, DB-IP Lite GeoIP lifecycle and alerts, troubleshooting, rollback.",
+      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, the per-minute metrics Loki records, troubleshooting, rollback.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -5700,6 +5700,8 @@
       "applies_to": [],
       "source_paths": [
         "services/observability/firewall-log.alloy",
+        "services/observability/firewall-metrics.yml",
+        "ansible/roles/observability/templates/loki.yml.j2",
         "ansible/roles/alloy_agent",
         "ansible/playbooks/configure-observability-agents.yml",
         "ansible/roles/observability/templates/firewall.nft.j2",
@@ -5733,6 +5735,7 @@
         "Field contract",
         "GeoIP",
         "Database lifecycle (role `alloy_agent`, observability VM only)",
+        "Recorded metrics",
         "pfSense settings",
         "Checks after deployment",
         "Troubleshooting",
@@ -5742,12 +5745,15 @@
       "relations": {
         "related": [
           "ADR-020",
+          "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
           "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
           "REF-pfsense-2-9-filterlog-format-and-remote-logging",
           "GUIDE-tracing-a-failed-request"
         ],
         "source_paths": [
           "services/observability/firewall-log.alloy",
+          "services/observability/firewall-metrics.yml",
+          "ansible/roles/observability/templates/loki.yml.j2",
           "ansible/roles/alloy_agent",
           "ansible/playbooks/configure-observability-agents.yml",
           "ansible/roles/observability/templates/firewall.nft.j2",
@@ -13171,6 +13177,59 @@
       "backrefs": [
         {
           "from": "TASK-133",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
+      "title": "Loki 3.6 ruler: recording rules and remote write to VictoriaMetrics",
+      "summary": "Loki 3.6.11 ruler.remote_write (clients, enabled), the rule group limit and recording rules, as the firewall metrics use them",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam.md",
+      "tags": [
+        "reference",
+        "external",
+        "loki",
+        "victoriametrics",
+        "observability",
+        "security"
+      ],
+      "component": null,
+      "technology": "Grafana Loki ruler, VictoriaMetrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://grafana.com/docs/loki/v3.6.x/alert/",
+      "version": "Loki 3.6.11 (observability role's image)",
+      "headings": [
+        "Loki 3.6 ruler: recording rules and remote write to VictoriaMetrics",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/observability/templates/loki.yml.j2",
+          "services/observability/firewall-metrics.yml",
+          "tests/observability.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-firewall-log-pipeline",
           "field": "related"
         }
       ]
@@ -23622,6 +23681,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-garage-v2-admin-api",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
@@ -24292,6 +24352,7 @@
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
@@ -24560,6 +24621,7 @@
       "GUIDE-firewall-log-pipeline",
       "GUIDE-tracing-a-failed-request",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "TASK-020",
       "TASK-046",
       "TASK-103"
@@ -24680,6 +24742,7 @@
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "TASK-020",
       "TASK-031",
@@ -25011,6 +25074,7 @@
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
@@ -25129,6 +25193,7 @@
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "TASK-048",
       "TASK-096",
@@ -25237,6 +25302,7 @@
       "TASK-044"
     ],
     "victoriametrics": [
+      "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "TASK-034",
       "TASK-046"
     ],
