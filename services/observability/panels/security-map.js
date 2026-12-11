@@ -2,30 +2,49 @@
 //
 // This file is the source. `services/observability/panels/build.py` copies it verbatim into the panel's
 // `options.getOption` of services/observability/dashboards/Security/security-operations.json; edit here, never there.
-// The plugin (7.3.0) runs it as the body of `new Function('context', code)` only for data in the state Done or
-// Streaming, so never while the query fails: the dashboard's status strip says "not live" then. It reads only
-// the log field contract of the pipeline (stream labels and structured metadata of job="pfsense-filterlog").
+// The plugin (7.3.0) runs it as the body of `new Function('context', code)` at each query result in the state Done or
+// Streaming, never while the query fails. It reads only the log field contract of the pipeline (stream labels and
+// structured metadata of job="pfsense-filterlog").
 //
-// Nothing is drawn that was not observed. A trajectory stands for one source location and the events seen there.
-// No data item has a `name`, and the tooltip has its own escaping formatter: the bundled ECharts 5.6.0 writes a
-// lines series' item name into the page unescaped (GHSA-fgmj-fm8m-jvvx), and AS names are written by outsiders.
+// How it draws (work package #417). The dashboard refreshes every CONFIG.refreshMs and the query returns the blocked
+// events of the last 30 s. Each event not seen before is replayed at its own time plus one refresh interval and a
+// margin (`replayMs`), so the map runs that much behind the firewall and arcs come steadily, not in a burst at each
+// refresh. Each event is one arc: it leaves the source, travels for about a second, ends in a short impact at the site,
+// fades and is removed. The arcs are zrender elements on their own canvas layer (CONFIG.zlevel), animated by zrender's
+// own loop, which sleeps when nothing moves; ECharts' option (the map, the site) is the same at every refresh, so a
+// refresh never touches the arcs. Nothing is drawn that was not read from Loki.
+//
+// No data item has a `name` and the built-in tooltip is off: the bundled ECharts 5.6.0 writes a lines series' item
+// name into the page unescaped (GHSA-fgmj-fm8m-jvvx). The status texts are drawn on the canvas, never as HTML.
 
 const CONFIG = {
-  ttlMs: 20000, // how long a trajectory stays after the last event seen at its source
-  lateMs: 10000, // pfSense stamps whole seconds: an entry this much older than the newest seen still counts as new
-  maxTrails: 60, // source locations animated at once; the others are counted, not drawn
-  maxLines: 500, // the line limit of query A: that many entries means the result was cut
-  staleMs: 20000, // no successful refresh for this long: the panel says so
-  burst: 3, // events at one source from which it is red instead of amber
+  refreshMs: 10000, // the dashboard's refresh (tests/security-map.py checks that they agree)
+  slackMs: 5000, // added to the replay delay: the pipeline's own delay and pfSense's whole-second stamps
+  maxLateMs: 10000, // an event whose moment passed longer ago than this is not drawn (hidden tab, late answer)
+  forgetMs: 120000, // entries this much older than the newest seen are forgotten: the query's window is 30 s
+  mergeMs: 1000, // the same source, port and protocol in the same second: one arc
+  maxInFlight: 150, // arcs on screen at once: the oldest is removed for a new one
+  maxQueue: 1000, // events waiting for their moment
+  travelMs: 1000, // from the source to the site
+  impactMs: 500, // the ring at the site
+  fadeMs: 700, // the arc fading after the impact
+  countMs: 300000, // what the status line counts: the last 5 minutes
+  burst: 3, // arcs from one location within countMs from which it is red instead of amber
+  maxLines: 300, // the line limit of the query: that many entries means the answer was cut
+  staleMs: 30000, // no successful refresh for this long: the panel says it is not live
+  idleMs: 60000, // no arc for this long: the panel says it is idle
+  zlevel: 10, // the arcs' own canvas layer: drawing them never repaints the map
   mapName: 'homelab-world',
   mapUrl: '/public/homelab-geo/world-110m.geojson', // served by Grafana itself
   site: [-73.6, 45.5], // used if the dashboard constants are missing: an approximate point for Greater Montreal
 };
 const COLOR = { amber: '#ffb020', red: '#ff4d4f', site: '#5ad8ff', text: '#d8d9da', muted: '#8e939c' };
+const FONT = 'sans-serif';
 
 const chart = context.panel.chart;
 const echarts = context.echarts;
 const data = context.panel.data;
+const G = echarts.graphic;
 
 const read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);
 
@@ -45,174 +64,357 @@ function parseEvents(series) {
       const lon = parseFloat(meta.src_lon);
       events.push({
         ts: Number(read(time, i)),
-        // Identity: the entry's own timestamp and its line.
+        // Identity: the entry's own timestamp and its line. Loki keeps one of two identical entries.
         id: `${tsNs ? read(tsNs, i) : read(time, i)}|${read(line, i)}`,
         coord: Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null,
-        country: meta.src_country || '',
-        city: meta.src_city || '',
-        asOrg: meta.src_as_org || '',
+        source: meta.src_ip || '',
+        port: meta.dst_port || '',
+        protocol: meta.protocol || '',
       });
     }
   }
   return events;
 }
 
-// The events of this result that were not seen before: a result window overlaps the one before it. Loki keeps one of
-// two identical entries (same timestamp, same line), so an id stands for one event.
-function unseen(state, events, now) {
-  const floor = state.newest === null ? now - CONFIG.ttlMs : state.newest - CONFIG.lateMs;
+// The events of this answer that were not seen before: each answer's window overlaps the one before it.
+function unseen(state, events) {
   const fresh = [];
   for (const event of events) {
-    if (!state.seen.has(event.id) && event.ts >= floor) fresh.push(event);
+    if (!Number.isFinite(event.ts) || state.seen.has(event.id)) continue;
     state.seen.set(event.id, event.ts);
+    state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);
+    fresh.push(event);
   }
-  for (const event of events) state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);
-  // Entries older than the floor can never be new again: forgetting them keeps the memory bounded.
   for (const [id, ts] of state.seen) {
-    if (ts < state.newest - CONFIG.lateMs) state.seen.delete(id);
+    if (ts < state.newest - CONFIG.forgetMs) state.seen.delete(id);
+  }
+  for (const [key, item] of state.merge) {
+    if (item.ts < state.newest - CONFIG.forgetMs) state.merge.delete(key);
   }
   return fresh;
 }
 
-// Events aggregated per source location.
-function addTrails(state, fresh, now) {
-  for (const event of fresh) {
-    if (!event.coord) continue;
-    const key = event.coord.map((v) => v.toFixed(1)).join(',');
-    const trail = state.trails.get(key) || { coord: event.coord, count: 0 };
-    Object.assign(trail, { country: event.country, city: event.city, asOrg: event.asOrg, lastAt: now });
-    trail.count += 1;
-    state.trails.set(key, trail);
-  }
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+// How far the map runs behind: one refresh interval (as observed: one missed refresh does not move it) and a margin.
+const replayMs = (state) =>
+  Math.max(CONFIG.refreshMs, state.gaps.length ? Math.min(median(state.gaps), 60000) : 0) + CONFIG.slackMs;
+
+function count(state, kind, at) {
+  state.counts[kind].push(at);
 }
 
-function expireTrails(state, now) {
-  for (const [key, trail] of state.trails) {
-    if (now - trail.lastAt >= CONFIG.ttlMs) state.trails.delete(key);
+// Each new event gets its moment: its time plus the replay delay. pfSense stamps whole seconds, so the events of one
+// second are spread evenly over it, in the order Loki gave them.
+function schedule(state, fresh, now, first) {
+  const delay = replayMs(state);
+  const items = [];
+  for (const event of [...fresh].sort((a, b) => a.ts - b.ts)) {
+    if (!event.coord) {
+      count(state, 'unlocated', now);
+      continue;
+    }
+    // pfSense stamps whole seconds: within a second is within the same second.
+    const key = `${event.source}|${event.port}|${event.protocol}|${Math.floor(event.ts / CONFIG.mergeMs)}`;
+    const prior = event.source ? state.merge.get(key) : null;
+    if (prior) {
+      prior.weight += 1;
+      count(state, 'merged', now);
+      continue;
+    }
+    const item = { ...event, weight: 1, due: 0 };
+    if (event.source) state.merge.set(key, item);
+    items.push(item);
+  }
+  const perSecond = new Map();
+  for (const item of items) perSecond.set(item.ts, (perSecond.get(item.ts) || 0) + 1);
+  const placed = new Map();
+  for (const item of items) {
+    const n = perSecond.get(item.ts);
+    const k = placed.get(item.ts) || 0;
+    placed.set(item.ts, k + 1);
+    item.due = item.ts + delay + (item.ts % 1000 === 0 ? Math.floor((k * 1000) / n) : 0);
+    // The first answer holds what happened before the page was opened: what is past its moment is history, not news.
+    if (now - item.due > CONFIG.maxLateMs) {
+      if (!first) count(state, 'late', now);
+      continue;
+    }
+    let at = state.queue.length;
+    while (at > 0 && state.queue[at - 1].due > item.due) at--;
+    state.queue.splice(at, 0, item);
+  }
+  while (state.queue.length > CONFIG.maxQueue) {
+    state.queue.shift();
+    count(state, 'cap', now);
   }
 }
-
-const drawn = (state) =>
-  [...state.trails].sort((a, b) => b[1].lastAt - a[1].lastAt || b[1].count - a[1].count).slice(0, CONFIG.maxTrails);
 
 function siteCoord() {
-  const value = (name, fallback) => {
-    const number = parseFloat(context.grafana.replaceVariables('${' + name + '}'));
+  const value = (variable, fallback) => {
+    const number = parseFloat(context.grafana.replaceVariables('${' + variable + '}'));
     return Number.isFinite(number) ? number : fallback;
   };
   return [value('site_lon', CONFIG.site[0]), value('site_lat', CONFIG.site[1])];
 }
 
-const escapeHtml = (text) =>
-  String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// ---- Drawing: zrender elements on their own layer ----
 
-function tooltip(state, params) {
-  if (params.seriesId === 'site') return 'Site (approximate)';
-  const trail = state.trails.get(params.data && params.data.id);
-  if (!trail) return '';
-  const place = [trail.city, trail.country].filter(Boolean).join(', ') || 'Unknown place';
-  return [place, trail.asOrg, `${trail.count} blocked event(s)`].filter(Boolean).map(escapeHtml).join('<br>');
+const pixel = (coord) => {
+  const point = chart.convertToPixel({ geoIndex: 0 }, coord);
+  return point && Number.isFinite(point[0]) && Number.isFinite(point[1]) ? point : null;
+};
+
+// The curve from the source to the site bends upwards on screen, by a quarter of its length. Called at launch and
+// again when the panel's size changed, so arcs in flight follow the map.
+function project(arc) {
+  const from = pixel(arc.item.coord);
+  const to = pixel(arc.site);
+  if (!from || !to) return false;
+  const [x1, y1] = from;
+  const [x2, y2] = to;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const length = Math.hypot(dx, dy) || 1;
+  let [nx, ny] = [-dy / length, dx / length];
+  if (ny > 0) [nx, ny] = [-nx, -ny];
+  const bend = length * 0.25;
+  arc.curve.setShape({ x1, y1, x2, y2, cpx1: (x1 + x2) / 2 + nx * bend, cpy1: (y1 + y2) / 2 + ny * bend });
+  arc.ring.setShape({ cx: x2, cy: y2 });
+  moveHead(arc);
+  return true;
 }
 
-function statusOption(state, now) {
-  const age = Math.round((now - state.refreshedAt) / 1000);
-  const stale = now - state.refreshedAt > CONFIG.staleMs;
-  const hidden = Math.max(0, state.trails.size - CONFIG.maxTrails);
-  const facts = [
-    `Window ${state.windowMinutes} min: ${state.total} blocked inbound events`,
-    `new at last refresh: ${state.freshCount}`,
-    `sources animated: ${state.trails.size - hidden}` + (hidden ? ` (+${hidden} not drawn)` : ''),
-  ];
-  if (state.unlocated) facts.push(`without location, last refresh: ${state.unlocated}`);
-  if (state.truncated) facts.push('result truncated: newest entries only');
-  const health = [
-    `last successful refresh ${new Date(state.refreshedAt).toLocaleTimeString()} (${age} s ago)`,
-    `event to screen: ${state.latencyMs === null ? 'not observed yet' : `~${(state.latencyMs / 1000).toFixed(0)} s`}`,
-  ];
-  let idle = '';
-  if (stale) idle = `No successful refresh for ${age} s: this is not live`;
-  else if (!state.trails.size) idle = `Idle: no new blocked inbound events in the last ${CONFIG.ttlMs / 1000} s`;
-  return {
-    title: {
-      text: facts.join('  ·  '),
-      subtext: health.join('  ·  '),
-      left: 12,
-      top: 8,
-      textStyle: { color: COLOR.text, fontSize: 13, fontWeight: 'normal' },
-      subtextStyle: { color: stale ? COLOR.red : COLOR.muted, fontSize: 12 },
-    },
-    graphic: [
-      { id: 'idle', type: 'text', left: 'center', top: 'middle', silent: true, style: { text: idle, fill: stale ? COLOR.red : COLOR.muted, font: '14px sans-serif' } },
-      { id: 'caption', type: 'text', left: 12, bottom: 8, silent: true, style: { text: 'Paths are illustrative; locations are approximate (GeoIP).', fill: COLOR.muted, font: '11px sans-serif' } },
-    ],
+// The head of the arc, on the quadratic curve at the share already drawn.
+function moveHead(arc) {
+  if (!arc.head) return;
+  const { x1, y1, x2, y2, cpx1, cpy1, percent } = arc.curve.shape;
+  const u = 1 - percent;
+  const t = percent;
+  arc.head.setShape({ cx: u * u * x1 + 2 * u * t * cpx1 + t * t * x2, cy: u * u * y1 + 2 * u * t * cpy1 + t * t * y2 });
+}
+
+function removeArc(state, arc) {
+  if (arc.removed) return;
+  arc.removed = true;
+  for (const el of [arc.curve, arc.head, arc.ring]) {
+    if (!el) continue;
+    el.stopAnimation();
+    state.layer.remove(el);
+  }
+  const at = state.inFlight.indexOf(arc);
+  if (at >= 0) state.inFlight.splice(at, 1);
+}
+
+function launch(state, item, now) {
+  if (state.inFlight.length >= CONFIG.maxInFlight) {
+    removeArc(state, state.inFlight[0]);
+    count(state, 'cap', now);
+  }
+  const place = item.coord.map((v) => v.toFixed(1)).join(',');
+  const times = (state.places.get(place) || []).filter((t) => now - t < CONFIG.countMs);
+  times.push(now);
+  state.places.set(place, times);
+  const color = times.length >= CONFIG.burst ? COLOR.red : COLOR.amber;
+  const common = { silent: true, zlevel: CONFIG.zlevel };
+  const arc = {
+    item,
+    site: state.site,
+    curve: new G.BezierCurve({
+      ...common,
+      shape: { x1: 0, y1: 0, x2: 0, y2: 0, cpx1: 0, cpy1: 0, percent: 0 },
+      style: { stroke: color, fill: null, lineWidth: 1.2 + Math.min(item.weight - 1, 3) * 0.6, opacity: 0.85 },
+    }),
+    head: new G.Circle({ ...common, shape: { cx: 0, cy: 0, r: 2.5 }, style: { fill: color, opacity: 1 } }),
+    ring: new G.Circle({ ...common, shape: { cx: 0, cy: 0, r: 2 }, style: { stroke: color, fill: null, lineWidth: 1.5, opacity: 0 } }),
+    removed: false,
   };
+  if (!project(arc)) {
+    count(state, 'unlocated', now);
+    return;
+  }
+  for (const el of [arc.curve, arc.head, arc.ring]) state.layer.add(el);
+  state.inFlight.push(arc);
+  count(state, 'drawn', now);
+  state.lastDrawnAt = now;
+  arc.curve.animateTo({ shape: { percent: 1 } }, {
+    duration: CONFIG.travelMs,
+    easing: 'cubicInOut',
+    during: () => moveHead(arc),
+    done: () => impact(state, arc),
+  });
 }
 
-// The series, only when what is drawn changed: setting them again would restart the running animations.
-function seriesOption(state) {
-  const site = siteCoord();
-  const trails = drawn(state);
-  const signature = JSON.stringify([site, trails.map(([key, trail]) => [key, trail.count])]);
-  if (signature === state.signature) return {};
-  state.signature = signature;
-  const color = (trail) => (trail.count >= CONFIG.burst ? COLOR.red : COLOR.amber);
-  return {
-    series: [
-      {
-        id: 'trails',
-        type: 'lines',
-        coordinateSystem: 'geo',
-        zlevel: 2,
-        effect: { show: true, period: 3, trailLength: 0.5, symbol: 'circle', symbolSize: 4 },
-        lineStyle: { curveness: 0.25, width: 1, opacity: 0.35 },
-        data: trails.map(([key, trail]) => ({ id: key, coords: [trail.coord, site], lineStyle: { color: color(trail) } })),
-      },
-      {
-        id: 'sources',
-        type: 'scatter',
-        coordinateSystem: 'geo',
-        zlevel: 3,
-        symbolSize: 6,
-        data: trails.map(([key, trail]) => ({
-          id: key,
-          value: [...trail.coord, trail.count],
-          itemStyle: { color: color(trail), shadowBlur: 10, shadowColor: color(trail) },
-          label: { show: trail.count > 1, position: 'right', color: COLOR.text, formatter: String(trail.count) },
-        })),
-      },
-      {
-        id: 'site',
-        type: 'effectScatter',
-        coordinateSystem: 'geo',
-        zlevel: 3,
-        symbolSize: 10,
-        rippleEffect: { brushType: 'stroke', scale: 4, period: 3 },
-        itemStyle: { color: COLOR.site, shadowBlur: 14, shadowColor: COLOR.site },
-        data: [{ value: site }],
-      },
-    ],
-  };
+function impact(state, arc) {
+  if (arc.removed) return;
+  arc.head.stopAnimation();
+  state.layer.remove(arc.head);
+  arc.head = null;
+  arc.ring.setStyle({ opacity: 0.9 });
+  arc.ring.animateTo({ shape: { r: 14 }, style: { opacity: 0 } }, { duration: CONFIG.impactMs, easing: 'cubicOut' });
+  arc.curve.animateTo({ style: { opacity: 0 } }, {
+    duration: CONFIG.fadeMs,
+    easing: 'linear',
+    done: () => removeArc(state, arc),
+  });
 }
 
-function baseOption(state) {
+// ---- The clock: arcs at their moment, the status line ----
+
+const hidden = () => typeof document !== 'undefined' && document.hidden === true;
+const gone = () => chart.isDisposed() || (chart.getDom && chart.getDom() && chart.getDom().isConnected === false);
+
+function stop(state) {
+  clearTimeout(state.timer);
+  clearInterval(state.clock);
+  state.timer = state.clock = null;
+  if (state.onVisible) document.removeEventListener('visibilitychange', state.onVisible);
+  state.stopped = true;
+}
+
+function arm(state, delay) {
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => pump(state), Math.max(0, delay));
+}
+
+// Launches what is due. A hidden tab launches nothing; when it is shown again, what is past its moment by more than
+// maxLateMs is dropped (counted as late), so no backlog is replayed at once.
+function pump(state) {
+  state.timer = null;
+  if (state.stopped) return;
+  if (gone()) return stop(state);
+  if (hidden()) return;
+  const now = Date.now();
+  while (state.queue.length && state.queue[0].due <= now) {
+    const item = state.queue.shift();
+    if (now - item.due > CONFIG.maxLateMs) count(state, 'late', now);
+    else launch(state, item, now);
+  }
+  if (state.queue.length) arm(state, state.queue[0].due - now);
+  status(state, now);
+}
+
+// Every second: a resize re-projects the arcs in flight, and the status follows the clock (stale, idle, counts).
+function tick(state) {
+  if (gone()) return stop(state);
+  const now = Date.now();
+  const size = [chart.getWidth(), chart.getHeight()];
+  if (!state.size || size[0] !== state.size[0] || size[1] !== state.size[1]) {
+    state.size = size;
+    for (const arc of [...state.inFlight]) if (!project(arc)) removeArc(state, arc);
+    state.center.attr({ x: size[0] / 2, y: size[1] / 2 });
+  }
+  status(state, now);
+}
+
+function statusTexts(state, now) {
+  for (const kind of Object.keys(state.counts)) {
+    const list = state.counts[kind];
+    while (list.length && now - list[0] >= CONFIG.countMs) list.shift();
+  }
+  const c = (kind) => state.counts[kind].length;
+  const notDrawn = [
+    [c('unlocated'), 'without location'],
+    [c('late'), 'late or tab hidden'],
+    [c('cap'), 'over the cap'],
+  ].filter(([n]) => n).map(([n, why]) => `${n} ${why}`);
+  const lines = [
+    `Blocked inbound attempts, replayed ~${Math.round(replayMs(state) / 1000)} s behind the firewall` +
+      `  ·  last refresh ${new Date(state.refreshedAt).toLocaleTimeString()}`,
+    `Last 5 min: ${c('drawn')} arcs  ·  ${c('merged')} merged (same source and port within 1 s)  ·  not drawn: ` +
+      (notDrawn.length ? notDrawn.join(', ') : 'none') +
+      (state.truncated ? `  ·  answer cut at ${CONFIG.maxLines} lines` : ''),
+  ];
+  const age = now - state.refreshedAt;
+  let center = '';
+  let alarm = false;
+  if (age > CONFIG.staleMs) {
+    center = `No successful refresh for ${Math.round(age / 1000)} s: this is not live`;
+    alarm = true;
+  } else if (!state.inFlight.length && !state.queue.length && (state.lastDrawnAt === null || now - state.lastDrawnAt > CONFIG.idleMs)) {
+    center = `Idle: no blocked inbound attempt with a location in the last ${CONFIG.idleMs / 1000} s`;
+  }
+  return { status: lines.join('\n'), center, alarm };
+}
+
+// A text is set only when what it says changed: an unchanged text repaints nothing.
+function status(state, now) {
+  const texts = statusTexts(state, now);
+  if (texts.status !== state.shown.status || texts.alarm !== state.shown.alarm) {
+    state.statusText.setStyle({ text: texts.status, fill: texts.alarm ? COLOR.red : COLOR.text });
+  }
+  if (texts.center !== state.shown.center || texts.alarm !== state.shown.alarm) {
+    state.center.setStyle({ text: texts.center, fill: texts.alarm ? COLOR.red : COLOR.muted });
+  }
+  state.shown = texts;
+}
+
+// ---- The option ECharts holds: the same at every refresh, it never carries an event ----
+
+function baseOption(site) {
   return {
-    backgroundColor: '#141619',
-    tooltip: { trigger: 'item', confine: true, formatter: (params) => tooltip(state, params) },
+    backgroundColor: 'transparent',
+    animation: false,
+    tooltip: { show: false },
     geo: {
       map: CONFIG.mapName,
       roam: false,
       silent: true,
-      top: 52,
-      bottom: 28,
+      top: 60,
+      bottom: 26,
       itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },
     },
+    series: [{
+      id: 'site',
+      type: 'scatter',
+      coordinateSystem: 'geo',
+      silent: true,
+      symbolSize: 9,
+      itemStyle: { color: COLOR.site, shadowBlur: 12, shadowColor: COLOR.site },
+      data: [{ value: site }],
+    }],
+    graphic: [{
+      id: 'caption', type: 'text', left: 12, bottom: 6, silent: true,
+      style: { text: 'Arcs are illustrative, not the route the packets took; locations are approximate (GeoIP).', fill: COLOR.muted, font: `12px ${FONT}` },
+    }],
   };
 }
 
-// One state per chart instance, which the plugin keeps from one refresh to the next.
-let state = chart.secopsState;
-if (!state) {
-  state = chart.secopsState = { seen: new Map(), trails: new Map(), newest: null, signature: null, latencyMs: null, refreshedAt: null, result: null };
+function createState() {
+  const common = { silent: true, zlevel: CONFIG.zlevel };
+  const state = {
+    seen: new Map(), merge: new Map(), queue: [], inFlight: [], places: new Map(),
+    counts: { drawn: [], merged: [], unlocated: [], late: [], cap: [] },
+    gaps: [], newest: null, result: null, refreshedAt: null, lastDrawnAt: null, truncated: false,
+    timer: null, clock: null, size: null, stopped: false, onVisible: null, site: siteCoord(), shown: {},
+    layer: new G.Group(),
+  };
+  state.statusText = new G.Text({ ...common, x: 12, y: 8, style: { text: '', fill: COLOR.text, font: `15px ${FONT}`, lineHeight: 22 } });
+  state.center = new G.Text({ ...common, style: { text: '', fill: COLOR.muted, font: `16px ${FONT}`, align: 'center', verticalAlign: 'middle' } });
+  state.layer.add(state.statusText);
+  state.layer.add(state.center);
+  chart.getZr().add(state.layer);
+  state.clock = setInterval(() => tick(state), 1000);
+  if (typeof document !== 'undefined') {
+    state.onVisible = () => {
+      if (!document.hidden && !state.stopped) arm(state, 0);
+    };
+    document.addEventListener('visibilitychange', state.onVisible);
+  }
+  return state;
+}
+
+function ingest(state, now) {
+  const events = parseEvents(data.series);
+  const first = state.refreshedAt === null;
+  if (!first) {
+    state.gaps.push(now - state.refreshedAt);
+    if (state.gaps.length > 5) state.gaps.shift();
+  }
+  state.refreshedAt = now;
+  state.truncated = events.length >= CONFIG.maxLines;
+  schedule(state, unseen(state, events), now, first);
+  // Not now: on the first answer, the map exists only once the plugin has set the option returned below.
+  arm(state, 0);
 }
 
 async function run() {
@@ -221,51 +423,15 @@ async function run() {
     if (!response.ok) throw new Error(`World geometry: ${CONFIG.mapUrl} answered ${response.status}`);
     echarts.registerMap(CONFIG.mapName, await response.json());
   }
-  const now = Date.now();
-  // The plugin also runs this code on the data it already had (a new data object for the same result): only another
-  // query result is a refresh.
+  // One state per chart instance, which the plugin keeps from one refresh to the next.
+  const state = chart.secopsState || (chart.secopsState = createState());
+  // The plugin also runs this code again on the answer it already had: only another answer is a refresh.
   const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');
   if (result !== state.result) {
     state.result = result;
-    ingest(now);
+    ingest(state, Date.now());
   }
-
-  // Expiry and the age of the last refresh do not wait for data: the plugin runs this code only when a query succeeds.
-  if (!state.timer) {
-    state.timer = setInterval(() => {
-      if (chart.isDisposed()) {
-        clearInterval(state.timer);
-        return;
-      }
-      const at = Date.now();
-      expireTrails(state, at);
-      chart.setOption({ ...statusOption(state, at), ...seriesOption(state) });
-    }, 1000);
-  }
-
-  return { version: 2, notMerge: false, option: { ...baseOption(state), ...statusOption(state, now), ...seriesOption(state) } };
-}
-
-function ingest(now) {
-  const events = parseEvents(data.series);
-  const first = state.newest === null;
-  const fresh = unseen(state, events, now);
-  expireTrails(state, now);
-  addTrails(state, fresh, now);
-
-  // Query B counts every event of the window, whatever query A's line limit returned.
-  const counted = data.series.filter((s) => s.refId === 'B').flatMap((s) => s.fields.filter((f) => f.type === 'number'));
-  state.total = counted.reduce((sum, field) => sum + Number(read(field, field.values.length - 1) || 0), 0);
-  state.truncated = events.length >= CONFIG.maxLines;
-  state.windowMinutes = Math.round((data.timeRange.to.valueOf() - data.timeRange.from.valueOf()) / 60000);
-  state.freshCount = fresh.length;
-  state.unlocated = fresh.filter((event) => !event.coord).length;
-  state.refreshedAt = now;
-  // Age of the newly seen events when this browser drew them. The first result holds old events: not counted.
-  if (!first && fresh.length) {
-    const ages = fresh.map((event) => now - event.ts).sort((a, b) => a - b);
-    state.latencyMs = Math.max(0, ages[Math.floor(ages.length / 2)]);
-  }
+  return { version: 2, notMerge: false, option: baseOption(state.site) };
 }
 
 return run();

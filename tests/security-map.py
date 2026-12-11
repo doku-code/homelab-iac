@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The live map of the dashboard Security Operations: its plugin pin, what its files ask of Grafana and of the
-network, and the behaviour of the panel's code run under Node on a synthetic Loki-shaped frame (documentation address
-ranges, invented coordinates). No Grafana, browser or network: drawing is not exercised. A missing `node` fails the
+network, and the behaviour of the panel's code run under Node on synthetic Loki-shaped frames (documentation address
+ranges, invented coordinates), with a stand-in clock, timers and zrender animator. No Grafana, browser or network:
+what the arcs look like and how smooth they are is not exercised. A missing `node` fails the
 test; SECURITY_MAP_SKIP_NODE=1 skips that part where someone chooses to.
 """
 import configparser
@@ -32,141 +33,311 @@ METADATA = {"src_ip", "src_port", "dst_ip", "dst_port", "rule", "tcp_flags", "sr
 HARNESS = r"""
 const assert = require('assert');
 const code = require('fs').readFileSync(process.argv[2], 'utf8');
+
+// A clock, timers and zrender's animator that the test moves forward by hand.
 let now = 1_000_000_000_000;
 Date.now = () => now;
-let tick = null;
-global.setInterval = (fn) => { tick = fn; return 1; };
-global.clearInterval = () => { tick = null; };
+let timers = [];
+let timerId = 0;
+global.setTimeout = (fn, ms) => { timers.push({ id: ++timerId, at: now + Math.max(0, ms || 0), fn }); return timerId; };
+global.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id || t.every); };
+global.setInterval = (fn, ms) => { timers.push({ id: ++timerId, at: now + ms, fn, every: ms }); return timerId; };
+global.clearInterval = (id) => { timers = timers.filter((t) => t.id !== id); };
+let anims = [];
+let animateCalls = 0;
+const listeners = {};
+global.document = {
+  hidden: false,
+  addEventListener: (type, fn) => { listeners[type] = fn; },
+  removeEventListener: (type, fn) => { if (listeners[type] === fn) delete listeners[type]; },
+};
 let fetched = [];
 global.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => ({}) }; };
 
+class El {
+  constructor(opts = {}) { Object.assign(this, { shape: {}, style: {}, ...JSON.parse(JSON.stringify(opts)) }); this.parent = null; }
+  setShape(o) { Object.assign(this.shape, o); return this; }
+  setStyle(o) { Object.assign(this.style, o); return this; }
+  attr(o) { Object.assign(this, o); return this; }
+  animateTo(target, cfg) {
+    animateCalls += 1;
+    const from = { shape: { ...this.shape }, style: { ...this.style } };
+    anims.push({ el: this, target, cfg, from, start: now, end: now + cfg.duration });
+  }
+  stopAnimation() { anims = anims.filter((a) => a.el !== this); }
+}
+class Group extends El {
+  constructor() { super(); this.children = []; }
+  add(el) { this.children.push(el); el.parent = this; }
+  remove(el) { this.children = this.children.filter((c) => c !== el); el.parent = null; }
+}
+const graphic = { Group, Text: class extends El {}, Circle: class extends El {}, BezierCurve: class extends El {} };
+const step = (a) => {
+  const p = Math.min(1, (now - a.start) / (a.end - a.start || 1));
+  for (const part of ['shape', 'style']) {
+    for (const [k, v] of Object.entries(a.target[part] || {})) a.el[part][k] = a.from[part][k] + (v - a.from[part][k]) * p;
+  }
+  if (a.cfg.during) a.cfg.during(p);
+  return p;
+};
+// Moves the clock to `to`, firing timers and animation frames (every 16 ms while something animates) in order.
+function advanceTo(to) {
+  while (true) {
+    const timer = timers.filter((t) => t.at <= to).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+    const frame = anims.length ? Math.min(now + 16, ...anims.map((a) => a.end)) : Infinity;
+    const next = Math.min(timer ? timer.at : Infinity, frame);
+    if (next > to) break;
+    now = Math.max(now, next);
+    if (timer && timer.at === next) {
+      if (timer.every) timer.at += timer.every; else timers = timers.filter((t) => t !== timer);
+      timer.fn();
+    } else {
+      for (const a of [...anims]) {
+        if (!anims.includes(a)) continue;
+        if (step(a) >= 1) {
+          anims = anims.filter((b) => b !== a);
+          if (a.cfg.done) a.cfg.done();
+        }
+      }
+    }
+  }
+  now = to;
+}
+const advance = (ms) => advanceTo(now + ms);
+
+let width = 1000;
 const maps = {};
-const echarts = { getMap: (n) => maps[n], registerMap: (n, g) => { maps[n] = g; } };
-const chart = { calls: [], disposed: false, isDisposed() { return this.disposed; }, setOption(o) { this.calls.push(o); } };
-const event = (name, ageMs, extra = {}) => ({
-  ts: now - ageMs,
-  line: `synthetic filterlog entry ${name}`,
-  meta: { src_ip: '192.0.2.10', src_lat: '10.0', src_lon: '20.0', src_country: 'Nowhere', src_as_org: 'EXAMPLE', ...extra },
-});
+const echarts = { getMap: (n) => maps[n], registerMap: (n, g) => { maps[n] = g; }, graphic };
+const zrRoots = [];
+const chart = {
+  disposed: false, connected: true, options: [],
+  isDisposed() { return this.disposed; },
+  getDom() { return { isConnected: this.connected }; },
+  getZr() { return { add: (el) => zrRoots.push(el) }; },
+  getWidth() { return width; },
+  getHeight() { return width / 2; },
+  convertToPixel(finder, [lon, lat]) {
+    assert.deepEqual(finder, { geoIndex: 0 });
+    return [(lon + 180) * (width / 360), (90 - lat) * (width / 360)];
+  },
+};
+const site = { '${site_lon}': '-73.6', '${site_lat}': '45.5' };
+
 let runs = 0;
 let previous = null;
-const frames = (events, total) => [
-  { refId: 'A', length: events.length, fields: [
-    { name: 'labels', type: 'other', values: events.map((e) => ({ job: 'pfsense-filterlog', ...e.meta })) },
-    { name: 'Time', type: 'time', values: events.map((e) => e.ts) },
-    { name: 'Line', type: 'string', values: events.map((e) => e.line) },
-    { name: 'tsNs', type: 'string', values: events.map((e) => `${e.ts}000000`) },
-  ] },
-  { refId: 'B', length: 1, fields: [{ name: 'Value', type: 'number', values: [total] }] },
-];
-const site = { '${site_lon}': '-73.6', '${site_lat}': '45.5' };
+const event = (name, ts, extra = {}) => ({
+  ts,
+  line: `synthetic filterlog entry ${name}`,
+  meta: { src_ip: `192.0.2.${(name.length * 7) % 250}`, dst_port: '22', protocol: 'tcp', src_lat: '10.0', src_lon: '20.0', ...extra },
+});
+const frames = (events) => [{ refId: 'A', length: events.length, fields: [
+  { name: 'labels', type: 'other', values: events.map((e) => ({ job: 'pfsense-filterlog', ...e.meta })) },
+  { name: 'Time', type: 'time', values: events.map((e) => e.ts) },
+  { name: 'Line', type: 'string', values: events.map((e) => e.line) },
+  { name: 'tsNs', type: 'string', values: events.map((e) => `${e.ts}000000`) },
+] }];
 async function run(data) {
   const context = { panel: { chart, data }, grafana: { replaceVariables: (v) => site[v] }, echarts };
   const result = await new Function('context', code)(context);
   assert.equal(result.version, 2);
   assert.equal(result.notMerge, false);
+  chart.options.push(result.option);
   return result.option;
 }
-// A new query result; `run(previous)` is the plugin running the code again on the result it already had.
-async function refresh(events, total = events.length) {
+// A new query result, as the dashboard's refresh brings it.
+async function refresh(events) {
   runs += 1;
-  previous = { series: frames(events, total), request: { requestId: `Q${runs}` }, timeRange: { from: new Date(now - 300000), to: new Date(now) } };
+  previous = { series: frames(events), request: { requestId: `Q${runs}` }, timeRange: { from: new Date(now - 30000), to: new Date(now) } };
   return run(previous);
 }
-const series = (option, id) => (option.series || []).find((s) => s.id === id);
-const counts = () => Object.fromEntries([...chart.secopsState.trails].map(([k, t]) => [k, t.count]));
-const idle = (option) => option.graphic.find((g) => g.id === 'idle').style.text;
+const S = () => chart.secopsState;
+const launched = () => S().counts.drawn.length;
+const layerArcs = () => S().layer.children.filter((c) => c.shape && 'percent' in c.shape);
+const statusLine = () => S().statusText.style.text;
+const centerLine = () => S().center.style.text;
 
 (async () => {
-  // First result: only what is recent is animated, old events of the window are not replayed.
-  const old = event('old', 120000, { src_lat: '-30.0', src_lon: '40.0' });
-  const a = event('a', 3000);
-  let option = await refresh([a, old], 2);
-  assert.deepEqual(counts(), { '20.0,10.0': 1 });
-  assert.deepEqual(series(option, 'trails').data[0].coords, [[20, 10], [-73.6, 45.5]]);
-  assert.deepEqual(series(option, 'site').data, [{ value: [-73.6, 45.5] }]);
-  assert.equal(chart.secopsState.latencyMs, null);
+  // ---- First answer: the map and the site are set, nothing is drawn before the plugin has set them. ----
+  const t0 = now;
+  const history = event('history', t0 - 29000); // its moment (t0 + 15 s - 29 s) passed more than 10 s ago
+  const a = event('a', t0 - 12000); // moment t0 + 3 s
+  const b = event('b', t0 - 9000, { src_lat: '-30.0', src_lon: '40.0' }); // moment t0 + 6 s
+  const due = event('due', t0 - 16000, { src_lat: '50.0', src_lon: '0.0' }); // moment passed 1 s ago: drawn at once
+  let option = await refresh([b, a, due, history]);
   assert.deepEqual(fetched, ['/public/homelab-geo/world-110m.geojson']);
-  assert.match(option.title.text, /Window 5 min: 2 blocked inbound events/);
+  assert.equal(option.geo.map, 'homelab-world');
+  assert.deepEqual(option.series.map((s) => [s.id, s.type, s.data]), [['site', 'scatter', [{ value: [-73.6, 45.5] }]]]);
+  assert.deepEqual(option.tooltip, { show: false });
+  assert.equal(launched(), 0, 'nothing drawn while the option is not set');
+  assert.equal(zrRoots.length, 1, 'one layer, added once');
+  assert.equal(S().queue.length, 3, 'history before the page opened is not replayed');
+  assert.equal(S().counts.late.length, 0, 'and not counted as late');
+  advance(0);
+  assert.equal(launched(), 1, 'what is due is drawn once the plugin has set the option');
+  advance(2000);
 
-  // The same window again: nothing is new, and the running animations are not set again.
-  now += 5000;
-  option = await refresh([a, old], 2);
-  assert.deepEqual(counts(), { '20.0,10.0': 1 });
-  assert.equal(option.series, undefined);
-  assert.equal(fetched.length, 1);
+  // ---- Replay by event time: each arc at its own time plus the refresh and the margin (15 s). ----
+  advanceTo(t0 + 2999);
+  assert.equal(launched(), 1);
+  advanceTo(t0 + 3000);
+  assert.equal(launched(), 2, 'a at its moment');
+  const arcA = S().inFlight[0];
+  assert.equal(arcA.curve.zlevel, 10, 'arcs on their own layer');
+  assert.deepEqual([arcA.curve.shape.x1, arcA.curve.shape.y1], [(20 + 180) * 1000 / 360, (90 - 10) * 1000 / 360]);
+  assert(arcA.curve.shape.cpy1 < Math.min(arcA.curve.shape.y1, arcA.curve.shape.y2), 'the curve bends upwards');
+  advance(500);
+  assert(arcA.curve.shape.percent > 0.2 && arcA.curve.shape.percent < 0.8, 'travelling');
+  const { cx, cy } = arcA.head.shape;
+  assert(cx < arcA.curve.shape.x1 && cx > arcA.curve.shape.x2 && cy > 0, 'the head is on its way');
+  advance(500);
+  assert.equal(arcA.head, null, 'impact: the head is gone');
+  assert(arcA.ring.style.opacity > 0, 'the ring');
+  advanceTo(t0 + 6000);
+  assert.equal(launched(), 3, 'b at its moment');
+  advance(2000);
+  assert.equal(S().inFlight.length, 0, 'faded and removed');
+  assert.equal(layerArcs().length, 0, 'no element left');
+  assert.deepEqual(S().layer.children.map((c) => c.style.text !== undefined), [true, true], 'only the status texts');
 
-  // New entries are counted, the overlap is not; the same entry twice in one result is one event, as Loki keeps it.
-  const b = event('b', 1000);
-  option = await refresh([b, b, event('c', 1000), a, old], 4);
-  assert.deepEqual(counts(), { '20.0,10.0': 3 });
-  assert.equal(series(option, 'sources').data[0].label.formatter, '3');
-  assert.equal(series(option, 'trails').data[0].lineStyle.color, '#ff4d4f');
-  assert.equal(chart.secopsState.latencyMs, 1000);
-  option = await refresh([b, event('c', 1000), a, old], 4);
-  assert.deepEqual(counts(), { '20.0,10.0': 3 });
-  option = await refresh([event('d', 1000), b, event('c', 1000), a, old], 5);
-  assert.deepEqual(counts(), { '20.0,10.0': 4 });
+  // ---- Nothing arrives: nothing animates, no timer but the status clock. ----
+  animateCalls = 0;
+  await refresh([b, a, history]);
+  advance(9000);
+  assert.equal(animateCalls, 0, 'an answer without new events animates nothing');
+  assert.equal(anims.length, 0);
+  assert.deepEqual(timers.map((t) => !!t.every), [true], 'only the one-second status clock');
 
-  // The same result run again later is not a refresh: the time of the last one stays.
-  const refreshedAt = chart.secopsState.refreshedAt;
-  now += 7000;
-  option = await run(previous);
-  assert.equal(chart.secopsState.refreshedAt, refreshedAt);
-  assert.match(option.title.subtext, /\(7 s ago\)/);
-  now -= 7000;
+  // ---- Overlapping windows and arcs in flight: a refresh never restarts them. ----
+  const t1 = now;
+  const c = event('c', t1 - 14500);
+  await refresh([c, b, a]);
+  advance(600);
+  assert.equal(S().inFlight.length, 1);
+  const arcC = S().inFlight[0];
+  const percent = arcC.curve.shape.percent;
+  animateCalls = 0;
+  const d = event('d', t1 - 5000);
+  await refresh([d, c, b, a]);
+  advance(16);
+  assert.equal(S().inFlight[0], arcC, 'the same arc');
+  assert(arcC.curve.shape.percent > percent, 'still travelling, not restarted');
+  assert.equal(animateCalls, 0, 'no animation set again');
+  assert.equal(S().queue.length, 1, 'only d is new');
+  // The same answer run again is not a refresh: nothing ingested, the time of the last refresh stays.
+  const refreshedAt = S().refreshedAt;
+  advance(3000);
+  await run(previous);
+  assert.equal(S().queue.length, 1);
+  assert.equal(S().refreshedAt, refreshedAt);
+  advance(20000);
+  assert.equal(launched(), 5);
 
-  // An entry well before the newest one seen is not animated; one of the same moment, arriving late, is.
-  const late = event('late', 60000, { src_lat: '1.0', src_lon: '2.0' });
-  const same = event('same-second', 1000, { src_lat: '1.0', src_lon: '2.0' });
-  await refresh([same, late, b], 7);
-  assert.equal(counts()['2.0,1.0'], 1);
+  // ---- Whole-second stamps: the events of one second are spread over it. ----
+  const t2 = now - (now % 1000);
+  now = t2;
+  const second = t2 - 14000;
+  const four = ['p', 'q', 'r', 's'].map((n, i) => event(n, second, { src_ip: `198.51.100.${i}` }));
+  await refresh(four);
+  const dues = S().queue.map((item) => item.due - S().queue[0].due);
+  assert.deepEqual(dues, [0, 250, 500, 750]);
 
-  // No location: counted, never drawn.
-  option = await refresh([event('nowhere', 0, { src_lat: undefined, src_lon: undefined })], 8);
-  assert.equal(Object.keys(counts()).length, 2);
-  assert.match(option.title.text, /without location, last refresh: 1/);
+  // ---- Merge: the same source, port and protocol within a second is one arc, counted as merged. ----
+  advance(20000);
+  const merged0 = S().counts.merged.length;
+  const t3 = now;
+  const same = (n, port = '22', ts = t3 - 14000) => event(n, ts, { src_ip: '203.0.113.5', dst_port: port });
+  await refresh([same('m1'), same('m2'), same('m3', '23'), same('m4', '22', t3 - 12000)]);
+  assert.equal(S().counts.merged.length - merged0, 1, 'm2 merged into m1');
+  assert.equal(S().queue.length, 3, 'another port, or two seconds apart: separate arcs');
+  assert.equal(S().queue[0].weight, 2);
+  // An identical event arriving with the next answer (a late entry of the same second) merges too.
+  await refresh([same('m5'), same('m1'), same('m2'), same('m3', '23'), same('m4', '22', t3 - 12000)]);
+  assert.equal(S().counts.merged.length - merged0, 2);
+  advance(20000);
 
-  // No item carries a name, and what comes from outside is escaped in the tooltip.
-  now += 100;
-  option = await refresh([event('evil', 0, { src_as_org: '<img src=x onerror=alert(1)>' })], 9);
-  for (const s of chart.calls.concat([option]).flatMap((o) => o.series || [])) {
-    for (const item of s.data) assert.equal(item.name, undefined);
+  // ---- Burst: the arcs in flight are capped, the oldest removed, what was not drawn is counted and said. ----
+  const t4 = now - (now % 1000);
+  now = t4;
+  const burst = Array.from({ length: 200 }, (_, i) => event(`burst-${i}`, t4 - 14000, { src_ip: `10.0.${i >> 8}.${i & 255}`, src_lat: String((i % 160) - 80), src_lon: String(i - 100) }));
+  await refresh(burst);
+  assert.equal(S().queue.length, 200);
+  advanceTo(S().queue[0].due);
+  let peak = 0;
+  for (let i = 0; i < 100; i++) { advance(20); peak = Math.max(peak, S().inFlight.length, layerArcs().length); }
+  assert(peak <= 150, `at most 150 arcs in flight (${peak})`);
+  const capped = S().counts.cap.length;
+  assert(capped > 0 && capped + Math.min(150, S().inFlight.length) <= 200, `over the cap: ${capped}`);
+  advance(1000);
+  assert.match(statusLine(), new RegExp(`not drawn: .*${capped} over the cap`));
+  advance(5000);
+  assert.equal(S().inFlight.length, 0);
+
+  // ---- No location: counted, never drawn. Truncated answers: said. ----
+  const many = Array.from({ length: 300 }, (_, i) => event(`many-${i}`, now - 25000 - i, { src_lat: undefined, src_lon: undefined }));
+  await refresh(many);
+  advance(1000);
+  assert.match(statusLine(), /300 without location/);
+  assert.match(statusLine(), /answer cut at 300 lines/);
+  assert.match(statusLine(), /replayed ~\d+ s behind the firewall/);
+
+  // ---- A hidden tab launches nothing and replays no backlog when shown again. ----
+  advance(60000);
+  const before = launched();
+  const lateBefore = S().counts.late.length;
+  document.hidden = true;
+  const t5 = now;
+  await refresh(Array.from({ length: 5 }, (_, i) => event(`hidden-${i}`, t5 - 14000 + i * 1000, { src_ip: `198.51.100.${50 + i}` })));
+  advance(60000);
+  assert.equal(launched(), before, 'nothing drawn while hidden');
+  document.hidden = false;
+  listeners.visibilitychange();
+  advance(100);
+  assert.equal(launched(), before, 'nothing of the backlog drawn');
+  assert.equal(S().counts.late.length - lateBefore, 5, 'and counted as late');
+
+  // ---- A slower refresh: the replay delay follows the observed interval (median of the last five). ----
+  for (let i = 0; i < 5; i++) { advance(30000); await refresh([]); }
+  assert.match(statusLine(), /replayed ~35 s behind/);
+  const t6 = now;
+  await refresh([event('slow', t6 - 20000, { src_ip: '198.51.100.99' })]);
+  assert.equal(S().queue[0].due, t6 - 20000 + 35000);
+  advance(30000);
+  for (let i = 0; i < 5; i++) { advance(10000); await refresh([]); }
+
+  // ---- Resize: arcs in flight are re-projected within a second. ----
+  const t7 = now;
+  await refresh([event('resize', t7 - 14000, { src_ip: '198.51.100.100' })]);
+  advance(1100);
+  const arcR = S().inFlight[0];
+  assert(arcR && arcR.curve.shape.percent < 1);
+  const x1 = arcR.curve.shape.x1;
+  width = 500;
+  advance(1000);
+  assert.equal(arcR.curve.shape.x1, x1 / 2, 're-projected');
+  assert.equal(S().center.x, 250);
+  advance(3000);
+
+  // ---- Idle, then not live. ----
+  advance(60000);
+  await refresh([]);
+  advance(1000);
+  assert.match(centerLine(), /^Idle: no blocked inbound attempt/);
+  advance(31000);
+  assert.match(centerLine(), /^No successful refresh for 3[12] s: this is not live$/);
+  assert.equal(S().center.style.fill, '#ff4d4f');
+
+  // ---- Nothing from outside reaches HTML: no name on any item, the tooltip is off, the texts are canvas text. ----
+  for (const o of chart.options) {
+    for (const s of o.series) for (const item of s.data) assert.equal(item.name, undefined);
+    assert.equal(o.tooltip.show, false);
   }
-  const first = await (async () => { chart.secopsState.signature = null; return refresh([], 9); })();
-  const html = first.tooltip.formatter({ seriesId: 'trails', data: { id: '20.0,10.0' } });
-  assert(html.includes('&lt;img') && !html.includes('<img'), html);
 
-  // A burst from many places: the animations are capped, the rest is counted.
-  now += 30000;
-  tick();
-  assert.deepEqual(counts(), {});
-  const burst = Array.from({ length: 90 }, (_, i) => event(`burst-${i}`, 0, { src_lat: String(i - 45), src_lon: String(i) }));
-  option = await refresh(burst, 5000);
-  assert.equal(series(option, 'trails').data.length, 60);
-  assert.match(option.title.text, /sources animated: 60 \(\+30 not drawn\)/);
-  assert.match(option.title.text, /: 5000 blocked inbound events/);
-
-  // Result cut by the line limit: said so.
-  const many = Array.from({ length: 500 }, (_, i) => event(`many-${i}`, 0));
-  assert.match((await refresh(many, 900)).title.text, /result truncated/);
-
-  // No data arriving: the trajectories expire by the panel's own clock, and it says it is not live.
-  now += 21000;
-  chart.calls.length = 0;
-  tick();
-  const last = chart.calls.at(-1);
-  assert.deepEqual(series(last, 'trails').data, []);
-  assert.match(idle(last), /No successful refresh for 21 s/);
-
-  // Data again, without events: the idle state.
-  option = await refresh([], 0);
-  assert.match(idle(option), /^Idle: no new blocked inbound events/);
-
-  // A disposed chart stops the clock.
-  chart.disposed = true;
-  tick();
-  assert.equal(tick, null);
+  // ---- A panel that is gone stops its clock and its listener. ----
+  chart.connected = false;
+  advance(1000);
+  assert.equal(S().stopped, true);
+  assert.equal(timers.length, 0);
+  assert.equal(listeners.visibilitychange, undefined);
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -174,13 +345,15 @@ const idle = (option) => option.graphic.find((g) => g.id === 'idle').style.text;
 
 def dashboard():
     board = json.loads(BOARD.read_text())
-    assert board["uid"] == "security-operations" and board["refresh"] == "5s"
+    code = (PANELS / "security-map.js").read_text()
+    config = {k: int(v) for k, v in re.findall(r"^  (\w+): (\d+),", code, re.M)}
+    # The replay delay is one refresh interval: the code's interval is the dashboard's.
+    assert board["uid"] == "security-operations" and board["refresh"] == f"{config['refreshMs'] // 1000}s" == "10s"
     (panel,) = [p for p in board["panels"] if p["type"] == PLUGIN]
-    assert panel["gridPos"]["w"] == 24 and panel["timeFrom"] == "5m"
+    assert panel["gridPos"]["w"] >= 16 and panel["gridPos"]["h"] >= 18, "the map takes most of the screen"
     assert panel["pluginVersion"] == pins()["observability_echarts_plugin_version"]
     options = panel["options"]
     assert (options["renderer"], options["map"], options["editorMode"]) == ("canvas", "none", "code"), "no map provider"
-    code = (PANELS / "security-map.js").read_text()
     assert options["getOption"] == code, "run services/observability/panels/build.py"
     constants = {v["name"]: v for v in board["templating"]["list"] if v["type"] == "constant"}
     assert (constants["site_lon"]["query"], constants["site_lat"]["query"]) == ("-73.6", "45.5"), "the approximate default"
@@ -191,23 +364,31 @@ def dashboard():
     attribution = "Locations: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), looked up on the observability VM."
     assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", BOARD.read_text().replace(attribution, "")), "an outside URL"
     assert re.findall(r"fetch\(([^)]*)\)", code) == ["CONFIG.mapUrl"] and "mapUrl: '/public/homelab-geo/" in code
-    assert not re.search(r"\bname:", code), "a data item with a name reaches the built-in tooltip (GHSA-fgmj-fm8m-jvvx)"
-    assert "innerHTML" not in code and "formatter: (params) => tooltip(state, params)" in code
+    # GHSA-fgmj-fm8m-jvvx: no data item has a name, the built-in tooltip is off, nothing is written as HTML.
+    assert not re.search(r"\bname:", code), "a data item with a name reaches the built-in tooltip"
+    assert "tooltip: { show: false }" in code and "formatter" not in code and "innerHTML" not in code
+    assert "document.createElement" not in code and "insertAdjacent" not in code and "dangerously" not in code
 
-    # The queries and the code keep to the field contract.
-    (logs, count) = panel["targets"]
+    # Event-driven: no looping effect, no trail, no ripple, no option set on a timer; arcs on their own canvas layer.
+    for looping in ("effect:", "trailLength", "rippleEffect", "effectScatter", "type: 'lines'", "setOption", "loop: true"):
+        assert looping not in code, looping
+    assert "chart.getZr().add(" in code and "zlevel: CONFIG.zlevel" in code and "convertToPixel({ geoIndex: 0 }" in code
+
+    # The one log query: the blocked inbound events of about two refresh intervals and a margin, a bounded number of
+    # lines, the newest first; the code knows the limit to say when the answer was cut.
+    (logs,) = panel["targets"]
     selector = logs["expr"]
+    assert logs["queryType"] == "range" and logs["datasource"] == {"type": "loki", "uid": "loki"}
+    assert re.fullmatch(r"\{[^{}]*\}", selector), "a plain selector: the panel reads the metadata from the labels field"
     assert set(re.findall(r"(\w+)\s*=~?", selector)) <= LABELS and 'job="pfsense-filterlog"' in selector
     assert 'zone="wan"' in selector and 'action=~"block|reject"' in selector and 'direction="in"' in selector
-    assert count["expr"] == f"sum(count_over_time({selector} [$__range]))" and count["queryType"] == "instant"
-    assert logs["maxLines"] == int(re.search(r"maxLines: (\d+)", code).group(1))
-    # The plugin runs no code while the query fails, so a panel of Grafana's own, above the map, says "not live". With
-    # `or vector(0)` an answer without events is 0, and only no answer leaves it without a value.
-    (strip,) = [p for p in board["panels"] if p["title"] == "Live map source"]
-    assert strip["gridPos"]["y"] < panel["gridPos"]["y"] and strip["timeFrom"] == "5m"
-    assert strip["fieldConfig"]["defaults"]["noValue"].startswith("NOT LIVE")
-    assert [t["expr"] for t in strip["targets"]] == [count["expr"] + " or vector(0)"]
-    assert set(re.findall(r"meta\.(\w+)", code)) <= METADATA
+    assert logs["maxLines"] == config["maxLines"] and logs.get("direction", "backward") == "backward"
+    assert panel["timeFrom"] == "30s" and 2 * config["refreshMs"] <= 30000 <= 3 * config["refreshMs"]
+    assert config["forgetMs"] > 30000, "an entry is remembered for longer than the window that can return it again"
+    assert set(re.findall(r"meta\.(\w+)", code)) <= METADATA | LABELS
+    # The ticker reuses this answer: Grafana's Dashboard data source, no query of its own.
+    (ticker,) = [p for p in board["panels"] if p.get("datasource", {}).get("uid") == "-- Dashboard --"]
+    assert [t["panelId"] for t in ticker["targets"]] == [panel["id"]] and ticker["type"] == "table"
 
 
 def pins():
@@ -299,8 +480,9 @@ def behaviour():
     ran = subprocess.run([node, "-", str(PANELS / "security-map.js")], input=HARNESS, capture_output=True, text=True,
                          timeout=60)
     assert ran.returncode == 0 and ran.stdout.strip() == "ok", ran.stdout + ran.stderr
-    print("PASS: the panel's code under Node: de-duplication without merging repeats, expiry, cap, true count, stale "
-          "and idle states, escaped tooltip")
+    print("PASS: the panel's code under Node: replay by event time one interval behind, whole seconds spread, "
+          "de-duplication across overlapping windows, no restart on refresh, merge, cap, hidden tab, resize, idle and "
+          "stale states, nothing animating without events")
 
 
 def main():
