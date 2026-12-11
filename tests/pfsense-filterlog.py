@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""pfSense's firewall events into Loki (work package #399; docs/guides/firewall-log-pipeline.md).
+"""pfSense's logs into Loki (work packages #399 and #415; docs/guides/firewall-log-pipeline.md).
 
-services/observability/firewall-log.alloy receives pfSense's filterlog over syslog on the observability VM's Alloy
-agent, parses it, looks up public source addresses in two local GeoIP databases and writes through
-loki.process "redact". This test reads that file back (an Alloy parser for the subset it uses), runs the synthetic
+services/observability/firewall-log.alloy receives pfSense's syslog on the observability VM's Alloy agent and routes
+it by the RFC 5424 application name: filterlog's firewall events are parsed and their public source addresses looked
+up in two local GeoIP databases; every other program's line becomes the second stream, job="pfsense-system", with a
+bounded program and level. Both are written through loki.process "redact". This test reads that file back (an Alloy parser for the subset it uses), runs the synthetic
 events of tests/fixtures/pfsense-filterlog.json through a model of its stages (regular expressions taken from the
 file and compiled as RE2 reads them; each template recognised by its text, its regular expressions taken from it) and
 checks the field contract of work package #398: bounded stream labels, structured metadata for everything per event,
 a line that does not parse kept with parse="failed" and nothing else. It also checks the wiring (included on the
 observability VM only, only through redact, the listener's port equal to the VM firewall's rule), the role's GeoIP
 lifecycle (alloy-geoip: placeholders, verification, expiry, no credential on a redirect or in a unit) and the
-public-address classifier.
+public-address classifier. The route (the source's relabel rules and the two routers, modelled as Prometheus relabels)
+takes the synthetic lines of tests/fixtures/pfsense-system.json: none of them ever reaches job="pfsense-filterlog".
 
 Offline: no network, no alloy binary; the agent template is rendered with the repository's ansible-playbook when
 .venv exists (otherwise that part says SKIPPED). With --alloy the same fixtures also go through the installed alloy
@@ -41,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OBS = ROOT / "services/observability"
 PIPELINE = OBS / "firewall-log.alloy"
 FIXTURES = ROOT / "tests/fixtures/pfsense-filterlog.json"
+SYSTEM_FIXTURES = ROOT / "tests/fixtures/pfsense-system.json"
 ROLE = ROOT / "ansible/roles/alloy_agent"
 OBSERVABILITY_ROLE = ROOT / "ansible/roles/observability"
 UPDATER = ROLE / "files/alloy-geoip.sh"
@@ -50,6 +53,15 @@ CONTRACT_LABELS = {"job", "firewall", "interface", "zone", "action", "direction"
 CONTRACT_METADATA = {"src_ip", "src_port", "dst_ip", "dst_port", "rule", "tcp_flags", "src_country_code",
                      "src_country", "src_city", "src_lat", "src_lon", "src_asn", "src_as_org"}
 FIXED_LABELS = {"job": "pfsense-filterlog", "firewall": "pfsense"}
+# The second stream (#415): its labels and metadata, the severities' names as the syslog source writes them (by the
+# severity's number), and the programs the work package names, which the fixed list must hold.
+LISTENER_LABELS = {"firewall": "pfsense"}
+SYSTEM_FIXED = {"job": "pfsense-system", "firewall": "pfsense"}
+SYSTEM_LABELS = {"job", "firewall", "program", "level"}
+SYSTEM_METADATA = {"app_name"}
+SEVERITIES = ["emergency", "alert", "critical", "error", "warning", "notice", "informational", "debug"]
+PROGRAMS = {"sshd", "php-fpm", "php", "dpinger", "dhcpd", "unbound", "ntpd", "nginx", "kernel", "syslogd", "cron",
+            "openvpn", "charon", "wireguard"}
 
 
 def load_module(name, path):
@@ -281,7 +293,7 @@ class Pipeline:
         raise AssertionError(f"no model for {kind}: add one")
 
     def __call__(self, line, labels):
-        entry = {"line": line, "labels": dict(labels), "metadata": {}, "extracted": {}}
+        entry = {"line": line, "labels": dict(labels), "metadata": {}, "extracted": dict(labels)}
         for step in self.stages:
             step(entry)
         return entry
@@ -290,10 +302,76 @@ class Pipeline:
 def read_pipeline():
     root = parse_alloy(PIPELINE.read_text())
     sources = root.children("loki.source.syslog")
-    processes = root.children("loki.process")
-    assert len(sources) == 1 and len(processes) == 1, "one syslog source and one process component"
-    assert {block.name for block in root.blocks} == {"loki.source.syslog", "loki.process"}, "nothing else in the file"
-    return root, sources[0], processes[0]
+    processes = {block.label: block for block in root.children("loki.process")}
+    relabels = {block.label: block for block in root.children("loki.relabel")}
+    assert len(sources) == 1 and set(processes) == {"pfsense_filterlog", "pfsense_system"}, \
+        "one syslog source and a process component per stream"
+    assert set(relabels) == {"pfsense_route", "pfsense_filterlog_only", "pfsense_system_only"}, "the route and two routers"
+    assert {block.name for block in root.blocks} == {"loki.source.syslog", "loki.process", "loki.relabel"}, "nothing else in the file"
+    return root, sources[0], processes["pfsense_filterlog"]
+
+
+def components():
+    root = parse_alloy(PIPELINE.read_text())
+    return {f"{block.name}.{block.label}": block for block in root.blocks}
+
+
+# --- the model of the route: Prometheus relabelling as loki.relabel applies it
+
+def relabel(rules, labels):
+    """The labels after the rules (replace and keep, the actions the file uses), or None when a rule drops the entry.
+    A regex is anchored at both ends; a missing label reads as ""; a replacement that comes out empty deletes the target
+    label (Prometheus' relabel)."""
+    labels = dict(labels)
+    for rule in rules:
+        a = rule.attributes
+        assert set(a) <= {"source_labels", "separator", "regex", "target_label", "replacement", "action"}, a
+        action = a.get("action", "replace")
+        value = a.get("separator", ";").join(labels.get(name, "") for name in a["source_labels"])
+        found = re.fullmatch(a.get("regex", "(.*)"), value, re.ASCII)
+        if action == "keep":
+            if not found:
+                return None
+            continue
+        assert action == "replace", action
+        if not found:
+            continue
+        result = re.sub(r"\$\{?(\d+)\}?", lambda m: found.group(int(m.group(1))) or "", a.get("replacement", "$1"))
+        if result:
+            labels[a["target_label"]] = result
+        else:
+            labels.pop(a["target_label"], None)
+    return labels
+
+
+class Route:
+    """A datagram's way from the syslog source to the processes: the listener's labels and the source's internal ones,
+    the route's rules, the internal labels gone, then each router and its process. Returns every entry written."""
+
+    def __init__(self, geoip=None):
+        found = components()
+        self.source = found["loki.source.syslog.pfsense"]
+        self.route = found["loki.relabel.pfsense_route"]
+        self.routers = [found["loki.relabel.pfsense_filterlog_only"], found["loki.relabel.pfsense_system_only"]]
+        self.processes = {f"loki.process.{label}.receiver": Pipeline(found[f"loki.process.{label}"], geoip)
+                          for label in ("pfsense_filterlog", "pfsense_system")}
+
+    def __call__(self, app_name, severity, message):
+        labels = dict(self.source.children("listener")[0].attributes["labels"])
+        labels["__syslog_message_severity"] = severity
+        labels["__syslog_message_facility"] = "user"
+        labels["__syslog_connection_ip_address"] = "192.0.2.1"
+        if app_name is not None:
+            labels["__syslog_message_app_name"] = app_name
+        labels = relabel(self.route.blocks, labels)
+        labels = {k: v for k, v in labels.items() if not k.startswith("__")}
+        written = []
+        for router in self.routers:
+            kept = relabel(router.blocks, labels)
+            if kept is not None:
+                (target,) = router.attributes["forward_to"]
+                written.append(self.processes[target](message, kept))
+        return written
 
 
 def walk(block):
@@ -310,10 +388,11 @@ def check_source(source):
     listener = listeners[0].attributes
     assert listener["protocol"] == "udp" and listener["syslog_format"] == "rfc5424"
     assert listener["use_incoming_timestamp"] is True, "the event's own timestamp is kept"
-    assert listener["labels"] == FIXED_LABELS
+    assert listener["labels"] == LISTENER_LABELS, "the job is the route's"
     assert not listener.get("label_structured_data") and not listener.get("use_rfc5424_message"), \
         "the log line is pfSense's message itself; no structured data as labels"
-    assert source.attributes["forward_to"] == ["loki.process.pfsense_filterlog.receiver"]
+    assert source.attributes["relabel_rules"] == "loki.relabel.pfsense_route.rules"
+    assert source.attributes["forward_to"] == ["loki.relabel.pfsense_filterlog_only.receiver", "loki.relabel.pfsense_system_only.receiver"]
     host, port = listener["address"].rsplit(":", 1)
     assert host == "0.0.0.0" and 1024 < int(port) < 65536, "an unprivileged port (Alloy is not root)"
     defaults = yaml.safe_load((OBSERVABILITY_ROLE / "defaults/main.yml").read_text())
@@ -432,6 +511,89 @@ def check_classifier(pipeline):
         assert not parsed.is_global or parsed.is_multicast, f"{address}: the boundary list itself is wrong"
     for address in looked_up:
         assert classify({"src_ip": address}) == "yes", f"{address} must be looked up"
+
+
+def documentation_only(name, message):
+    documentation = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")]
+    mac = r"(?i)\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b"
+    for found in re.findall(mac, message):
+        assert found.lower().startswith("00:00:5e:00:53:"), f"{name}: {found} is not a documentation MAC address (RFC 7042)"
+    for address in re.findall(r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7})(?![\w.:])", re.sub(mac, "", message)):
+        parsed = ipaddress.ip_address(address)
+        assert any(parsed in network for network in documentation), f"{name}: {address} is not a documentation address"
+
+
+def check_routing():
+    """The route by application name (#415): exactly filterlog to the firewall events as before, everything else to
+    job="pfsense-system" with a bounded program and level and nothing else; both through redact."""
+    found = components()
+    system = found["loki.process.pfsense_system"]
+    for label in ("pfsense_filterlog", "pfsense_system"):
+        assert found[f"loki.process.{label}"].attributes["forward_to"] == ["loki.process.redact.receiver"], f"{label}: only through the redaction"
+    # The second stream's contract: the route sets job, program, level and the temporary app_name; the process makes
+    # app_name metadata and drops the label; no stage reads the message into a label.
+    targets = {rule.attributes.get("target_label") for rule in found["loki.relabel.pfsense_route"].blocks} - {None}
+    assert targets == {"job", "program", "level", "app_name"}, targets
+    assert [b.name for b in system.blocks] == ["stage.structured_metadata", "stage.label_drop"]
+    assert set(system.blocks[0].attributes["values"]) == SYSTEM_METADATA and system.blocks[1].attributes["values"] == ["app_name"]
+    for name in ("loki.relabel.pfsense_filterlog_only", "loki.relabel.pfsense_system_only"):
+        rules = found[name].blocks
+        assert len(rules) == 1 and rules[0].attributes["action"] == "keep" and rules[0].attributes["source_labels"] == ["job"], name
+    listed = [r.attributes["regex"] for r in found["loki.relabel.pfsense_route"].blocks if r.attributes.get("target_label") == "program"
+              and "(" in r.attributes["regex"]]
+    (program_regex,) = listed
+    programs = set(re.fullmatch(r"pfsense-system;\((.*)\)", program_regex).group(1).replace("\\.", ".").split("|"))
+    assert PROGRAMS <= programs, f"the fixed list lacks {sorted(PROGRAMS - programs)}"
+    assert all(re.fullmatch(r"[a-z][a-z0-9._-]{0,31}", p) for p in programs)
+
+    route = Route()
+    redaction = LOG_REDACTION.load()
+    # Every firewall event fixture, sent as filterlog: exactly what the filterlog process alone gives (unchanged).
+    alone = Pipeline(found["loki.process.pfsense_filterlog"])
+    events = json.loads(FIXTURES.read_text())["events"]
+    for fixture in events:
+        (entry,) = route("filterlog", "informational", fixture["message"])
+        reference = alone(fixture["message"], FIXED_LABELS)
+        assert entry["labels"] == reference["labels"] == {**FIXED_LABELS, **fixture["labels"]}, fixture["name"]
+        assert entry["metadata"] == reference["metadata"] == fixture["metadata"], fixture["name"]
+    # Every other program's line: the second stream only, as its fixture says, the message unchanged.
+    fixtures = json.loads(SYSTEM_FIXTURES.read_text())["events"]
+    covered = set()
+    for fixture in fixtures:
+        documentation_only(fixture["name"], fixture["message"])
+        written = route(fixture["app_name"], fixture["severity"], fixture["message"])
+        assert len(written) == 1, f"{fixture['name']}: {len(written)} entries"
+        (entry,) = written
+        assert entry["labels"] == {**SYSTEM_FIXED, **fixture["labels"]}, f"{fixture['name']}: labels {entry['labels']}"
+        assert entry["metadata"] == fixture["metadata"], f"{fixture['name']}: metadata {entry['metadata']}"
+        assert entry["line"] == fixture["message"]
+        assert LOG_REDACTION.apply(redaction, fixture["message"]) is not None, f"{fixture['name']}: dropped by the redaction"
+        covered.add(entry["labels"]["program"])
+    for needed in ("sshd", "php-fpm", "dpinger", "dhcpd", "unbound", "ntpd", "other"):
+        assert needed in covered, f"no fixture for {needed}"
+    names = {f["name"] for f in fixtures}
+    assert {"sshd: sign-in accepted", "sshd: sign-in failed for an unknown user", "web interface: sign-in accepted",
+            "web interface: configuration changed", "dpinger: gateway alarm"} <= names
+    # Bounded whatever is sent: each listed program is itself, every other name is other, each severity its name; no
+    # name other than exactly filterlog (case, prefix, suffix, empty, none) reaches the firewall events, whose parse
+    # label then means only "a firewall event that did not parse".
+    for program in programs:
+        (entry,) = route(program, "notice", "x")
+        assert entry["labels"] == {**SYSTEM_FIXED, "program": program, "level": "notice"}, program
+    for index, severity in enumerate(SEVERITIES):
+        (entry,) = route("syslogd", severity, "x")
+        assert entry["labels"]["level"] == severity, severity
+    for name in (None, "", "-", "Filterlog", "FILTERLOG", "filterlog ", " filterlog", "filterlog2", "xfilterlog",
+                 "filter", "sshd;filterlog", "filterlog;", ".*", "sshd2", "SSHD", "a" * 48):
+        for message in ("1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232,0,none,6,tcp,52,198.51.100.23,203.0.113.10,61234,9002,0,S,3113242036,,65535,,", "x", ""):
+            (entry,) = route(name, "error", message)
+            assert entry["labels"]["job"] == "pfsense-system" and "parse" not in entry["labels"], (name, message)
+            assert set(entry["labels"]) == SYSTEM_LABELS and entry["labels"]["program"] in programs | {"other"}, (name, entry["labels"])
+            if name not in programs:
+                assert entry["labels"]["program"] == "other", name
+    (entry,) = route("filterlog", "error", "x")
+    assert entry["labels"] == {**FIXED_LABELS, "parse": "failed"}, "filterlog's own unparsable line keeps its contract"
+    return fixtures, programs
 
 
 def check_role():
@@ -784,8 +946,9 @@ echo '  "XX" <utf8_string>'
 
 # --- the run through the installed alloy binary
 
-def syslog(message, when):
-    return f"<134>1 {when} pfSense.example.invalid filterlog 4242 - - {message}".encode()
+def syslog(message, when, app_name="filterlog", facility=16, severity="informational"):
+    priority = facility * 8 + SEVERITIES.index(severity)
+    return f"<{priority}>1 {when} pfSense.example.invalid {app_name or '-'} 4242 - - {message}".encode()
 
 
 GEO_FIELDS = ("src_country_code", "src_country", "src_city", "src_lat", "src_lon", "src_asn", "src_as_org")
@@ -795,7 +958,13 @@ def run_alloy(args, port):
     alloy = shutil.which("alloy")
     assert alloy, "--alloy needs the alloy binary on PATH"
     fixtures = json.loads(FIXTURES.read_text())["events"]
-    events = [dict(f) for f in fixtures]
+    events = [dict(f, fixed=FIXED_LABELS) for f in fixtures]
+    for fixture in json.loads(SYSTEM_FIXTURES.read_text())["events"]:
+        events.append(dict(fixture, fixed=SYSTEM_FIXED, system=True))
+    for index, severity in enumerate(SEVERITIES):
+        events.append({"name": f"syslogd at severity {index}", "app_name": "syslogd", "facility": 5, "severity": severity,
+                       "message": f"syslogd: a line at severity {severity}", "fixed": SYSTEM_FIXED, "system": True,
+                       "labels": {"program": "syslogd", "level": severity}, "metadata": {"app_name": "syslogd"}})
     for address in args.geo_address or []:
         # The address comes from the caller (a database's test data or a public address), never from the fixtures.
         six = ":" in address
@@ -803,7 +972,7 @@ def run_alloy(args, port):
             message = f"1,6,,1000000105,re0,match,block,in,6,0x00,0x00000,57,tcp,6,40,{address},2001:db8:2::10,40000,22,0,S,1,,1024,,"
         else:
             message = f"1,6,,1000000103,re0,match,block,in,4,0x0,,60,1,0,none,6,tcp,52,{address},203.0.113.10,40000,22,0,S,1,,1024,,"
-        events.append({"name": f"public address {address} with a database answer", "geo": True, "message": message,
+        events.append({"name": f"public address {address} with a database answer", "geo": True, "message": message, "fixed": FIXED_LABELS,
                        "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in",
                                   "ip_version": "6" if six else "4", "protocol": "tcp"},
                        "metadata": {"src_ip": address, "src_port": "40000", "dst_ip": "2001:db8:2::10" if six else "203.0.113.10",
@@ -857,8 +1026,12 @@ def run_alloy(args, port):
             sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sent = []
             for index, event in enumerate(events):
-                when = f"2026-12-11T10:00:{index:02d}.{123456 + index:06d}+00:00"
-                sender.sendto(syslog(event["message"], when), ("127.0.0.1", local_port))
+                when = f"2026-12-11T10:{index // 60:02d}:{index % 60:02d}.{123456 + index:06d}+00:00"
+                if event.get("system"):
+                    datagram = syslog(event["message"], when, event["app_name"], event["facility"], event["severity"])
+                else:
+                    datagram = syslog(event["message"], when)
+                sender.sendto(datagram, ("127.0.0.1", local_port))
                 sent.append((event, when))
                 time.sleep(0.02)
             time.sleep(2)
@@ -880,8 +1053,12 @@ def run_alloy(args, port):
             received.append({"labels": labels, "line": text, "timestamp": entry.group(2), "metadata": metadata})
         expected = [(e, w) for e, w in sent if e.get("e2e") != "dropped"]
         assert len(received) == len(expected), f"{len(received)} entries for {len(expected)} expected events"
-        for got, (event, when) in zip(received, expected):
-            want_labels = {**FIXED_LABELS, **event["labels"], "redaction": got["labels"].get("redaction")}
+        # The two streams take different components: matched by the event's own timestamp, unique per datagram.
+        by_time = {got["timestamp"][:19]: got for got in received}
+        assert len(by_time) == len(received), "one entry per timestamp"
+        for event, when in expected:
+            got = by_time[when[:19]]
+            want_labels = {**event["fixed"], **event["labels"], "redaction": got["labels"].get("redaction")}
             assert got["labels"] == want_labels, f"{event['name']}: {got['labels']}"
             assert got["line"] == event["message"], f"{event['name']}: the line is pfSense's message"
             assert got["timestamp"].startswith(when[:19]), f"{event['name']}: timestamp {got['timestamp']} is not the event's {when}"
@@ -897,10 +1074,15 @@ def run_alloy(args, port):
                       + (f"; not provided: {', '.join(missing)}" if missing else "; all 7 fields"))
             else:
                 assert not geo, f"{event['name']}: GeoIP fields without a database answer: {geo}"
-            print(f"  ok  {event['name']}: parse={got['labels']['parse']} metadata={len(got['metadata'])} fields")
+            if event.get("system"):
+                print(f"  ok  {event['name']}: job=pfsense-system program={got['labels']['program']} level={got['labels']['level']}")
+            else:
+                print(f"  ok  {event['name']}: parse={got['labels']['parse']} metadata={len(got['metadata'])} fields")
+        systems = sum(1 for e, _ in expected if e.get("system"))
         dropped = [e["name"] for e, _ in sent if e.get("e2e") == "dropped"]
         print(f"PASS: alloy {subprocess.run([alloy, '--version'], capture_output=True, text=True).stdout.split()[2]}: "
-              f"{len(expected)} events as the model says, {len(dropped)} dropped by the syslog source ({', '.join(dropped)}), "
+              f"{len(expected)} lines as the model says ({systems} of other programs, every one under job=pfsense-system), "
+              f"{len(dropped)} dropped by the syslog source ({', '.join(dropped)}), "
               f"databases: {'given' if args.city_db else 'placeholders'}")
 
 
@@ -923,6 +1105,7 @@ def main():
     fixtures = check_fixtures(pipeline)
     check_geoip_model(pipeline)
     check_classifier(pipeline)
+    system_fixtures, programs = check_routing()
     check_role()
     check_placeholders()
     check_updater()
@@ -930,7 +1113,9 @@ def main():
     print(f"PASS: {len(fixtures)} synthetic filterlog events through the {len(process.blocks)} top-level stages of "
           f"firewall-log.alloy (RE2, every template modelled): the contract's labels and metadata, failed lines kept with "
           f"parse=\"failed\" only; {len(geo_stages)} GeoIP lookups for public sources only; UDP {port} from pfSense alone; "
-          f"through redact; committed placeholders; alloy-geoip.sh (stubbed curl, mmdblookup) validates with an IPv4 and IPv6 lookup, installs on change, keeps the last good, expires for GeoLite2 only, writes its metrics; DB-IP on the observability VM"
+          f"through redact; {len(system_fixtures)} synthetic lines of other programs routed to job=\"pfsense-system\" only "
+          f"(program from a list of {len(programs)}, else other; level from the severity), never to the firewall events; "
+          f"committed placeholders; alloy-geoip.sh (stubbed curl, mmdblookup) validates with an IPv4 and IPv6 lookup, installs on change, keeps the last good, expires for GeoLite2 only, writes its metrics; DB-IP on the observability VM"
           + ("" if rendered else "; agent render SKIPPED"))
     if args.alloy:
         run_alloy(args, port)

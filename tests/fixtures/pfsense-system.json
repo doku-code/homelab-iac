@@ -1,0 +1,119 @@
+{
+  "_comment": "Synthetic pfSense 2.9 messages of programs other than filterlog for tests/pfsense-filterlog.py (work package #415), shaped like the programs' own lines; no real log line. Documentation addresses only (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32), documentation MAC addresses only (00:00:5e:00:53:00/24, RFC 7042), example names only. app_name: the RFC 5424 application name sent (null: none, the nil value '-'); facility and severity: the syslog priority's parts (severity by name). labels: the stream labels besides job and firewall; metadata: the structured metadata. Every entry is routed to job=pfsense-system, never to pfsense-filterlog.",
+  "events": [
+    {
+      "name": "sshd: sign-in accepted",
+      "app_name": "sshd", "facility": 4, "severity": "informational",
+      "message": "Accepted keyboard-interactive/pam for admin from 192.0.2.10 port 51234 ssh2",
+      "labels": {"program": "sshd", "level": "informational"}, "metadata": {"app_name": "sshd"}
+    },
+    {
+      "name": "sshd: sign-in failed for an unknown user",
+      "app_name": "sshd", "facility": 4, "severity": "informational",
+      "message": "Failed password for invalid user example-user from 203.0.113.50 port 40022 ssh2",
+      "labels": {"program": "sshd", "level": "informational"}, "metadata": {"app_name": "sshd"}
+    },
+    {
+      "name": "sshguard: an attacker blocked",
+      "app_name": "sshguard", "facility": 4, "severity": "warning",
+      "message": "Attack from \"203.0.113.50\" on service SSH with danger 10.",
+      "labels": {"program": "sshguard", "level": "warning"}, "metadata": {"app_name": "sshguard"}
+    },
+    {
+      "name": "web interface: sign-in accepted",
+      "app_name": "php-fpm", "facility": 4, "severity": "notice",
+      "message": "/index.php: Successful login for user 'admin' from: 192.0.2.10 (Local Database)",
+      "labels": {"program": "php-fpm", "level": "notice"}, "metadata": {"app_name": "php-fpm"}
+    },
+    {
+      "name": "web interface: sign-in failed",
+      "app_name": "php-fpm", "facility": 4, "severity": "error",
+      "message": "/index.php: webConfigurator authentication error for user 'admin' from: 203.0.113.51",
+      "labels": {"program": "php-fpm", "level": "error"}, "metadata": {"app_name": "php-fpm"}
+    },
+    {
+      "name": "web interface: configuration changed",
+      "app_name": "php-fpm", "facility": 1, "severity": "notice",
+      "message": "/firewall_rules_edit.php: Configuration Change: admin@192.0.2.10 (Local Database): Firewall: Rules - saved/edited a firewall rule.",
+      "labels": {"program": "php-fpm", "level": "notice"}, "metadata": {"app_name": "php-fpm"}
+    },
+    {
+      "name": "dpinger: gateway alarm",
+      "app_name": "dpinger", "facility": 3, "severity": "warning",
+      "message": "WAN_DHCP 192.0.2.1: Alarm latency 512ms stddev 30ms loss 22%",
+      "labels": {"program": "dpinger", "level": "warning"}, "metadata": {"app_name": "dpinger"}
+    },
+    {
+      "name": "rc.gateway_alarm: the gateway alarm's action",
+      "app_name": "rc.gateway_alarm", "facility": 1, "severity": "notice",
+      "message": ">>> Gateway alarm: WAN_DHCP (Addr:192.0.2.1 Alarm:1 RTT:512.300ms RTTsd:30.100ms Loss:22%)",
+      "labels": {"program": "rc.gateway_alarm", "level": "notice"}, "metadata": {"app_name": "rc.gateway_alarm"}
+    },
+    {
+      "name": "dhcpd: a lease acknowledged (a device name and a MAC address)",
+      "app_name": "dhcpd", "facility": 3, "severity": "informational",
+      "message": "DHCPACK on 192.0.2.150 to 00:00:5e:00:53:01 (example-laptop) via igc0",
+      "labels": {"program": "dhcpd", "level": "informational"}, "metadata": {"app_name": "dhcpd"}
+    },
+    {
+      "name": "unbound: the resolver started",
+      "app_name": "unbound", "facility": 3, "severity": "informational",
+      "message": "[12345:0] info: start of service (unbound 1.22.0).",
+      "labels": {"program": "unbound", "level": "informational"}, "metadata": {"app_name": "unbound"}
+    },
+    {
+      "name": "ntpd: the clock unsynchronised",
+      "app_name": "ntpd", "facility": 3, "severity": "notice",
+      "message": "kernel reports TIME_ERROR: 0x41: Clock Unsynchronized",
+      "labels": {"program": "ntpd", "level": "notice"}, "metadata": {"app_name": "ntpd"}
+    },
+    {
+      "name": "kernel: an address moved to another MAC address",
+      "app_name": "kernel", "facility": 0, "severity": "critical",
+      "message": "arp: 192.0.2.20 moved from 00:00:5e:00:53:02 to 00:00:5e:00:53:03 on igc0",
+      "labels": {"program": "kernel", "level": "critical"}, "metadata": {"app_name": "kernel"}
+    },
+    {
+      "name": "charon (IPsec): a tunnel established",
+      "app_name": "charon", "facility": 3, "severity": "informational",
+      "message": "08[IKE] <con1|1> IKE_SA con1[1] established between 192.0.2.1[192.0.2.1]...203.0.113.9[203.0.113.9]",
+      "labels": {"program": "charon", "level": "informational"}, "metadata": {"app_name": "charon"}
+    },
+    {
+      "name": "cron: a scheduled command",
+      "app_name": "cron", "facility": 9, "severity": "informational",
+      "message": "(root) CMD (/usr/sbin/newsyslog)",
+      "labels": {"program": "cron", "level": "informational"}, "metadata": {"app_name": "cron"}
+    },
+    {
+      "name": "an unknown program: other, its name kept as metadata",
+      "app_name": "example-daemon", "facility": 1, "severity": "debug",
+      "message": "example-daemon started",
+      "labels": {"program": "other", "level": "debug"}, "metadata": {"app_name": "example-daemon"}
+    },
+    {
+      "name": "no application name (the nil value)",
+      "app_name": null, "facility": 1, "severity": "alert",
+      "message": "a line without a program",
+      "labels": {"program": "other", "level": "alert"}, "metadata": {}
+    },
+    {
+      "name": "filterlog's CSV under another case of its name (not filterlog)",
+      "app_name": "Filterlog", "facility": 16, "severity": "informational",
+      "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232,0,none,6,tcp,52,198.51.100.23,203.0.113.10,61234,9002,0,S,3113242036,,65535,,",
+      "labels": {"program": "other", "level": "informational"}, "metadata": {"app_name": "Filterlog"}
+    },
+    {
+      "name": "filterlog's CSV under a longer name (not filterlog)",
+      "app_name": "filterlogd", "facility": 16, "severity": "informational",
+      "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232,0,none,6,tcp,52,198.51.100.23,203.0.113.10,61234,9002,0,S,3113242036,,65535,,",
+      "labels": {"program": "other", "level": "informational"}, "metadata": {"app_name": "filterlogd"}
+    },
+    {
+      "name": "a program name ending in filterlog (not filterlog)",
+      "app_name": "xfilterlog", "facility": 16, "severity": "emergency",
+      "message": "pf: state table full, packet dropped",
+      "labels": {"program": "other", "level": "emergency"}, "metadata": {"app_name": "xfilterlog"}
+    }
+  ]
+}

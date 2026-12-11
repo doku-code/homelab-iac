@@ -275,7 +275,7 @@
       "metadata": {}
     },
     {
-      "name": "another program's message",
+      "name": "a message that is not filterlog's CSV, sent as filterlog",
       "message": "pf: state table full, packet dropped",
       "labels": {
         "parse": "failed"
