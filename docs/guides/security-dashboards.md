@@ -1,6 +1,6 @@
 ---
 title: Security dashboards
-description: 'The Grafana folder Security: what the live map shows, how it stays honest, how its plugin and geometry are provisioned'
+description: 'The Grafana folder Security: Security Operations and Firewall Analytics, what they query and cost, how the live map''s plugin and geometry are provisioned, what to check after deployment'
 published: true
 tags:
 - guide
@@ -12,11 +12,19 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [7cf647b28b3a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7cf647b28b3a0f08fb68ce02ee6c35e1ea6d20c8/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [08dd94b4bd78](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/08dd94b4bd780c52d02e1a3306e9a755d619037e/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
-the field contract of the pipeline that ships them). So far the folder holds the live map of the dashboard
-**Security Operations** and the one-line status strip above it.
+the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
+confirmed attack, GeoIP locations are approximate and a source address can be spoofed or shared: the panels say
+"blocked events" and "observed sources".
+
+| Dashboard | For | Time | Refresh |
+|---|---|---|---|
+| **Security Operations** (`security-operations`) | What is happening now: the live map, the last hour, the last 6 hours | Fixed per panel; the time picker changes nothing | 5 s |
+| **Firewall Analytics** (`firewall-analytics`) | Looking into a period: map, sources, events, with filters | Picker, 6 h by default | 1 min |
+
+Loki keeps 7 days: a longer range shows 7 days, and a "previous period" older than that shows nothing.
 
 ## Live map
 
@@ -43,8 +51,48 @@ stays 20 s after its last event. At most 60 source locations are drawn; events w
 The marker is an approximate point for Greater Montreal (dashboard constants `site_lon`, `site_lat`): never put the
 real location there, the dashboard is in a public repository.
 
-Load per open dashboard: one log query (at most 500 lines) and two counts over 5 minutes every 5 s. Panels added to
-this dashboard refresh at the same rate, so heavy analysis belongs on another dashboard.
+## Security Operations: overview and activity
+
+Below the map, all on inbound events on the Internet side (`zone="wan"`):
+
+- **Last hour, beside the hour before:** blocked events, blocked events per minute, observed source addresses, source
+  countries; also allowed events (only rules that log are seen), the most targeted destination port (a link to
+  Firewall Analytics for it) and, over 5 minutes, log lines received and lines not parsed.
+- **Last 6 hours:** blocked and allowed events, events per minute by direction, by protocol, by rule (eight largest
+  of each step), blocked TCP SYN events, and the same window 24 hours earlier.
+
+**What it costs.** Grafana has one refresh interval per dashboard, so these queries run every 5 s with the live map.
+Their windows are fixed at 5 min, 1 h or 6 h (the hour before and the day before included, nothing reads more than
+6 h at once), whatever range the picker holds. At the volume seen on 2026-12-11 (about 21,000 events a day) 6 hours
+are about 5,000 lines. Not measured. If it is too much, the first step is a longer refresh for the dashboard, which
+the live map pays for with delay.
+
+## Firewall Analytics
+
+Filters: firewall, interface, zone (`wan`), direction (`in`), action (`blocked`: block or reject), protocol, source
+country code and destination port. The last two are text: they are regular expressions on fields that are not stream
+labels, and `.*` means any (an empty box matches only events without the field). Every filter applies to every panel.
+
+- **Map:** one marker per approximate location, the 300 with the most events, sized by count. The basemap is the
+  country outlines of the live map: no map tiles are requested from outside. The count beside it says how many events
+  have a location; 0 beside events means no location data yet.
+- **Sources:** countries, addresses, networks (AS), destination ports, protocols, and sources with 5 or more events to
+  one port.
+- **Recent events:** the newest 200 events, with column filters. Source and rule cells open Explore for that address
+  or rule.
+
+Without a GeoIP database the country count, the map, the country and network tables and the country column say there
+is no data; everything else reads the same.
+
+**Limit.** Loki refuses a metric query that answers more than 500 series. The tables and the map keep the largest 15
+to 300 with `topk`, but Loki splits a long range into 15-minute pieces and, by a reading of its 3.6.11 source (not
+observed), the limit applies to each piece: more than 500 distinct source addresses (or locations) within 15 minutes
+would show an error in those panels. Narrow the range
+or the filters; raising `max_query_series` is a change of the observability role.
+
+## Live map files and load
+
+The live map costs one log query (at most 500 lines) and two counts over 5 minutes every 5 s.
 
 ### Files
 
@@ -64,7 +112,20 @@ reference](../reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1
 and the checksum of the archive together, read its changelog and which ECharts it bundles, and check the panel in a
 browser.
 
-### Deploying and checking
+### Deploying and checking the other panels
+
+None of these dashboards' queries has run against Loki, and neither dashboard has been drawn in a browser. After
+deployment:
+
+1. Both dashboards load without a panel error over 1 h, 24 h and 7 d; note how long the slow queries take.
+2. The map: markers sit at plausible places (latitude and longitude arrived as numbers), the outlines show, and the
+   panel inspector's data holds `latitude`, `longitude`, `events`.
+3. Recent events has its columns (they are extracted from the `labels` field of Loki's answer).
+4. Each filter changes the panels; `.*` in the two text filters shows events without a country or a port.
+5. A source cell opens Explore with that address; the port number opens Firewall Analytics filtered to it.
+6. Loki's load with Security Operations open (query rate and duration at a 5 s refresh).
+
+### Deploying and checking the live map
 
 `make observability-configure` (approval-gated, from the workstation) downloads the archive, verifies it and
 recreates Grafana. None of this has run yet. Check after the first deployment, with real events:
