@@ -12905,8 +12905,10 @@
       "version": "plugin 7.3.0 (Apache ECharts 5.6.0), Grafana 13.3.1",
       "headings": [
         "Grafana Business Charts 7.3.0 on Grafana 13.3.1",
-        "Recommendation: adopt with limits",
-        "Facts",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
         "Who can run code in whose browser here",
         "World geometry",
         "Without the plugin",

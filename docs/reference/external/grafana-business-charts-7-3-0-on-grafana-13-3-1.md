@@ -20,7 +20,15 @@ related_implementations: [services/observability/panels, ansible/roles/observabi
 
 # Grafana Business Charts 7.3.0 on Grafana 13.3.1
 
-## Recommendation: adopt with limits
+## Purpose
+
+Decide whether this panel plugin can draw the animated map of the dashboard Security Operations, and on what terms.
+
+## Usage in this project
+
+The one panel of that dashboard, provisioned by the `observability` role; see the [guide](../../guides/security-dashboards.md).
+
+**Recommendation: adopt with limits.**
 
 Nothing in Grafana's security settings has to be weakened: the plugin is signed (`community` level, signed by
 Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitised HTML, so no
@@ -41,7 +49,17 @@ Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitise
    state without a message (open upstream issue, "Panel silently stops updating"). The panel code expires
    trajectories and shows the age of the last good refresh with its own timer.
 
-## Facts
+## Key APIs
+
+| API | Notes |
+|-----|-------|
+| `options.getOption` | The body of `new Function('context', code)`; may return a promise |
+| `context.panel.data`, `context.panel.chart` | The query result; the ECharts instance, kept across data updates |
+| `context.echarts`, `context.grafana.replaceVariables` | `registerMap`/`getMap`; dashboard variables |
+| `return {version: 2, notMerge, option}` | With `notMerge: false`, keys left out stay as they are |
+
+## Gotchas
+
 
 | Question | Finding (read 2026-12-11) |
 |---|---|
@@ -53,7 +71,7 @@ Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitise
 | Advisories | None published on `grafana/business-charts`; the bundled ECharts one above [verified: GitHub advisory API] |
 | Grafana 13.3.1 | Declared compatible. **Not loaded or rendered in a running Grafana** [unverified] |
 
-## Who can run code in whose browser here
+### Who can run code in whose browser here
 
 Grafana accounts come from Authentik with `role_attribute_strict`: only `homelab-admins` get in, as Grafana
 administrators; local sign-up is off, anonymous access is not enabled, and the local administrator remains
@@ -62,7 +80,7 @@ administrator. The file provider does not allow saving a provisioned dashboard f
 change to the panel's code is a change to what runs with an administrator's session, so it is reviewed like code.
 Giving anyone else a Grafana editor role would need this decision revisited.
 
-## World geometry
+### World geometry
 
 [Natural Earth](https://www.naturalearthdata.com/) `ne_110m_admin_0_countries` at tag `v5.1.2`
 (public domain: [LICENSE.md](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/LICENSE.md)), reduced to
@@ -70,7 +88,7 @@ the outlines with two decimals by `services/observability/panels/build.py` and c
 own static directory; the panel fetches it from the same origin and calls `echarts.registerMap`. No outside host is
 contacted when the dashboard is viewed.
 
-## Without the plugin
+### Without the plugin
 
 The native Geomap panel can show source markers sized by count, and a route or line layer between points, on a base
 map that must then be self-hosted (a GeoJSON layer; the default tile layers are outside hosts). It has no animated
