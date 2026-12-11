@@ -110,6 +110,16 @@
     mode: "0640"
   notify: Restart Loki
 
+# The firewall events' per-minute metrics: Loki records them and writes them to VictoriaMetrics (loki.yml.j2).
+- name: Copy the firewall metrics' recording rules
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/observability/firewall-metrics.yml"
+    dest: "{{ observability_data }}/loki/rules/fake/firewall-metrics.yml"
+    owner: "10001"
+    group: "10001"
+    mode: "0640"
+  notify: Restart Loki
+
 - name: Write Alertmanager's configuration
   ansible.builtin.template:
     src: alertmanager.yml.j2
