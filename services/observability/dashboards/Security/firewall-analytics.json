@@ -342,7 +342,7 @@
         "x": 0,
         "y": 6,
         "w": 24,
-        "h": 18
+        "h": 17
       },
       "description": "One marker per approximate location (the 300 with the most events), sized by the number of events. An empty map with events counted above means no location data yet.",
       "targets": [
@@ -462,6 +462,22 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": 13,
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Locations: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), looked up on the observability VM."
       }
     },
     {

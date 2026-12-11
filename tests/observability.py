@@ -1228,6 +1228,54 @@ def os_patching():
     print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
 
 
+def geoip_rules():
+    """The GeoIP databases' alerts (work package #406): they read only the series alloy-geoip writes, with its labels;
+    a database older than 45 days (a missed month, a stopped timer, the placeholder) and a failed run fire, a fresh
+    database and a successful run do not; the observability VM's agent reads the file through the textfile collector."""
+    script = (ROOT / "ansible/roles/alloy_agent/files/alloy-geoip.sh").read_text()
+    written = {name: set(re.findall(r'(\w+)=\\"', labels)) for name, labels in
+               re.findall(r'echo "(alloy_geoip_\w+)\{([^}]*)\}', script)}
+    assert set(written) == {"alloy_geoip_database_build_timestamp_seconds", "alloy_geoip_update_success",
+                            "alloy_geoip_update_timestamp_seconds"}, written
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] if g["name"] == "geoip"
+             for r in g["rules"]}
+    assert sorted(rules) == ["GeoIPDatabaseStale", "GeoIPUpdateFailed"]
+    for rule in rules.values():
+        for name in re.findall(r"\b(alloy_geoip_\w+)", rule["expr"]):
+            assert name in written, f"not written by alloy-geoip: {name}"
+        for label in re.findall(r"by \(([^)]*)\)", rule["expr"]):
+            assert {part.strip() for part in label.split(",")} <= set().union(*written.values()), rule["expr"]
+        assert rule["labels"] == {"severity": "warning"}
+    day = 86400
+    now = 100 * day
+
+    def build(age_city, age_asn=10):
+        return [series_of(now - 2 * day, now, {"__name__": "alloy_geoip_database_build_timestamp_seconds", "database": kind,
+                                                "source": "dbip"}, float(now - age * day) if age is not None else 0.0, step=60)
+                for kind, age in (("city", age_city), ("asn", age_asn))]
+    stale = rules["GeoIPDatabaseStale"]
+    assert not firing(stale, build(10), now) and not firing(stale, build(44), now), "a month's database is fresh"
+    assert firing(stale, build(46), now) == {(("database", "city"),)}, "older than 45 days fires for that database"
+    assert firing(stale, build(None, None), now) == {(("database", "city"),), (("database", "asn"),)}, "unreadable (0) fires"
+
+    assert firing(stale, build(None, 10), now) == {(("database", "city"),)}, "a placeholder (build time 0) fires within the hour"
+
+    def runs(success, ended=1):
+        return [series_of(now - day, now, {"__name__": "alloy_geoip_update_success", "source": "dbip"}, success, step=60),
+                series_of(now - day, now, {"__name__": "alloy_geoip_update_timestamp_seconds", "source": "dbip"},
+                          float(now - ended * day), step=60)]
+    failed = rules["GeoIPUpdateFailed"]
+    assert firing(failed, runs(0.0), now), "the last run failed"
+    assert not firing(failed, runs(1.0), now) and not firing(failed, runs(1.0, ended=20), now), "a run ended within 25 days"
+    assert firing(failed, runs(1.0, ended=26), now), "no run ended for 25 days"
+    assert firing(failed, [], now), "no series at all"
+    rendered = render_agent("infra-observability-01")
+    if rendered is not None:
+        assert 'directory = "/var/lib/alloy-geoip-metrics"' in rendered, "the observability VM reads the GeoIP metrics"
+        assert "alloy-geoip-metrics" not in (render_agent("storage-01") or ""), "nowhere else"
+    print("PASS: the GeoIP database alerts (#406) read only alloy-geoip's series: stale beyond 45 days or a placeholder, per database; a failed run, none for 25 days, none at all")
+
+
 def dashboard_folders():
     """Grafana folders (work package #318): one subdirectory of services/observability/dashboards per folder, made a
     folder by the file provider; every uid unchanged (links use /d/<uid>); the role keeps exactly Git's files on the VM."""
@@ -1288,6 +1336,7 @@ def main():
     # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
     assert_protected_vm(ROOT / "terraform/stacks/observability", "observability", "the VM holds the measurement history")
     dashboard_folders()
+    geoip_rules()
     os_patching()
     resolver_probe()
     outage_rules()

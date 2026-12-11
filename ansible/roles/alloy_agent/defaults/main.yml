@@ -30,15 +30,28 @@ alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability
 # /monitoring: MAXMIND_ACCOUNT_ID and MAXMIND_LICENSE_KEY, written as a curl configuration file readable by root alone
 # and passed to the unit as a systemd credential) or dbip (DB-IP Lite City and ASN, no account, CC BY 4.0: the
 # dashboards carry the attribution). Debian's geoipupdate is not used: it serves MaxMind only, so the two sources would
-# no longer differ by variables alone.
+# no longer differ by variables alone. The observability VM sets dbip (ansible/playbooks/configure-observability-agents.yml,
+# work package #406); the default stays "" for every other use of the role.
 alloy_agent_geoip_source: ""
 alloy_agent_geoip_directory: /var/lib/alloy-geoip
-# MaxMind publishes GeoLite2 on Tuesdays and Fridays, DB-IP at the start of a month: every check downloads the files
-# again (no conditional request) and installs them only when they differ.
-alloy_agent_geoip_schedule: "Wed,Sat *-*-* 05:20:00"
-# A database not refreshed successfully for this many days is replaced by the placeholder (GeoLite2's licence: no copy
-# kept more than 30 days after an update was due); the events keep flowing without GeoIP fields. 0 never expires.
+# The source's schedule (alloy_agent_geoip_sources[].schedule): every check downloads the files again (no conditional
+# request) and installs them only when they differ.
+alloy_agent_geoip_schedule: "{{ alloy_agent_geoip_sources[alloy_agent_geoip_source].schedule if alloy_agent_geoip_source else 'Wed,Sat *-*-* 05:20:00' }}"
+# For a source whose licence asks for it (expires: true, GeoLite2: no copy kept more than 30 days after an update was
+# due), a database not refreshed successfully for this many days is replaced by the placeholder; the events keep
+# flowing without GeoIP fields. 0 never expires. A DB-IP database never expires: it stays in use, and the alert
+# GeoIPDatabaseStale (services/observability/alerts.yml) says when it is old.
 alloy_agent_geoip_max_age_days: 30
+# A candidate database is validated before it replaces the installed one: its type, at least this size, and a real
+# lookup (mmdblookup, Debian's mmdb-bin) of each address below, one IPv4 and one IPv6 (public anycast resolvers that
+# every geolocation database holds), which must answer the country (city) or the AS number (asn).
+alloy_agent_geoip_min_size:
+  city: 20971520
+  asn: 2097152
+alloy_agent_geoip_check_addresses: ["1.1.1.1", "2606:4700:4700::1111"]
+# The databases' build time and each run's result for node_exporter's textfile collector (alloy_agent_textfile_directory):
+# alerts GeoIPDatabaseStale and GeoIPUpdateFailed.
+alloy_agent_geoip_metrics_directory: /var/lib/alloy-geoip-metrics
 # Caps: the download (curl --max-filesize) and the unpacked database (GeoLite2 City is about 60 MB, DB-IP City Lite
 # about 130 MB).
 alloy_agent_geoip_max_download: 268435456
@@ -46,6 +59,9 @@ alloy_agent_geoip_max_database: 536870912
 alloy_agent_geoip_sources:
   maxmind:
     credential: true
+    expires: true
+    # GeoLite2 is published on Tuesdays and Fridays.
+    schedule: "Wed,Sat *-*-* 05:20:00"
     databases:
       city:
         url: https://download.maxmind.com/geoip/databases/GeoLite2-City/download?suffix=tar.gz
@@ -57,6 +73,10 @@ alloy_agent_geoip_sources:
         packaging: tar.gz
   dbip:
     credential: false
+    expires: false
+    # DB-IP Lite is published once a month, usually on its first day, sometimes a few days later: several tries early
+    # in the month ({month} falls back to the previous month's file while the new one is not out).
+    schedule: "*-*-01,02,03,05,08,12 05:20:00"
     databases:
       city:
         url: https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz
@@ -173,7 +193,8 @@ alloy_agent_postgresql: "{{ 'postgresql' in group_names }}"
 alloy_agent_postgresql_role: alloy
 # node_exporter's textfile collector on the PostgreSQL members: the pgBackRest metrics written by the role pgbackrest
 # (TASK-070; pgbackrest_metrics_directory). Empty elsewhere: no textfile collector.
-alloy_agent_textfile_directory: "{{ '/var/lib/pgbackrest-metrics' if alloy_agent_postgresql | bool else '' }}"
+# On the observability VM: the GeoIP databases' state (alloy_agent_geoip_metrics_directory, work package #406).
+alloy_agent_textfile_directory: "{{ '/var/lib/pgbackrest-metrics' if alloy_agent_postgresql | bool else (alloy_agent_geoip_metrics_directory if alloy_agent_infrastructure | bool else '') }}"
 # Metric names kept from the PostgreSQL exporter (regular expressions, joined with |).
 alloy_agent_postgresql_metrics:
   - pg_up

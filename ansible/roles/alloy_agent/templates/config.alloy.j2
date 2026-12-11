@@ -84,7 +84,7 @@ prometheus.exporter.unix "host" {
 {% endif %}
 {% if alloy_agent_textfile_directory %}
 
-  // Metrics other tools on this host write as files (*.prom): the pgBackRest repository's state (TASK-070).
+  // Metrics other tools on this host write as files (*.prom): {{ "the pgBackRest repository's state (TASK-070)" if alloy_agent_postgresql | bool else "the GeoIP databases' build time and last update (#406)" }}.
   textfile {
     directory = "{{ alloy_agent_textfile_directory }}"
   }

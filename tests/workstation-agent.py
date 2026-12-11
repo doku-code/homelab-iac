@@ -246,9 +246,20 @@ ISSUE_319_INFRA = ("#319: the switch read every 60 s; the edge pair's request co
                        '\t\tregex         = "up|traefik_service_requests_total|traefik_service_request_duration_seconds_(sum|count)|traefik_entrypoint_requests_total|traefik_open_connections|traefik_tls_certs_not_after"',
                        '\t\tregex         = "up|traefik_open_connections|traefik_tls_certs_not_after"',
                    ))))
+ISSUE_406_INFRA = ("#406: the GeoIP databases' state through node_exporter's textfile collector on the observability VM",
+                   re.compile("|".join(re.escape(line) for line in (
+                       '  set_collectors = ["cpu", "meminfo", "filesystem", "diskstats", "netdev", "loadavg", "pressure", "uname", "time", "vmstat"]',
+                       '  set_collectors = ["cpu", "meminfo", "filesystem", "diskstats", "netdev", "loadavg", "pressure", "uname", "time", "vmstat", "textfile"]',
+                       "  // Metrics other tools on this host write as files (*.prom): the GeoIP databases' build time and last update (#406).",
+                       '  textfile {',
+                       '    directory = "/var/lib/alloy-geoip-metrics"',
+                       '  }',
+                       '',
+                   ))))
 for _host in sorted({host for hosts in GROUPS.values() for host in hosts} - {WORKSTATION}):
     LATER.setdefault(_host, []).append(ISSUE_319_AGENT)
 LATER["infra-observability-01"].append(ISSUE_319_INFRA)
+LATER["infra-observability-01"].append(ISSUE_406_INFRA)
 
 
 def test_other_hosts_unchanged(head, base):
