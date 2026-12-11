@@ -173,6 +173,9 @@ then starts the container if it is stopped and restarts it if it does not see th
 the container alone. Seerr and Prowlarr bind nothing and are not touched.
 
 **Limits.** It waits 30 minutes (`pve_media_boot_wait_seconds`); later than that it fails and a person runs it again.
+It starts a stopped container at most 3 times and restarts one that lacks its share at most once (then it gives that
+container a minute to show the share); a container still failing is reported (`failed: CT <id>` in the journal, the
+unit ends `failed`) and left as it is, and a `pct exec` that does not answer within 20 seconds counts as no answer.
 It runs at boot only: a NAS that goes away while the node is up is not its job. A container without the tag, or with
 `onboot: 0`, is not started.
 

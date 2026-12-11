@@ -416,13 +416,14 @@ echo "$2" >>"$FAKE/mounted"
 """,
     "pct": """case "$1" in
   status) grep -qx "$2" "$FAKE/running" && echo "status: running" || echo "status: stopped" ;;
-  start|reboot) echo "$1 $2" >>"$FAKE/calls"; echo "$2" >>"$FAKE/running"; echo "$2" >>"$FAKE/sees" ;;
-  exec) grep -qx "$2" "$FAKE/sees" && echo nfs4 || echo ext4 ;;
+  start) echo "$1 $2" >>"$FAKE/calls"; [ -z "$START_FAILS" ] || exit 1; echo "$2" >>"$FAKE/running"; echo "$2" >>"$FAKE/sees" ;;
+  reboot) echo "$1 $2" >>"$FAKE/calls"; echo "$2" >>"$FAKE/running"; case " $NEVER_SEES " in *" $2 "*) ;; *) echo "$2" >>"$FAKE/sees" ;; esac ;;
+  exec) [ -z "$HANG_EXEC" ] || sleep 30; grep -qx "$2" "$FAKE/sees" && echo nfs4 || echo ext4 ;;
 esac""",
 }
 
 
-def run_boot(containers, running, sees, nas_after, wait=30):
+def run_boot(containers, running, sees, nas_after, wait=30, **fake):
     """The boot script against a node as the 2026-12-11 restart left it; returns (exit code, changes, output)."""
     with tempfile.TemporaryDirectory() as directory:
         top = Path(directory)
@@ -440,7 +441,8 @@ def run_boot(containers, running, sees, nas_after, wait=30):
         result = subprocess.run(["bash", str(BOOT / "files/media-boot.sh")], capture_output=True, text=True, timeout=60, env={
             **os.environ, "PATH": f"{top / 'bin'}:{os.environ['PATH']}", "FAKE": str(top), "NAS_AFTER": str(nas_after),
             "MEDIA_BOOT_CONF_DIR": str(top / "lxc"), "MEDIA_BOOT_FSTAB": str(top / "fstab"),
-            "MEDIA_BOOT_WAIT_SECONDS": str(wait), "MEDIA_BOOT_INTERVAL_SECONDS": "0"})
+            "MEDIA_BOOT_WAIT_SECONDS": str(wait), "MEDIA_BOOT_INTERVAL_SECONDS": "0", "MEDIA_BOOT_SETTLE_SECONDS": "0",
+            "MEDIA_BOOT_EXEC_TIMEOUT_SECONDS": "1", "START_FAILS": "", "NEVER_SEES": "", "HANG_EXEC": "", **fake})
         return result.returncode, (top / "calls").read_text().splitlines(), result.stdout + result.stderr
 
 
@@ -467,6 +469,21 @@ def test_the_containers_come_up_with_their_shares():
     # No NAS within the bound: the unit fails and says which; nothing is started or restarted without its share.
     code, calls, output = run_boot(node, running=[381, 382, 385], sees=[], nas_after=10**6, wait=1)
     assert code == 1 and calls == [] and "gave up after 1 s: CT 381 383 384" in output, (code, calls, output)
+
+    # A check that never passes: one restart, then it is reported and left running (no restart every 15 s).
+    code, calls, output = run_boot(node, running=[381, 382, 383, 384, 385], sees=[383, 384], nas_after=0, NEVER_SEES="381")
+    assert code == 1 and calls == ["reboot 381"], (code, calls, output)
+    assert "failed: CT 381" in output and "left running" in output and "CT 383: running" in output, output
+    # A start that always fails: three attempts, then reported; the others are still brought up.
+    code, calls, output = run_boot(node, running=[381, 382, 385], sees=[381], nas_after=0, START_FAILS="1")
+    assert code == 1 and sorted(calls) == ["start 383"] * 3 + ["start 384"] * 3, (code, calls, output)
+    assert "failed: CT 383 384" in output and "not started after 3 attempts" in output, output
+    # A container that does not answer `pct exec` is not waited for beyond the timeout, and is named.
+    code, calls, output = run_boot({381: node[381]}, running=[381], sees=[381], nas_after=0, wait=3, HANG_EXEC="1")
+    assert code == 1 and calls == [] and "gave up after 3 s: CT 381" in output, (code, calls, output)
+    script = (BOOT / "files/media-boot.sh").read_text()
+    assert 'timeout "$exec_timeout" pct exec' in script and 'exec_timeout="${MEDIA_BOOT_EXEC_TIMEOUT_SECONDS:-20}"' in script
+    assert "max_starts=3" in script and 'settle_seconds="${MEDIA_BOOT_SETTLE_SECONDS:-60}"' in script
 
     unit = (BOOT / "templates/homelab-media-boot.service.j2").read_text()
     assert "After=network-online.target pve-guests.service" in unit and "Type=exec" in unit and "Restart=" not in unit

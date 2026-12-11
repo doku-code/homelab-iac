@@ -5,13 +5,21 @@
 # waits, for a bounded time, for the shares and then starts what is stopped and restarts what lacks its share.
 #
 # The containers are the node's own with the tag `media` (terraform/stacks/media) and `onboot: 1`; their shares are
-# read from their configuration. Nothing else is touched. Exit 1 when the time is up and something is still wrong.
+# read from their configuration. Nothing else is touched. A container is started at most 3 times and restarted at most
+# once; one that still lacks its share or does not start is reported and left as it is. Exit 1 when the time is up or
+# any container is reported.
 set -uo pipefail
 
 conf_dir="${MEDIA_BOOT_CONF_DIR:-/etc/pve/lxc}"
 fstab="${MEDIA_BOOT_FSTAB:-/etc/fstab}"
 wait_seconds="${MEDIA_BOOT_WAIT_SECONDS:-1800}"
 interval="${MEDIA_BOOT_INTERVAL_SECONDS:-15}"
+exec_timeout="${MEDIA_BOOT_EXEC_TIMEOUT_SECONDS:-20}"
+# After the one restart of a container, how long a missing share is still given time to appear.
+settle_seconds="${MEDIA_BOOT_SETTLE_SECONDS:-60}"
+max_starts=3
+
+declare -A starts restarted_at
 
 # The current configuration of a container: what precedes its first snapshot section.
 current() { awk '/^\[/ { exit } { print }' "$1"; }
@@ -46,23 +54,34 @@ mounted() {
   mountpoint -q "$1"
 }
 
-# 0: running with every share; 1: not yet (it is tried again).
+# 0: running with every share; 1: not yet (it is tried again); 2: given up, reported, left as it is. A container is
+# started at most $max_starts times and restarted at most once.
 settle() {
   local id="$1" pairs="$2" share target type
   while IFS=' ' read -r share target; do
     mounted "$share" || { echo "CT $id: waiting for $share"; return 1; }
   done <<<"$pairs"
   if [ "$(pct status "$id" 2>/dev/null)" != "status: running" ]; then
-    echo "CT $id: stopped, starting it"
-    pct start "$id" || return 1
+    starts[$id]=$(( ${starts[$id]:-0} + 1 ))
+    echo "CT $id: stopped, starting it (attempt ${starts[$id]} of $max_starts)"
+    if ! pct start "$id"; then
+      [ "${starts[$id]}" -lt "$max_starts" ] && return 1
+      echo "CT $id: not started after $max_starts attempts" >&2
+      return 2
+    fi
   fi
   while IFS=' ' read -r share target; do
-    type="$(pct exec "$id" -- findmnt -n -o FSTYPE --target "$target" </dev/null 2>/dev/null)" || return 1
-    if [[ "$type" != nfs* ]]; then
-      echo "CT $id: runs without the share at $target, restarting it"
+    type="$(timeout "$exec_timeout" pct exec "$id" -- findmnt -n -o FSTYPE --target "$target" </dev/null 2>/dev/null)" || return 1
+    [[ "$type" == nfs* ]] && continue
+    if [ -z "${restarted_at[$id]:-}" ]; then
+      echo "CT $id: runs without the share at $target, restarting it (once)"
+      restarted_at[$id]=$SECONDS
       pct reboot "$id" || echo "CT $id: restart failed"
-      return 1
+    elif [ $((SECONDS - restarted_at[$id])) -ge "$settle_seconds" ]; then
+      echo "CT $id: still without the share at $target after its restart; left running" >&2
+      return 2
     fi
+    return 1
   done <<<"$pairs"
   echo "CT $id: running with its shares"
 }
@@ -79,13 +98,18 @@ done
 [ "${#pending[@]}" -gt 0 ] || { echo "no onboot media container binds an NFS share: nothing to do"; exit 0; }
 
 deadline=$((SECONDS + wait_seconds))
+failed=()
 while :; do
   left=()
-  for id in "${pending[@]}"; do settle "$id" "${needs[$id]}" || left+=("$id"); done
-  [ "${#left[@]}" -gt 0 ] || exit 0
+  for id in "${pending[@]}"; do
+    settle "$id" "${needs[$id]}"
+    case $? in 0) ;; 1) left+=("$id") ;; *) failed+=("$id") ;; esac
+  done
   pending=("${left[@]}")
+  [ "${#pending[@]}" -gt 0 ] || break
   [ "$SECONDS" -lt "$deadline" ] || break
   sleep "$interval"
 done
-echo "gave up after $wait_seconds s: CT ${pending[*]} still without a share or not running" >&2
-exit 1
+[ "${#pending[@]}" -eq 0 ] || echo "gave up after $wait_seconds s: CT ${pending[*]} still without a share or not running" >&2
+[ "${#failed[@]}" -eq 0 ] || echo "failed: CT ${failed[*]}" >&2
+[ "${#pending[@]}" -eq 0 ] && [ "${#failed[@]}" -eq 0 ]
