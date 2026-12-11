@@ -51,9 +51,16 @@ const echarts = context.echarts;
 const data = context.panel.data;
 const G = echarts.graphic;
 
-// The code's own text identifies its version: a state made by other code (the dashboard edited) is not reused.
+// The code's own text identifies its version: a state made by other code (the dashboard edited) is not reused. Where
+// the function cannot read itself (strict mode forbids `arguments.callee`), every version has the same stamp and only
+// a stopped state is replaced: the map must never fail for this.
 const STAMP = (() => {
-  const text = String(arguments.callee);
+  let text;
+  try {
+    text = String(arguments.callee);
+  } catch (error) {
+    return 'unknown';
+  }
   let hash = 0;
   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
   return `${text.length}:${hash}`;
