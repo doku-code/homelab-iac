@@ -177,7 +177,7 @@
       {
         "type": "textbox",
         "name": "country",
-        "label": "Source country code (.* = any)",
+        "label": "Source country code (regular expression, no quotes; .* = any)",
         "query": ".*",
         "current": {
           "text": ".*",
@@ -194,7 +194,7 @@
       {
         "type": "textbox",
         "name": "port",
-        "label": "Destination port (.* = any)",
+        "label": "Destination port (regular expression, no quotes; .* = any)",
         "query": ".*",
         "current": {
           "text": ".*",
@@ -478,7 +478,7 @@
         "w": 24,
         "h": 7
       },
-      "description": "Events matching the filters.",
+      "description": "Events per minute matching the filters, so that short and long ranges compare.",
       "targets": [
         {
           "refId": "A",
@@ -486,7 +486,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (action) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" [$__interval]))",
+          "expr": "sum by (action) (rate({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" [$__interval])) * 60",
           "queryType": "range",
           "legendFormat": "{{action}}"
         }
@@ -970,7 +970,7 @@
           "id": "filterFieldsByName",
           "options": {
             "include": {
-              "pattern": "^(Time|action|src_ip|src_port|src_country|dst_ip|dst_port|protocol|interface|direction|tcp_flags|rule)$"
+              "pattern": "^(Time|timestamp|action|src_ip|src_port|src_country|dst_ip|dst_port|protocol|interface|direction|tcp_flags|rule)$"
             }
           }
         },
@@ -989,7 +989,8 @@
               "interface": 8,
               "direction": 9,
               "tcp_flags": 10,
-              "rule": 11
+              "rule": 11,
+              "timestamp": 0
             },
             "renameByName": {
               "Time": "time",
@@ -1003,7 +1004,8 @@
               "interface": "interface",
               "direction": "direction",
               "tcp_flags": "TCP flags",
-              "rule": "rule"
+              "rule": "rule",
+              "timestamp": "time"
             }
           }
         }

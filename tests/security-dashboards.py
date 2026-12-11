@@ -18,12 +18,24 @@ CLAIMS = re.compile(r"attack|threat|malicious|intrusion|hacker", re.I)
 
 boards = {name: json.loads((DASHBOARDS / "Security" / f"{name}.json").read_text())
           for name in ("security-operations", "firewall-analytics")}
+DENIAL = "Blocked traffic is not a confirmed attack"
 uids = {json.loads(p.read_text())["uid"] for p in DASHBOARDS.glob("*/*.json")}
 
 
 def panel_of(board, title):
     (panel,) = [p for p in boards[board]["panels"] if p["title"] == title]
     return panel
+
+
+def strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from strings(value)
 
 
 def query(expr, where):
@@ -60,9 +72,11 @@ for name, board in boards.items():
              for x in range(g["x"], g["x"] + g["w"]) for y in range(g["y"], g["y"] + g["h"])]
     assert len(set(cells)) == len(cells) and max(x for x, _ in cells) < 24, (name, "panels overlap")
 
-    for word_source in [board["title"], *(p.get("title", "") + " " + p.get("description", "") for p in panels),
-                        *(link.get("title", "") for link in links(board))]:
-        assert not CLAIMS.search(word_source), (name, word_source)
+    # Every string: titles, descriptions, display names, `noValue`, legends, text panels and the live map's code. The one
+    # use of the word is the sentence that denies it, which both dashboards carry.
+    assert any(DENIAL in value for value in strings(board)), (name, "no sentence about what blocked traffic is")
+    for value in strings(board):
+        assert not CLAIMS.search(value.replace(DENIAL, "")), (name, value)
 
     for panel in panels:
         for target in panel.get("targets", []):
@@ -93,7 +107,7 @@ for name, board in boards.items():
             assert url.path[3:] in uids, link["url"]
             for key in parse_qs(url.query):
                 names = {v["name"] for v in boards[url.path[3:]]["templating"]["list"]}
-                assert key.startswith("var-") and key[4:] in names, link["url"]
+                assert key in ("from", "to") or key.startswith("var-") and key[4:] in names, link["url"]
         else:
             assert url.path == "/explore", link["url"]
             (pane,) = json.loads(parse_qs(url.query)["panes"][0]).values()
@@ -129,6 +143,13 @@ assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
 assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
 assert geomap["options"]["basemap"]["type"] == "geojson"
 
+# The port link carries the window its number was counted over; a rate compares across ranges; both time field names.
+assert panel_of("security-operations", "Most targeted destination port (1 h)")["fieldConfig"]["defaults"]["links"][0][
+    "url"].endswith("&from=now-1h&to=now")
+(over,) = panel_of("firewall-analytics", "Events over time, by action")["targets"]
+assert over["expr"].startswith("sum by (action) (rate(") and over["expr"].endswith(" * 60")
+organize = panel_of("firewall-analytics", "Recent events")["transformations"][-1]["options"]
+assert organize["renameByName"]["Time"] == organize["renameByName"]["timestamp"] == "time"
 (note,) = [p for p in analytics["panels"] if p["type"] == "text"]
 assert "not a confirmed attack" in note["options"]["content"] and "approximate" in note["options"]["content"]
 print("PASS: the Security dashboards select on stream labels only, stay bounded, and their links and map fields resolve")

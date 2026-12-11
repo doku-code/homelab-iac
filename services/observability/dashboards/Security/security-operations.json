@@ -83,7 +83,7 @@
         "y": 0
       },
       "timeFrom": "5m",
-      "description": "Whether Loki answers the live map's query, and how many inbound connections pfSense blocked or rejected in the last 5 minutes.",
+      "description": "Whether Loki answers the live map's query, and how many inbound connections pfSense blocked or rejected in the last 5 minutes. Blocked traffic is not a confirmed attack.",
       "targets": [
         {
           "refId": "A",
@@ -610,7 +610,7 @@
           "links": [
             {
               "title": "Events for this port",
-              "url": "/d/firewall-analytics?var-port=${__value.raw}"
+              "url": "/d/firewall-analytics?var-port=${__value.raw}&from=now-1h&to=now"
             }
           ]
         },
@@ -685,6 +685,28 @@
               {
                 "id": "displayName",
                 "value": "lines received"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 1
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -697,6 +719,28 @@
               {
                 "id": "displayName",
                 "value": "lines not parsed"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
               }
             ]
           }
