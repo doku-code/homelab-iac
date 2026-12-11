@@ -140,7 +140,8 @@ for every target. OpenProject is the inbox and the acknowledgement: nothing is q
 other owners hosted on the same OpenProject, Forgejo or Grafana are never selected, assigned, monitored or reviewed by
 this repository's sessions; maintaining the shared service is not managing the projects on it. The saved queries and
 the notifications are global, so `make openproject-ready` and the cycle leave other projects' work packages and
-notifications out and print only how many; `make openproject-ack` leaves such a notification unread.
+notifications out and print only how many; `make openproject-ack` leaves such a notification unread. The dispatcher
+and `make openproject-wait` apply the same rule to notifications: one of another project is no event.
 
 **Live status:** first live run on the scratch hierarchy, 2026-12-07 22:45Z-22:47Z (OpenProject 18.0.1; the evidence
 is in TASK-096). The ready work, the cycle, assign, release and the refusal of a second assign while a line holds the
