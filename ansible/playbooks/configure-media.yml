@@ -29,3 +29,12 @@
     - name: Reload SSH
       ansible.builtin.shell: systemctl is-active --quiet ssh.socket && systemctl stop ssh.service || systemctl reload ssh.service
       changed_when: true
+
+# The node's part: after a restart, bring the containers up once their NFS shares are mounted. Run with the
+# Proxmox hosts' inventory (the play above then matches nothing):
+#   ansible-playbook -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-media.yml
+- name: Configure the node of the media containers
+  hosts: pve-infra
+  gather_facts: false
+  roles:
+    - pve_media_boot

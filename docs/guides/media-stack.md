@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-26
-updated: 2026-12-09
+updated: 2026-12-11
 last_verified: 2026-11-27
 tags: [guide, media, jellyfin, lxc]
 topics: [media, jellyfin, seerr, radarr, sonarr, prowlarr, qbittorrent, postgresql, gpu, truenas]
-source_paths: [terraform/stacks/media, ansible/roles/media_service, ansible/vars/media.yml, ansible/playbooks/configure-media.yml, scripts/pve-media-mounts.sh, scripts/media-connect.py, services/media/access.yaml, tests/media.py]
+source_paths: [terraform/stacks/media, ansible/roles/media_service, ansible/roles/pve_media_boot, ansible/vars/media.yml, ansible/playbooks/configure-media.yml, scripts/pve-media-mounts.sh, scripts/media-connect.py, services/media/access.yaml, tests/media.py]
 related: [TASK-036, TASK-037, ADR-015, ADR-017]
 ---
 
@@ -159,6 +159,38 @@ Nothing empties it by itself.
    This alone already makes every write from the node fail, whatever is bound.
 3. Remove the library root folders from Radarr and Sonarr (Settings → Media Management → Root Folders); the
    files stay.
+
+## What happens at boot
+
+Proxmox starts the containers (`onboot`) as soon as the node is up. The node mounts the NAS's shares from fstab with
+`nofail` and does not try again, so after a power interruption, when the NAS is minutes behind the node, Radarr and
+Sonarr fail to start (the directories they bind do not exist yet) and Jellyfin starts with an empty library (seen
+on 2026-12-11).
+
+`homelab-media-boot.service` on `pve-infra` (role `pve_media_boot`) runs once after Proxmox has started its guests.
+For each container with the tag `media`, `onboot: 1` and a bind on an NFS share, it asks for the mount every 15 s,
+then starts the container if it is stopped and restarts it if it does not see the share. A share that is there leaves
+the container alone. Seerr and Prowlarr bind nothing and are not touched.
+
+**Limits.** It waits 30 minutes (`pve_media_boot_wait_seconds`); later than that it fails and a person runs it again.
+It runs at boot only: a NAS that goes away while the node is up is not its job. A container without the tag, or with
+`onboot: 0`, is not started.
+
+**Deploy** (from the workstation; installs and enables the unit, touches no container):
+
+```
+.venv/bin/ansible-playbook -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-media.yml --check --diff
+.venv/bin/ansible-playbook -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-media.yml --diff
+```
+
+**See that it worked**, on the node: `journalctl -b -u homelab-media-boot` ends with `running with its shares` for
+Jellyfin, Radarr and Sonarr, and `systemctl is-failed homelab-media-boot` does not say `failed`. Without a restart,
+`systemctl start homelab-media-boot` with everything healthy only prints those lines; after `pct stop <radarr-id>`
+it starts that container again (interrupts it, so choose the moment). Only a restart of the node shows the ordering
+after Proxmox's start and the wait for a late NAS.
+
+**Remove:** `systemctl disable homelab-media-boot` and delete the unit and `/usr/local/libexec/homelab-media-boot`,
+after taking the second play out of the playbook.
 
 ## Automatic acquisition
 
