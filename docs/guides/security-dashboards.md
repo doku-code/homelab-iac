@@ -12,7 +12,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [c8fb03dd6bab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c8fb03dd6babc2519b7db75f7e2a3653a5c12ec0/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [dc2b25a66c21](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/dc2b25a66c21a03078d8d9dc394d7b0fe3874cde/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
 the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
@@ -91,11 +91,12 @@ labels, and `.*` means any (an empty box matches only events without the field).
 Without a GeoIP database the country count, the map, the country and network tables and the country column say there
 is no data; everything else reads the same.
 
-**Limit.** Loki refuses a metric query that answers more than 500 series. The tables and the map keep the largest 15
-to 300 with `topk`, but Loki splits a long range into 15-minute pieces and, by a reading of its 3.6.11 source (not
-observed), the limit applies to each piece: more than 500 distinct source addresses (or locations) within 15 minutes
-would show an error in those panels. Narrow the range
-or the filters; raising `max_query_series` is a change of the observability role.
+**Limit.** Loki refuses a metric query that answers more series than `max_query_series`, and a top-N by source
+address counts every distinct address of the range before `topk` keeps the largest. Observed on real events
+(2026-12-11): about 400 distinct sources an hour on the WAN, so Loki's default of 500 refused the source tables
+beyond about an hour ("maximum number of series (500) reached"). The observability role sets the limit to 100,000
+(`loki.yml.j2`), which covers the seven days kept at the observed rate (about 10,000 distinct sources a day). A range
+with more than that shows the error in those panels: narrow the range or the filters.
 
 ## Live map files and load
 
